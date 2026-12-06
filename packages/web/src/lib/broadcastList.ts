@@ -58,6 +58,31 @@ export function privacyWord(privacy: string | null): string {
   }
 }
 
+/** After a privacy change: the result and the broadcast — "Now unlisted: “…”". */
+export function privacyChangedMessage(status: { title: string | null; privacyStatus: string | null } | null): string {
+  const p = status?.privacyStatus;
+  if (p !== "public" && p !== "unlisted" && p !== "private") return "Privacy changed";
+  const now = `Now ${p}`;
+  return status?.title ? `${now}: ${quote(status.title)}` : now;
+}
+
+/**
+ * The reason shown on a live row. One broadcast on air: what that means for edits, and nothing
+ * the verdict already said. Several at once: the server's warning is the point, so it stays.
+ */
+export function liveRowReason(entry: BroadcastListEntry, liveCount: number): string {
+  const lead = "On air — actions edit the live broadcast whatever is targeted.";
+  return liveCount > 1 ? `${lead} ${entry.reason}` : lead;
+}
+
+/** The titles a conflict names, quoted and isolated, with the id when the title is not known. */
+export function conflictBroadcasts(
+  ids: string[],
+  known: { id: string; title: string }[],
+): { id: string; title: string | null }[] {
+  return ids.map((id) => ({ id, title: known.find((k) => k.id === id)?.title ?? null }));
+}
+
 export type VerdictTone = "will-air" | "warning";
 
 /**

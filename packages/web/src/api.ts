@@ -546,8 +546,13 @@ export const api = {
         method: "POST",
         body: JSON.stringify(payload),
       }),
+    /** On success the reply carries the broadcast as it now stands, so the message can name the result. */
     privacy: (status?: PrivacyStatus) =>
-      req<{ success: boolean; error?: { message: string } }>("/api/dashboard/action/privacy", {
+      req<{
+        success: boolean;
+        error?: { message: string };
+        status?: { title: string | null; privacyStatus: string | null; isLive: boolean };
+      }>("/api/dashboard/action/privacy", {
         method: "POST",
         body: JSON.stringify(status ? { status } : { mode: "toggle" }),
       }),

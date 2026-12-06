@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
-import { ChevronDown, ExternalLink, Info, RefreshCw } from "lucide-react";
-import { ACTION_GLOSSARY, describeBroadcastState, type DashboardState } from "@app/shared";
+import { ChevronDown, CircleDot, ExternalLink, Info, RefreshCw } from "lucide-react";
+import { ACTION_GLOSSARY, type DashboardState } from "@app/shared";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
@@ -43,7 +43,6 @@ export function StatusPanel({ className }: { className?: string }) {
 function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
   const now = useNow();
   const air = state.air;
-  const broadcast = describeBroadcastState(state.status);
   const urgent = nothingWillAirUrgent(state, now) !== null;
   const health = explainHealth(state.health);
   const quota = quotaReadout(state.quota.used, state.quota.limit);
@@ -51,23 +50,24 @@ function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
 
   return (
     <>
+      {/* Idle names nothing: a title under "Idle" reads as if that broadcast were on air. */}
       <Readout label="On air" stale={stale}>
-        <div className="flex items-center gap-2">
-          <OnAirTally state={state} />
-          <span className="font-medium">{broadcast.label}</span>
-        </div>
-        <p className="mt-1.5 text-muted-foreground">
-          {state.status.noTarget ? (
-            "No broadcast — create or go live on YouTube"
-          ) : state.status.title ? (
-            <Bidi className="block text-foreground">{state.status.title}</Bidi>
-          ) : (
-            "No metadata cached yet"
-          )}
-        </p>
-        <p className="mt-1 text-muted-foreground">
-          Privacy: <span className="text-foreground">{privacyLabel(state.status.privacyStatus)}</span>
-        </p>
+        {state.status.isLive ? (
+          <>
+            <OnAirTally state={state} />
+            <p className="mt-1.5">
+              {state.status.title ? <Bidi className="block">{state.status.title}</Bidi> : "Title not read yet"}
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              Privacy: <span className="text-foreground">{privacyLabel(state.status.privacyStatus)}</span>
+            </p>
+          </>
+        ) : (
+          <p className="flex items-center gap-1.5 font-medium">
+            <CircleDot aria-hidden className="size-4 text-muted-foreground" />
+            Nothing on air
+          </p>
+        )}
       </Readout>
 
       {air && (

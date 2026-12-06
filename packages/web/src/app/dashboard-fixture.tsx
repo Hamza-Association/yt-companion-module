@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { DashboardState } from "../api.js";
@@ -64,11 +65,13 @@ export function fakeDashboard(over: Partial<Dashboard> = {}): Dashboard {
 
 export function WithDashboard({ value, children }: { value: Dashboard; children: ReactNode }) {
   return (
-    <DashboardContext.Provider value={value}>
-      <TooltipProvider>
-        {children}
-        <Announcer />
-      </TooltipProvider>
-    </DashboardContext.Provider>
+    <MemoryRouter>
+      <DashboardContext.Provider value={value}>
+        <TooltipProvider>
+          {children}
+          <Announcer />
+        </TooltipProvider>
+      </DashboardContext.Provider>
+    </MemoryRouter>
   );
 }

@@ -32,8 +32,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Quoted } from "@/components/bidi";
 import { api } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
+import { conflictBroadcasts } from "../../lib/broadcastList.js";
+import { useBroadcasts } from "../../lib/broadcastStore.js";
 import { useNow } from "../../hooks/use-now.js";
 import { useAnnouncement } from "../../lib/announcer.js";
 import { copyText } from "../../lib/clipboard.js";
@@ -406,9 +409,18 @@ function CommandLine({ command }: { command: string }) {
 
 /** Spec 5.4: a warning, never an alert — and it now includes the remedy, word for word. */
 function TargetConflictNotice({ conflict }: { conflict: NonNullable<DashboardState["targetConflict"]> }) {
-  const { refreshFromYouTube, refreshing } = useDashboard();
+  const { refreshFromYouTube, refreshing, state } = useDashboard();
+  const { listing } = useBroadcasts();
   const term = TARGET_CONFLICT_GLOSSARY[conflict.code];
   useAnnouncement(`${term.label}. ${conflict.message}`, "polite");
+  // Titles, not raw ids: from the list when it has been read, else the broadcast the app holds.
+  const known = [
+    ...(listing?.entries ?? []),
+    ...(state?.status.broadcastId && state.status.title ? [{ id: state.status.broadcastId, title: state.status.title }] : []),
+  ];
+  const involved = conflictBroadcasts(conflict.ids, known);
+  // The remedy is a delete: point at this app's own Delete, never at YouTube Studio (PRD-18).
+  const deletes = conflict.code === "MULTIPLE_UPCOMING" || conflict.code === "SHARED_STREAM_KEY";
   return (
     <Alert variant="warning" role={undefined}>
       <TriangleAlert aria-hidden />
@@ -418,18 +430,25 @@ function TargetConflictNotice({ conflict }: { conflict: NonNullable<DashboardSta
           {conflict.message}
         </p>
         <p className="font-medium text-foreground">{term.remedy}</p>
-        {conflict.ids.length > 0 && (
-          <p className="text-muted-foreground">
-            Broadcasts involved:{" "}
-            {conflict.ids.map((id, i) => (
-              <span key={id}>
-                {i > 0 && ", "}
-                <code className="font-mono text-xs text-foreground">{id}</code>
-              </span>
-            ))}
-          </p>
+        {involved.length > 0 && (
+          <div className="grid gap-1">
+            <p className="text-muted-foreground">Broadcasts involved:</p>
+            <ul className="grid gap-0.5">
+              {involved.map((b) => (
+                <li key={b.id} className="flex flex-wrap items-baseline gap-x-2">
+                  {b.title ? <Quoted className="text-foreground">{b.title}</Quoted> : null}
+                  <span className="font-mono text-xs text-muted-foreground">{b.id}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
-        <div>
+        <div className="flex flex-wrap gap-2">
+          {deletes && (
+            <Button size="sm" asChild>
+              <Link to="/broadcasts">Open Broadcasts</Link>
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={() => void refreshFromYouTube()} disabled={refreshing}>
             {refreshing ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" aria-hidden />}
             {refreshing ? "Checking…" : "Re-check"}

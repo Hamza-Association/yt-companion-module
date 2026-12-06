@@ -12,6 +12,7 @@ import {
   type StreamInfo,
 } from "../api.js";
 import type { BaseUrlInfo } from "@app/shared";
+import { privacyChangedMessage } from "../lib/broadcastList.js";
 import { flash, messageOf } from "../lib/flash.js";
 import { canAdminister } from "../lib/session.js";
 import type { Liveness } from "../lib/liveness.js";
@@ -74,14 +75,14 @@ export function useDashboard(): Dashboard {
 export const DashboardContext = Ctx;
 
 /** An action's answer: success, or an error body. A thrown request error is a failure too. */
-async function run(
-  call: () => Promise<{ success: boolean; error?: { message: string } }>,
-  ok: string,
+async function run<R extends { success: boolean; error?: { message: string } }>(
+  call: () => Promise<R>,
+  ok: string | ((res: R) => string),
 ): Promise<boolean> {
   try {
     const res = await call();
     if (res.success) {
-      flash(ok);
+      flash(typeof ok === "function" ? ok(res) : ok);
       return true;
     }
     flash(res.error?.message ?? "The action did not complete.", "err");
@@ -195,7 +196,8 @@ export function DashboardProvider({
 
   const togglePrivacy = useCallback(async () => {
     setTogglingPrivacy(true);
-    await run(() => api.action.privacy(), "Privacy toggled");
+    // Say the result and the broadcast, not that something was toggled.
+    await run(() => api.action.privacy(), (res) => privacyChangedMessage(res.status ?? null));
     setTogglingPrivacy(false);
   }, []);
 

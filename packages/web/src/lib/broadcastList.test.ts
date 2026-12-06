@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { isolate, type BroadcastListEntry, type BroadcastListing, type TargetPin } from "@app/shared";
 import {
   canDelete,
+  conflictBroadcasts,
+  liveRowReason,
+  privacyChangedMessage,
   onlyKeyNote,
   pausedLines,
   pinClearedLine,
@@ -136,6 +139,36 @@ describe("whereActionsLand", () => {
   });
   it("names the pin by id when it has no label", () => {
     expect(whereActionsLand([], pin("abc123"))).toContain(`“${isolate("abc123")}”`);
+  });
+});
+
+describe("privacyChangedMessage", () => {
+  it("says the result and the broadcast, with the title isolated", () => {
+    expect(privacyChangedMessage({ title: ARABIC, privacyStatus: "unlisted" })).toBe(`Now unlisted: “${isolate(ARABIC)}”`);
+    expect(privacyChangedMessage({ title: null, privacyStatus: "private" })).toBe("Now private");
+    expect(privacyChangedMessage(null)).toBe("Privacy changed");
+  });
+});
+
+describe("liveRowReason", () => {
+  it("says what airing means for edits, without repeating the verdict", () => {
+    const live = entry({ isLive: true, reason: "On air now — this is what viewers are watching." });
+    expect(liveRowReason(live, 1)).toBe("On air — actions edit the live broadcast whatever is targeted.");
+  });
+  it("keeps the server's warning when more than one is on air", () => {
+    const live = entry({ isLive: true, reason: "On air now — and so is another broadcast." });
+    expect(liveRowReason(live, 2)).toBe(
+      "On air — actions edit the live broadcast whatever is targeted. On air now — and so is another broadcast.",
+    );
+  });
+});
+
+describe("conflictBroadcasts", () => {
+  it("names each broadcast by title when known, and keeps the id", () => {
+    expect(conflictBroadcasts(["a", "b"], [{ id: "a", title: ARABIC }])).toEqual([
+      { id: "a", title: ARABIC },
+      { id: "b", title: null },
+    ]);
   });
 });
 

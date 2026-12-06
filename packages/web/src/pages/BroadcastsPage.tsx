@@ -5,5 +5,5 @@ import { BroadcastList } from "../features/broadcasts/BroadcastList.js";
  * list and verdict as Live, plus Copy link, Edit and Delete on each.
  */
 export function BroadcastsPage() {
-  return <BroadcastList manage />;
+  return <BroadcastList />;
 }
