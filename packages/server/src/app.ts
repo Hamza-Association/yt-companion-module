@@ -184,9 +184,10 @@ export const ADMIN_ONLY: ReadonlyArray<{ mount: string; why: string }> = [
 /**
  * Mounts the cross-site guard (see auth/crossSite.ts).
  *
- * Called **before** the audit trail, which is otherwise first: a refused request must cost a
- * counter and nothing else. A hostile page can repeat one as fast as it likes, and behind the
- * trail each would be a line in `audit.log`.
+ * Called **first**, before the body parser and the audit trail: a refused request must cost a
+ * look at its headers and a counter, and nothing else. A hostile page can repeat one as fast as
+ * it likes; behind the parser each would have its body read, and behind the trail each would be
+ * a line in `audit.log`.
  *
  * At the root, like the trail, so it stays out of the route table the guard audit walks — it is
  * middleware, not an endpoint, and it filters to state-changing `/api/` requests itself.

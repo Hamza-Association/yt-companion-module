@@ -166,10 +166,10 @@ async function boot(seed: { name: string; password: string } | null): Promise<Ha
   await fs.writeFile(path.join(docsDir, "docs.html"), "<!doctype html><title>docs</title>");
 
   const app = express();
-  app.use(express.json());
   // The same order server.ts mounts in — the order is half of what the audit is checking. The
   // audit trail goes on first, exactly as it does there, so the mount walk sees what ships.
   mountCrossSiteGuard(app, auth);
+  app.use(express.json());
   mountAuditTrail(app, { audit, auth });
   mountBootRoutes(app, {
     auth,
@@ -925,6 +925,24 @@ describe("cross-site protection", () => {
     expect((await send("POST", "/api/action/undo", { "content-length": "0" })).status).not.toBe(415);
   });
 
+  // The guard sits ahead of the body parser. A refused request must cost a header check and a
+  // counter — not the parsing of whatever the page chose to send.
+  it("refuses before the body is read, so a refused request's body is never parsed", async () => {
+    const junk = "{not json";
+    const res = await send(
+      "POST",
+      "/api/action/undo",
+      {
+        origin: "https://evil.example",
+        "content-type": "application/json",
+        "content-length": String(junk.length),
+      },
+      junk,
+    );
+    // 403 from the guard. Had the parser run first, this would be its 400 for the bad JSON.
+    expect(res.status).toBe(403);
+  });
+
   it("does not mistake chunked framing for a body", async () => {
     // Transfer-Encoding says how a body *would* arrive, not that one does. Some HTTP clients
     // send every POST chunked; an empty one with no content type is a bodiless request.
@@ -968,6 +986,41 @@ describe("cross-site protection", () => {
       }
       expect(h.auth.crossSite.readout().refusedCount).toBe(12);
       expect(h.auth.crossSite.readout().lastRefused).toMatchObject({ route: "/api/dashboard/categories" });
+    });
+
+    // Express answers HEAD with the GET handler — the YouTube calls included — and HEAD is as
+    // permission-free for a page as GET is.
+    it("refuses HEAD exactly as it refuses GET", async () => {
+      for (const route of ["/api/dashboard/broadcasts", "/api/dashboard/ingestion", "/api/dashboard/streams"]) {
+        expect((await send("HEAD", route, image)).status, route).toBe(403);
+        expect((await send("HEAD", route, { origin: "https://evil.example" })).status, route).toBe(403);
+        expect((await send("HEAD", route)).status, route).not.toBe(403);
+      }
+      expect(h.auth.crossSite.readout().refusedCount).toBe(6);
+      // And only there: a HEAD on a read that spends nothing is nobody's business.
+      expect((await send("HEAD", "/api/feedback/slug.png", image)).status).toBe(200);
+    });
+
+    // `same-site` is not `same-origin`: another port on this machine, or a sibling subdomain,
+    // is a different site's page as far as trust goes. A no-cors GET carries no Origin to
+    // compare, so the label itself has to be enough — "no Origin" only means "not a browser"
+    // when the browser's own label is missing too.
+    it("refuses a same-site page, and any Sec-Fetch-Site it does not recognise", async () => {
+      for (const site of ["same-site", "SAME-SITE", "something-new"]) {
+        expect((await send("GET", "/api/dashboard/broadcasts", { "sec-fetch-site": site })).status, site).toBe(403);
+        expect((await send("HEAD", "/api/dashboard/broadcasts", { "sec-fetch-site": site })).status, site).toBe(403);
+      }
+      // Same-site with an Origin that *is* this server: an older browser's same-origin request.
+      expect(
+        (
+          await send("GET", "/api/dashboard/broadcasts", {
+            "sec-fetch-site": "same-site",
+            origin: `http://${host()}`,
+          })
+        ).status,
+      ).not.toBe(403);
+      // The same holds for a write that somehow arrives labelled and without an Origin.
+      expect((await send("POST", "/api/action/undo", { "sec-fetch-site": "same-site" })).status).toBe(403);
     });
 
     it("names real mounts — a renamed route must not silently fall out of the list", () => {
@@ -1104,6 +1157,7 @@ describe("a web page is not counted as a keyless Companion", () => {
   it("does not count a cross-site EventSource, and still counts a real keyless caller", async () => {
     expect(await openStream({ origin: "https://evil.example" })).toBe(200);
     expect(await openStream({ "sec-fetch-site": "cross-site" })).toBe(200);
+    expect(await openStream({ "sec-fetch-site": "same-site" })).toBe(200);
     expect(counted()).toBe(0);
 
     expect(await openStream()).toBe(200);

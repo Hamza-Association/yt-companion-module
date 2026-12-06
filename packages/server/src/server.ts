@@ -93,6 +93,10 @@ async function bootOnce(
   const app = express();
   // Nothing reads the header, and it tells a stranger which framework to look up advisories for.
   app.disable("x-powered-by");
+  // Refuses requests that a browser marks as coming from another website. First of all — ahead
+  // of the body parser, so a refused request's body is never read, and ahead of the audit trail
+  // — see mountCrossSiteGuard.
+  mountCrossSiteGuard(app, auth);
   app.use(express.json());
   // Cloudflare (PRD-15) terminates TLS and proxies to this origin, so the client address and
   // scheme arrive in X-Forwarded-*. Trusting them is opt-in (TRUST_PROXY): when nothing is in
@@ -139,10 +143,6 @@ async function bootOnce(
         applyCredentials: (c) => applyCredentials(c),
       })
     : undefined;
-
-  // Refuses state-changing requests that a browser marks as coming from another website. Ahead of
-  // the audit trail on purpose — see mountCrossSiteGuard.
-  mountCrossSiteGuard(app, auth);
 
   // Who did what, before anything that could be done (issue 050). Ahead of every route mount,
   // boot routes included: it hooks the response on the way in, so a route mounted first would

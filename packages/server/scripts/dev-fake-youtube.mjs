@@ -388,9 +388,9 @@ const ctx = {
 };
 
 const app = express();
-app.use(express.json());
-// Same order as server.ts: the cross-site guard first, then the audit trail.
+// Same order as server.ts: the cross-site guard first, then the body parser and the audit trail.
 mountCrossSiteGuard(app, auth);
+app.use(express.json());
 mountAuditTrail(app, { audit, auth });
 mountBootRoutes(app, {
   auth,
