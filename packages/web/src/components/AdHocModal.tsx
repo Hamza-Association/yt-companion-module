@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { describeTarget } from "@app/shared";
 import type { Category, DashboardState, PrivacyStatus, StreamInfo } from "../api.js";
 import { CategorySelect } from "./CategorySelect.js";
 import { StreamSelect } from "./StreamSelect.js";
 import { isStaleBinding } from "../lib/streamBinding.js";
-import { useEscape } from "../lib/useEscape.js";
+import { useDialogFocus } from "../lib/useDialogFocus.js";
 
 const PRIVACY: PrivacyStatus[] = ["public", "unlisted", "private"];
 
@@ -40,7 +40,11 @@ export function AdHocModal({
   const [category, setCategory] = useState<string | null>(null);
   const [streamBoundId, setStream] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEscape(onCancel);
+  // A real dialog: named for a screen reader, Escape closes it, and Tab stays inside instead of
+  // wandering onto the page behind the overlay — the edit and delete dialogs' hook (issue 070).
+  const dialogRef = useRef<HTMLFormElement>(null);
+  const titleId = useId();
+  useDialogFocus(dialogRef, onCancel);
 
   const live = state?.status.isLive ?? false;
   // Named from the glossary, not here: this badge is the last thing read before a title is
@@ -67,13 +71,21 @@ export function AdHocModal({
 
   return (
     <div className="overlay" onMouseDown={onCancel}>
-      <form className="modal" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
+      <form
+        className="modal"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onMouseDown={(e) => e.stopPropagation()}
+        onSubmit={submit}
+      >
         <div className="panel__head">
-          <h2>Ad-hoc update</h2>
+          <h2 id={titleId}>Ad-hoc update</h2>
         </div>
         <div className="panel__body">
           <span className="target-badge">
-            <span className={`lamp ${live ? "lamp--live" : "lamp--ready"}`} />
+            <span className={`lamp ${live ? "lamp--live" : "lamp--ready"}`} aria-hidden="true" />
             {/* With no target the modal must not promise a write it cannot make, so it states
                 the situation instead of naming a broadcast that does not exist. */}
             {target.kind === "none"
