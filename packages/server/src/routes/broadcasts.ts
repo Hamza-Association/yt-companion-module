@@ -3,10 +3,10 @@ import type { youtube_v3 } from "googleapis";
 import { z } from "zod";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
-import { QUOTA_COST } from "../core/quota.js";
+import { QUOTA_COST, type QuotaMethod } from "../core/quota.js";
 import { mapYouTubeError } from "../youtube/client.js";
 import { getBroadcast, listBroadcasts } from "../youtube/broadcasts.js";
-import { writeBroadcast } from "../youtube/broadcastWrite.js";
+import { categoryOf, writeBroadcastWithCategory } from "../youtube/category.js";
 import type { BroadcastResource } from "../core/resolve.js";
 import {
   applyBroadcastEdit,
@@ -53,20 +53,20 @@ export function broadcastsRouter(ctx: AppContext): Router {
     // counter: the background poll runs concurrently, so a delta charges its calls to this
     // listing (and reads negative across the Pacific-midnight reset). Typically 3 — one page of
     // active, one page of upcoming, one stream read — rising by one per extra page.
-    let calls = 0;
-    const count = () => {
-      calls += 1;
+    let units = 0;
+    const count = (method: QuotaMethod) => () => {
+      units += QUOTA_COST[method];
     };
     try {
       const [active, upcoming, streams] = await Promise.all([
-        listBroadcasts(ctx.yt, { broadcastStatus: "active" }, count),
+        listBroadcasts(ctx.yt, { broadcastStatus: "active" }, count("liveBroadcasts.list")),
         // The same page walk resolution does, deliberately: a list that reads fewer broadcasts
         // than resolution does can omit the very broadcast about to air — which is the bug this
         // whole feature exists to make visible.
-        listBroadcasts(ctx.yt, { broadcastStatus: "upcoming" }, count),
+        listBroadcasts(ctx.yt, { broadcastStatus: "upcoming" }, count("liveBroadcasts.list")),
         // Walked too: a truncated key list would print a wrong key count as fact in the verdict
         // and leave the keys past page 1 named by raw id.
-        listStreams(ctx.yt, count),
+        listStreams(ctx.yt, count("liveStreams.list")),
       ]);
 
       const listing = listWhatWillAir({
@@ -79,7 +79,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
         // reach (issue 071).
         appCreatedIds: new Set(ctx.store.get().preparedBroadcasts.map((p) => p.id)),
       });
-      res.json({ ...listing, quotaUnits: calls * QUOTA_COST.read });
+      res.json({ ...listing, quotaUnits: units });
     } catch (err) {
       res.status(502).json(toErrorBody(mapYouTubeError(err)));
     }
@@ -133,7 +133,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
     const sweepUnits = await sweepQuietly(ctx);
 
     try {
-      const { broadcast: prepared, warning } = await prepareBroadcast(ctx.yt, input, {
+      const { broadcast: prepared, warning, quotaUnits } = await prepareBroadcast(ctx.yt, input, {
         now: new Date().toISOString(),
         // Persisted between the insert and the bind, on purpose: from the moment the broadcast
         // exists it is ours to clean up (issue 064), and a bind that fails afterwards must not
@@ -164,7 +164,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
       // 200 even for a half-finished preparation: the broadcast is on the channel with a public
       // link, and an error body would hide the id the operator needs to fix or delete it — and
       // would have them press create again, putting a second public broadcast out there.
-      res.json({ prepared, quotaUnits: prepareCost(input) + sweepUnits, warning });
+      res.json({ prepared, quotaUnits: quotaUnits + sweepUnits, warning });
     } catch (err) {
       const mapped = mapYouTubeError(err);
       if (isEligibilityError(mapped)) {
@@ -266,7 +266,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
       res.status(502).json(toErrorBody(mapYouTubeError(err)));
       return;
     }
-    const readUnits = QUOTA_COST.read;
+    const readUnits = QUOTA_COST["liveBroadcasts.list"];
 
     if (!found?.id) {
       // A record already stamped retired explains the absence in the operator's own terms; any
@@ -366,7 +366,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
       retired: record ? (ctx.store.get().preparedBroadcasts.find((p) => p.id === id) ?? null) : null,
       appCreated: subject.appCreated,
       pinCleared,
-      quotaUnits: readUnits + QUOTA_COST.write,
+      quotaUnits: readUnits + QUOTA_COST["liveBroadcasts.delete"],
     });
   });
 
@@ -386,13 +386,14 @@ export function broadcastsRouter(ctx: AppContext): Router {
    *
    * **Rides on the existing write path.** `writeBroadcast` is the one guarded route to
    * `liveBroadcasts.update` (issue 056) — a PUT that deletes whatever the body omits — and the
-   * merge here is the same read-modify-write the apply path does. Category goes to
-   * `videos.update`, because it is not a broadcast field at all; a rebind goes to
-   * `liveBroadcasts.bind`, because it is not one either. Three different calls, one press.
+   * merge here is the same read-modify-write the apply path does. Category rides in that same
+   * write as `snippet.categoryId` (PRD-18), with `videos.update` as the fallback when YouTube's
+   * answer shows it did not land; a rebind goes to `liveBroadcasts.bind`, because it is not a
+   * broadcast field.
    *
-   * An edit costs a read plus a write, because the whole resource is re-sent — plus a read and a
-   * write for a category change, plus a write for a rebind. Stated in the reply so the form can
-   * show what the press actually spent, and stated in the form before the press.
+   * An edit costs a read plus a write (1 unit each), because the whole resource is re-sent —
+   * plus 51 when the category falls back to the video write, plus 1 for a rebind. Stated in the
+   * reply so the form can show what the press actually spent.
    */
   router.patch("/:id", async (req, res) => {
     if (!ctx.store.get().service.apiEnabled) {
@@ -425,7 +426,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
       res.status(mapped.code === "NO_TARGET_FOUND" ? 404 : 502).json(toErrorBody(mapped));
       return;
     }
-    let units = QUOTA_COST.read;
+    let units = QUOTA_COST["liveBroadcasts.list"];
 
     // Refused before anything is written, and named field by field: "the setup is locked" is
     // only useful if the operator can tell which of the controls they touched is the locked one.
@@ -446,31 +447,39 @@ export function broadcastsRouter(ctx: AppContext): Router {
       return;
     }
 
-    // The broadcast body first, and only when the edit actually touches it: a press that only
-    // changes the category or the key must not spend a 50-unit write re-sending an unchanged
-    // resource.
-    const touchesBroadcast = Object.keys(edit).some(
-      (k) => k !== "category" && k !== "streamId",
-    );
-    // Three calls to three different resources, and nothing rolls the earlier ones back: a
-    // failure on the third leaves the first two written. So what landed is tracked and said in
-    // the refusal, because "could not save" over a title that *was* saved is what gets an
-    // operator to press again and change something twice.
+    // The broadcast body only when the edit actually touches it — category included, since it
+    // rides in the same write now (PRD-18). A rebind-only press re-sends nothing.
+    const touchesBroadcast = Object.keys(edit).some((k) => k !== "streamId");
+    // Separate calls, and nothing rolls the earlier ones back: a failure on the rebind leaves the
+    // broadcast write in place. So what landed is tracked and said in the refusal, because
+    // "could not save" over a title that *was* saved is what gets an operator to press again and
+    // change something twice.
+    // Units are counted per attempt, the way the quota tracker counts them, so a refusal still
+    // states what the press spent.
     const landed: string[] = [];
     try {
       if (touchesBroadcast) {
-        await writeBroadcast(ctx.yt, resource, applyBroadcastEdit(resource, edit));
-        units += QUOTA_COST.write;
-        landed.push(...Object.keys(edit).filter((k) => k !== "category" && k !== "streamId"));
-      }
-      if (edit.category !== undefined) {
-        await setCategory(ctx.yt, id, edit.category);
-        units += QUOTA_COST.read + QUOTA_COST.write;
-        landed.push("category");
+        await writeBroadcastWithCategory(
+          ctx.yt,
+          resource,
+          applyBroadcastEdit(resource, edit),
+          edit.category ?? null,
+          {
+            spend: (method) => {
+              units += QUOTA_COST[method];
+            },
+            // The category is the one field that can still fail after this point, on its video
+            // fallback, so it is only called saved once the whole write has returned.
+            onBroadcastWritten: () => {
+              landed.push(...Object.keys(edit).filter((k) => k !== "streamId" && k !== "category"));
+            },
+          },
+        );
+        if (edit.category !== undefined) landed.push("category");
       }
       if (edit.streamId !== undefined) {
+        units += QUOTA_COST["liveBroadcasts.bind"];
         await rebind(ctx.yt, id, edit.streamId);
-        units += QUOTA_COST.write;
         landed.push("streamId");
       }
     } catch (err) {
@@ -514,11 +523,12 @@ export function broadcastsRouter(ctx: AppContext): Router {
    *
    * Its own route rather than a wider listing, because most of what the form edits the list has
    * never carried: the description, the scheduled end, every `contentDetails` flag, and the
-   * category — which is not on the broadcast resource at all. A form opened without them would
-   * be offering to blank fields the operator cannot see, on a PUT that deletes what it omits.
+   * category. A form opened without them would be offering to blank fields the operator cannot
+   * see, on a PUT that deletes what it omits.
    *
-   * Two reads: the broadcast, and the video the category lives on. Cheap enough to spend when a
-   * row is opened, and never spent on a row that is not.
+   * One read for the broadcast; a second, on the video, only when the broadcast does not report
+   * its own category (`snippet.categoryId`, PRD-18). Cheap enough to spend when a row is opened,
+   * and never spent on a row that is not.
    */
   router.get("/:id/edit", async (req, res) => {
     if (!ctx.store.get().service.apiEnabled) {
@@ -527,8 +537,13 @@ export function broadcastsRouter(ctx: AppContext): Router {
     }
     try {
       const current = await getBroadcast(ctx.yt, req.params.id);
-      const category = await readCategory(ctx.yt, req.params.id);
-      res.json({ ...editViewOf(current), category, quotaUnits: QUOTA_COST.read * 2 });
+      let quotaUnits = QUOTA_COST["liveBroadcasts.list"];
+      let category = categoryOf(current);
+      if (category === null) {
+        category = await readCategory(ctx.yt, req.params.id);
+        quotaUnits += QUOTA_COST["videos.list"];
+      }
+      res.json({ ...editViewOf(current), category, quotaUnits });
     } catch (err) {
       const mapped = mapYouTubeError(err);
       res.status(mapped.code === "NO_TARGET_FOUND" ? 404 : 502).json(toErrorBody(mapped));
@@ -764,34 +779,12 @@ function resolvePrepareInput(
   };
 }
 
-/** Insert + bind, plus the category write when there is one. Stated so the UI can warn. */
-function prepareCost(input: PrepareInput): number {
-  return QUOTA_COST.write * (input.categoryId === null ? 2 : 3) + (input.categoryId === null ? 0 : QUOTA_COST.read);
-}
-
 function asAppError(err: unknown): AppError {
   if (err instanceof AppError) return err;
   if (err instanceof z.ZodError) {
     return new AppError("INVALID_REQUEST", err.issues[0]?.message);
   }
   return new AppError("INVALID_REQUEST");
-}
-
-/**
- * The category write. Its own read-modify-write on the video snippet, for the same reason the
- * broadcast has one: `videos.update` deletes any snippet field the body omits, and the title is
- * one of them.
- */
-async function setCategory(yt: youtube_v3.Youtube, videoId: string, categoryId: string): Promise<void> {
-  try {
-    const res = await yt.videos.list({ part: ["snippet"], id: [videoId] });
-    const snippet = res.data.items?.[0]?.snippet;
-    if (!snippet) throw new AppError("NO_TARGET_FOUND", `Video ${videoId} not found`);
-    snippet.categoryId = categoryId;
-    await yt.videos.update({ part: ["snippet"], requestBody: { id: videoId, snippet } });
-  } catch (err) {
-    throw mapYouTubeError(err);
-  }
 }
 
 /** Rebinding the ingestion key — `liveBroadcasts.bind`, never a field in the update body. */
@@ -845,8 +838,9 @@ const editBody = z
   .strict();
 
 /**
- * The video's current category, or null when YouTube reports none. Read rather than assumed: the
- * form's category control has to open on what is actually set, and "the app default" is not that.
+ * The video's current category, or null when YouTube reports none — read only when the broadcast
+ * does not report its own. Read rather than assumed: the form's category control has to open on
+ * what is actually set, and "the app default" is not that.
  */
 async function readCategory(yt: youtube_v3.Youtube, videoId: string): Promise<string | null> {
   try {

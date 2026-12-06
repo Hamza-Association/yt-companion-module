@@ -14,6 +14,11 @@ import type { Preset } from "../storage/schema.js";
 interface FakeState {
   insertError?: unknown;
   bindError?: unknown;
+  /**
+   * Answer the insert with only an id, the way YouTube would if it ignored `snippet.categoryId`.
+   * By default the fake echoes the body back, which is what YouTube does once it takes the field.
+   */
+  bareInsertAnswer?: boolean;
   inserts: any[];
   binds: any[];
   categoryUpdates: any[];
@@ -25,6 +30,7 @@ function fakeYt(state: FakeState): youtube_v3.Youtube {
       insert: async (params: any) => {
         state.inserts.push(params);
         if (state.insertError) throw state.insertError;
+        if (state.bareInsertAnswer) return { data: { id: "new-1" } };
         return { data: { id: "new-1", ...(params.requestBody ?? {}) } };
       },
       bind: async (params: any) => {
@@ -131,10 +137,12 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     expect(state.inserts[0].requestBody.contentDetails).toMatchObject({
       enableAutoStart: true,
       enableAutoStop: true,
+      monitorStream: { enableMonitorStream: false },
     });
 
     expect(body.prepared.watchUrl).toBe("https://www.youtube.com/watch?v=new-1");
-    expect(body.quotaUnits).toBe(100);
+    // The insert and the bind, 1 unit each in YouTube's quota table.
+    expect(body.quotaUnits).toBe(2);
     // The preset's own key, not the app default: the preset is the more specific answer.
     expect(state.binds[0]).toMatchObject({ id: "new-1", streamId: "stream-9" });
   });
@@ -194,7 +202,7 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     expect(res.status).toBe(200);
     expect(state.inserts[0].requestBody.snippet.title).toBe("One-off");
     expect(state.binds[0].streamId).toBe("stream-x");
-    expect(state.categoryUpdates[0].requestBody.snippet.categoryId).toBe("24");
+    expect(state.inserts[0].requestBody.snippet.categoryId).toBe("24");
     expect(store.get().preparedBroadcasts[0].presetId).toBeNull();
   });
 
@@ -317,20 +325,34 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
       scheduledStartTime: "2026-09-04T18:00:00.000Z",
     });
     expect(res.status).toBe(200);
-    // "No category" is askable, and costs neither the read nor the write that setting one does.
+    // "No category" is askable, and sends none — YouTube's own default applies.
+    expect(state.inserts[0].requestBody.snippet).not.toHaveProperty("categoryId");
     expect(state.categoryUpdates).toHaveLength(0);
-    expect(((await res.json()) as any).quotaUnits).toBe(100);
+    expect(((await res.json()) as any).quotaUnits).toBe(2);
   });
 
-  it("inherits the app default category when the request says nothing about one", async () => {
+  it("inherits the app default category when the request says nothing about one, and sets it at insert", async () => {
     await store.update((s) => {
       s.defaults = { defaultCategory: "24", defaultStreamBoundId: "stream-default" };
     });
     const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
     const url = await mount(state);
     const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+    expect(state.inserts[0].requestBody.snippet.categoryId).toBe("24");
+    expect(state.categoryUpdates).toHaveLength(0);
+    expect(((await res.json()) as any).quotaUnits).toBe(2);
+  });
+
+  it("reports the video write it fell back to when YouTube's answer did not carry the category", async () => {
+    await store.update((s) => {
+      s.defaults = { defaultCategory: "24", defaultStreamBoundId: "stream-default" };
+    });
+    const state: FakeState = { inserts: [], binds: [], categoryUpdates: [], bareInsertAnswer: true };
+    const url = await mount(state);
+    const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
     expect(state.categoryUpdates[0].requestBody.snippet.categoryId).toBe("24");
-    expect(((await res.json()) as any).quotaUnits).toBe(151);
+    // Insert 1 + bind 1 + videos.list 1 + videos.update 50 — what the press actually spent.
+    expect(((await res.json()) as any).quotaUnits).toBe(53);
   });
 
   it("rejects a scheduled start that is not a timestamp", async () => {

@@ -140,14 +140,9 @@ export const cacheSchema = z.object({
       title: z.string().nullable(),
       privacyStatus: z.string().nullable(),
       isLive: z.boolean(),
-      // True when the channel has no active or persistent broadcast (idle, not an error).
+      // True when the channel has no active or upcoming broadcast (idle, not an error). A store
+      // written before PRD-18 may still carry `persistentTarget` here; zod strips it on load.
       noTarget: z.boolean().default(false),
-      /**
-       * True when the resolved target is the channel's legacy default broadcast rather than a
-       * scheduled one. It is not in any list the operator can pin from, so "pin the right one"
-       * is the wrong advice for it (issue 076). Defaults false: only pre-2020 channels have one.
-       */
-      persistentTarget: z.boolean().default(false),
     })
     .prefault({
       broadcastId: null,
@@ -155,7 +150,6 @@ export const cacheSchema = z.object({
       privacyStatus: null,
       isLive: false,
       noTarget: false,
-      persistentTarget: false,
     }),
   activePresetId: z.string().nullable().default(null),
   /**
@@ -506,7 +500,6 @@ export const storeSchema = z.object({
       privacyStatus: null,
       isLive: false,
       noTarget: false,
-      persistentTarget: false,
     },
     activePresetId: null,
     health: "ok",

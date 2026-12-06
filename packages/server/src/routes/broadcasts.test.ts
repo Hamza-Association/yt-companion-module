@@ -237,8 +237,9 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
     // The rest of the resource rode along: `update` is a PUT, and anything omitted is deleted.
     expect(sent.snippet?.description).toBe("the usual");
     expect(sent.contentDetails?.enableDvr).toBe(true);
-    // One read plus one write, stated so the form can say what a press costs before it happens.
-    expect(((await res.json()) as { quotaUnits: number }).quotaUnits).toBe(51);
+    // One read plus one write, 1 unit each in YouTube's quota table, stated so the form can say
+    // what a press costs before it happens.
+    expect(((await res.json()) as { quotaUnits: number }).quotaUnits).toBe(2);
   });
 
   it("refuses a contentDetails flag once the broadcast is on air, naming the field and the state", async () => {
@@ -288,11 +289,11 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
     expect(edited.updates[0].snippet?.title).toBe("Harvest service");
   });
 
-  it("sends a category change to videos.update, never into the broadcast body", async () => {
+  it("sends a category change in the broadcast write, and spends no video write when YouTube takes it", async () => {
     const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
     const yt = editableYt(edited, {
       id: "b1",
-      snippet: { title: "Sunday service", description: "the usual" },
+      snippet: { title: "Sunday service", description: "the usual", scheduledStartTime: "2026-09-06T18:00:00Z" },
       status: { privacyStatus: "public", lifeCycleStatus: "ready" },
       contentDetails: { boundStreamId: "s1" },
     });
@@ -306,11 +307,111 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
     });
 
     expect(res.status).toBe(200);
+    // On the broadcast since 2026-08-17 (PRD-18), through the same guarded write as everything else.
+    expect(edited.updates).toHaveLength(1);
+    expect((edited.updates[0].snippet as { categoryId?: string }).categoryId).toBe("29");
+    expect(edited.updates[0].snippet?.description).toBe("the usual");
+    expect(edited.videoUpdates).toHaveLength(0);
+    // The read and the broadcast write: 1 + 1.
+    expect(((await res.json()) as { quotaUnits: number }).quotaUnits).toBe(2);
+  });
+
+  it("falls back to videos.update when YouTube's answer does not carry the category", async () => {
+    const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
+    const yt = editableYt(edited, {
+      id: "b1",
+      snippet: { title: "Sunday service", description: "the usual" },
+      status: { privacyStatus: "public", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    });
+    (yt.liveBroadcasts as unknown as { update: (p: { requestBody?: unknown }) => Promise<unknown> }).update =
+      async (p) => {
+        edited.updates.push(p.requestBody as youtube_v3.Schema$LiveBroadcast);
+        return { data: {} };
+      };
+    const m = await mount(ctxFor(yt));
+    close = m.close;
+
+    const res = await fetch(`${m.url}/b1`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ category: "29" }),
+    });
+
+    expect(res.status).toBe(200);
     expect(edited.videoUpdates[0].snippet?.categoryId).toBe("29");
-    // Category is not a broadcast field, so a category-only edit spends no broadcast write.
-    expect(edited.updates).toHaveLength(0);
-    // Read, then the video read and write: 1 + 1 + 50.
-    expect(((await res.json()) as { quotaUnits: number }).quotaUnits).toBe(52);
+    // The read, the broadcast write, then the video read and write: 1 + 1 + 1 + 50.
+    expect(((await res.json()) as { quotaUnits: number }).quotaUnits).toBe(53);
+  });
+
+  it("charges the retry when YouTube refuses the category field itself", async () => {
+    const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
+    const yt = editableYt(edited, {
+      id: "b1",
+      snippet: { title: "Sunday service" },
+      status: { privacyStatus: "public", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    });
+    (yt.liveBroadcasts as unknown as { update: (p: { requestBody?: unknown }) => Promise<unknown> }).update =
+      async (p) => {
+        const body = p.requestBody as youtube_v3.Schema$LiveBroadcast & { snippet?: { categoryId?: string } };
+        edited.updates.push(body);
+        if (body.snippet?.categoryId) {
+          throw Object.assign(new Error('Invalid JSON payload received. Unknown name "categoryId"'), {
+            response: { status: 400, data: { error: { errors: [{ reason: "badRequest" }] } } },
+          });
+        }
+        return { data: body };
+      };
+    const m = await mount(ctxFor(yt));
+    close = m.close;
+
+    const res = await fetch(`${m.url}/b1`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Harvest service", category: "29" }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(edited.updates).toHaveLength(2);
+    expect(edited.videoUpdates[0].snippet?.categoryId).toBe("29");
+    // The read, the refused write, the retry, then the video read and write: 1 + 1 + 1 + 1 + 50.
+    expect(((await res.json()) as { quotaUnits: number }).quotaUnits).toBe(54);
+  });
+
+  it("says the title landed when only the category's video fallback fails", async () => {
+    // The broadcast write and the video write are two calls; the first one landing is not undone
+    // by the second failing, so the refusal must not read as "nothing saved".
+    const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
+    const yt = editableYt(edited, {
+      id: "b1",
+      snippet: { title: "Sunday service" },
+      status: { privacyStatus: "public", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    });
+    (yt.liveBroadcasts as unknown as { update: (p: { requestBody?: unknown }) => Promise<unknown> }).update =
+      async (p) => {
+        edited.updates.push(p.requestBody as youtube_v3.Schema$LiveBroadcast);
+        return { data: {} };
+      };
+    (yt.videos as unknown as { update: () => Promise<never> }).update = async () => {
+      throw { response: { status: 500 } };
+    };
+    const m = await mount(ctxFor(yt));
+    close = m.close;
+
+    const res = await fetch(`${m.url}/b1`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Harvest service", category: "29" }),
+    });
+
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: { message: string }; quotaUnits: number };
+    expect(body.error.message).toContain("Already saved: title.");
+    expect(body.error.message).not.toContain("category");
+    // The read and the broadcast write, then the video read and the refused video write.
+    expect(body.quotaUnits).toBe(53);
   });
 
   it("reports a rebind YouTube will not allow as a state refusal, not as a login problem", async () => {
@@ -536,7 +637,24 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
     expect(view.enableMonitorStream).toBe(false);
     expect(view.boundStreamId).toBe("s1");
     expect(view.category).toBe("22");
-    // Two reads: the broadcast, and the video the category lives on.
+    // Two reads: the broadcast, and — because this broadcast carries no category of its own —
+    // the video, which still does.
     expect(view.quotaUnits).toBe(2);
+  });
+
+  it("reads the category off the broadcast when YouTube reports it there, saving the video read", async () => {
+    const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
+    const yt = editableYt(edited, {
+      id: "b1",
+      snippet: { title: "Sunday service", categoryId: "27" } as youtube_v3.Schema$LiveBroadcastSnippet,
+      status: { privacyStatus: "unlisted", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    });
+    const m = await mount(ctxFor(yt));
+    close = m.close;
+
+    const view = (await (await fetch(`${m.url}/b1/edit`)).json()) as BroadcastEditView;
+    expect(view.category).toBe("27");
+    expect(view.quotaUnits).toBe(1);
   });
 });

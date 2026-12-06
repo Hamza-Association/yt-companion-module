@@ -249,7 +249,7 @@ export class StateCache {
       // the latch now cleared) reconciles and drops it.
       const replaying = this.replayEligible(previous, target);
       await this.writeCache({
-        status: { ...status, noTarget: false, persistentTarget: target.persistent },
+        status: { ...status, noTarget: false },
         health: "ok",
         healthMessage: null,
         lastRefreshedAt: new Date().toISOString(),
@@ -266,7 +266,7 @@ export class StateCache {
       await this.noteGoLive(target);
     } catch (err) {
       const mapped = mapYouTubeError(err);
-      // An idle channel with no active/persistent broadcast is an expected state, not a
+      // An idle channel with no active or upcoming broadcast is an expected state, not a
       // health failure. Keep health green and flag it as "no target" rather than
       // escalating toward auth_error (PRD §5.4 is about API failures, not empty results).
       if (mapped.code === "NO_TARGET_FOUND") {
@@ -281,7 +281,6 @@ export class StateCache {
             privacyStatus: null,
             isLive: false,
             noTarget: true,
-            persistentTarget: false,
           },
           health: "ok",
           healthMessage: null,
