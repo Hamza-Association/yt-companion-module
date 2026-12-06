@@ -66,8 +66,11 @@ with a browser:
 node packages/server/scripts/get-refresh-token.mjs   # prints YT_REFRESH_TOKEN for your .env
 ```
 
-Then open `http://<host>:8080` for the dashboard: create presets, set the default category and
-stream binding, and generate an API token.
+Then open `http://<host>:8080` for the dashboard: create presets and set the default category and
+stream binding. On an install without accounts (the desktop app or a plain LAN server) Companion
+needs no key: leave the module's **Device token** blank. On a hosted install with accounts, an
+admin creates a key for each Companion machine under **Settings → Machines** and pastes it into
+that module's **Device token**.
 
 **Treat the data directory as secret.** The refresh token is stored there in plaintext, so whoever
 can read that directory — or a backup of it — owns the channel. The server locks the directory and
@@ -87,7 +90,7 @@ straight onto your keys.
    ```
 2. **Companion → Modules → Import module package** → pick the `.tgz`.
 3. **Connections → Add connection** → search *YouTube Live Metadata* → point it at the app's host
-   and port.
+   and port. Fill in **Device token** only on a hosted install with accounts (see above).
 4. Drag buttons from the **Presets** tab onto a page. They arrive pre-wired.
 
 Full module reference — every action, feedback, variable, and the Arabic-safe title/slug images:
