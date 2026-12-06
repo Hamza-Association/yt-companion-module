@@ -31,6 +31,7 @@ import { authRouter } from "./routes/auth.js";
 import { peopleRouter } from "./routes/people.js";
 import { devicesRouter } from "./routes/devices.js";
 import { auditRouter } from "./routes/audit.js";
+import { crossSiteRouter } from "./routes/crossSite.js";
 import type { Auth } from "./auth/actor.js";
 import { auditTrail, type AuditTrailDeps } from "./audit/middleware.js";
 import { AppError, toErrorBody } from "./core/errors.js";
@@ -174,7 +175,35 @@ export const ADMIN_ONLY: ReadonlyArray<{ mount: string; why: string }> = [
       "mounted separately, ahead of this, and stays open to both roles, because the fill page " +
       "checks redirects against it.",
   },
+  {
+    mount: "/api/dashboard/cross-site",
+    why:
+      "The switch for cross-site protection and the record of what it refused. Turning it off " +
+      "re-opens every state-changing route to any web page a browser on the network has open — " +
+      "the 'losing control of the server' side of the line, not a way to run a stream.",
+  },
+  {
+    mount: "/api/dashboard/app/update/install",
+    why:
+      "Installs the staged update, which restarts the app and drops Companion for the length of " +
+      "the restart. A user account or a device token that could do that mid-show would be able " +
+      "to take the server down; reading update state and checking for one stay open to both roles.",
+  },
 ];
+
+/**
+ * Mounts the cross-site guard (see auth/crossSite.ts).
+ *
+ * Called **before** the audit trail, which is otherwise first: a refused request must cost a
+ * counter and nothing else. A hostile page can repeat one as fast as it likes, and behind the
+ * trail each would be a line in `audit.log`.
+ *
+ * At the root, like the trail, so it stays out of the route table the guard audit walks — it is
+ * middleware, not an endpoint, and it filters to state-changing `/api/` requests itself.
+ */
+export function mountCrossSiteGuard(app: Express, auth: Auth): void {
+  app.use(auth.crossSite.middleware());
+}
 
 /**
  * Mounts the audit trail (issue 050, PRD-15 §3).
@@ -224,7 +253,24 @@ export function mountBootRoutes(
     deps.auth.requireAdmin(),
     setupRouter(deps.setup),
   );
+  // Ahead of the app-info mount below, so its guards answer first: installing an update restarts
+  // the app, and that belongs to an admin (see ADMIN_ONLY). Guards only — the route itself lives
+  // in appInfoRouter with the rest of the update surface.
+  app.use(
+    "/api/dashboard/app/update/install",
+    deps.auth.requireSession(),
+    deps.auth.requireAdmin(),
+  );
   app.use("/api/dashboard/app", deps.auth.requireSession(), appInfoRouter(deps.appInfo));
+  // Here rather than in mountApiRoutes because the guard is on in setup mode too — disconnecting
+  // and saving credentials are among the requests it protects — so its switch must be reachable
+  // there as well.
+  app.use(
+    "/api/dashboard/cross-site",
+    deps.auth.requireSession(),
+    deps.auth.requireAdmin(),
+    crossSiteRouter(deps.auth),
+  );
 }
 
 /**

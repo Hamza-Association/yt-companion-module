@@ -34,8 +34,13 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((s) => new Promise<void>((r) => s.close(() => r()))));
 });
 
-async function call(url: string, method: "GET" | "POST" = "GET") {
-  const res = await fetch(url, { method });
+async function call(url: string, method: "GET" | "POST" = "GET", body?: unknown) {
+  const res = await fetch(url, {
+    method,
+    ...(body === undefined
+      ? {}
+      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
@@ -142,10 +147,34 @@ describe("POST /api/dashboard/app/update/install", () => {
       check: async () => ({ state: { status: "downloaded", version: "2.2.0" }, checked: true }),
     };
     const url = await boot({ updates });
-    const { status } = await call(`${url}/api/dashboard/app/update/install`, "POST");
+    const { status } = await call(`${url}/api/dashboard/app/update/install`, "POST", {
+      confirm: true,
+    });
     expect(status).toBe(202);
     expect(installAndRestart).toHaveBeenCalledTimes(1);
   });
+
+  // A restart mid-show is the one thing the updater must never cause, and a bare POST used to be
+  // enough to cause it. The tray asks first; so does this.
+  it.each([undefined, {}, { confirm: false }, { confirm: "true" }])(
+    "does not restart without an explicit confirm: true (body %j)",
+    async (body) => {
+      const installAndRestart = vi.fn(() => true);
+      const updates: UpdateHost = {
+        getState: () => ({ status: "downloaded", version: "2.2.0" }),
+        installAndRestart,
+        check: async () => ({ state: { status: "downloaded", version: "2.2.0" }, checked: true }),
+      };
+      const url = await boot({ updates });
+      const res = await call(`${url}/api/dashboard/app/update/install`, "POST", body);
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe("CONFIRMATION_REQUIRED");
+      // The refusal carries the question, so a caller that is not the dashboard can still ask it.
+      expect(res.body.confirmation.warning).toMatch(/mid-stream/);
+      expect(res.body.confirmation.field).toBe("confirm");
+      expect(installAndRestart).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses when nothing is staged — never a no-op restart", async () => {
     const updates: UpdateHost = {

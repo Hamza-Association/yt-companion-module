@@ -55,7 +55,8 @@ const { QuotaTracker, instrumentQuota } = await imp("core/quota.js");
 const { StateEvents } = await imp("core/events.js");
 const { Logger } = await imp("core/logger.js");
 const { FillRequests } = await imp("core/fillRequests.js");
-const { mountApiRoutes, mountAuditTrail, mountBootRoutes, mountWebApp } = await imp("app.js");
+const { mountApiRoutes, mountAuditTrail, mountBootRoutes, mountCrossSiteGuard, mountWebApp } =
+  await imp("app.js");
 const { mountDocsRoutes } = await imp("routes/docs.js");
 const { attachStateSocket } = await imp("routes/socket.js");
 const { Auth } = await imp("auth/actor.js");
@@ -388,6 +389,8 @@ const ctx = {
 
 const app = express();
 app.use(express.json());
+// Same order as server.ts: the cross-site guard first, then the audit trail.
+mountCrossSiteGuard(app, auth);
 mountAuditTrail(app, { audit, auth });
 mountBootRoutes(app, {
   auth,
