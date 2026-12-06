@@ -955,6 +955,24 @@ describe("webhook route", () => {
     expect(h.store.get().webhook.url).toBe("https://hooks.example.test/state");
   });
 
+  it.each(["file:///etc/passwd", "javascript:alert(1)", "ftp://hooks.example.test/state"])(
+    "rejects %s — a url, but not one a webhook can be delivered to",
+    async (url) => {
+      await call("PUT", "/api/dashboard/webhook", { url: "https://hooks.example.test/state" });
+      const res = await call("PUT", "/api/dashboard/webhook", { url });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("INVALID_REQUEST");
+      expect(res.body.error.message).toMatch(/http:\/\/ or https:\/\//);
+      expect(h.store.get().webhook.url).toBe("https://hooks.example.test/state");
+    },
+  );
+
+  it("still accepts a plain http url — a LAN receiver has no certificate", async () => {
+    const res = await call("PUT", "/api/dashboard/webhook", { url: "http://192.168.1.20:9000/hook" });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ url: "http://192.168.1.20:9000/hook" });
+  });
+
   it("rejects a body with no url field", async () => {
     const res = await call("PUT", "/api/dashboard/webhook", {});
     expect(res.status).toBe(400);
