@@ -1,0 +1,276 @@
+import { useId, useState } from "react";
+import { ChevronDown, ExternalLink, Info, RefreshCw } from "lucide-react";
+import { ACTION_GLOSSARY, describeBroadcastState, type DashboardState } from "@app/shared";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import { Separator } from "@/components/ui/separator";
+import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Bidi } from "@/components/bidi";
+import { cn } from "@/lib/utils";
+import { useDashboard } from "../../app/dashboard.js";
+import { useNow } from "../../hooks/use-now.js";
+import { explainHealth } from "../../lib/healthExplainer.js";
+import { clockTime, isOutOfDate } from "../../lib/liveness.js";
+import { QUOTA_LEVEL_WORD, airSuffix, nothingWillAirUrgent, quotaReadout } from "../../lib/statusSummary.js";
+import { stamp } from "../../lib/broadcastList.js";
+import { AIR_LOOK, HEALTH_LOOK, TARGET_LOOK, TONE_TEXT, ToneIcon } from "./tone.js";
+import { OnAirTally } from "./readouts.js";
+
+/**
+ * The persistent status summary (spec 3.2): beside every page on a wide screen, in a sheet on a
+ * narrow one. Everything here but the API switch and Refresh comes from pushed state, so while
+ * the dashboard cannot vouch for that state every heading says "last known".
+ */
+export function StatusPanel({ className }: { className?: string }) {
+  const d = useDashboard();
+  const stale = isOutOfDate(d.liveness);
+  return (
+    <div className={cn("flex flex-col gap-5 text-sm", className)}>
+      {stale && (
+        <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-foreground">
+          Last known values — the app has not confirmed them recently.
+        </p>
+      )}
+      {d.state ? <Readouts state={d.state} stale={stale} /> : <p className="text-muted-foreground">Awaiting first refresh…</p>}
+      <Separator />
+      <Controls />
+    </div>
+  );
+}
+
+function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
+  const now = useNow();
+  const air = state.air;
+  const broadcast = describeBroadcastState(state.status);
+  const urgent = nothingWillAirUrgent(state, now) !== null;
+  const health = explainHealth(state.health);
+  const quota = quotaReadout(state.quota.used, state.quota.limit);
+  const suffix = airSuffix(state);
+
+  return (
+    <>
+      <Readout label="On air" stale={stale}>
+        <div className="flex items-center gap-2">
+          <OnAirTally state={state} />
+          <span className="font-medium">{broadcast.label}</span>
+        </div>
+        <p className="mt-1.5 text-muted-foreground">
+          {state.status.noTarget ? (
+            "No broadcast — create or go live on YouTube"
+          ) : state.status.title ? (
+            <Bidi className="text-foreground">{state.status.title}</Bidi>
+          ) : (
+            "No metadata cached yet"
+          )}
+        </p>
+        <p className="mt-1 text-muted-foreground">
+          Privacy: <span className="text-foreground">{privacyLabel(state.status.privacyStatus)}</span>
+        </p>
+      </Readout>
+
+      {air && (
+        <Readout label="If OBS starts" stale={stale} explain={air.meaning}>
+          <p className={cn("flex items-center gap-1.5 font-medium", urgent && "text-destructive")}>
+            <ToneIcon {...AIR_LOOK[air.state]} />
+            <span className={TONE_TEXT[AIR_LOOK[air.state].tone === "muted" ? "neutral" : AIR_LOOK[air.state].tone]}>
+              {air.label}
+            </span>
+          </p>
+          {air.title && (air.state === "on-air" || air.state === "will-air") && (
+            <p className="mt-1">
+              <Bidi>{air.title}</Bidi>
+            </p>
+          )}
+          {suffix && <p className="mt-1 text-warning">{suffix}</p>}
+        </Readout>
+      )}
+
+      <Readout label="Target" stale={stale} explain={state.target.state === "unknown" ? undefined : state.target.meaning}>
+        <p className="flex items-center gap-1.5 font-medium">
+          <ToneIcon {...TARGET_LOOK[state.target.state]} />
+          {state.target.label}
+        </p>
+        {state.target.title && (
+          <p className="mt-1">
+            <Bidi>{state.target.title}</Bidi>
+          </p>
+        )}
+        {/* "Not known yet" carries its advice in plain sight: wait before pressing anything that writes. */}
+        {state.target.state === "unknown" && <p className="mt-1 text-muted-foreground">{state.target.meaning}</p>}
+      </Readout>
+
+      <Readout label="Prepared" stale={stale} explain={`${state.prepared.meaning} ${state.prepared.remedy}`}>
+        <p className="font-medium">{state.prepared.label}</p>
+        {state.prepared.title && (
+          <p className="mt-1">
+            <Bidi>{state.prepared.title}</Bidi>
+          </p>
+        )}
+        {state.prepared.scheduledStartTime && (
+          <p className="mt-1 text-muted-foreground">Starts {stamp(state.prepared.scheduledStartTime)}</p>
+        )}
+        {state.prepared.watchUrl && (
+          <a
+            href={state.prepared.watchUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-1 inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
+          >
+            Watch link <ExternalLink aria-hidden className="size-3.5" />
+          </a>
+        )}
+      </Readout>
+
+      <Readout label="Health" stale={stale} explain={health.meaning} explainLabel="What this means">
+        <p className="flex items-center gap-1.5 font-medium">
+          <ToneIcon {...HEALTH_LOOK[state.health]} />
+          {health.label}
+        </p>
+        {state.healthMessage && <p className="mt-1 text-muted-foreground">{state.healthMessage}</p>}
+        {health.link && (
+          <a href={health.link.href} className="mt-1 inline-block text-primary underline-offset-4 hover:underline">
+            {health.link.label}
+          </a>
+        )}
+      </Readout>
+
+      <div className="grid grid-cols-2 gap-4">
+        <Readout label="Pipeline" stale={stale}>
+          <p className="flex items-center gap-1.5 font-medium">
+            {state.busy && <Spinner aria-hidden className="size-3.5" />}
+            {state.busy ? "Processing" : "Ready"}
+          </p>
+        </Readout>
+        <Readout label="Quota today" stale={stale}>
+          <p className="font-medium tabular-nums">{quota.text}</p>
+        </Readout>
+      </div>
+      <div className="-mt-2">
+        <Progress
+          value={quota.pct}
+          aria-label="Quota used today"
+          className={cn(
+            quota.level === "warning" && "[&>[data-slot=progress-indicator]]:bg-warning",
+            quota.level === "critical" && "[&>[data-slot=progress-indicator]]:bg-destructive",
+          )}
+        />
+        <p className={cn("mt-1.5 text-xs", quota.level === "normal" ? "text-muted-foreground" : TONE_TEXT[quota.level === "warning" ? "warn" : "danger"])}>
+          {QUOTA_LEVEL_WORD[quota.level]} · {Math.round(quota.pct)}% used
+        </p>
+      </div>
+    </>
+  );
+}
+
+function Controls() {
+  const d = useDashboard();
+  const switchId = useId();
+  const noteId = useId();
+  const on = d.apiEnabled;
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="grid gap-0.5">
+          <label htmlFor={switchId} className="font-medium">
+            YouTube API <span className="font-normal text-muted-foreground">· {on ? "Live" : "Paused"}</span>
+          </label>
+          <p id={noteId} className="text-muted-foreground">
+            {on ? "Actions and background polling active" : "No calls sent — quota untouched"}
+          </p>
+        </div>
+        <Switch
+          id={switchId}
+          checked={on}
+          disabled={!d.apiKnown || d.apiPending}
+          onCheckedChange={(next) => d.setApiEnabled(next)}
+          aria-label={on ? "Pause YouTube API" : "Enable YouTube API"}
+          aria-describedby={noteId}
+          className="mt-0.5"
+        />
+      </div>
+
+      <div className="grid gap-1.5">
+        <Button
+          variant="outline"
+          onClick={() => void d.refreshFromYouTube()}
+          disabled={!on || d.refreshing}
+          aria-describedby={`${noteId}-refresh`}
+        >
+          {d.refreshing ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" aria-hidden />}
+          {d.refreshing ? "Refreshing…" : ACTION_GLOSSARY.refreshState.label}
+        </Button>
+        <p id={`${noteId}-refresh`} className="text-xs text-muted-foreground">
+          {on ? "Re-fetch the current title, status and privacy live from YouTube" : "Enable the YouTube API to refresh"}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {d.state?.lastRefreshedAt
+            ? `Cache updated ${clockTime(Date.parse(d.state.lastRefreshedAt))}`
+            : "Awaiting first refresh…"}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function privacyLabel(p: string | null): string {
+  if (!p) return "—";
+  return p.charAt(0).toUpperCase() + p.slice(1);
+}
+
+/**
+ * One readout: a small heading, its value, and — when it has one — its meaning on request, as a
+ * disclosure wired to the text it opens.
+ */
+function Readout({
+  label,
+  stale,
+  explain,
+  explainLabel,
+  children,
+}: {
+  label: string;
+  stale: boolean;
+  explain?: string;
+  explainLabel?: string;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const heading = (
+    <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+      {label}
+      {stale && <span className="ml-1 normal-case tracking-normal text-warning">· last known</span>}
+    </h3>
+  );
+  if (!explain) {
+    return (
+      <section className="grid gap-1.5">
+        {heading}
+        <div>{children}</div>
+      </section>
+    );
+  }
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} asChild>
+      <section className="grid gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          {heading}
+          <CollapsibleTrigger asChild>
+            <Button variant="ghost" size="xs" className="-my-1 text-muted-foreground">
+              <Info data-icon="inline-start" aria-hidden />
+              {explainLabel ?? "Explain"}
+              <span className="sr-only"> “{label}”</span>
+              <ChevronDown aria-hidden className={cn("transition-transform", open && "rotate-180")} />
+            </Button>
+          </CollapsibleTrigger>
+        </div>
+        <div>{children}</div>
+        <CollapsibleContent>
+          <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground">{explain}</p>
+        </CollapsibleContent>
+      </section>
+    </Collapsible>
+  );
+}
+

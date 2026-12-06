@@ -1,0 +1,269 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  api,
+  type AppInfo,
+  type Category,
+  type DashboardState,
+  type DefaultSettings,
+  type NotifyState,
+  type PrivacyStatus,
+  type SessionInfo,
+  type SetupStatus,
+  type StreamInfo,
+} from "../api.js";
+import type { BaseUrlInfo } from "@app/shared";
+import { flash, messageOf } from "../lib/flash.js";
+import { canAdminister } from "../lib/session.js";
+import type { Liveness } from "../lib/liveness.js";
+import { useLiveState } from "./live-state.js";
+
+/** How often app info (version, update progress) is re-read: it is free (spec 2.3). */
+const APP_INFO_MS = 60_000;
+
+export type AdHocPayload = Parameters<typeof api.action.update>[0];
+
+/**
+ * Everything the dashboard pages share: live state and how current it is, who is signed in, the
+ * once-loaded lists, and the actions that go back to the server. One provider holds it, so a page is
+ * a view of it and never a second copy.
+ */
+export interface Dashboard {
+  state: DashboardState | null;
+  liveness: Liveness;
+  applyState: (next: DashboardState) => void;
+
+  session: SessionInfo;
+  setup: SetupStatus | null;
+  /** May see admin affordances: an admin, or anyone on an install without accounts. */
+  admin: boolean;
+  appInfo: AppInfo | null;
+  baseUrl: BaseUrlInfo | null;
+
+  /** The API switch as shown: on until state says otherwise; the pending flip shows at once. */
+  apiEnabled: boolean;
+  /** The switch's real value is not known yet (no state), so it is locked. */
+  apiKnown: boolean;
+  apiPending: boolean;
+  setApiEnabled: (next: boolean) => void;
+
+  refreshing: boolean;
+  /** Re-reads YouTube and applies the answer; resolves to the new state, or null on failure. */
+  refreshFromYouTube: (opts?: { quiet?: boolean }) => Promise<DashboardState | null>;
+  undoing: boolean;
+  undo: () => Promise<void>;
+  togglingPrivacy: boolean;
+  togglePrivacy: () => Promise<void>;
+  pushAdHoc: (payload: AdHocPayload) => Promise<boolean>;
+
+  categories: Category[];
+  streams: StreamInfo[];
+  settings: DefaultSettings | null;
+  notify: NotifyState | null;
+  webhookUrl: string | null;
+}
+
+const Ctx = createContext<Dashboard | null>(null);
+
+export function useDashboard(): Dashboard {
+  const value = useContext(Ctx);
+  if (!value) throw new Error("useDashboard must be used inside <DashboardProvider>");
+  return value;
+}
+
+/** For tests: a fixed value, no network. */
+export const DashboardContext = Ctx;
+
+/** An action's answer: success, or an error body. A thrown request error is a failure too. */
+async function run(
+  call: () => Promise<{ success: boolean; error?: { message: string } }>,
+  ok: string,
+): Promise<boolean> {
+  try {
+    const res = await call();
+    if (res.success) {
+      flash(ok);
+      return true;
+    }
+    flash(res.error?.message ?? "The action did not complete.", "err");
+  } catch (err) {
+    flash(messageOf(err), "err");
+  }
+  return false;
+}
+
+export function DashboardProvider({
+  session,
+  setup,
+  children,
+}: {
+  session: SessionInfo;
+  setup: SetupStatus | null;
+  children: ReactNode;
+}) {
+  const { state, liveness, apply } = useLiveState();
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [baseUrl, setBaseUrl] = useState<BaseUrlInfo | null>(null);
+  const [apiOverride, setApiOverride] = useState<boolean | null>(null);
+  const [apiSaving, setApiSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const [togglingPrivacy, setTogglingPrivacy] = useState(false);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [streams, setStreams] = useState<StreamInfo[]>([]);
+  const [settings, setSettings] = useState<DefaultSettings | null>(null);
+  const [notify, setNotify] = useState<NotifyState | null>(null);
+  const [webhookUrl, setWebhookUrl] = useState<string | null>(null);
+
+  // App info: on load, then every 60 s. Free.
+  useEffect(() => {
+    let live = true;
+    const read = () =>
+      api.app.info().then(
+        (info) => live && setAppInfo(info),
+        () => {},
+      );
+    void read();
+    const t = setInterval(read, APP_INFO_MS);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, []);
+
+  // Once, on load: the free reads, and the two that cost a unit each (categories, keys).
+  useEffect(() => {
+    api.settings.get().then(setSettings, () => {});
+    api.notify.get().then(setNotify, () => {});
+    api.webhook.get().then((w) => setWebhookUrl(w.url), () => {});
+    api.categories.list().then(setCategories, () => {});
+    api.streams.list().then(setStreams, () => {});
+    api.baseUrl().then(setBaseUrl, () => {});
+  }, []);
+
+  const apiKnown = state !== null;
+  const apiEnabled = apiOverride ?? state?.apiEnabled ?? true;
+
+  const setApiEnabled = useCallback((next: boolean) => {
+    // Shown at once; held until the pushed state agrees (the effect below), so the switch never
+    // flickers back to the old value between the server's answer and the next push.
+    setApiOverride(next);
+    setApiSaving(true);
+    api.service.save(next).then(
+      () => {
+        setApiSaving(false);
+        flash(next ? "YouTube API enabled" : "YouTube API paused — no quota in use");
+      },
+      (err: unknown) => {
+        setApiSaving(false);
+        setApiOverride(null);
+        flash(messageOf(err), "err");
+      },
+    );
+  }, []);
+
+  const refreshFromYouTube = useCallback(
+    async (opts: { quiet?: boolean } = {}): Promise<DashboardState | null> => {
+      setRefreshing(true);
+      try {
+        const res = await api.action.refresh();
+        let next: DashboardState | null = null;
+        if ("status" in res && res.status) {
+          const { success: _s, error: _e, ...rest } = res;
+          next = rest as DashboardState;
+          apply(next);
+        }
+        if (!opts.quiet) {
+          if (res.success) flash("Session refreshed from YouTube");
+          else flash(res.error?.message ?? "Refresh did not complete.", "err");
+        }
+        return next;
+      } catch (err) {
+        if (!opts.quiet) flash(messageOf(err), "err");
+        return null;
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [apply],
+  );
+
+  const undo = useCallback(async () => {
+    setUndoing(true);
+    await run(() => api.action.undo(), "Reverted to previous state");
+    setUndoing(false);
+  }, []);
+
+  const togglePrivacy = useCallback(async () => {
+    setTogglingPrivacy(true);
+    await run(() => api.action.privacy(), "Privacy toggled");
+    setTogglingPrivacy(false);
+  }, []);
+
+  const pushAdHoc = useCallback(
+    (payload: AdHocPayload) => run(() => api.action.update(payload), "Ad-hoc update pushed"),
+    [],
+  );
+
+  // Keep the override honest: once the pushed value matches it, it has done its job.
+  useEffect(() => {
+    if (!apiSaving && apiOverride !== null && state?.apiEnabled === apiOverride) setApiOverride(null);
+  }, [apiSaving, apiOverride, state?.apiEnabled]);
+
+  const value = useMemo<Dashboard>(
+    () => ({
+      state,
+      liveness,
+      applyState: apply,
+      session,
+      setup,
+      admin: canAdminister(session),
+      appInfo,
+      baseUrl,
+      apiEnabled,
+      apiKnown,
+      apiPending: apiSaving,
+      setApiEnabled,
+      refreshing,
+      refreshFromYouTube,
+      undoing,
+      undo,
+      togglingPrivacy,
+      togglePrivacy,
+      pushAdHoc,
+      categories,
+      streams,
+      settings,
+      notify,
+      webhookUrl,
+    }),
+    [
+      state,
+      liveness,
+      apply,
+      session,
+      setup,
+      appInfo,
+      baseUrl,
+      apiEnabled,
+      apiKnown,
+      apiSaving,
+      setApiEnabled,
+      refreshing,
+      refreshFromYouTube,
+      undoing,
+      undo,
+      togglingPrivacy,
+      togglePrivacy,
+      pushAdHoc,
+      categories,
+      streams,
+      settings,
+      notify,
+      webhookUrl,
+    ],
+  );
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export type { PrivacyStatus };
