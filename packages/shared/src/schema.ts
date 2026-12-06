@@ -499,6 +499,13 @@ export const storeSchema = z.object({
   notify: notifySchema.prefault({ ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "" }),
   service: serviceSchema.prefault({ apiEnabled: true }),
   targetPin: targetPinSchema.nullable().default(null),
+  /**
+   * The "Companion address": the http(s) origin of the operator's Companion, where the fill page
+   * may send them back after applying (`/fill?redirect=companion`, or any URL on this origin).
+   * Null while unset. Validated and normalised by `parseCompanionAddress` on the way in; a plain
+   * nullable string, so `.default(null)` is the whole default and there is no object to prefault.
+   */
+  companionAddress: z.string().nullable().default(null),
   preparedBroadcasts: z.array(preparedBroadcastSchema).prefault([]),
   cache: cacheSchema.prefault({
     status: {

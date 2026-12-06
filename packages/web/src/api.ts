@@ -27,6 +27,7 @@ export type {
   UpdateStatus,
   FillRequest,
   NotifyState,
+  CompanionAddressSetting,
   TargetPin,
   BroadcastListing,
   BroadcastListEntry,
@@ -64,6 +65,7 @@ import type {
   LogEntry,
   AppInfo,
   NotifyState,
+  CompanionAddressSetting,
   TargetPin,
   BroadcastListing,
   BroadcastEditView,
@@ -406,6 +408,18 @@ export const api = {
   state: () => req<DashboardState>("/api/dashboard/state"),
   /** The activity ring buffer (newest-first) for the dashboard Activity panel (PRD-06 §3). */
   logs: () => req<LogEntry[]>("/api/dashboard/logs"),
+  /**
+   * Where the fill page may return to after applying. Any session reads it; only an admin saves
+   * it, and a refused value rejects with the server's reason (what to fix) as the message.
+   */
+  companionAddress: {
+    get: () => req<CompanionAddressSetting>("/api/dashboard/companion-address"),
+    save: (companionAddress: string | null) =>
+      req<CompanionAddressSetting>("/api/dashboard/companion-address", {
+        method: "PUT",
+        body: JSON.stringify({ companionAddress } satisfies CompanionAddressSetting),
+      }),
+  },
   notify: {
     get: () => req<NotifyState>("/api/dashboard/notify"),
     save: (n: NotifyState) =>

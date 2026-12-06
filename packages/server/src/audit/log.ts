@@ -387,6 +387,8 @@ const ROUTES: ReadonlyArray<{
     notable: true,
   },
   { method: "PUT", pattern: /^\/api\/dashboard\/settings$/i, action: "changed the settings", notable: false },
+  // The handler notes "set" or "cleared" with the address; this names a refused or failed attempt.
+  { method: "PUT", pattern: /^\/api\/dashboard\/companion-address$/i, action: "changed the Companion address", notable: true },
   { method: "PUT", pattern: /^\/api\/dashboard\/service$/i, action: "changed the service switch", notable: false },
   { method: "POST", pattern: /^\/api\/dashboard\/presets$/i, action: "created a preset", notable: false },
   { method: "PUT", pattern: /^\/api\/dashboard\/presets\/([^/]+)$/i, action: "changed a preset", notable: false },

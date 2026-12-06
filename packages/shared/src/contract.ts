@@ -432,6 +432,20 @@ export interface DeviceTokenSummary {
 }
 
 /**
+ * The "Companion address" setting — `GET` and `PUT /api/dashboard/companion-address`, request and
+ * response alike (owner's decision, 2026-12-07).
+ *
+ * The http(s) origin of the operator's Companion: the fill page may return there after applying
+ * (`redirect=companion`, or any URL on this origin). Null while unset; on `PUT`, null or `""`
+ * clears it. Any session may read it — the fill page checks redirects against it, and it is not a
+ * secret. Only an admin may change it (`ADMIN_ONLY` in the server's app.ts); a refused value is
+ * a `400 INVALID_REQUEST` whose message says what to fix, and the saved value is kept.
+ */
+export interface CompanionAddressSetting {
+  companionAddress: string | null;
+}
+
+/**
  * Whether it is safe to turn grace mode off (issues 042, 047 and 049).
  *
  * Deliberately two counters. `days` alone would let a 14-day off-season read as "met" while the
