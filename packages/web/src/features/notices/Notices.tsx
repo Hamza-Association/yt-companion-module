@@ -260,19 +260,7 @@ function UpdateNotice() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <WhatsNewDialog
-        open={notesOpen}
-        onOpenChange={setNotesOpen}
-        notes={
-          appInfo.updateNotes
-            ? {
-                version: appInfo.update.version ?? "",
-                date: "",
-                sections: [{ title: "Changes", items: appInfo.updateNotes.split("\n").filter((l) => l.trim()) }],
-              }
-            : null
-        }
-      />
+      <WhatsNewDialog open={notesOpen} onOpenChange={setNotesOpen} appInfo={appInfo} mode="offered" />
     </Alert>
   );
 }

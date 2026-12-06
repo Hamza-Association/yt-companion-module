@@ -82,6 +82,34 @@ function formatVersion(version: string | undefined): string {
   return version ? `v${version.replace(/^v/, "")}` : "";
 }
 
+/** "v2.1.0 · 2026-12-01", or just the version when the date is not known (spec 4.17). */
+export function versionStamp(version: string | undefined, date?: string | null): string {
+  const v = formatVersion(version);
+  return date ? `${v} · ${date}` : v;
+}
+
+/** Plain-text feed notes, split into paragraphs at blank lines (spec 4.17). */
+export function noteParagraphs(text: string | null | undefined): string[] {
+  if (!text) return [];
+  return text
+    .split(/\r?\n\s*\r?\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+}
+
+/** What "Check for updates" reports when the check settles (spec 4.17). */
+export function checkOutcome(result: { update: UpdateState; checked: boolean }): { message: string; ok: boolean } {
+  if (!result.checked) return { message: "A check is already running", ok: true };
+  const { update } = result;
+  if ((update.status === "downloading" || update.status === "downloaded") && update.version) {
+    return { message: `Update ${formatVersion(update.version)} found — downloading in the background`, ok: true };
+  }
+  if (update.status === "error") {
+    return { message: "Could not check for updates. You are still on the current version; try again later.", ok: false };
+  }
+  return { message: "You're up to date", ok: true };
+}
+
 /**
  * Whether the update banner should offer its "What's in it" affordance: only when the offered
  * version actually carries notes from the update feed (PRD-10 §3). Kept out of the component so the

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router";
 import {
   Activity,
@@ -43,6 +43,7 @@ import { NAV_PAGES } from "../../lib/nav.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { useDashboard } from "../dashboard.js";
 import { WhatsNewDialog } from "../../features/updates/WhatsNewDialog.js";
+import { markSeen, readLastSeen, shouldAnnounce } from "../../lib/whatsNew.js";
 
 const ICONS: Record<string, LucideIcon> = {
   "/": Radio,
@@ -63,6 +64,14 @@ export function AppSidebar() {
   const { isMobile, setOpenMobile } = useSidebar();
   const [whatsNew, setWhatsNew] = useState(false);
   const onAir = d.state?.status.isLive === true;
+  const version = d.appInfo?.version;
+
+  // Opens by itself once after the running version changes, never on a fresh install (spec 4.17).
+  useEffect(() => {
+    if (!version) return;
+    if (shouldAnnounce(version, readLastSeen())) setWhatsNew(true);
+    markSeen(version);
+  }, [version]);
   const account = d.session.authenticated ? d.session.account : null;
 
   return (
@@ -201,7 +210,7 @@ export function AppSidebar() {
         </SidebarFooter>
       )}
       <SidebarRail />
-      <WhatsNewDialog open={whatsNew} onOpenChange={setWhatsNew} notes={d.appInfo?.notes ?? null} />
+      <WhatsNewDialog open={whatsNew} onOpenChange={setWhatsNew} appInfo={d.appInfo} mode="running" />
     </Sidebar>
   );
 }
