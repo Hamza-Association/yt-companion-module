@@ -24,7 +24,10 @@
   --seam-bright: #333a44;
   --ink: #e6e9ef;
   --ink-dim: #8a93a2;
-  --ink-faint: #5b6472;
+  /* Labels, hints and costs. #5b6472 sat under 3:1 on the rack — the panel prose and every
+     label failed WCAG AA. This is the lowest step of the same grey that reaches 4.5:1 on
+     --bg-rack. */
+  --ink-faint: #7a8392;
 
   --live: #ff3b30; /* tally red — on air */
   --ready: #29d398; /* signal green — idle/ready */
@@ -54,6 +57,19 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+}
+
+/* A plain link in running text ("Find it on Broadcasts", "ntfy") had no rule at all, so it took
+   the browser's #00e — under 2:1 on these panels. Element-level, so every classed link (the
+   channel strip, the rail) keeps its own colour. */
+a {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 .eyebrow {
@@ -454,11 +470,15 @@ body {
   border-radius: var(--radius);
   background: var(--bg-rack);
 }
+/* The actions wrap under the title when the head runs out of room. On a phone they kept their
+   place beside it and squeezed "What will air" onto two lines with "Refresh list" broken under
+   itself. */
 .panel__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 16px;
+  gap: 10px 16px;
   padding: 16px 20px;
   border-bottom: var(--seam-line);
 }
@@ -471,6 +491,7 @@ body {
 }
 .panel__head-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
@@ -565,6 +586,8 @@ body {
   font-family: var(--font-body);
   font-size: 13px;
   font-weight: 500;
+  /* A button's label is one line: broken over two it reads as two buttons. */
+  white-space: nowrap;
   padding: 8px 14px;
   border-radius: var(--radius);
   border: 1px solid var(--seam-bright);
@@ -580,14 +603,17 @@ body {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* The fill is one step darker than --accent on the same hue: white on the accent itself was 3.2:1,
+   under AA for a 12–13px label. This clears 4.5:1. The accent stays the link, focus and chip
+   colour. */
 .btn--primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: #3370dc;
+  border-color: #3370dc;
   color: #fff;
 }
 .btn--primary:hover {
-  background: #3f7ef0;
-  border-color: #3f7ef0;
+  background: #2b63c6;
+  border-color: #2b63c6;
 }
 .btn--danger:hover {
   border-color: var(--live);
@@ -1653,6 +1679,20 @@ textarea {
   margin-left: auto;
   flex: none;
 }
+/* On a phone the button kept its own column and squeezed the message beside it to a few words a
+   line, the ids stacked one per row. Below the text instead, lined up with it (lamp + gap). */
+@media (max-width: 600px) {
+  .conflict {
+    flex-wrap: wrap;
+  }
+  .conflict__meta {
+    flex: 1 1 0;
+  }
+  .conflict__action {
+    flex-basis: 100%;
+    margin-left: 26px;
+  }
+}
 
 /* ---- What's New (release notes for the running/offered build) ------------- */
 /* Set as a service log: mono version stamp, sections as labelled channels on hairline seams. */
@@ -2229,6 +2269,7 @@ textarea {
 
 .rundown__cost {
   align-self: center;
+  white-space: nowrap;
   padding: 2px 8px;
   font-size: 12px;
   color: var(--ink-faint);
@@ -2637,7 +2678,9 @@ textarea {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  margin: 12px 0 0;
+  /* Room below as well as above: the first field label used to sit flush under the warning,
+     reading as part of it. */
+  margin: 12px 0 16px;
   color: var(--warn);
   font-size: 13px;
 }

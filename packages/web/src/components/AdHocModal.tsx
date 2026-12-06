@@ -100,34 +100,34 @@ export function AdHocModal({
           </div>
           <div className="field--row">
             <div className="field">
-              <label htmlFor="ah-cat">
-                Category{" "}
-                <span className="hint">
-                  — blank inherits default: {defaultCategoryLabel ?? "none"}
-                </span>
-              </label>
+              <label htmlFor="ah-cat">Category</label>
               <CategorySelect
                 id="ah-cat"
                 value={category}
                 categories={categories}
                 blankLabel={`— inherit default: ${defaultCategoryLabel ?? "none"} —`}
+                describedBy="ah-cat-hint"
                 onChange={setCategory}
               />
+              {/* Under the control, not inside the label: two labels of different lengths
+                  wrapped to different heights and left the pair of selects out of line. */}
+              <span className="hint" id="ah-cat-hint">
+                Blank inherits the default: {defaultCategoryLabel ?? "none"}
+              </span>
             </div>
             <div className="field">
-              <label htmlFor="ah-stream">
-                Stream binding{" "}
-                <span className="hint">
-                  — blank inherits default: {defaultStreamLabel ?? "none"}
-                </span>
-              </label>
+              <label htmlFor="ah-stream">Stream binding</label>
               <StreamSelect
                 id="ah-stream"
                 value={streamBoundId}
                 streams={streams}
                 blankLabel={`— inherit default: ${defaultStreamLabel ?? "none"} —`}
+                describedBy="ah-stream-hint"
                 onChange={setStream}
               />
+              <span className="hint" id="ah-stream-hint">
+                Blank inherits the default: {defaultStreamLabel ?? "none"}
+              </span>
               {staleBinding ? (
                 <p className="field-warn">
                   ⚠ No live stream on this channel has that ID — the binding will fail when

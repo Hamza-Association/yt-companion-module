@@ -153,34 +153,34 @@ export function PresetForm({
           </div>
           <div className="field--row">
             <div className="field">
-              <label htmlFor="pf-cat">
-                Category{" "}
-                <span className="hint">
-                  — blank inherits default: {defaultCategoryLabel ?? "none"}
-                </span>
-              </label>
+              <label htmlFor="pf-cat">Category</label>
               <CategorySelect
                 id="pf-cat"
                 value={form.category}
                 categories={categories}
                 blankLabel={`— inherit default: ${defaultCategoryLabel ?? "none"} —`}
+                describedBy="pf-cat-hint"
                 onChange={(value) => set("category", value)}
               />
+              {/* Under the control, not inside the label: two labels of different lengths
+                  wrapped to different heights and left the pair of selects out of line. */}
+              <span className="hint" id="pf-cat-hint">
+                Blank inherits the default: {defaultCategoryLabel ?? "none"}
+              </span>
             </div>
             <div className="field">
-              <label htmlFor="pf-stream">
-                Stream binding{" "}
-                <span className="hint">
-                  — blank inherits default: {defaultStreamLabel ?? "none"}
-                </span>
-              </label>
+              <label htmlFor="pf-stream">Stream binding</label>
               <StreamSelect
                 id="pf-stream"
                 value={form.streamBoundId}
                 streams={streams}
                 blankLabel={`— inherit default: ${defaultStreamLabel ?? "none"} —`}
+                describedBy="pf-stream-hint"
                 onChange={(value) => set("streamBoundId", value)}
               />
+              <span className="hint" id="pf-stream-hint">
+                Blank inherits the default: {defaultStreamLabel ?? "none"}
+              </span>
               {staleBinding ? (
                 <p className="field-warn">
                   ⚠ No live stream on this channel has that ID — the binding will fail when
