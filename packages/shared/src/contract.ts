@@ -478,8 +478,14 @@ export interface CrossSiteReadout {
    * removed — said here so Settings can explain why nothing is being refused.
    */
   disabledByOperator: boolean;
-  /** Requests refused (or, with the guard off, that would have been) since the server started. */
+  /** Requests actually refused since the server started. */
   refusedCount: number;
+  /**
+   * Requests that would have been refused but were let through, because the guard was switched
+   * off (or overridden) when they arrived. A separate number, not one count relabelled by the
+   * switch's current state: that mislabels everything counted before the switch last changed.
+   */
+  letThroughCount: number;
   /** The most recent one. Null when there has been none since the server started. */
   lastRefused: {
     at: string;
@@ -489,6 +495,8 @@ export interface CrossSiteReadout {
     route: string;
     /** `cross-site`: another website. `content-type`: a body that was not sent as JSON. */
     reason: "cross-site" | "content-type";
+    /** True when this one was refused; false when it was let through with the guard off. */
+    enforced: boolean;
   } | null;
 }
 

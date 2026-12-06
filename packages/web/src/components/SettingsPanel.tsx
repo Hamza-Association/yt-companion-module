@@ -1098,7 +1098,7 @@ export function SettingsPanel({
             </p>
             <p className="grace__last">
               {crossSite.lastRefused
-                ? `${crossSite.refusedCount} ${crossSite.enforcing ? "refused" : "would have been refused"} since the app started. Last: ${
+                ? `${crossSite.refusedCount} refused and ${crossSite.letThroughCount} let through while off, since the app started. Last: ${
                     crossSite.lastRefused.origin ?? "no origin"
                   } → ${crossSite.lastRefused.route}${
                     crossSite.lastRefused.reason === "content-type" ? " (body not sent as JSON)" : ""

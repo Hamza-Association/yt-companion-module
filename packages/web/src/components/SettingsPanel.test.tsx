@@ -52,7 +52,14 @@ type CrossSite = {
   enforcing: boolean;
   disabledByOperator: boolean;
   refusedCount: number;
-  lastRefused: { at: string; origin: string | null; route: string; reason: "cross-site" | "content-type" } | null;
+  letThroughCount: number;
+  lastRefused: {
+    at: string;
+    origin: string | null;
+    route: string;
+    reason: "cross-site" | "content-type";
+    enforced: boolean;
+  } | null;
 };
 const crossSiteOf = vi.fn<() => Promise<CrossSite>>();
 const setCrossSite = vi.fn<(enforcing: boolean) => Promise<CrossSite>>();
@@ -194,6 +201,7 @@ beforeEach(() => {
     enforcing: true,
     disabledByOperator: false,
     refusedCount: 0,
+    letThroughCount: 0,
     lastRefused: null,
   });
 });
@@ -230,23 +238,27 @@ describe("cross-site protection", () => {
     crossSiteOf.mockResolvedValue({
       enforcing: false,
       disabledByOperator: false,
-      refusedCount: 3,
+      refusedCount: 1,
+      letThroughCount: 3,
       lastRefused: {
         at: "2026-12-06T20:00:00.000Z",
         origin: "https://evil.example",
         route: "/api/action/privacy",
         reason: "cross-site",
+        enforced: false,
       },
     });
     setCrossSite.mockResolvedValue({
       enforcing: true,
       disabledByOperator: false,
       refusedCount: 3,
+      letThroughCount: 0,
       lastRefused: null,
     });
     const confirm = vi.spyOn(window, "confirm");
     panel(true);
-    expect(await screen.findByText(/3 would have been refused/i)).toBeTruthy();
+    // Two counts, each labelled for what it is, whatever the switch says now.
+    expect(await screen.findByText(/1 refused and 3 let through while off/i)).toBeTruthy();
     expect(screen.getByText(/evil\.example → \/api\/action\/privacy/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /turn protection on/i }));
     await waitFor(() => expect(setCrossSite).toHaveBeenCalledWith(true));
@@ -262,6 +274,7 @@ describe("cross-site protection", () => {
       enforcing: false,
       disabledByOperator: true,
       refusedCount: 0,
+      letThroughCount: 0,
       lastRefused: null,
     });
     panel(true);
