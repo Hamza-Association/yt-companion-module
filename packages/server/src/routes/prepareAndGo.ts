@@ -4,7 +4,10 @@ import { isolate, type AirLeftover } from "@app/shared";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
 import { mapYouTubeError } from "../youtube/client.js";
-import { listBroadcasts } from "../youtube/broadcasts.js";
+import { getBroadcast, listBroadcasts } from "../youtube/broadcasts.js";
+import { applyBroadcastEdit, lockOf } from "../youtube/broadcastEdit.js";
+import { writeBroadcastWithCategory } from "../youtube/category.js";
+import type { BroadcastResource } from "../core/resolve.js";
 import { prepareBroadcast, watchUrlFor, type PrepareInput } from "../youtube/prepare.js";
 import { decideGo, type GoBroadcast } from "../youtube/goLive.js";
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
@@ -164,6 +167,7 @@ async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
       records: ctx.store.get().preparedBroadcasts,
       askedPublic,
       nowMs: Date.now(),
+      presetId: body.presetId ?? null,
     });
   } catch (err) {
     return failed(ctx, mapYouTubeError(err));
@@ -182,9 +186,48 @@ async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
         decision.leftovers,
         `Going live on “${isolate(decision.broadcast.title)}”, prepared earlier. Starting OBS airs it.${decision.warning ? ` ${decision.warning}` : ""}`,
       );
+    case "wake":
+      return wakeAndGo(ctx, decision.broadcast, decision.leftovers);
     case "insert":
       return insertAndBind(ctx, body, streamId, askedPublic, decision.leftovers);
   }
+}
+
+/**
+ * Turns auto-start back on for a broadcast of ours parked on the key, then answers `ready`: the
+ * same broadcast and link the operator kept by parking it. The write is the dashboard edit's own:
+ * a fresh read, YouTube's setup lock checked first, and the guarded `liveBroadcasts.update` that
+ * re-sends every other field as it was and refuses rather than drop one. No category is sent.
+ */
+async function wakeAndGo(ctx: AppContext, broadcast: GoBroadcast, leftovers: AirLeftover[]): Promise<Outcome> {
+  try {
+    const current = (await getBroadcast(ctx.yt, broadcast.id)) as BroadcastResource;
+    const lock = lockOf(current);
+    if (lock.locked) {
+      return failed(
+        ctx,
+        new AppError(
+          "BROADCAST_STATE_LOCKED",
+          `Not going live: “${isolate(broadcast.title)}” is on the key with auto-start off, and its auto-start cannot be turned on now. ${lock.reason}`,
+        ),
+        null,
+        409,
+      );
+    }
+    await writeBroadcastWithCategory(ctx.yt, current, applyBroadcastEdit(current, { enableAutoStart: true }), null);
+  } catch (err) {
+    const mapped = mapYouTubeError(err);
+    const actionable = mapped.code === "BROADCAST_STATE_LOCKED" || mapped.code === "BROADCAST_WRITE_UNSAFE";
+    return failed(ctx, mapped, null, actionable ? 409 : 502);
+  }
+  void ctx.cache.refresh({ force: true });
+  return ready(
+    ctx,
+    broadcast,
+    true,
+    leftovers,
+    `Going live on “${isolate(broadcast.title)}”, prepared earlier. Its auto-start was off, so it is back on; the link is the same. Starting OBS airs it.`,
+  );
 }
 
 async function insertAndBind(

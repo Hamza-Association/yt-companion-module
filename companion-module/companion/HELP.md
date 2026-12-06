@@ -188,8 +188,10 @@ will not let this channel create broadcasts — the refusal lands on `last_error
 words rather than the press quietly doing nothing.
 
 **Prepare and go** — makes sure the show will air, without opening Studio. It reuses a broadcast
-this app already prepared that is on OBS's key with auto-start on; only when there is none does it
-create one from the chosen preset (start `now` by default) and attach it to the key. Pressing
+this app already prepared that is on OBS's key with auto-start on. One of its own on the key with
+auto-start off is used too when the press is within 3 hours of its start: auto-start is turned back
+on, and the link stays the same. Only when there is none does it create one from the chosen preset
+(start `now` by default) and attach it to the key. Pressing
 twice never makes two, and a press with different options while one is running waits for it and
 then gets its own answer. It **refuses**, and `go_state` reads `refused`, when something public
 that neither the button nor its preset chose could air: a public broadcast on the key that this
@@ -198,8 +200,8 @@ created public with no privacy chosen. It also refuses when two broadcasts this 
 both on the key with auto-start on (tonight's and next week's, made early for its link, say),
 because YouTube, not this app, picks which one airs. The refusal names both with their start
 times; choose the one to air, and on the Broadcasts page untick *Start when the encoder starts* on
-the other (its link stays the same; tick it again before its own show). It **never starts OBS**
-itself.
+the other. Its link stays the same, and a press within 3 hours of its start turns auto-start back
+on. It **never starts OBS** itself.
 
 ### Going live from one key
 

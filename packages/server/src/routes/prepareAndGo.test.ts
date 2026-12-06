@@ -21,6 +21,7 @@ interface Channel {
   upcoming: youtube_v3.Schema$LiveBroadcast[];
   inserts: any[];
   binds: any[];
+  updates: any[];
   /** Resolves the in-flight insert, so a test can hold it open and press again. */
   holdInsert?: Promise<void>;
   insertError?: unknown;
@@ -33,7 +34,15 @@ function fakeYt(ch: Channel): youtube_v3.Youtube {
       list: async (params: youtube_v3.Params$Resource$Livebroadcasts$List) => {
         if (params.broadcastStatus === "active") return { data: { items: ch.active } };
         if (params.broadcastStatus === "upcoming") return { data: { items: ch.upcoming } };
+        if (params.id) {
+          const ids = ([] as string[]).concat(params.id);
+          return { data: { items: [...ch.active, ...ch.upcoming].filter((b) => ids.includes(b.id ?? "")) } };
+        }
         return { data: { items: [] } };
+      },
+      update: async (params: any) => {
+        ch.updates.push(params);
+        return { data: params.requestBody };
       },
       insert: async (params: any) => {
         ch.inserts.push(params);
@@ -125,7 +134,7 @@ const press = async (url: string, body: unknown = { presetId: "friday" }) => {
   return { status: res.status, body: (await res.json()) as GoReply };
 };
 
-const channel = (over: Partial<Channel> = {}): Channel => ({ active: [], upcoming: [], inserts: [], binds: [], ...over });
+const channel = (over: Partial<Channel> = {}): Channel => ({ active: [], upcoming: [], inserts: [], binds: [], updates: [], ...over });
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "prepare-and-go-"));
@@ -241,6 +250,66 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
     // rather than repeating the first press's "made it".
     expect(rb.body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "new-1" } });
     expect(ch.inserts).toHaveLength(1);
+  });
+
+  describe("a broadcast of ours parked on the key with auto-start off", () => {
+    const parked = (over: { privacy?: string; life?: string } = {}): youtube_v3.Schema$LiveBroadcast => ({
+      id: "sun",
+      snippet: { title: "Sunday", scheduledStartTime: new Date(Date.now() + 5 * 60_000).toISOString() },
+      status: { lifeCycleStatus: over.life ?? "ready", privacyStatus: over.privacy ?? "unlisted" },
+      contentDetails: { boundStreamId: KEY, enableAutoStart: false, enableDvr: true },
+    });
+    const ours = () =>
+      store.update((s) => {
+        s.preparedBroadcasts = [record("sun", { title: "Sunday", presetId: "friday" })];
+      });
+
+    it("is woken: auto-start back on through the guarded write, same id and link, no new broadcast", async () => {
+      await ours();
+      const ch = channel({ upcoming: [parked()] });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(200);
+      expect(body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "sun" } });
+      expect((body.go.broadcast as { watchUrl?: string }).watchUrl).toBe("https://www.youtube.com/watch?v=sun");
+      expect(ch.inserts).toHaveLength(0);
+      expect(ch.updates).toHaveLength(1);
+      const sent = ch.updates[0].requestBody as youtube_v3.Schema$LiveBroadcast;
+      expect(sent.id).toBe("sun");
+      expect(sent.contentDetails?.enableAutoStart).toBe(true);
+      // The rest of the setup is re-sent as it was, not reset.
+      expect(sent.contentDetails?.enableDvr).toBe(true);
+      expect(sent.snippet?.title).toBe("Sunday");
+    });
+
+    it("is not woken when it turned public and nothing asked for public: refused, nothing written", async () => {
+      await ours();
+      const ch = channel({ upcoming: [parked({ privacy: "public" })] });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(409);
+      expect(body.go.state).toBe("refused");
+      expect(ch.updates).toHaveLength(0);
+      expect(ch.inserts).toHaveLength(0);
+    });
+
+    it("fails, writing nothing, when YouTube has its setup locked", async () => {
+      await ours();
+      const ch = channel({ upcoming: [parked({ life: "testing" })] });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(409);
+      expect(body.go.state).toBe("failed");
+      expect(body.go.message).toContain("Sunday");
+      expect(ch.updates).toHaveLength(0);
+      expect(ch.inserts).toHaveLength(0);
+    });
   });
 
   it("answers failed, rather than leaving the press hanging, when something past YouTube throws", async () => {

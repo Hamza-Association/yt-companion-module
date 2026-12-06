@@ -11,6 +11,10 @@
  * - **Two of ours on the key are a contest**: both start when OBS does, and YouTube picks which.
  *   Tonight's broadcast and next week's, prepared ahead for its link, is the usual way to get
  *   there. What a press does then is `judgeContest`'s call (for now: refuse, naming both).
+ * - **A parked broadcast is woken near its start**: ours, on the key, auto-start off (how the
+ *   contested refusal tells the operator to keep the other one's link). A press within
+ *   `WAKE_WINDOW_MS` of its start turns auto-start back on and uses it, rather than make a new
+ *   one and leave its link dead.
  * - **Otherwise insert** one from the preset (the route does that; this only says so).
  * - **Never public by accident.** If what could air is public and nothing asked for public, the
  *   answer is a refusal, and OBS is not started. Test 4's round 2 is the case: opening Studio
@@ -32,6 +36,14 @@ import { watchUrlFor } from "./prepare.js";
  */
 export const FRESH_RECORD_MS = 10 * 60 * 1000;
 
+/**
+ * How close to its scheduled start a parked broadcast of ours (on the key, auto-start off) has to
+ * be for a press to wake it. Close, it is the broadcast for this show, parked so its link
+ * survived a contest, and making a new one instead would leave that link dead. Further off, it is
+ * another show's, parked for a reason: waking it would air this show on that show's link.
+ */
+export const WAKE_WINDOW_MS = 3 * 60 * 60 * 1000;
+
 export interface GoInput {
   active: youtube_v3.Schema$LiveBroadcast[];
   upcoming: youtube_v3.Schema$LiveBroadcast[];
@@ -42,6 +54,8 @@ export interface GoInput {
   /** Whether this press, or its preset, chose public. The app-wide default does not count. */
   askedPublic: boolean;
   nowMs: number;
+  /** The press's preset, if it named one: preferred when choosing which parked broadcast to wake. */
+  presetId?: string | null;
 }
 
 export interface GoBroadcast {
@@ -55,6 +69,8 @@ export type GoDecision =
   | { kind: "on-air"; broadcast: GoBroadcast }
   /** `warning`: something the operator should hear while going ahead (`judgeContest`), or null. */
   | { kind: "reuse"; broadcast: GoBroadcast; leftovers: AirLeftover[]; warning?: string | null }
+  /** Ours, on the key, parked with auto-start off: reuse it, turning auto-start back on first. */
+  | { kind: "wake"; broadcast: GoBroadcast; leftovers: AirLeftover[] }
   | { kind: "insert"; leftovers: AirLeftover[] }
   | { kind: "refuse"; reason: "public-leftover" | "public-unasked" | "contested" | "unbound-recent"; message: string };
 
@@ -102,18 +118,10 @@ export function decideGo(input: GoInput): GoDecision {
   const listed = input.upcoming
     .filter((b) => onKey(b) && autoStart(b) && standing.has(b.id ?? ""))
     .sort((a, b) => startKey(a).localeCompare(startKey(b)));
-  // Every one of ours on the key can air, not only the soonest, so every one is checked. Public
-  // is fine when public is what it was prepared as, or what this press asked for. It is not fine
-  // when it turned public somewhere else after the app made it.
+  // Every one of ours on the key can air, not only the soonest, so every one is checked.
   for (const b of listed) {
-    const record = standing.get(b.id!)!;
-    if (b.status?.privacyStatus === "public" && !input.askedPublic && record.privacyStatus !== "public") {
-      return {
-        kind: "refuse",
-        reason: "public-unasked",
-        message: `Not going live: “${isolate(b.snippet?.title ?? b.id)}” is public on YouTube, but it was prepared as ${record.privacyStatus ?? "not public"} and this press did not ask for public. Change it back on the Broadcasts page, or choose public on the button, then press again.`,
-      };
-    }
+    const unasked = publicUnasked(b, standing.get(b.id!)!, input.askedPublic);
+    if (unasked) return unasked;
   }
   let warning: string | null = null;
   if (listed.length > 1) {
@@ -145,6 +153,24 @@ export function decideGo(input: GoInput): GoDecision {
       broadcast: { id: fresh.id, title: fresh.title, privacyStatus: fresh.privacyStatus, watchUrl: fresh.watchUrl },
       leftovers,
     };
+  }
+
+  // Ours, on the key, with auto-start off: parked, the way the contested refusal tells the
+  // operator to park the other one so its link survives. As it is, it airs nothing. Only reached
+  // when nothing of ours with auto-start on is there (that one is reused, or contested, above).
+  // Near its start (WAKE_WINDOW_MS) it is this show's broadcast: the press wakes it rather than
+  // make a new one, which would leave its shared link dead. The press's own preset is preferred,
+  // else the soonest. Waking it makes it air, so it passes the same public check as the rest.
+  const parked = input.upcoming
+    .filter((b) => onKey(b) && !autoStart(b) && standing.has(b.id ?? "") && nearStart(b, input.nowMs))
+    .sort((a, b) => startKey(a).localeCompare(startKey(b)));
+  const toWake =
+    parked.find((b) => input.presetId != null && standing.get(b.id!)!.presetId === input.presetId) ?? parked[0];
+  if (toWake) {
+    const record = standing.get(toWake.id!)!;
+    const unasked = publicUnasked(toWake, record, input.askedPublic);
+    if (unasked) return unasked;
+    return { kind: "wake", broadcast: { ...fromResource(toWake), watchUrl: record.watchUrl }, leftovers };
   }
 
   // A press whose bind failed left a broadcast on the channel with a link and no key. Inserting
@@ -183,8 +209,31 @@ export function judgeContest(listed: youtube_v3.Schema$LiveBroadcast[], _nowMs: 
   const two = listed.length === 2;
   return {
     kind: "refuse",
-    message: `Not going live: ${listed.length} broadcasts this app prepared are attached to the same key, and each starts on its own when OBS does: ${named}. YouTube may air ${two ? "either" : "any of them"}, so this press will not guess. Choose the one to air now. On the Broadcasts page, edit ${two ? "the other and untick Start when the encoder starts (its link stays the same; tick it again before its own show)" : "the others and untick Start when the encoder starts (their links stay the same; tick it again before each one's own show)"}, then press again.`,
+    message: `Not going live: ${listed.length} broadcasts this app prepared are attached to the same key, and each starts on its own when OBS does: ${named}. YouTube may air ${two ? "either" : "any of them"}, so this press will not guess. Choose the one to air now. On the Broadcasts page, edit ${two ? "the other and untick Start when the encoder starts. Its link stays the same, and a press within" : "the others and untick Start when the encoder starts. Their links stay the same, and a press within"} ${WAKE_WINDOW_MS / 3_600_000} hours of ${two ? "its" : "each one's"} start turns it back on. Then press again.`,
   };
+}
+
+/**
+ * Public is fine when public is what it was prepared as, or what this press asked for. It is not
+ * fine when it turned public somewhere else after the app made it.
+ */
+function publicUnasked(
+  b: youtube_v3.Schema$LiveBroadcast,
+  record: PreparedBroadcast,
+  askedPublic: boolean,
+): GoDecision | null {
+  if (b.status?.privacyStatus !== "public" || askedPublic || record.privacyStatus === "public") return null;
+  return {
+    kind: "refuse",
+    reason: "public-unasked",
+    message: `Not going live: “${isolate(b.snippet?.title ?? b.id)}” is public on YouTube, but it was prepared as ${record.privacyStatus ?? "not public"} and this press did not ask for public. Change it back on the Broadcasts page, or choose public on the button, then press again.`,
+  };
+}
+
+/** Whether a broadcast is scheduled to start within WAKE_WINDOW_MS of now, either way. */
+function nearStart(b: youtube_v3.Schema$LiveBroadcast, nowMs: number): boolean {
+  const at = Date.parse(b.snippet?.scheduledStartTime ?? "");
+  return !Number.isNaN(at) && Math.abs(at - nowMs) <= WAKE_WINDOW_MS;
 }
 
 /** When a broadcast is scheduled to start, in UTC, which reads the same on every machine. */
