@@ -55,7 +55,7 @@ interface Props {
  *
  * Only what moved is sent. The server re-reads and re-sends the whole resource around it, so a
  * body carrying unchanged fields buys nothing — and a category-only edit must not spend a
- * broadcast write on a broadcast nobody changed.
+ * 50-unit broadcast write on a broadcast nobody changed.
  */
 export function EditBroadcastModal({ broadcastId, streams, categories, onClose, onSaved }: Props) {
   const [view, setView] = useState<BroadcastEditView | null>(null);

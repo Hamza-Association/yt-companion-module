@@ -6,7 +6,7 @@
  * the whole resource is charged per resource touched — so an edit of the title costs one read
  * and one write, and an edit of the category costs a different read and a different write on the
  * video. Sending only what moved is what keeps the cost line honest, and it is what stops a
- * category-only edit from spending a write on a broadcast nobody changed.
+ * category-only edit from spending 50 units re-writing a broadcast nobody changed.
  */
 import type { BroadcastEditRequest, BroadcastEditView, PrivacyStatus } from "../api.js";
 import { isoToLocalInput, localInputToIso } from "./prepareForm.js";
