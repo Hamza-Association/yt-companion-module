@@ -9,6 +9,7 @@ import { AppError } from "./errors.js";
 import { JsonStore } from "../storage/jsonStore.js";
 import { StateCache } from "./stateCache.js";
 import { QuotaTracker, instrumentQuota } from "./quota.js";
+import { Logger } from "./logger.js";
 import type { Preset } from "../storage/schema.js";
 
 describe("togglePrivacy", () => {
@@ -279,8 +280,14 @@ describe("ActionRunner.runUndo — the category", () => {
    * `takesCategory: true` is a channel where YouTube reports and accepts `snippet.categoryId` on
    * the broadcast. `false` is one where it does neither — the GET never carries it and a write
    * that sends it comes back without it — so the category lives on the video alone.
+   * `reportsCategory` overrides the GET half on its own, for a channel that takes the field on a
+   * write but leaves it out of the read.
    */
-  function channel(takesCategory: boolean) {
+  function channel(
+    takesCategory: boolean,
+    opts: { reportsCategory?: boolean; videoListFails?: boolean } = {},
+  ) {
+    const reportsCategory = opts.reportsCategory ?? takesCategory;
     const state = { category: "27", title: "Old" };
     const calls: string[] = [];
     const updates: any[] = [];
@@ -289,7 +296,7 @@ describe("ActionRunner.runUndo — the category", () => {
       snippet: {
         title: state.title,
         description: "",
-        ...(takesCategory ? { categoryId: state.category } : {}),
+        ...(reportsCategory ? { categoryId: state.category } : {}),
       },
       status: { privacyStatus: "public", lifeCycleStatus: "live" },
       contentDetails: {},
@@ -319,6 +326,9 @@ describe("ActionRunner.runUndo — the category", () => {
       videos: {
         list: async () => {
           calls.push("videos.list");
+          if (opts.videoListFails) {
+            throw Object.assign(new Error("Backend Error"), { response: { status: 503 } });
+          }
           return { data: { items: [{ snippet: { title: state.title, categoryId: state.category } }] } };
         },
         update: async (p: { requestBody?: any }) => {
@@ -332,7 +342,8 @@ describe("ActionRunner.runUndo — the category", () => {
     quota.init();
     const yt = instrumentQuota(raw, quota);
     const cache = new StateCache(yt, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
-    const runner = new ActionRunner(yt, store, cache);
+    const logger = new Logger();
+    const runner = new ActionRunner(yt, store, cache, undefined, logger);
     /** Runs `fn` and reports the YouTube calls it made and the units they cost. */
     const measure = async (fn: () => Promise<unknown>) => {
       const before = quota.snapshot().used;
@@ -340,7 +351,14 @@ describe("ActionRunner.runUndo — the category", () => {
       await fn();
       return { calls: [...calls], units: quota.snapshot().used - before };
     };
-    return { state, updates, runner, measure };
+    /** The activity feed's warnings, oldest first. */
+    const warnings = () =>
+      logger
+        .list()
+        .filter((e) => e.level === "warn")
+        .map((e) => e.message)
+        .reverse();
+    return { state, updates, runner, measure, warnings };
   }
 
   it("puts back a category the last change replaced, inside the broadcast write, for no extra units", async () => {
@@ -369,9 +387,40 @@ describe("ActionRunner.runUndo — the category", () => {
 
     expect(c.state).toEqual({ category: "27", title: "Old" });
     expect(undo.calls.filter((m) => m === "videos.update")).toHaveLength(1);
-    // 3 for the undo itself, 1 to remember the category it replaces (so the undo can be undone),
-    // and the fallback's videos.list + videos.update (1 + 50).
-    expect(undo.units).toBe(55);
+    // 3 for the undo itself and the fallback's videos.list + videos.update (1 + 50). The category
+    // the undo replaces — kept so the undo can be undone — comes off that same read.
+    expect(undo.units).toBe(54);
+  });
+
+  it("charges a category press on such a channel what it did before: one video read, not two", async () => {
+    const c = channel(false);
+
+    const change = await c.measure(() => c.runner.runUpdate({ title: "New", category: "22" }));
+
+    // Remembering the old category rides on the fallback's own read of the video.
+    expect(change.calls.filter((m) => m === "videos.list")).toHaveLength(1);
+    expect(change.units).toBe(54);
+  });
+
+  it("fails the press before the category changes when the video cannot be read, leaving undo nothing to miss", async () => {
+    const c = channel(false, { videoListFails: true });
+
+    await expect(c.runner.runUpdate({ title: "New", category: "22" })).rejects.toThrow();
+    expect(c.state.category).toBe("27");
+  });
+
+  it("says so when it cannot learn the category it replaced, and undo says it did not restore it", async () => {
+    // Takes the field on a write but leaves it out of the read: the write lands on the broadcast,
+    // so no video read ever says what the category was.
+    const c = channel(true, { reportsCategory: false });
+    await c.runner.runUpdate({ title: "New", category: "22" });
+    expect(c.warnings()).toEqual([expect.stringMatching(/Undo will not put the category back/)]);
+
+    const undo = await c.measure(() => c.runner.runUndo());
+
+    expect(c.state).toEqual({ category: "22", title: "Old" });
+    expect(undo.calls).not.toContain("videos.update");
+    expect(c.warnings().at(-1)).toMatch(/not the category/);
   });
 
   it.each([

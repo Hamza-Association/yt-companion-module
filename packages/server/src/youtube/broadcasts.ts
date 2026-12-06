@@ -352,20 +352,38 @@ export async function getBroadcast(
  *      snippet.categoryId when a category was resolved (PRD-18); `videos.update` only when
  *      YouTube's answer shows the category did not land on the broadcast.
  *   2. liveBroadcasts.bind — bind the stream, if a streamBoundId was resolved.
+ *
+ * Reports what the video fallback found, for undo: see {@link AppliedPlan}.
  */
 export async function applyPlan(
   yt: youtube_v3.Youtube,
   plan: ResolvedPlan,
-): Promise<void> {
+): Promise<AppliedPlan> {
   const broadcastId = plan.broadcast.id;
   if (!broadcastId)
     throw new AppError("NO_TARGET_FOUND", "Resolved broadcast has no id");
 
-  await writeBroadcastWithCategory(yt, plan.original, plan.broadcast, plan.categoryId);
+  let videoCategoryBefore: string | null = null;
+  await writeBroadcastWithCategory(yt, plan.original, plan.broadcast, plan.categoryId, {
+    onVideoCategoryReplaced: (before) => {
+      videoCategoryBefore = before;
+    },
+  });
 
   if (plan.streamBoundId !== null) {
     await bindStream(yt, broadcastId, plan.streamBoundId);
   }
+  return { videoCategoryBefore };
+}
+
+/** What a landed plan learnt on the way that the plan itself could not say. */
+export interface AppliedPlan {
+  /**
+   * The category the video had just before the `videos.update` fallback replaced it. Null when
+   * no fallback ran (no category asked for, or it landed on the broadcast) or the video reported
+   * none.
+   */
+  videoCategoryBefore: string | null;
 }
 
 async function bindStream(

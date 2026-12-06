@@ -14,7 +14,7 @@ import type { StateCache } from "./stateCache.js";
 import type { StateEvents } from "./events.js";
 import { categoryForCode, levelForCode, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
-import { categoryOf, readVideoCategory } from "../youtube/category.js";
+import { categoryOf } from "../youtube/category.js";
 import { isolate } from "@app/shared";
 
 /**
@@ -36,10 +36,10 @@ const PRIVACY_VALUES: readonly string[] = ["public", "unlisted", "private"];
  * description, privacy and stream binding, as the GET returned them.
  *
  * `replacedCategory` is the category the change is about to overwrite, when it overwrites one
- * (see {@link ActionRunner}'s `replacedCategory`). Undo puts it back through the same guarded
- * broadcast write as the rest, with `videos.update` as the fallback (PRD-18). Absent when the
- * change leaves the category as it is, so undoing that change never writes a category — which
- * on a channel where the fallback is needed would be 51 units for nothing.
+ * (see {@link replacedBy}). Undo puts it back through the same guarded broadcast write as the
+ * rest, with `videos.update` as the fallback (PRD-18). Absent when the change leaves the category
+ * as it is, so undoing that change never writes a category — which on a channel where the
+ * fallback is needed would be 51 units for nothing.
  */
 export function snapshotOf(current: BroadcastResource, replacedCategory?: string): UndoSnapshot {
   const privacy = current.status?.privacyStatus;
@@ -58,6 +58,11 @@ export function snapshotOf(current: BroadcastResource, replacedCategory?: string
     label: (current.snippet?.title as string | undefined) ?? null,
     capturedAt: new Date().toISOString(),
   };
+}
+
+/** The category undo must put back when `before` is overwritten by `categoryId`, if any. */
+export function replacedBy(before: string, categoryId: string): string | undefined {
+  return before !== categoryId ? before : undefined;
 }
 
 /**
@@ -237,8 +242,9 @@ export class ActionRunner {
    *
    * The category goes through the same write as any other category change — on the broadcast,
    * `videos.update` as the fallback — so it costs what it costs there: nothing extra where the
-   * broadcast takes it, 51 units where it does not. An undo whose change left the category alone
-   * writes none.
+   * broadcast takes it, 51 units (`videos.list` + `videos.update`) where it does not. An undo
+   * whose change left the category alone writes none. One whose change replaced a category
+   * nobody could read restores the rest and says on the activity feed that the category stayed.
    */
   async runUndo(): Promise<ActionResult> {
     this.assertEnabled();
@@ -249,6 +255,15 @@ export class ActionRunner {
       // the app-default category/stream.
       const result = await this.applyPayload(snapshot.payload, { skipDefaults: true });
       await this.cache.setActivePreset(null);
+      if (snapshot.categoryUnknown) {
+        this.logger?.push({
+          level: "warn",
+          category: "action",
+          code: null,
+          message:
+            "Undo restored the title, description and privacy, but not the category: the category before the last change could not be read. Set it again if it is wrong.",
+        });
+      }
       return result;
     });
   }
@@ -280,23 +295,36 @@ export class ActionRunner {
   }
 
   /**
-   * The category a write is about to replace — what undo must put back — or undefined when the
-   * write leaves the category as it is (none asked for, or the one already set).
+   * Finishes the undo snapshot's category once the write has landed, on a channel whose broadcast
+   * GET did not report one (the field is not yet exercised there — see youtube/category.ts).
    *
-   * Read off the broadcast GET, free, where YouTube reports `snippet.categoryId`. Where it does
-   * not (the field is not yet exercised on this channel — see youtube/category.ts), the video is
-   * asked instead: one `videos.list`, spent only on a press that sets a category, which on such a
-   * channel is already paying 51 for the `videos.update` fallback.
+   * The `videos.update` fallback reads the video before writing it, and that read is what the
+   * category was: kept, it costs nothing of its own. When no fallback ran — the write landed on
+   * the broadcast — nothing ever said what the category was. That is recorded on the snapshot and
+   * said on the activity feed, so undo cannot quietly leave the new category standing.
    */
-  private async replacedCategory(
-    current: BroadcastResource,
-    categoryId: string | null,
-  ): Promise<string | undefined> {
-    if (categoryId === null) return undefined;
-    const before =
-      categoryOf(current) ??
-      (typeof current.id === "string" ? await readVideoCategory(this.yt, current.id) : null);
-    return before !== null && before !== categoryId ? before : undefined;
+  private async learnReplacedCategory(
+    snapshot: UndoSnapshot,
+    categoryId: string,
+    videoCategoryBefore: string | null,
+  ): Promise<void> {
+    if (videoCategoryBefore !== null) {
+      const replaced = replacedBy(videoCategoryBefore, categoryId);
+      if (replaced === undefined) return;
+      await this.cache.setUndoSnapshot({
+        ...snapshot,
+        payload: { ...snapshot.payload, category: replaced },
+      });
+      return;
+    }
+    await this.cache.setUndoSnapshot({ ...snapshot, categoryUnknown: true });
+    this.logger?.push({
+      level: "warn",
+      category: "action",
+      code: null,
+      message:
+        "Category set, but YouTube did not say which one it replaced — Undo will not put the category back.",
+    });
   }
 
   /** A drift conflict already on the cache, which only a later refresh can clear. */
@@ -328,14 +356,17 @@ export class ActionRunner {
         : this.store.get().defaults;
       const plan = resolve(current as BroadcastResource, payload, defaults);
       // Capture the current owned fields so the last change can be undone (PRD feature: undo) —
-      // the category too, when this change is about to replace it.
-      await this.cache.setUndoSnapshot(
-        snapshotOf(
-          current as BroadcastResource,
-          await this.replacedCategory(current as BroadcastResource, plan.categoryId),
-        ),
+      // the category too, when the GET says this change is about to replace it.
+      const reported = categoryOf(current);
+      const snapshot = snapshotOf(
+        current as BroadcastResource,
+        plan.categoryId === null || reported === null ? undefined : replacedBy(reported, plan.categoryId),
       );
-      await applyPlan(this.yt, plan);
+      await this.cache.setUndoSnapshot(snapshot);
+      const applied = await applyPlan(this.yt, plan);
+      if (plan.categoryId !== null && reported === null) {
+        await this.learnReplacedCategory(snapshot, plan.categoryId, applied.videoCategoryBefore);
+      }
       // Stamped before the latch is armed below, so the latch this very action creates always
       // carries the later timestamp and is never mistaken for superseded by its own action.
       if (!opts.replay) this.lastAppliedAt = Date.now();
