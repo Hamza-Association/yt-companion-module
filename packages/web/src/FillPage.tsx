@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { checkFillRedirect, type FillRedirectVerdict } from "@app/shared";
+import { checkFillRedirect, isCompanionShorthand, type FillRedirectVerdict } from "@app/shared";
 import { api, type Preset } from "./api.js";
 import { PresetFillModal } from "./components/PresetFillModal.js";
 import { extractVars } from "./lib/template.js";
@@ -56,7 +56,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * Runs beside the apply, never in front of it: a return address must not be able to hold back a
  * title change. Local and same-origin returns need no setting, so they are decided at once with
  * no request. Anything else needs the saved Companion address; one that cannot be read in time
- * refuses the return and says so.
+ * refuses the return and says so. Only a link that asked for Companion by name is sent to the
+ * setting: for any other address the setting may not be the problem at all.
  */
 async function judgeRedirect(
   redirect: string | null,
@@ -70,11 +71,20 @@ async function judgeRedirect(
     const { companionAddress } = await withTimeout(api.companionAddress.get(), timeoutMs);
     return checkFillRedirect(redirect, { companionAddress, origin });
   } catch (e) {
+    const why = (e as Error).message;
     return {
       ...unaided,
-      reason: `Could not read the saved Companion address (${(e as Error).message}), so the fill page will not return there. Check Settings → Companion address.`,
+      reason: isCompanionShorthand(redirect)
+        ? `Could not read the saved Companion address (${why}), so the fill page will not return to Companion. Check Settings → Companion address.`
+        : `It is not a local address, and the saved Companion address could not be read (${why}) to check it against, so the fill page will not go there.`,
     };
   }
+}
+
+/** What the page says while it leaves for an allowed return. */
+function returningTo(verdict: Extract<FillRedirectVerdict, { ok: true }>): string {
+  if (verdict.companion) return "Returning to Companion…";
+  return `Returning to ${new URL(verdict.url).host}…`;
 }
 
 export function FillPage({ route, navigate = goTo, redirectTimeoutMs = REDIRECT_TIMEOUT_MS }: Props) {
@@ -86,10 +96,17 @@ export function FillPage({ route, navigate = goTo, redirectTimeoutMs = REDIRECT_
   // Where to go after applying. Judged beside the apply, and shown once it is known.
   const [verdict, setVerdict] = useState<FillRedirectVerdict | null>(null);
   const judging = useRef<Promise<FillRedirectVerdict | null>>(Promise.resolve(null));
+  // Read through refs, so a parent passing a new function or number on each render cannot re-run
+  // the effect below: a re-run would orphan the fire already in flight (fired.current blocks a
+  // second one) and leave the page on "Applying…" for good.
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  const timeoutRef = useRef(redirectTimeoutMs);
+  timeoutRef.current = redirectTimeoutMs;
 
   useEffect(() => {
     let active = true;
-    const judged = judgeRedirect(route.redirect, redirectTimeoutMs);
+    const judged = judgeRedirect(route.redirect, timeoutRef.current);
     judging.current = judged;
     void judged.then((v) => {
       if (active) setVerdict(v);
@@ -104,7 +121,7 @@ export function FillPage({ route, navigate = goTo, redirectTimeoutMs = REDIRECT_
           // Only a return the rule allows is followed; a refused one leaves the operator on the
           // applied state, which names it and says why.
           const v = await judged;
-          if (active && v?.ok) navigate(v.url);
+          if (active && v?.ok) navigateRef.current(v.url);
         } else {
           setPhase({ kind: "error", message: r.error?.message ?? "Action failed." });
         }
@@ -143,7 +160,7 @@ export function FillPage({ route, navigate = goTo, redirectTimeoutMs = REDIRECT_
     return () => {
       active = false;
     };
-  }, [route.presetId, route.redirect, navigate, redirectTimeoutMs]);
+  }, [route.presetId, route.redirect]);
 
   // The popup fires the action and returns its result at once; on success we bounce to Companion
   // when the rule allows it. A refused return lands on the applied state once the popup closes.
@@ -152,7 +169,7 @@ export function FillPage({ route, navigate = goTo, redirectTimeoutMs = REDIRECT_
     if (r.success) {
       applied.current = true;
       void judging.current.then((v) => {
-        if (v?.ok) navigate(v.url);
+        if (v?.ok) navigateRef.current(v.url);
       });
     }
     return r;
@@ -197,8 +214,8 @@ export function FillPage({ route, navigate = goTo, redirectTimeoutMs = REDIRECT_
       : phase.kind === "applied"
         ? refused
           ? `Not returning to “${refused.target}”. ${refused.reason}`
-          : verdict
-            ? "Returning to Companion…"
+          : verdict?.ok
+            ? returningTo(verdict)
             : "Live target updated on YouTube."
         : "Firing the preset action.";
 

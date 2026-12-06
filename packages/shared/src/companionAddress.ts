@@ -64,7 +64,15 @@ const EXAMPLE_ADDRESS = "http://companion.local:8000";
 
 /** Where the fill page may send the operator, or why it will not. */
 export type FillRedirectVerdict =
-  | { ok: true; url: string }
+  | {
+      ok: true;
+      url: string;
+      /**
+       * True when the return is Companion's own — the `companion` shorthand or the saved address —
+       * so the page can say "Returning to Companion"; false for any other allowed return.
+       */
+      companion: boolean;
+    }
   | {
       ok: false;
       /** The redirect as the link carried it, for the page to name. */
@@ -101,8 +109,10 @@ const SETTING = "Settings → Companion address";
  * 2. an http(s) URL on exactly the saved address's origin (scheme, host and port);
  * 3. an http(s) URL whose host is, by its text alone, local: `localhost`, a loopback, private,
  *    Tailscale or link-local IP literal (127/8, 10/8, 172.16/12, 192.168/16, 100.64/10,
- *    169.254/16, `::1`, fc00::/7), or a name ending in `.local`. A Tailscale MagicDNS name
- *    (`*.ts.net`) is a name like any other and goes through the saved address;
+ *    169.254/16, `::1`, fc00::/7), a name ending in `.local`, or a single-label name with no dot
+ *    (`stream-pc`), which only local DNS, mDNS or a hosts file can answer for. A dotted name —
+ *    `companion.hamzacami.org`, or a Tailscale MagicDNS `*.ts.net` — goes through the saved
+ *    address, whatever it resolves to;
  * 4. a URL on the fill page's own origin — a relative path such as `/presets`.
  *
  * Everything else is refused: other domains, other schemes (`javascript:`, `data:`), and
@@ -131,7 +141,7 @@ export function checkFillRedirect(raw: string, ctx: FillRedirectContext): FillRe
         `The link asks to return to Companion, but no Companion address is saved. An admin can set one in ${SETTING}.`,
       );
     }
-    return { ok: true, url: new URL(saved).href };
+    return { ok: true, url: new URL(saved).href, companion: true };
   }
 
   let url: URL;
@@ -150,7 +160,7 @@ export function checkFillRedirect(raw: string, ctx: FillRedirectContext): FillRe
     return refuse(`Only an http or https address can be returned to. An admin can allow Companion's address in ${SETTING}.`);
   }
   if (url.origin === ownOrigin || url.origin === saved || isLocalHostname(url.hostname)) {
-    return { ok: true, url: url.href };
+    return { ok: true, url: url.href, companion: url.origin === saved };
   }
   return refuse(notAllowed);
 }
@@ -184,5 +194,9 @@ function isLocalHostname(hostname: string): boolean {
     // fc00::/7 is a first group of fc00–fdff, which the canonical form always writes in full.
     return v6 === "::1" || /^f[cd][0-9a-f]{2}:/.test(v6);
   }
+  // One label, no dot (`stream-pc`): only local DNS, mDNS or a hosts file can answer for it, never
+  // the public internet, so links written that way before this rule existed keep working. IPv4 is
+  // always dotted once the URL parser has written it out, and IPv6 is bracketed: both are above.
+  if (host !== "" && !host.includes(".")) return true;
   return false;
 }

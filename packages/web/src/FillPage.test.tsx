@@ -111,6 +111,46 @@ describe("FillPage — where it returns after applying", () => {
     expect(readAddress).not.toHaveBeenCalled();
   });
 
+  it("says it is returning to Companion only for Companion's own address", async () => {
+    render(<FillPage route={{ presetId: "jumuah", redirect: "companion" }} navigate={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Returning to Companion…"));
+    cleanup();
+
+    render(<FillPage route={{ presetId: "jumuah", redirect: "http://192.168.1.20:8000/tablet" }} navigate={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Returning to 192.168.1.20:8000…"));
+    expect(screen.getByRole("status").textContent).not.toContain("Companion…");
+  });
+
+  it("points at the setting on a failed read only when the link asked for Companion by name", async () => {
+    readAddress.mockRejectedValue(new Error("Request failed (500)"));
+    render(<FillPage route={{ presetId: "jumuah", redirect: "https://elsewhere.example/" }} navigate={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("https://elsewhere.example/"));
+    const status = screen.getByRole("status").textContent ?? "";
+    expect(status).toMatch(/not a local address/i);
+    expect(status).not.toContain("Settings → Companion address");
+  });
+
+  it("still finishes when the page is re-rendered with a new navigate while the preset applies", async () => {
+    // A parent that passes an inline navigate re-renders with a new function each time. That
+    // must not restart the page and strand it on "Applying…" with the preset already fired.
+    let finish!: (r: { success: boolean }) => void;
+    apply.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const first = vi.fn();
+    const second = vi.fn();
+    const route = { presetId: "jumuah", redirect: "http://192.168.1.20:8000/tablet" };
+    const { rerender } = render(<FillPage route={route} navigate={first} />);
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+
+    rerender(<FillPage route={route} navigate={second} />);
+    finish({ success: true });
+
+    expect(await screen.findByText("Applied “Jumu'ah”")).toBeTruthy();
+    await waitFor(() => expect(second).toHaveBeenCalledWith("http://192.168.1.20:8000/tablet"));
+    expect(first).not.toHaveBeenCalled();
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
   it("does not read the address at all when the link has no redirect", async () => {
     render(<FillPage route={{ presetId: "jumuah", redirect: null }} />);
 
