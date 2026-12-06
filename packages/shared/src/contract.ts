@@ -8,6 +8,7 @@ import type {
 } from "./schema.js";
 import type { IngestionState, TargetReadout } from "./glossary.js";
 import type { PreparedReadout } from "./prepared.js";
+import type { AirReadout, AirSnapshot } from "./air.js";
 
 /**
  * HTTP/DTO contract types — the response shapes the server produces and the web app consumes.
@@ -195,6 +196,13 @@ export interface DashboardState {
    * instead of the deck.
    */
   prepared: PreparedReadout;
+  /**
+   * If OBS starts now, what airs: on air, will air, contested, nothing, or not known. Also lists
+   * the broadcasts on the encoder's key that this app did not create (PRD-18). Computed from the
+   * broadcast lists the background refresh already reads, so it costs no extra quota. Null until
+   * the first refresh has read the channel, and while the API switch is off.
+   */
+  air: AirReadout | null;
 }
 
 /**
@@ -551,6 +559,12 @@ export interface BroadcastListEntry {
    * carries it.
    */
   appCreated: boolean;
+  /**
+   * Upcoming, attached to the encoder's key, and not created by this app (PRD-18). Usually Studio's,
+   * made when its Stream tab was opened, with the previous show's title. The list flags it next
+   * to the delete button and never removes it on its own.
+   */
+  leftover: boolean;
 }
 
 /** The broadcast list as `GET /api/dashboard/broadcasts` reports it (issue 057). */
@@ -580,6 +594,8 @@ export interface BroadcastListing {
    * as an answer while pointing at nothing. No row is marked under either of the last two.
    */
   encoderSource: "setting" | "only-key" | "unknown" | "dangling";
+  /** The same "what airs if OBS starts now" answer the dashboard state carries (PRD-18). */
+  air: AirSnapshot;
   /**
    * What this listing cost, in YouTube quota units, measured across the calls it just made
    * rather than assumed. Stated because a list is the kind of thing that gets put on a refresh

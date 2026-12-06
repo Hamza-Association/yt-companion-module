@@ -2321,6 +2321,12 @@ textarea {
   color: var(--live);
   border: 1px solid rgba(255, 59, 48, 0.45);
 }
+/* PRD-18: on the encoder's key, not made by this app. Amber like "Competing", dashed so the two
+   read apart when one row carries both. */
+.rundown__flag--leftover {
+  color: var(--warn);
+  border: 1px dashed rgba(255, 176, 32, 0.6);
+}
 /* The evidence line: separators are drawn, not typed, so a missing fact never leaves a
    stranded interpunct. */
 .rundown__facts {

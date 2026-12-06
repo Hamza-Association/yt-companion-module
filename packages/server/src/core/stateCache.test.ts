@@ -875,6 +875,74 @@ describe("StateCache broadcast identity (issue 065)", () => {
 });
 
 /**
+ * PRD-18: "will anything air?" rides the refresh. It is computed from the same lists resolution
+ * reads, so it costs nothing extra, and it reaches a Companion key on the next push.
+ */
+describe("StateCache air readout (PRD-18)", () => {
+  let store: JsonStore;
+  let dir: string;
+  const KEY = "key-obs";
+  const bound = (id: string, title: string) => ({
+    ...upcoming(id, title),
+    contentDetails: { boundStreamId: KEY, enableAutoStart: true },
+  });
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "cache-air-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = KEY;
+    });
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  const cacheFor = (broadcasts: Record<string, youtube_v3.Schema$LiveBroadcast[]>) =>
+    new StateCache(clientWith(broadcasts), store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+
+  it("says nothing will air when the channel has no broadcast at all", async () => {
+    const cache = cacheFor({});
+    await cache.refresh();
+    expect(cache.snapshot().air).toEqual({ state: "nothing", id: null, title: null, leftovers: [] });
+  });
+
+  it("names the broadcast that will air, and flags one on the key the app did not make", async () => {
+    await store.update((s) => {
+      s.preparedBroadcasts = [
+        {
+          id: "ours",
+          title: "Tonight",
+          privacyStatus: "unlisted",
+          scheduledStartTime: null,
+          streamId: KEY,
+          watchUrl: "https://youtu.be/ours",
+          createdAt: new Date().toISOString(),
+          presetId: null,
+          airedAt: null,
+          retiredAt: null,
+          retiredReason: null,
+        },
+      ];
+    });
+    const cache = cacheFor({ upcoming: [bound("ours", "Tonight"), bound("studio", "Last week")] });
+    await cache.refresh();
+    const air = cache.snapshot().air;
+    expect(air?.state).toBe("contested");
+    expect(air?.leftovers?.map((l) => l.id)).toEqual(["studio"]);
+  });
+
+  it("calls the encoder's broadcast on air, without reading the upcoming list", async () => {
+    const onAir = { ...live("bc1", "Tonight"), contentDetails: { boundStreamId: KEY } };
+    const cache = cacheFor({ active: [onAir] });
+    await cache.refresh();
+    expect(cache.snapshot().air).toEqual({ state: "on-air", id: "bc1", title: "Tonight", leftovers: null });
+  });
+});
+
+/**
  * Riding mode (issue 061 / PRD-16 §6). YouTube refusing a channel's *permission* to create
  * broadcasts is a fact about the channel, and the cache's job here is to record it without
  * pretending the connection is broken — every one of these refusals is a 403 the app reached

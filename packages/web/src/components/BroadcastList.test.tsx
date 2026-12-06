@@ -42,6 +42,7 @@ const entry = (over: Partial<BroadcastListEntry> = {}): BroadcastListEntry => ({
   isLive: false,
   willAir: false,
   appCreated: false,
+  leftover: false,
   reason: "",
   ...over,
 });
@@ -53,6 +54,7 @@ const listing = (over: Partial<BroadcastListing> = {}): BroadcastListing => ({
   encoderStreamId: "stream-A",
   encoderStreamTitle: "OBS key",
   encoderSource: "setting",
+  air: { state: "nothing", id: null, title: null, leftovers: [] },
   quotaUnits: 3,
   ...over,
 });
@@ -126,6 +128,23 @@ describe("BroadcastList", () => {
     await screen.findByText("Tonight");
     expect(screen.getAllByText("Competing")).toHaveLength(2);
     expect(screen.queryByText("Will air")).toBeNull();
+  });
+
+  it("flags the Studio leftover on the encoder's key, and only that row (PRD-18)", async () => {
+    list.mockResolvedValue(
+      listing({
+        contested: true,
+        entries: [
+          entry({ id: "ours", title: "Tonight", willAir: true, appCreated: true }),
+          entry({ id: "aEFaAs2qXvM", title: "صلاة العشاء", willAir: true, leftover: true }),
+        ],
+      }),
+    );
+    render(<BroadcastList apiEnabled pin={null} onPinned={() => {}} />);
+
+    const studioRow = await screen.findByRole("listitem", { name: "صلاة العشاء" });
+    expect(within(studioRow).getByText("Not made here")).toBeTruthy();
+    expect(within(screen.getByRole("listitem", { name: "Tonight" })).queryByText("Not made here")).toBeNull();
   });
 
   it("states what the listing cost, so nobody puts it on a timer unknowingly", async () => {

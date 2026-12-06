@@ -47,6 +47,7 @@ const STALE_UPCOMING_MS = 12 * 60 * 60 * 1000;
  */
 export type { TargetConflict } from "../storage/schema.js";
 import type { TargetConflict } from "../storage/schema.js";
+import { isolate } from "@app/shared";
 
 export interface TargetResolution extends TargetInfo {
   /** Non-null when the pick is ambiguous — surfaced to the operator, never thrown. */
@@ -158,7 +159,7 @@ function conflictAmong(
 
   return {
     code: "MULTIPLE_UPCOMING",
-    message: `${candidates.length} upcoming broadcasts exist — edits target “${chosen.snippet?.title ?? chosen.id}”, which may not be the one you start. Delete the strays to be sure.`,
+    message: `${candidates.length} upcoming broadcasts exist — edits target “${isolate(chosen.snippet?.title ?? chosen.id)}”, which may not be the one you start. Delete the strays to be sure.`,
     ids: candidates.map((b) => b.id!).filter(Boolean),
   };
 }
@@ -179,10 +180,17 @@ export async function resolveTarget(
   yt: youtube_v3.Youtube,
   now: number = Date.now(),
   pinnedId: string | null = null,
+  /**
+   * Hears each status list as it is read (PRD-18): `active` always, `upcoming` only when nothing
+   * is live. That is how the background refresh computes "will anything air?" from the calls it
+   * already makes, without spending another unit on it.
+   */
+  onList?: (status: "active" | "upcoming", items: youtube_v3.Schema$LiveBroadcast[]) => void,
 ): Promise<TargetResolution> {
   // Note: broadcastStatus and mine are mutually exclusive (API returns 400). Status
   // queries are already scoped to the authenticated channel, so mine is not needed.
   const active = await listBroadcasts(yt, { broadcastStatus: "active" });
+  onList?.("active", active);
   if (active.length > 0) {
     if (active.length > 1) {
       // Multiple active broadcasts (missed transition / simulcast). Pick the most
@@ -207,6 +215,7 @@ export async function resolveTarget(
   // "ready"/"testing" (bound to an encoder) over a freshly "created" stub — then the one
   // starting soonest, ignoring leftovers scheduled long in the past.
   const upcoming = await listBroadcasts(yt, { broadcastStatus: "upcoming" });
+  onList?.("upcoming", upcoming);
 
   // An explicit pin ends the discussion: the operator looked at the same list and told us which
   // one is theirs. Ranking heuristics only exist because that answer is usually unavailable.
@@ -236,7 +245,7 @@ export async function resolveTarget(
     const gone: TargetConflict = {
       code: "PINNED_TARGET_GONE",
       message: fallback
-        ? `The broadcast you pinned no longer exists — edits are back to targeting “${fallback.chosen.snippet?.title ?? fallback.chosen.id}”, chosen automatically. Pin the right one again.`
+        ? `The broadcast you pinned no longer exists — edits are back to targeting “${isolate(fallback.chosen.snippet?.title ?? fallback.chosen.id)}”, chosen automatically. Pin the right one again.`
         : "The broadcast you pinned no longer exists, and there is no other upcoming broadcast to fall back to.",
       ids: [pinnedId, ...(fallback?.chosen.id ? [fallback.chosen.id] : [])],
     };

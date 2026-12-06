@@ -14,6 +14,7 @@ import type { StateCache } from "./stateCache.js";
 import type { StateEvents } from "./events.js";
 import { categoryForCode, levelForCode, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
+import { isolate } from "@app/shared";
 
 /**
  * A payload, or a function that builds one from the freshly-GET'd broadcast. The function
@@ -333,7 +334,7 @@ export class ActionRunner {
         level: "info",
         category: "action",
         code: null,
-        message: `Updated broadcast${status.title ? ` — “${status.title}”` : ""}`,
+        message: `Updated broadcast${status.title ? ` — “${isolate(status.title)}”` : ""}`,
       });
       return { status, target };
     } catch (err) {

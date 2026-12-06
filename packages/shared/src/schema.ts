@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { airSnapshotSchema } from "./air.js";
 
 export const privacyStatusSchema = z.enum(["public", "unlisted", "private"]);
 export type PrivacyStatus = z.infer<typeof privacyStatusSchema>;
@@ -189,6 +190,12 @@ export const cacheSchema = z.object({
    * promise every other feedback makes — the poll loop refreshes it, and only when it can matter.
    */
   ingestion: ingestionSnapshotSchema.nullable().default(null),
+  /**
+   * What airs if OBS starts now, and the broadcasts on the encoder's key this app did not create
+   * (PRD-18). Computed on each full refresh from the lists resolution already read. Null until
+   * the first one, which is also what a store written before this field loads as.
+   */
+  air: airSnapshotSchema.nullable().default(null),
 });
 export type CacheState = z.infer<typeof cacheSchema>;
 

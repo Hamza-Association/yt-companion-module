@@ -517,6 +517,17 @@ function Row({
                 {contested ? "Competing" : "Will air"}
               </span>
             ) : null}
+            {/* PRD-18: on the encoder's key, and this app did not make it — usually Studio's, made
+                when its Stream tab was opened. Flagged so the operator can delete it here; the
+                app never deletes it on its own. */}
+            {entry.leftover ? (
+              <span
+                className="rundown__flag rundown__flag--leftover"
+                title="On the key OBS pushes to, and this app did not make it. Usually YouTube Studio made it when its Stream tab was opened. If it starts on its own it can air instead of yours. Delete it here if it is not tonight's show."
+              >
+                Not made here
+              </span>
+            ) : null}
           </span>
           <span className="rundown__facts">
             <span>{when(entry.scheduledStartTime)}</span>
