@@ -313,7 +313,7 @@ function ConnectionLostNotice() {
               </Button>
             ) : (
               <Button size="sm" asChild>
-                <Link to="/settings">Reconnect in settings</Link>
+                <Link to="/settings#youtube-connection">Reconnect in settings</Link>
               </Button>
             )}
           </div>
