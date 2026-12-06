@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { airSnapshotSchema } from "./air.js";
 
 export const privacyStatusSchema = z.enum(["public", "unlisted", "private"]);
 export type PrivacyStatus = z.infer<typeof privacyStatusSchema>;
@@ -68,7 +69,7 @@ export const targetConflictSchema = z.object({
     "PINNED_TARGET_GONE",
   ]),
   message: z.string(),
-  ids: z.array(z.string()).default([]),
+  ids: z.array(z.string()).prefault([]),
 });
 export type TargetConflict = z.infer<typeof targetConflictSchema>;
 
@@ -121,7 +122,7 @@ export const ingestionSnapshotSchema = z.object({
         description: z.string().nullable().default(null),
       }),
     )
-    .default([]),
+    .prefault([]),
   /** When this reading was taken. A stale reading is still worth showing — labelled as stale. */
   checkedAt: z.string(),
 });
@@ -140,22 +141,16 @@ export const cacheSchema = z.object({
       title: z.string().nullable(),
       privacyStatus: z.string().nullable(),
       isLive: z.boolean(),
-      // True when the channel has no active or persistent broadcast (idle, not an error).
+      // True when the channel has no active or upcoming broadcast (idle, not an error). A store
+      // written before PRD-18 may still carry `persistentTarget` here; zod strips it on load.
       noTarget: z.boolean().default(false),
-      /**
-       * True when the resolved target is the channel's legacy default broadcast rather than a
-       * scheduled one. It is not in any list the operator can pin from, so "pin the right one"
-       * is the wrong advice for it (issue 076). Defaults false: only pre-2020 channels have one.
-       */
-      persistentTarget: z.boolean().default(false),
     })
-    .default({
+    .prefault({
       broadcastId: null,
       title: null,
       privacyStatus: null,
       isLive: false,
       noTarget: false,
-      persistentTarget: false,
     }),
   activePresetId: z.string().nullable().default(null),
   /**
@@ -189,6 +184,12 @@ export const cacheSchema = z.object({
    * promise every other feedback makes — the poll loop refreshes it, and only when it can matter.
    */
   ingestion: ingestionSnapshotSchema.nullable().default(null),
+  /**
+   * What airs if OBS starts now, and the broadcasts on the encoder's key this app did not create
+   * (PRD-18). Computed on each full refresh from the lists resolution already read. Null until
+   * the first one, which is also what a store written before this field loads as.
+   */
+  air: airSnapshotSchema.nullable().default(null),
 });
 export type CacheState = z.infer<typeof cacheSchema>;
 
@@ -476,37 +477,36 @@ export const preparedBroadcastSchema = z.object({
 export type PreparedBroadcast = z.infer<typeof preparedBroadcastSchema>;
 
 export const storeSchema = z.object({
-  credentials: credentialsSchema.default({ clientId: "", clientSecret: "", refreshToken: "" }),
-  liveEligibility: liveEligibilitySchema.default({
+  credentials: credentialsSchema.prefault({ clientId: "", clientSecret: "", refreshToken: "" }),
+  liveEligibility: liveEligibilitySchema.prefault({
     mode: "unknown",
     reason: null,
     message: null,
     checkedAt: null,
   }),
-  presets: z.array(presetSchema).default([]),
-  defaults: defaultSettingsSchema.default({
+  presets: z.array(presetSchema).prefault([]),
+  defaults: defaultSettingsSchema.prefault({
     defaultCategory: null,
     defaultStreamBoundId: null,
   }),
-  accounts: z.array(accountSchema).default([]),
-  sessions: z.array(sessionSchema).default([]),
-  invites: z.array(inviteSchema).default([]),
-  deviceTokens: z.array(deviceTokenSchema).default([]),
-  grace: graceSchema.default({}),
-  quota: quotaSchema.default({ date: null, used: 0 }),
-  webhook: webhookSchema.default({ url: null }),
-  notify: notifySchema.default({ ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "" }),
-  service: serviceSchema.default({ apiEnabled: true }),
+  accounts: z.array(accountSchema).prefault([]),
+  sessions: z.array(sessionSchema).prefault([]),
+  invites: z.array(inviteSchema).prefault([]),
+  deviceTokens: z.array(deviceTokenSchema).prefault([]),
+  grace: graceSchema.prefault({}),
+  quota: quotaSchema.prefault({ date: null, used: 0 }),
+  webhook: webhookSchema.prefault({ url: null }),
+  notify: notifySchema.prefault({ ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "" }),
+  service: serviceSchema.prefault({ apiEnabled: true }),
   targetPin: targetPinSchema.nullable().default(null),
-  preparedBroadcasts: z.array(preparedBroadcastSchema).default([]),
-  cache: cacheSchema.default({
+  preparedBroadcasts: z.array(preparedBroadcastSchema).prefault([]),
+  cache: cacheSchema.prefault({
     status: {
       broadcastId: null,
       title: null,
       privacyStatus: null,
       isLive: false,
       noTarget: false,
-      persistentTarget: false,
     },
     activePresetId: null,
     health: "ok",

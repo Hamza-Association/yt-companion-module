@@ -36,7 +36,71 @@ export function mapVariables(state, presets = []) {
     ...targetVariables(s),
     ...ingestionVariables(s),
     ...preparedVariables(s),
+    ...airVariables(s),
   };
+}
+
+/**
+ * "If OBS starts now, what airs?" as Companion variables (PRD-18), plus the broadcasts on the
+ * encoder's key that this app did not make. Usually Studio's, created when its Stream tab was
+ * opened, with the previous show's title.
+ *
+ * Taken from the frame as-is, like the target, ingestion and prepared readouts: the middleware
+ * words it from the shared glossary, and this module is bundled standalone and cannot import that.
+ * Unread leftovers (null, while something is on air) count as none.
+ * @param {Record<string, any> | undefined} state
+ */
+export function airVariables(state) {
+  const air = state?.air ?? null;
+  const leftovers = Array.isArray(air?.leftovers) ? air.leftovers : [];
+  return {
+    air_state: air?.state ?? '',
+    air_label: air?.label ?? '',
+    air_title: air?.title ?? '',
+    studio_leftovers: leftovers.length,
+    studio_leftover_title: leftovers[0]?.title ?? '',
+  };
+}
+
+/**
+ * The red key (PRD-18): true only on an explicit "nothing will air". Unknown is not nothing. A key
+ * that turns red whenever the app has not read the channel yet is a key the operator learns to
+ * ignore, and then it is ignored on the night it is right.
+ * @param {Record<string, any> | undefined} state
+ */
+export function nothingWillAir(state) {
+  return state?.air?.state === 'nothing';
+}
+
+/**
+ * True when a broadcast this app did not make sits on the encoder's key (PRD-18).
+ * @param {Record<string, any> | undefined} state
+ */
+export function hasStudioLeftover(state) {
+  const leftovers = state?.air?.leftovers;
+  return Array.isArray(leftovers) && leftovers.length > 0;
+}
+
+/** Set before every prepare-and-go press, so a `ready` from an earlier press can never carry over. */
+export const GO_WORKING = Object.freeze({ go_state: 'working', go_message: 'Preparing the broadcast…' });
+
+const GO_STATES = new Set(['ready', 'refused', 'failed']);
+
+/**
+ * The prepare-and-go answer as variables (PRD-18). `go_state` is what a button's next step, OBS
+ * Start Streaming, is gated on. So it reads `ready` only when the server says `ready` in so many
+ * words. Anything else, a 200 without a readout included, is `failed`: the next step starts the
+ * encoder, and the only safe reading of "I do not know" is "do not".
+ * @param {number} status
+ * @param {Record<string, any> | undefined} json
+ */
+export function goVariables(status, json) {
+  const go = json?.go;
+  if (go && GO_STATES.has(go.state)) {
+    return { go_state: go.state, go_message: String(go.message ?? '') };
+  }
+  const message = json?.error?.message ?? `Unexpected answer from the app (HTTP ${status}).`;
+  return { go_state: 'failed', go_message: String(message) };
 }
 
 /**
@@ -276,6 +340,28 @@ export function prepareBody(options, nowMs) {
   }
 
   return warning ? { body, warning } : { body };
+}
+
+/**
+ * The prepare-and-go request (PRD-18). The same fields as `prepareBody`, except that neither a
+ * preset nor a title is required: a broadcast already prepared and bound is reused without one,
+ * and the server refuses, saying why, when there is nothing to reuse and nothing to make one from.
+ * @param {Record<string, any>} options
+ * @param {number} nowMs
+ * @returns {{ body?: Record<string, any>, error?: string, warning?: string }}
+ */
+export function goBody(options, nowMs) {
+  const text = (/** @type {unknown} */ v) => (typeof v === 'string' ? v.trim() : '');
+  if (text(options?.presetId) || text(options?.title)) return prepareBody(options, nowMs);
+  const { iso, error } = resolveScheduledStart(options?.start, nowMs);
+  if (error) return { error };
+  /** @type {Record<string, any>} */
+  const body = { scheduledStartTime: iso };
+  for (const key of ['privacyStatus', 'category', 'streamId']) {
+    const value = text(options?.[key]);
+    if (value) body[key] = value;
+  }
+  return { body };
 }
 
 /**

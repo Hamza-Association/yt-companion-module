@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  airVariables,
   apiHeaders,
   authErrorMessage,
+  goBody,
+  GO_WORKING,
+  goVariables,
+  hasStudioLeftover,
+  nothingWillAir,
   bearerHeaders,
   categoryChoices,
   COMPANION_COLORS,
@@ -629,5 +635,107 @@ describe('offAirRefusal', () => {
       const message = offAirRefusal({ onAirOnly: true }, onAir, link);
       expect(message).toMatch(/link/i);
     }
+  });
+});
+
+// PRD-18: "will anything air?" on a key, and the Studio leftovers on the encoder's key.
+describe('airVariables (PRD-18)', () => {
+  const studio = { id: 'aEFaAs2qXvM', title: 'صلاة العشاء', privacyStatus: 'public', autoStart: true };
+
+  it('carries the state, its words, the broadcast and the leftovers from the frame as-is', () => {
+    const vars = airVariables({
+      air: { state: 'contested', label: 'Two could air', title: null, id: null, leftovers: [studio] },
+    });
+    expect(vars).toEqual({
+      air_state: 'contested',
+      air_label: 'Two could air',
+      air_title: '',
+      studio_leftovers: 1,
+      studio_leftover_title: 'صلاة العشاء',
+    });
+  });
+
+  it('is blank, with no leftovers, before the server has said anything', () => {
+    expect(airVariables(undefined)).toEqual({
+      air_state: '',
+      air_label: '',
+      air_title: '',
+      studio_leftovers: 0,
+      studio_leftover_title: '',
+    });
+  });
+
+  it('counts unread leftovers (null, while on air) as none', () => {
+    expect(airVariables({ air: { state: 'on-air', label: 'On air', title: 'Tonight', leftovers: null } }).studio_leftovers).toBe(0);
+  });
+
+  it('rides mapVariables', () => {
+    expect(mapVariables({ air: { state: 'nothing', label: 'Nothing will air', leftovers: [] } }).air_state).toBe('nothing');
+  });
+});
+
+describe('nothingWillAir / hasStudioLeftover (PRD-18)', () => {
+  it('lights the red key only on an explicit "nothing", never on an unknown', () => {
+    // Unknown is not nothing: a key that turns red whenever the app has not read the channel yet
+    // teaches the operator to ignore it.
+    expect(nothingWillAir({ air: { state: 'nothing' } })).toBe(true);
+    for (const state of ['unknown', 'will-air', 'on-air', 'contested']) {
+      expect(nothingWillAir({ air: { state } })).toBe(false);
+    }
+    expect(nothingWillAir(undefined)).toBe(false);
+  });
+
+  it('flags a leftover whenever one is on the key', () => {
+    expect(hasStudioLeftover({ air: { leftovers: [{ id: 'x', title: 'x' }] } })).toBe(true);
+    expect(hasStudioLeftover({ air: { leftovers: [] } })).toBe(false);
+    expect(hasStudioLeftover({ air: { leftovers: null } })).toBe(false);
+  });
+});
+
+describe('goVariables (PRD-18)', () => {
+  it('is ready only when the server says ready', () => {
+    expect(goVariables(200, { go: { state: 'ready', message: 'Going live on “Tonight”.' } })).toEqual({
+      go_state: 'ready',
+      go_message: 'Going live on “Tonight”.',
+    });
+  });
+
+  it('carries a refusal and a failure through, so OBS is not started', () => {
+    expect(goVariables(409, { go: { state: 'refused', message: 'Not going live: public.' } }).go_state).toBe('refused');
+    expect(goVariables(502, { go: { state: 'failed', message: 'Not going live: bind.' } }).go_state).toBe('failed');
+  });
+
+  it('calls an answer without a go readout failed, even a 200 — never ready by default', () => {
+    // An older server, a proxy page, anything unexpected: the next step is starting OBS, so the
+    // only safe reading of "I do not know" is "do not".
+    expect(goVariables(200, {}).go_state).toBe('failed');
+    expect(goVariables(401, { error: { code: 'UNAUTHENTICATED', message: 'Sign in to continue' } })).toEqual({
+      go_state: 'failed',
+      go_message: 'Sign in to continue',
+    });
+    expect(goVariables(200, { go: { state: 'maybe' } }).go_state).toBe('failed');
+  });
+
+  it('starts every press at working, so a stale ready can never carry over', () => {
+    expect(GO_WORKING.go_state).toBe('working');
+  });
+});
+
+describe('goBody (PRD-18)', () => {
+  const NOW = Date.parse('2026-12-06T19:00:00Z');
+
+  it('needs neither preset nor title: an existing prepared broadcast is reused without one', () => {
+    const { body, error } = goBody({ start: 'now' }, NOW);
+    expect(error).toBeUndefined();
+    expect(body).toEqual({ scheduledStartTime: new Date(NOW).toISOString() });
+  });
+
+  it('builds the same body as prepare when a preset is chosen', () => {
+    const { body } = goBody({ presetId: 'friday', start: 'now', privacyStatus: 'unlisted' }, NOW);
+    expect(body).toMatchObject({ presetId: 'friday', privacyStatus: 'unlisted' });
+  });
+
+  it('refuses an unreadable start time before anything is sent', () => {
+    expect(goBody({ start: 'whenever' }, NOW).error).toBeTruthy();
   });
 });

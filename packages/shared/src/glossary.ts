@@ -306,7 +306,7 @@ export function describeTarget(
  * lands on a broadcast nobody named. The dashboard shows that evidence; the surface showed none of
  * it, and a press looked identical either way.
  */
-export type TargetState = "live" | "pinned" | "guessed" | "legacy" | "unknown" | "none";
+export type TargetState = "live" | "pinned" | "guessed" | "unknown" | "none";
 
 export interface TargetStateTerm {
   /** Display name for the state, short enough for a key. */
@@ -331,11 +331,6 @@ export const TARGET_STATE_GLOSSARY: Record<TargetState, TargetStateTerm> = {
     meaning:
       "Nothing is on air and nothing is pinned, so edits land on the upcoming broadcast the app ranked highest — which may not be the one you start. Pin the right one on the Broadcasts page to be sure.",
   },
-  legacy: {
-    label: "Channel default",
-    meaning:
-      "Nothing is on air and nothing is scheduled, so edits land on this channel's old default broadcast — the one YouTube made automatically for channels enabled before September 2020. It is not in the Broadcasts list, so there is nothing to pin; schedule a broadcast to edit one you chose.",
-  },
   unknown: {
     label: "Not known yet",
     meaning:
@@ -351,8 +346,6 @@ export const TARGET_STATE_GLOSSARY: Record<TargetState, TargetStateTerm> = {
 export interface TargetStateStatus extends BroadcastStatusFlags {
   title: string | null;
   broadcastId: string | null;
-  /** True when the resolved target is the channel's legacy default broadcast (issue 076). */
-  persistentTarget?: boolean;
 }
 
 /**
@@ -403,9 +396,6 @@ function resolveTargetState(
   // and would name a target with no title to name.
   if (!status.broadcastId) return "unknown";
   if (pin?.id === status.broadcastId) return "pinned";
-  // The legacy default broadcast is not a ranking among upcoming broadcasts, so `guessed`'s
-  // remedy — pin the right one — points at a list this target is not in.
-  if (status.persistentTarget) return "legacy";
   return "guessed";
 }
 

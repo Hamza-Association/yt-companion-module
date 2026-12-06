@@ -1,7 +1,8 @@
 import type { youtube_v3 } from "googleapis";
 import { AppError } from "../core/errors.js";
 import { mapYouTubeError } from "./client.js";
-import { BROADCAST_PARTS, writeBroadcast } from "./broadcastWrite.js";
+import { BROADCAST_PARTS } from "./broadcastWrite.js";
+import { writeBroadcastWithCategory } from "./category.js";
 import type { BroadcastResource, ResolvedPlan } from "../core/resolve.js";
 
 // Dedupe noisy warnings across the 60s refresh loop — only log when the situation changes.
@@ -47,6 +48,7 @@ const STALE_UPCOMING_MS = 12 * 60 * 60 * 1000;
  */
 export type { TargetConflict } from "../storage/schema.js";
 import type { TargetConflict } from "../storage/schema.js";
+import { isolate } from "@app/shared";
 
 export interface TargetResolution extends TargetInfo {
   /** Non-null when the pick is ambiguous — surfaced to the operator, never thrown. */
@@ -57,13 +59,6 @@ export interface TargetResolution extends TargetInfo {
    * start the show" apart from "someone is creating broadcasts behind my back".
    */
   autoStartMint: boolean;
-  /**
-   * The pick is the channel's legacy default broadcast — the one YouTube auto-created for
-   * channels enabled before 2020-09-01 — rather than a scheduled broadcast. Surfaces use it to
-   * stop telling the operator to pin a broadcast that appears in no list they can pin from
-   * (issue 076).
-   */
-  persistent: boolean;
 }
 
 /** True when `b` looks like the broadcast YouTube mints as an auto-start session begins. */
@@ -158,7 +153,7 @@ function conflictAmong(
 
   return {
     code: "MULTIPLE_UPCOMING",
-    message: `${candidates.length} upcoming broadcasts exist — edits target “${chosen.snippet?.title ?? chosen.id}”, which may not be the one you start. Delete the strays to be sure.`,
+    message: `${candidates.length} upcoming broadcasts exist — edits target “${isolate(chosen.snippet?.title ?? chosen.id)}”, which may not be the one you start. Delete the strays to be sure.`,
     ids: candidates.map((b) => b.id!).filter(Boolean),
   };
 }
@@ -166,23 +161,32 @@ function conflictAmong(
 /**
  * Resolves the metadata target (PRD §2, §6):
  *   State B (Live):  the currently active broadcast.
- *   State A (Idle):  a scheduled (upcoming) broadcast, or the channel's persistent
- *                    broadcast container — whichever exists.
- * Throws NO_TARGET_FOUND if none exist.
+ *   State A (Idle):  a scheduled (upcoming) broadcast.
+ * Throws NO_TARGET_FOUND if neither exists.
  *
- * `broadcastStatus: active` covers a broadcast that is currently streaming. A channel
- * that has scheduled a stream but not gone live yet only shows up under `upcoming`, and
- * the legacy "default stream" only shows up under `broadcastType: persistent` — so we
- * fall through all three before giving up.
+ * `broadcastStatus: active` covers a broadcast that is currently streaming; a channel that has
+ * scheduled a stream but not gone live yet only shows up under `upcoming`.
+ *
+ * There used to be a third list, `broadcastType: persistent`, for the "Stream now" default
+ * broadcast. YouTube stopped creating those on 2020-09-01 and the list "returns empty results
+ * because the Stream Now workflow is deprecated" (liveBroadcasts.list docs), so it cost a unit on
+ * every refresh that found nothing active or upcoming, and could never match. Removed in PRD-18.
  */
 export async function resolveTarget(
   yt: youtube_v3.Youtube,
   now: number = Date.now(),
   pinnedId: string | null = null,
+  /**
+   * Hears each status list as it is read (PRD-18): `active` always, `upcoming` only when nothing
+   * is live. That is how the background refresh computes "will anything air?" from the calls it
+   * already makes, without spending another unit on it.
+   */
+  onList?: (status: "active" | "upcoming", items: youtube_v3.Schema$LiveBroadcast[]) => void,
 ): Promise<TargetResolution> {
   // Note: broadcastStatus and mine are mutually exclusive (API returns 400). Status
   // queries are already scoped to the authenticated channel, so mine is not needed.
   const active = await listBroadcasts(yt, { broadcastStatus: "active" });
+  onList?.("active", active);
   if (active.length > 0) {
     if (active.length > 1) {
       // Multiple active broadcasts (missed transition / simulcast). Pick the most
@@ -199,7 +203,6 @@ export async function resolveTarget(
       isLive: true,
       conflict: null,
       autoStartMint: false,
-      persistent: false,
     };
   }
 
@@ -207,6 +210,7 @@ export async function resolveTarget(
   // "ready"/"testing" (bound to an encoder) over a freshly "created" stub — then the one
   // starting soonest, ignoring leftovers scheduled long in the past.
   const upcoming = await listBroadcasts(yt, { broadcastStatus: "upcoming" });
+  onList?.("upcoming", upcoming);
 
   // An explicit pin ends the discussion: the operator looked at the same list and told us which
   // one is theirs. Ranking heuristics only exist because that answer is usually unavailable.
@@ -224,7 +228,6 @@ export async function resolveTarget(
         isLive: false,
         conflict: shared?.code === "SHARED_STREAM_KEY" ? shared : null,
         autoStartMint: isAutoStartMint(pinned, now),
-        persistent: false,
       };
     }
     // The pin names a broadcast that is no longer upcoming — deleted, or already completed. Fall
@@ -236,7 +239,7 @@ export async function resolveTarget(
     const gone: TargetConflict = {
       code: "PINNED_TARGET_GONE",
       message: fallback
-        ? `The broadcast you pinned no longer exists — edits are back to targeting “${fallback.chosen.snippet?.title ?? fallback.chosen.id}”, chosen automatically. Pin the right one again.`
+        ? `The broadcast you pinned no longer exists — edits are back to targeting “${isolate(fallback.chosen.snippet?.title ?? fallback.chosen.id)}”, chosen automatically. Pin the right one again.`
         : "The broadcast you pinned no longer exists, and there is no other upcoming broadcast to fall back to.",
       ids: [pinnedId, ...(fallback?.chosen.id ? [fallback.chosen.id] : [])],
     };
@@ -250,26 +253,9 @@ export async function resolveTarget(
         isLive: false,
         conflict: gone,
         autoStartMint: isAutoStartMint(fallback.chosen, now),
-        persistent: false,
       };
     }
-    // Nothing upcoming at all. Fall through to the persistent branch below, carrying the
-    // conflict so the operator still learns their pin is dead rather than only seeing
-    // NO_TARGET_FOUND.
-    const persistentOnly = await listBroadcasts(yt, {
-      broadcastType: "persistent",
-      mine: true,
-    });
-    if (persistentOnly.length > 0) {
-      persistentOnly.sort((a, b) => createTimeMs(b) - createTimeMs(a));
-      return {
-        id: persistentOnly[0].id!,
-        isLive: false,
-        conflict: gone,
-        autoStartMint: false,
-        persistent: true,
-      };
-    }
+    // Nothing upcoming at all: there is nothing to edit, pinned or not.
     throw new AppError("NO_TARGET_FOUND");
   }
 
@@ -286,26 +272,6 @@ export async function resolveTarget(
       isLive: false,
       conflict: picked.conflict,
       autoStartMint: isAutoStartMint(picked.chosen, now),
-      persistent: false,
-    };
-  }
-
-  // Legacy only: YouTube stopped auto-creating persistent "default" broadcasts on 2020-09-01,
-  // so this branch is empty on any channel enabled for live since then. Kept for the older
-  // channels that still have one.
-  const persistent = await listBroadcasts(yt, {
-    broadcastType: "persistent",
-    mine: true,
-  });
-  if (persistent.length > 0) {
-    // Prefer the most recently created persistent container if several exist.
-    persistent.sort((a, b) => createTimeMs(b) - createTimeMs(a));
-    return {
-      id: persistent[0].id!,
-      isLive: false,
-      conflict: null,
-      autoStartMint: false,
-      persistent: true,
     };
   }
 
@@ -382,9 +348,10 @@ export async function getBroadcast(
 
 /**
  * Applies a resolved plan (PRD §3.3, §6):
- *   1. writeBroadcast — the one guarded liveBroadcasts.update path (issue 056).
- *   2. videos.update — snippet.categoryId, if a category was resolved.
- *   3. liveBroadcasts.bind — bind the stream, if a streamBoundId was resolved.
+ *   1. writeBroadcast — the one guarded liveBroadcasts.update path (issue 056), carrying
+ *      snippet.categoryId when a category was resolved (PRD-18); `videos.update` only when
+ *      YouTube's answer shows the category did not land on the broadcast.
+ *   2. liveBroadcasts.bind — bind the stream, if a streamBoundId was resolved.
  */
 export async function applyPlan(
   yt: youtube_v3.Youtube,
@@ -394,38 +361,10 @@ export async function applyPlan(
   if (!broadcastId)
     throw new AppError("NO_TARGET_FOUND", "Resolved broadcast has no id");
 
-  await writeBroadcast(yt, plan.original, plan.broadcast);
-
-  if (plan.categoryId !== null) {
-    await updateVideoCategory(yt, broadcastId, plan.categoryId);
-  }
+  await writeBroadcastWithCategory(yt, plan.original, plan.broadcast, plan.categoryId);
 
   if (plan.streamBoundId !== null) {
     await bindStream(yt, broadcastId, plan.streamBoundId);
-  }
-}
-
-/**
- * Category lives on the video resource, not the broadcast. A read-modify-write on the
- * video snippet keeps title/description consistent and preserves other snippet fields.
- */
-async function updateVideoCategory(
-  yt: youtube_v3.Youtube,
-  videoId: string,
-  categoryId: string,
-): Promise<void> {
-  try {
-    const res = await yt.videos.list({ part: ["snippet"], id: [videoId] });
-    const snippet = res.data.items?.[0]?.snippet;
-    if (!snippet)
-      throw new AppError("NO_TARGET_FOUND", `Video ${videoId} not found`);
-    snippet.categoryId = categoryId;
-    await yt.videos.update({
-      part: ["snippet"],
-      requestBody: { id: videoId, snippet },
-    });
-  } catch (err) {
-    throw mapYouTubeError(err);
   }
 }
 

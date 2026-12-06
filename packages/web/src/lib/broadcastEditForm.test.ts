@@ -44,7 +44,7 @@ describe("editDiff", () => {
   it("does not read a broadcast scheduled on the half-minute as a retiming of itself", () => {
     // Auto-start mints and Studio's "Stream now" leave seconds on the scheduled time; the field
     // has no seconds, so the form opens on 18:00 and once compared unequal to its own 18:00:30 —
-    // a retiming, a 50-unit write and a reordered will-air ranking, with nothing touched.
+    // a retiming, a needless write and a reordered will-air ranking, with nothing touched.
     const odd = { ...view, scheduledStartTime: "2026-09-06T18:00:30.000Z" };
     expect(editDiff(odd, formFrom(odd))).toEqual({});
   });
@@ -58,11 +58,19 @@ describe("editDiff", () => {
 });
 
 describe("describeEditCost", () => {
-  it("names the read the whole resource has to be re-sent from", () => {
-    expect(describeEditCost({ title: "Harvest service" })).toContain("51");
+  it("names the read the whole resource has to be re-sent from, and the write", () => {
+    expect(describeEditCost({ title: "Harvest service" })).toBe(
+      "Costs 2 of the day's 10,000 quota units — read the broadcast, write it back whole.",
+    );
   });
 
-  it("adds the category's own read and write, because it is a second resource", () => {
-    expect(describeEditCost({ category: "29" })).toContain("52");
+  it("puts the category in the broadcast write, and names the 51 the video fallback would add", () => {
+    const text = describeEditCost({ category: "29" });
+    expect(text).toContain("Costs 2 of the day's 10,000 quota units");
+    expect(text).toContain("51 more");
+  });
+
+  it("adds 1 for a rebind", () => {
+    expect(describeEditCost({ streamId: "s2" })).toContain("Costs 2 of");
   });
 });

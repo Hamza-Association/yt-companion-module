@@ -9,6 +9,14 @@ import { categoryForCode, levelForCode, type Logger } from "./logger.js";
 import { isFastWindow, pollIntervalMs, type CadenceInput } from "./pollCadence.js";
 import { readIngestion } from "../youtube/ingestion.js";
 import { eligibilityRefusal, isEligibilityError, noteRidingMode } from "../youtube/eligibility.js";
+import { listWhatWillAir } from "../youtube/willAir.js";
+import { isolate, type AirSnapshot } from "@app/shared";
+
+/** The status lists one refresh read, as resolution hands them over. Null means "not read". */
+interface ListsRead {
+  active: youtube_v3.Schema$LiveBroadcast[] | null;
+  upcoming: youtube_v3.Schema$LiveBroadcast[] | null;
+}
 
 /**
  * Holds the state served to Companion feedback endpoints (PRD §5.4). All feedback reads
@@ -227,11 +235,16 @@ export class StateCache {
     // we are about to read stale, and reconciling a fresh preset against a pre-action title would
     // clear it the instant it was pressed. See reconcileActivePreset.
     const presetEpoch = this.presetEpoch;
+    // Filled in by resolution as it reads, so the air readout costs no call of its own (PRD-18).
+    const lists: ListsRead = { active: null, upcoming: null };
     try {
       const { conflict, ...target } = await resolveTarget(
         this.yt,
         Date.now(),
         this.store.get().targetPin?.id ?? null,
+        (status, items) => {
+          lists[status] = items;
+        },
       );
       const broadcast = await getBroadcast(this.yt, target.id);
       const status = toStatus(broadcast);
@@ -249,12 +262,13 @@ export class StateCache {
       // the latch now cleared) reconciles and drops it.
       const replaying = this.replayEligible(previous, target);
       await this.writeCache({
-        status: { ...status, noTarget: false, persistentTarget: target.persistent },
+        status: { ...status, noTarget: false },
         health: "ok",
         healthMessage: null,
         lastRefreshedAt: new Date().toISOString(),
         targetConflict: conflict ?? (first ? null : driftConflict(previous, target)),
         lastTargetId: target.id,
+        air: this.airFrom(lists),
         // Read before this write lands, so it compares against the preset recorded so far.
         ...(replaying
           ? {}
@@ -266,7 +280,7 @@ export class StateCache {
       await this.noteGoLive(target);
     } catch (err) {
       const mapped = mapYouTubeError(err);
-      // An idle channel with no active/persistent broadcast is an expected state, not a
+      // An idle channel with no active or upcoming broadcast is an expected state, not a
       // health failure. Keep health green and flag it as "no target" rather than
       // escalating toward auth_error (PRD §5.4 is about API failures, not empty results).
       if (mapped.code === "NO_TARGET_FOUND") {
@@ -281,7 +295,6 @@ export class StateCache {
             privacyStatus: null,
             isLive: false,
             noTarget: true,
-            persistentTarget: false,
           },
           health: "ok",
           healthMessage: null,
@@ -291,6 +304,8 @@ export class StateCache {
           // broadcast created — the normal way a show is set up — look like drift.
           targetConflict: null,
           lastTargetId: null,
+          // Both lists were read and both were empty, which is exactly "nothing will air".
+          air: this.airFrom(lists),
           // No broadcast at all, so no preset is on air either — unless the preset was written to
           // a broadcast this refresh simply could not see. An empty list is routinely transient
           // during the upcoming -> active handover, and clearing on it drops the preset for good
@@ -501,7 +516,7 @@ export class StateCache {
         level: "info",
         category: "action",
         code: null,
-        message: `YouTube started a new broadcast — re-applied your metadata${pending.payload.title ? ` (“${pending.payload.title}”)` : ""}`,
+        message: `YouTube started a new broadcast — re-applied your metadata${pending.payload.title ? ` (“${isolate(pending.payload.title)}”)` : ""}`,
       });
     } catch (err) {
       const mapped = mapYouTubeError(err);
@@ -541,6 +556,23 @@ export class StateCache {
       return;
     }
     await this.setActivePreset(c.activePresetId, c.activePresetTitle, targetId);
+  }
+
+  /**
+   * "Will anything air?" from the lists this refresh read (PRD-18). The keys are not read, so the
+   * operator's default key is taken as stated. Leftovers are judged against the ownership record,
+   * because only it knows which broadcasts this app made. Null when resolution read nothing.
+   */
+  private airFrom(lists: ListsRead): AirSnapshot | null {
+    if (lists.active === null) return null;
+    const state = this.store.get();
+    return listWhatWillAir({
+      active: lists.active,
+      upcoming: lists.upcoming,
+      streams: null,
+      defaultStreamBoundId: state.defaults.defaultStreamBoundId,
+      appCreatedIds: new Set(state.preparedBroadcasts.map((p) => p.id)),
+    }).air;
   }
 
   /**

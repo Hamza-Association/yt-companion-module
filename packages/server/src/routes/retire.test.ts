@@ -137,7 +137,7 @@ describe("POST /api/dashboard/broadcasts/retire", () => {
     const body = (await res.json()) as { retired: PreparedBroadcast[]; quotaUnits: number };
     expect(state.deleted).toEqual(["ours-1"]);
     expect(body.retired).toHaveLength(1);
-    expect(body.quotaUnits).toBe(51);
+    expect(body.quotaUnits).toBe(2);
   });
 
   // The guard issue 071 deliberately did *not* relax. An operator pressing Delete on a row they
@@ -245,7 +245,7 @@ describe("DELETE /api/dashboard/broadcasts/:id", () => {
     expect(body.appCreated).toBe(false);
     expect(store.get().preparedBroadcasts.map((p) => p.id)).toEqual(["ours-1"]);
     // One read to learn what it is and whether it has aired, plus the write.
-    expect(body.quotaUnits).toBe(51);
+    expect(body.quotaUnits).toBe(2);
   });
 
   it("asks the question first for one it did not make, and says it cannot vouch for the link", async () => {
@@ -381,7 +381,7 @@ describe("DELETE /api/dashboard/broadcasts/:id", () => {
     const url = await mount(state);
 
     const res = await del(url, "ours-1", { confirm: true });
-    expect(((await res.json()) as any).quotaUnits).toBe(51);
+    expect(((await res.json()) as any).quotaUnits).toBe(2);
   });
 
   it("refuses one it already retired, when YouTube agrees it is gone", async () => {
@@ -418,7 +418,7 @@ describe("POST /api/dashboard/broadcasts/prepare, with cleanup", () => {
     expect(state.inserts).toHaveLength(1);
     // The sweep's read and its delete are calls this press made, so the cost it reports has to
     // count them — otherwise the number on screen disagrees with the quota tracker.
-    expect(((await res.json()) as any).quotaUnits).toBe(100 + 51);
+    expect(((await res.json()) as any).quotaUnits).toBe(2 + 2);
   });
 
   it("still creates the broadcast when the sweep itself fails", async () => {
