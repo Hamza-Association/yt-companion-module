@@ -58,6 +58,11 @@ export interface CategoryWriteHooks {
    * fails does not undo it, so a caller that says what was saved needs to know it happened.
    */
   onBroadcastWritten?: () => void;
+  /**
+   * Called once the video fallback has landed, with the category the video had before it (null
+   * when it reported none). What undo keeps on a channel whose broadcast does not report one.
+   */
+  onVideoCategoryReplaced?: (before: string | null) => void;
 }
 
 /**
@@ -99,7 +104,8 @@ export async function writeBroadcastWithCategory(
   if (!id) throw new AppError("NO_TARGET_FOUND", "Resolved broadcast has no id");
   spend("videos.list");
   spend("videos.update");
-  await setVideoCategory(yt, id, categoryId);
+  const before = await setVideoCategory(yt, id, categoryId);
+  hooks.onVideoCategoryReplaced?.(before);
   return "video";
 }
 
@@ -109,39 +115,25 @@ export async function writeBroadcastWithCategory(
  *
  * Costs a `videos.list` (1) and a `videos.update` (50). Written once here; it used to be three
  * copies, one per caller.
+ *
+ * Returns the category the read found — the one this write replaced — or null when the video
+ * reported none. Undo keeps it, so remembering the old category costs no read of its own.
  */
 export async function setVideoCategory(
   yt: youtube_v3.Youtube,
   videoId: string,
   categoryId: string,
-): Promise<void> {
-  try {
-    const res = await yt.videos.list({ part: ["snippet"], id: [videoId] });
-    const snippet = res.data.items?.[0]?.snippet;
-    if (!snippet) throw new AppError("NO_TARGET_FOUND", `Video ${videoId} not found`);
-    snippet.categoryId = categoryId;
-    await yt.videos.update({ part: ["snippet"], requestBody: { id: videoId, snippet } });
-  } catch (err) {
-    throw mapYouTubeError(err);
-  }
-}
-
-/**
- * The category on the video resource, for a caller that needs to know it and found no
- * `snippet.categoryId` on the broadcast. One `videos.list` (1 unit).
- *
- * Null when the video reports none, and null when the read fails: every caller asks in order to
- * remember something, never to decide whether to write, so a failed read must not stop the write
- * it precedes. A failure that matters (auth, quota) fails that write too, loudly.
- */
-export async function readVideoCategory(
-  yt: youtube_v3.Youtube,
-  videoId: string,
 ): Promise<string | null> {
   try {
     const res = await yt.videos.list({ part: ["snippet"], id: [videoId] });
-    return categoryOf(res.data.items?.[0]);
-  } catch {
-    return null;
+    const video = res.data.items?.[0];
+    const snippet = video?.snippet;
+    if (!snippet) throw new AppError("NO_TARGET_FOUND", `Video ${videoId} not found`);
+    const before = categoryOf(video);
+    snippet.categoryId = categoryId;
+    await yt.videos.update({ part: ["snippet"], requestBody: { id: videoId, snippet } });
+    return before;
+  } catch (err) {
+    throw mapYouTubeError(err);
   }
 }

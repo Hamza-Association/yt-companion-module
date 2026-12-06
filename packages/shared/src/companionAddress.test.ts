@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkFillRedirect, parseCompanionAddress } from "./companionAddress.js";
+import { checkFillRedirect, isCompanionShorthand, parseCompanionAddress } from "./companionAddress.js";
 
 /**
  * The "Companion address" setting: where the fill page may send the operator back to. An origin
@@ -65,6 +65,13 @@ describe("checkFillRedirect", () => {
     });
   });
 
+  it("reads the shorthand the same way however it is typed", () => {
+    expect(isCompanionShorthand(" Companion ")).toBe(true);
+    expect(isCompanionShorthand("COMPANION")).toBe(true);
+    expect(isCompanionShorthand("companions")).toBe(false);
+    expect(checkFillRedirect(" Companion ", SAVED)).toEqual(checkFillRedirect("companion", SAVED));
+  });
+
   it("refuses redirect=companion when no address is saved, pointing at the setting", () => {
     const verdict = checkFillRedirect("companion", UNSET);
     expect(verdict.ok).toBe(false);
@@ -91,6 +98,11 @@ describe("checkFillRedirect", () => {
     "http://[fc00::1]",
     "http://companion.local:8000",
     "https://stream-pc.local/",
+    // Tailscale's addresses (CGNAT, 100.64.0.0/10) and link-local.
+    "http://100.64.0.1:8000",
+    "http://100.101.102.103:8000/tablet",
+    "http://100.127.255.254",
+    "http://169.254.10.20:8000",
   ])("allows %s", (raw) => {
     const verdict = checkFillRedirect(raw, SAVED);
     expect(verdict).toEqual({ ok: true, url: new URL(raw).href });
@@ -122,6 +134,11 @@ describe("checkFillRedirect", () => {
     "http://172.15.0.1",
     "http://11.0.0.1",
     "http://192.169.0.1",
+    "http://100.63.255.255",
+    "http://100.128.0.1",
+    "http://169.253.0.1",
+    // A Tailscale MagicDNS name is a name: it needs the Companion address, like any domain.
+    "http://stream-pc.tail1234.ts.net:8000",
     "http://[fe80::1]",
     "http://[::ffff:7f00:1]",
     "http://localhost.evil.example",

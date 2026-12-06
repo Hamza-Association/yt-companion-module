@@ -57,6 +57,12 @@ export const undoSnapshotSchema = z.object({
   /** Title of the state being replaced — shown on the dashboard's undo affordance. */
   label: z.string().nullable().default(null),
   capturedAt: z.string(),
+  /**
+   * True when that change set a category but nothing said which one it replaced (the broadcast
+   * did not report one and no video read ran). Undo then restores the rest and says on the
+   * activity feed that the category stayed, instead of leaving it standing without a word.
+   */
+  categoryUnknown: z.boolean().optional(),
 });
 export type UndoSnapshot = z.infer<typeof undoSnapshotSchema>;
 

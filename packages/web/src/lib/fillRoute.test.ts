@@ -77,6 +77,12 @@ describe("buildFillUrl", () => {
     );
   });
 
+  it("reads the shorthand as the fill page does, trimmed and in any case, and writes it plainly", () => {
+    expect(buildFillUrl("http://host", "p1", " Companion ")).toBe(
+      "http://host/fill?preset=p1&redirect=companion",
+    );
+  });
+
   it("drops a non-http(s) redirect", () => {
     expect(buildFillUrl("http://host", "p1", "javascript:alert(1)")).toBe(
       "http://host/fill?preset=p1",
