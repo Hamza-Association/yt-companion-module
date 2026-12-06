@@ -12,6 +12,11 @@ on:
     branches:
       - main
 
+# This workflow only reads the repo. Stated rather than left to the repository default, which may
+# be read/write: every step here runs dependency code (`npm ci`, the test suite) on pull requests.
+permissions:
+  contents: read
+
 # One in-flight run per ref. Pushing twice to a PR supersedes the first run, and there is nothing
 # to learn from finishing it.
 concurrency:

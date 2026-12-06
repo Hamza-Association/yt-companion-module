@@ -6,6 +6,16 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import type { Preset, PresetActionResult } from "../api.js";
 import { PresetFillModal } from "./PresetFillModal.js";
 
+// Node 25+ ships its own `localStorage` global, and without `--localstorage-file` reading it
+// gives `undefined`. vitest's jsdom environment only fills in globals that are missing, so on
+// those Node versions jsdom's working Storage never replaces it and every test here died in
+// `beforeEach`. CI runs Node 22, where the global does not exist, so it never showed there.
+// Point the global at jsdom's own Storage when Node's is unusable; a no-op on Node 22.
+if (typeof localStorage === "undefined") {
+  const dom = (globalThis as { jsdom?: { window: { localStorage: Storage } } }).jsdom;
+  if (dom) vi.stubGlobal("localStorage", dom.window.localStorage);
+}
+
 afterEach(cleanup);
 beforeEach(() => localStorage.clear());
 
