@@ -45,7 +45,9 @@ Open the **Presets** tab for ready-made buttons — the quickest way to build a 
   privacy toggle, undo, refresh, the API kill-switch toggle, and the *Prepare tonight's broadcast*
   key with its *Prepared broadcast* readout beside it. Set the preset and start time on the
   prepare key after dropping it: it ships with neither, because a button that guessed them would
-  create a public broadcast from a guess.
+  create a public broadcast from a guess. Also here: *Will anything air?* (red when nothing will,
+  amber when a broadcast this app did not make is on the OBS key) and the *Prepare and go* key
+  (see **Going live from one key** below).
 
 Every dropped button stays fully editable afterwards.
 
@@ -88,10 +90,23 @@ ingestion key), `unbound` (made, but nothing the encoder sends will reach it) or
 `target_state` / `target_title` / `target_label` say **where the next press will land, and how
 that target was chosen** — `live` (a broadcast is airing, so the target is not in doubt), `pinned`
 (you named it on the Broadcasts page), `guessed` (nothing on air and nothing pinned, so the app
-ranked the upcoming broadcasts and picked one), `legacy` (the channel's old default broadcast, on
-channels enabled for live before September 2020 — it is in no list, so there is nothing to pin),
-`unknown` (the app has read nothing from YouTube yet, so where a press lands is not known) or
-`none` (nothing to edit). `target_title` names the broadcast. See **Where a press lands** below.
+ranked the upcoming broadcasts and picked one), `unknown` (the app has read nothing from YouTube
+yet, so where a press lands is not known) or `none` (nothing to edit). `target_title` names the
+broadcast. See **Where a press lands** below.
+
+`air_state` / `air_label` / `air_title` answer **"if OBS starts now, what airs?"** — `on-air`,
+`will-air` (one broadcast is on the key OBS pushes to with auto-start on; `air_title` names it),
+`contested` (two or more are, and YouTube picks which), `nothing` (none is: OBS would send video
+that YouTube puts on no broadcast) or `unknown` (the app has not read the channel, or has no
+default ingestion key set). Only a broadcast on OBS's key with auto-start on airs when OBS starts.
+
+`studio_leftovers` / `studio_leftover_title` count and name the broadcasts on OBS's key that this
+app **did not make** — usually YouTube Studio's, made when its Stream tab was opened, carrying the
+previous show's title and often public. The app never deletes them for you; the Broadcasts page
+flags them and has the delete.
+
+`go_state` / `go_message` hold the last **Prepare and go** answer: `working`, `ready`, `refused`
+or `failed`, and why. Only `ready` means starting OBS airs this app's broadcast.
 
 `last_error` holds the code + message of the most recent **failed** action (e.g.
 `INVALID_PRESET: no such preset`, `MISSING_TEMPLATE_VARS: …`). By default action errors surface
@@ -130,6 +145,13 @@ changes when another action fails, so the last failure stays visible.
   on one stream key, a stray upcoming event), while this fires whenever the aim was inferred at
   all — usually correctly. Different colour for that reason: one colour for both would train you
   to ignore the one that matters. Pair it with `$(ytmeta:target_title)`.
+- **Nothing will air** — red, true when no upcoming broadcast is both on OBS's key and set to
+  auto-start, so starting OBS airs nothing. It stays off while the app has not read the channel:
+  not known is not nothing.
+- **Studio leftover on the OBS key** — amber, true when a broadcast this app did not make is on
+  OBS's key. Pair it with `$(ytmeta:studio_leftover_title)`.
+- **Prepare-and-go answer is…** — lights on the last *Prepare and go* answer you pick: *Working*,
+  *Ready*, *Refused*, *Failed*.
 - **Health color (auto)** — recolors a key to the current middleware health, no config:
 
   | health | meaning | key color |
@@ -159,11 +181,32 @@ detected automatically — the status pill and `health` reflect it without a but
 ingestion key OBS already holds, and puts its share link on `$(ytmeta:prepared_url)`. One press,
 no screen. The *Start time* option takes `19:30` (tonight, in this machine's time zone — already
 past by under an hour it stays today, past by more it rolls to tomorrow), `+45m`, `+2h`, `now`, or
-a full date and time; YouTube requires a start on every broadcast it creates. Costs ~100 quota
-units (~150 with a category). It is a deliberate press that puts a public link into the world, and
+a full date and time; YouTube requires a start on every broadcast it creates. Costs 2 quota units
+(51 more if YouTube needs the category set on the video instead). It is a deliberate press that puts a public link into the world, and
 never a side effect of applying a preset. If YouTube refuses the channel — *riding along*, when it
 will not let this channel create broadcasts — the refusal lands on `last_error` in YouTube's own
 words rather than the press quietly doing nothing.
+
+**Prepare and go** — makes sure the show will air, without opening Studio. It reuses a broadcast
+this app already prepared that is on OBS's key with auto-start on; only when there is none does it
+create one from the chosen preset (start `now` by default) and attach it to the key. Pressing
+twice never makes two. It **refuses**, and `go_state` reads `refused`, when something public that
+neither the button nor its preset chose could air: a public Studio leftover on the key, or a
+broadcast that would be created public with no privacy chosen. It **never starts OBS** itself.
+
+### Going live from one key
+
+A module preset cannot carry another connection's action, so starting OBS is added by hand. Needs
+Companion 4.0 or later and the OBS module connected:
+
+1. Drop **Prepare and go** from the presets and set its preset and privacy.
+2. On that key, replace its press action with an internal **Action Group** set to **Sequential**.
+   Put *Prepare and go* inside it first. A sequential group waits for each action to finish.
+3. Inside the group, after it, add an internal **Logic: If** whose condition checks that
+   `$(ytmeta:go_state)` equals `ready`, with **OBS: Start Streaming** as its action.
+
+Never put *Start Streaming* straight after *Prepare and go* without the *If*: a refusal would not
+stop it. Anything but `ready` (refused, failed, the app unreachable) leaves OBS alone.
 
 ### Where a press lands
 

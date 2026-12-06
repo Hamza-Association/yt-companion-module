@@ -243,13 +243,13 @@ describe("sweepBroadcasts", () => {
 
     expect(listed.map((page) => page.length)).toEqual([50, 10]);
     expect(deleted).toHaveLength(60);
-    expect(result.quotaUnits).toBe(2 + 60 * 50);
+    expect(result.quotaUnits).toBe(2 + 60);
   });
 
   it("charges the read and each delete against the quota estimate it reports", async () => {
     const { yt } = fakeYt({ items: [remote()] });
     const result = await sweepBroadcasts(yt, [record()], { now: NOW });
-    expect(result.quotaUnits).toBe(1 + 50);
+    expect(result.quotaUnits).toBe(1 + 1);
   });
 });
 

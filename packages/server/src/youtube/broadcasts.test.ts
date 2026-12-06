@@ -15,17 +15,23 @@ const hoursAhead = (h: number) => new Date(NOW + h * 3600_000).toISOString();
 
 /**
  * A minimal fake of the YouTube client's liveBroadcasts.list, keyed on the query the
- * production code sends: active status, upcoming status, or persistent type.
+ * production code sends: active status, upcoming status, or by id. `persistent` is what a
+ * `broadcastType: "persistent"` query would return — offered so a test can prove the code no
+ * longer asks (PRD-18); `queries` records every query made.
  */
-function fakeYt(sets: {
-  active?: youtube_v3.Schema$LiveBroadcast[];
-  upcoming?: youtube_v3.Schema$LiveBroadcast[];
-  persistent?: youtube_v3.Schema$LiveBroadcast[];
-  byId?: youtube_v3.Schema$LiveBroadcast[];
-}): youtube_v3.Youtube {
+function fakeYt(
+  sets: {
+    active?: youtube_v3.Schema$LiveBroadcast[];
+    upcoming?: youtube_v3.Schema$LiveBroadcast[];
+    persistent?: youtube_v3.Schema$LiveBroadcast[];
+    byId?: youtube_v3.Schema$LiveBroadcast[];
+  },
+  queries: youtube_v3.Params$Resource$Livebroadcasts$List[] = [],
+): youtube_v3.Youtube {
   return {
     liveBroadcasts: {
       list: async (params: youtube_v3.Params$Resource$Livebroadcasts$List) => {
+        queries.push(params);
         let items: youtube_v3.Schema$LiveBroadcast[] = [];
         if (params.id) items = sets.byId ?? [];
         else if (params.broadcastStatus === "active") items = sets.active ?? [];
@@ -50,7 +56,6 @@ describe("resolveTarget (PRD §2/§6 target precedence)", () => {
       isLive: true,
       conflict: null,
       autoStartMint: false,
-      persistent: false,
     });
   });
 
@@ -63,7 +68,6 @@ describe("resolveTarget (PRD §2/§6 target precedence)", () => {
       isLive: false,
       conflict: null,
       autoStartMint: false,
-      persistent: false,
     });
   });
 
@@ -77,22 +81,46 @@ describe("resolveTarget (PRD §2/§6 target precedence)", () => {
     expect((await resolveTarget(yt)).id).toBe("bound");
   });
 
-  it("falls back to the persistent container when nothing is active or upcoming", async () => {
-    const yt = fakeYt({ persistent: [{ id: "persist-1" }] });
-    expect(await resolveTarget(yt)).toEqual({
-      id: "persist-1",
-      isLive: false,
-      conflict: null,
-      autoStartMint: false,
-      // The one branch that reports it: nothing to pin, so no surface should say "pin one".
-      persistent: true,
-    });
+  it("never asks for a persistent broadcast — YouTube stopped making them, and the list is always empty", async () => {
+    // `broadcastType=persistent` "returns empty results because the Stream Now workflow is
+    // deprecated" (liveBroadcasts.list docs). Asking cost a unit on every idle refresh and could
+    // never match, so an idle channel is simply NO_TARGET_FOUND (PRD-18).
+    const queries: youtube_v3.Params$Resource$Livebroadcasts$List[] = [];
+    const yt = fakeYt({ persistent: [{ id: "persist-1" }] }, queries);
+    await expect(resolveTarget(yt)).rejects.toMatchObject({ code: "NO_TARGET_FOUND" });
+    expect(queries.some((q) => q.broadcastType === "persistent")).toBe(false);
   });
 
   it("throws NO_TARGET_FOUND when nothing exists", async () => {
     await expect(resolveTarget(fakeYt({}))).rejects.toMatchObject({
       code: "NO_TARGET_FOUND",
     });
+  });
+
+  // PRD-18: the air readout is computed from the lists resolution already reads, so the
+  // background refresh learns "will anything air?" without a single extra call.
+  it("hands each list it read to the caller, and only those", async () => {
+    const seen: Array<[string, string[]]> = [];
+    const onList = (status: "active" | "upcoming", items: { id?: string | null }[]) =>
+      seen.push([status, items.map((b) => b.id!)]);
+    await resolveTarget(fakeYt({ upcoming: [{ id: "up-1" }] }), NOW, null, onList);
+    expect(seen).toEqual([
+      ["active", []],
+      ["upcoming", ["up-1"]],
+    ]);
+
+    // Live stops at the active list, so the upcoming one is never read and never reported.
+    seen.length = 0;
+    await resolveTarget(fakeYt({ active: [{ id: "live-1" }], upcoming: [{ id: "up-1" }] }), NOW, null, onList);
+    expect(seen).toEqual([["active", ["live-1"]]]);
+  });
+
+  it("reports the lists even when they end in NO_TARGET_FOUND", async () => {
+    const seen: string[] = [];
+    await expect(
+      resolveTarget(fakeYt({}), NOW, null, (status) => seen.push(status)),
+    ).rejects.toMatchObject({ code: "NO_TARGET_FOUND" });
+    expect(seen).toEqual(["active", "upcoming"]);
   });
 
   it("marks a just-created broadcast starting about now as an auto-start mint", async () => {
@@ -196,6 +224,23 @@ describe("pickUpcoming", () => {
     expect(pickUpcoming([tonight, other], NOW)?.conflict?.code).toBe(
       "MULTIPLE_UPCOMING",
     );
+  });
+
+  it("isolates an Arabic title in the conflict message, so the quotes stay on its own side", () => {
+    // Without U+2068…U+2069 around it, an RTL title pulls the surrounding quotes and punctuation
+    // onto the wrong side when the banner renders.
+    const arabic = "صلاة العشاء - الشيخ سعد الشهوبي";
+    const tonight = {
+      ...real,
+      snippet: { ...real.snippet, title: arabic, scheduledStartTime: hoursAhead(1) },
+    };
+    const other = {
+      id: "other",
+      status: { lifeCycleStatus: "ready" },
+      snippet: { scheduledStartTime: hoursAhead(2) },
+      contentDetails: { boundStreamId: "stream-B" },
+    };
+    expect(pickUpcoming([tonight, other], NOW)?.conflict?.message).toContain(`“⁨${arabic}⁩”`);
   });
 
   it("stays quiet when the pick is the auto-start mint — that is the show, not ambiguity", () => {
@@ -357,12 +402,13 @@ describe("resolveTarget with a pinned target", () => {
     expect(resolved.conflict?.ids).toContain("deleted");
   });
 
-  it("reports a gone pin against the persistent container when nothing is upcoming", async () => {
-    const yt = fakeYt({ persistent: [{ id: "persist-1" }] });
-    const resolved = await resolveTarget(yt, NOW, "deleted");
-    expect(resolved.id).toBe("persist-1");
-    expect(resolved.conflict?.code).toBe("PINNED_TARGET_GONE");
-    expect(resolved.persistent).toBe(true);
+  it("does not go looking for a persistent broadcast when the pin is gone and nothing is upcoming", async () => {
+    const queries: youtube_v3.Params$Resource$Livebroadcasts$List[] = [];
+    const yt = fakeYt({ persistent: [{ id: "persist-1" }] }, queries);
+    await expect(resolveTarget(yt, NOW, "deleted")).rejects.toMatchObject({
+      code: "NO_TARGET_FOUND",
+    });
+    expect(queries.some((q) => q.broadcastType === "persistent")).toBe(false);
   });
 
   it("throws NO_TARGET_FOUND when the pin is gone and nothing else exists", async () => {
@@ -561,5 +607,87 @@ describe("applyPlan (issue 056 — one guarded write path)", () => {
     const { yt, bodies } = updateRecordingYt();
     await expect(applyPlan(yt, plan)).rejects.toThrow(/enableAutoStart/);
     expect(bodies).toHaveLength(0);
+  });
+});
+
+/**
+ * Category through the guarded broadcast write (PRD-18), with the 50-unit video write kept as the
+ * fallback until an unlisted live check confirms YouTube takes the field.
+ */
+describe("applyPlan — category on the broadcast", () => {
+  const current = {
+    id: "b1",
+    snippet: { title: "Old", description: "Keep me", scheduledStartTime: "2026-12-06T19:00:00Z" },
+    status: { privacyStatus: "unlisted" },
+    contentDetails: {
+      boundStreamId: "s1",
+      monitorStream: { enableMonitorStream: false, broadcastStreamDelayMs: 0 },
+      enableAutoStart: true,
+    },
+  };
+
+  /** `answer` decides what YouTube's update reply carries; `refuse` rejects a body naming categoryId. */
+  function fakeYt(opts: { answer: "echo" | "empty"; refuseCategory?: boolean }) {
+    const updates: any[] = [];
+    const videoUpdates: any[] = [];
+    const yt = {
+      liveBroadcasts: {
+        update: async (p: { requestBody?: any }) => {
+          updates.push(p.requestBody);
+          if (opts.refuseCategory && p.requestBody?.snippet?.categoryId !== undefined) {
+            throw Object.assign(new Error('Unknown name "categoryId" at \'resource.snippet\''), {
+              response: { status: 400, data: { error: { errors: [{ reason: "badRequest" }] } } },
+            });
+          }
+          return { data: opts.answer === "echo" ? p.requestBody : {} };
+        },
+      },
+      videos: {
+        list: async () => ({ data: { items: [{ snippet: { title: "New", categoryId: "24" } }] } }),
+        update: async (p: { requestBody?: any }) => {
+          videoUpdates.push(p.requestBody);
+          return { data: {} };
+        },
+      },
+    } as unknown as youtube_v3.Youtube;
+    return { yt, updates, videoUpdates };
+  }
+
+  const plan = () =>
+    resolve(current, { title: "New", category: "27" }, { defaultCategory: null, defaultStreamBoundId: null });
+
+  it("sends the category in the broadcast write and spends no video write when YouTube's answer carries it", async () => {
+    const { yt, updates, videoUpdates } = fakeYt({ answer: "echo" });
+    await applyPlan(yt, plan());
+    expect(updates).toHaveLength(1);
+    expect(updates[0].snippet).toMatchObject({ title: "New", description: "Keep me", categoryId: "27" });
+    expect(videoUpdates).toHaveLength(0);
+  });
+
+  it("falls back to the video write when YouTube's answer does not carry the category", async () => {
+    const { yt, videoUpdates } = fakeYt({ answer: "empty" });
+    await applyPlan(yt, plan());
+    expect(videoUpdates).toHaveLength(1);
+    expect(videoUpdates[0]).toMatchObject({ id: "b1", snippet: { categoryId: "27" } });
+  });
+
+  it("retries the broadcast write without the category when YouTube refuses that field, then sets it on the video", async () => {
+    const { yt, updates, videoUpdates } = fakeYt({ answer: "echo", refuseCategory: true });
+    await applyPlan(yt, plan());
+    // The refused write changed nothing; the retry is the write exactly as it was before PRD-18.
+    expect(updates).toHaveLength(2);
+    expect(updates[1].snippet).not.toHaveProperty("categoryId");
+    expect(updates[1].snippet.title).toBe("New");
+    expect(videoUpdates[0]).toMatchObject({ id: "b1", snippet: { categoryId: "27" } });
+  });
+
+  it("leaves the category alone when none was resolved", async () => {
+    const { yt, updates, videoUpdates } = fakeYt({ answer: "empty" });
+    await applyPlan(
+      yt,
+      resolve(current, { title: "New" }, { defaultCategory: null, defaultStreamBoundId: null }),
+    );
+    expect(updates[0].snippet).not.toHaveProperty("categoryId");
+    expect(videoUpdates).toHaveLength(0);
   });
 });

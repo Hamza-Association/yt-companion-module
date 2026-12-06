@@ -27,6 +27,7 @@ export type ErrorCode =
   | "BROADCAST_LIMIT_REACHED"
   | "BROADCAST_STATE_LOCKED"
   | "CONFIRMATION_REQUIRED"
+  | "GO_REFUSED"
   | "SERVER_ERROR";
 
 const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
@@ -85,6 +86,9 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   // 064). The refusal carries the confirmation text itself, so a caller that is not the dashboard
   // can still put the same question to a person.
   CONFIRMATION_REQUIRED: "This needs to be confirmed before it is done",
+  // Prepare-and-go would not start OBS (PRD-18): something public could air, and nothing asked
+  // for public. Never a fault; the message names the broadcast and what to change.
+  GO_REFUSED: "Not going live: starting OBS now could air something public that nothing asked to be public",
   SERVER_ERROR: "The server could not complete the request",
 };
 

@@ -19,12 +19,16 @@ import { AppError } from "../core/errors.js";
  */
 export const BROADCAST_PARTS = ["id", "snippet", "status", "contentDetails"];
 
-/** Sends the full merged resource back, having checked that it is in fact full. */
+/**
+ * Sends the full merged resource back, having checked that it is in fact full. Returns YouTube's
+ * answer — the resource as it now stands — or null when the reply carried none, so a caller can
+ * check what actually landed (the category fallback reads it, PRD-18).
+ */
 export async function writeBroadcast(
   yt: youtube_v3.Youtube,
   current: BroadcastResource,
   next: BroadcastResource,
-): Promise<void> {
+): Promise<youtube_v3.Schema$LiveBroadcast | null> {
   // Guard before the defaults go in: withMonitorStream cannot tell a monitorStream the caller
   // dropped from one the GET never had, so it must not get the chance to backfill over a loss.
   const dropped = droppedFields(current, next);
@@ -38,10 +42,11 @@ export async function writeBroadcast(
 
   const body = withMonitorStream(next);
   try {
-    await yt.liveBroadcasts.update({
+    const res = await yt.liveBroadcasts.update({
       part: BROADCAST_PARTS,
       requestBody: body as youtube_v3.Schema$LiveBroadcast,
     });
+    return res?.data ?? null;
   } catch (err) {
     throw mapYouTubeError(err);
   }

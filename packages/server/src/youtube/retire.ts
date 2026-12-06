@@ -181,7 +181,7 @@ export async function sweepBroadcasts(
         id: live.slice(i, i + ID_PAGE).map((p) => p.id),
         maxResults: ID_PAGE,
       });
-      result.quotaUnits += QUOTA_COST.read;
+      result.quotaUnits += QUOTA_COST["liveBroadcasts.list"];
       remote.push(...(res.data.items ?? []));
     }
   } catch (err) {
@@ -203,7 +203,7 @@ export async function sweepBroadcasts(
   }
 
   for (const { record, reason } of plan.retire) {
-    result.quotaUnits += QUOTA_COST.write;
+    result.quotaUnits += QUOTA_COST["liveBroadcasts.delete"];
     try {
       await yt.liveBroadcasts.delete({ id: record.id });
     } catch (err) {

@@ -68,7 +68,7 @@ describe("listWhatWillAir", () => {
     const marked = listing.entries.filter((e) => e.willAir);
     expect(marked.map((e) => e.id)).toEqual(["tonight"]);
     expect(marked[0].reason).toBe(
-      "Bound to “OBS key” — the key the encoder pushes to — with auto-start on, so YouTube starts it when the encoder does.",
+      "Bound to “\u2068OBS key\u2069” — the key the encoder pushes to — with auto-start on, so YouTube starts it when the encoder does.",
     );
   });
 
@@ -97,13 +97,13 @@ describe("listWhatWillAir", () => {
 
     expect(listing.entries.some((e) => e.willAir)).toBe(false);
     expect(listing.verdict).toBe(
-      "Nothing will air on its own. No upcoming broadcast is both attached to “OBS key” and set to auto-start, so starting the encoder makes YouTube create a broadcast of its own.",
+      "Nothing will air. No upcoming broadcast is both attached to “\u2068OBS key\u2069” and set to auto-start, so starting the encoder airs nothing: YouTube receives the stream but has no broadcast to put it on. Prepare one first.",
     );
     expect(byId(listing, "no-autostart").reason).toBe(
       "Attached to the encoder's key, but auto-start is off — it waits for someone to press Go live.",
     );
     expect(byId(listing, "other-key").reason).toBe(
-      "Attached to “Spare key”, not the key the encoder pushes to.",
+      "Attached to “\u2068Spare key\u2069”, not the key the encoder pushes to.",
     );
     expect(byId(listing, "unbound").reason).toBe(
       "Not attached to any ingestion key, so no encoder can feed it.",
@@ -135,10 +135,10 @@ describe("listWhatWillAir", () => {
     ]);
     expect(listing.contested).toBe(true);
     expect(listing.verdict).toBe(
-      "2 broadcasts are attached to “OBS key” with auto-start on. The encoder can only feed one, and YouTube — not this app — decides which. Delete the ones you are not using.",
+      "2 broadcasts are attached to “\u2068OBS key\u2069” with auto-start on. The encoder can only feed one, and YouTube — not this app — decides which. Delete the ones you are not using.",
     );
     expect(byId(listing, "tonight").reason).toBe(
-      "Competing for “OBS key” with 1 other auto-start broadcast — only one of them airs.",
+      "Competing for “\u2068OBS key\u2069” with 1 other auto-start broadcast — only one of them airs.",
     );
   });
 
@@ -214,7 +214,7 @@ describe("listWhatWillAir against the recorded sessions", () => {
     });
 
     expect(listing.entries.some((e) => e.willAir)).toBe(false);
-    expect(listing.verdict).toContain("Nothing will air on its own");
+    expect(listing.verdict).toContain("Nothing will air.");
     expect(byId(listing, "X8tfFO-lL7w").reason).toBe(
       "Not attached to any ingestion key, so no encoder can feed it.",
     );
@@ -251,7 +251,7 @@ describe("listWhatWillAir against the recorded sessions", () => {
       "kn_lwgeVyNY",
     ]);
     expect(listing.contested).toBe(false);
-    expect(listing.verdict).toContain("“tonight's show” will air");
+    expect(listing.verdict).toContain("“\u2068tonight's show\u2069” will air");
   });
 
   it("once it is on air, the live broadcast is the answer and no upcoming row competes", () => {
@@ -326,7 +326,7 @@ describe("listWhatWillAir against the recorded sessions", () => {
     });
 
     expect(byId(listing, "bound").reason).toBe(
-      "Attached to “Spare key” with auto-start on. Whether that is the key the encoder pushes to is not something the app has been told.",
+      "Attached to “\u2068Spare key\u2069” with auto-start on. Whether that is the key the encoder pushes to is not something the app has been told.",
     );
   });
 
@@ -342,7 +342,7 @@ describe("listWhatWillAir against the recorded sessions", () => {
     });
 
     expect(listing.encoderSource).toBe("unknown");
-    expect(listing.verdict).toContain("“tonight's show” will air");
+    expect(listing.verdict).toContain("“\u2068tonight's show\u2069” will air");
   });
 });
 
@@ -377,7 +377,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
 
     expect(byId(listing, "tonight").willAir).toBe(true);
     expect(listing.verdict).toBe(
-      "“the other room” is on air now, on a different ingestion key. Starting the encoder also airs “tonight's show”, which is attached to “OBS key” with auto-start on.",
+      "“\u2068the other room\u2069” is on air now, on a different ingestion key. Starting the encoder also airs “\u2068tonight's show\u2069”, which is attached to “\u2068OBS key\u2069” with auto-start on.",
     );
   });
 
@@ -420,7 +420,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
 
     expect(listing.contested).toBe(true);
     expect(listing.verdict).toBe(
-      "2 broadcasts are on air at once — “first”, “second”. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others in YouTube Studio.",
+      "2 broadcasts are on air at once — “\u2068first\u2069”, “\u2068second\u2069”. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others in YouTube Studio.",
     );
   });
 
@@ -442,7 +442,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
     expect(listing.encoderStreamId).toBe(null);
     expect(listing.entries.some((e) => e.willAir)).toBe(false);
     expect(listing.verdict).toBe(
-      "The default ingestion key in Settings (“dead-key”) is not one of this channel's 2 keys — it was deleted or belongs to another channel — so the app cannot say which broadcast will air. Pick the key the encoder pushes to in Settings.",
+      "The default ingestion key in Settings (“\u2068dead-key\u2069”) is not one of this channel's 2 keys — it was deleted or belongs to another channel — so the app cannot say which broadcast will air. Pick the key the encoder pushes to in Settings.",
     );
   });
 
@@ -465,3 +465,126 @@ function byId(listing: { entries: { id: string }[] }, id: string) {
   if (!found) throw new Error(`no entry ${id}`);
   return found as { id: string; reason: string; willAir: boolean };
 }
+
+/**
+ * PRD-18: "will anything air?" as a readout a Companion key can hold, and the broadcasts Studio
+ * leaves on the key. The shapes are Test 4's (`scripts/test4-findings.json`, 2026-12-06), trimmed
+ * to the fields the answer turns on.
+ */
+describe("listWhatWillAir — the air readout and Studio leftovers (Test 4 shapes)", () => {
+  const KEY = "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438";
+  const streams = [{ id: KEY, title: "OBS Laptop" }] as never[];
+  // Round 0: a months-old Studio stub on no key — the channel's only upcoming broadcast.
+  const stub = {
+    id: "H6KDxdNQEl8",
+    snippet: { title: "Hz. Hamza Cami | جامع حمزة is live" },
+    status: { lifeCycleStatus: "created", privacyStatus: "unlisted" },
+    contentDetails: { boundStreamId: null, enableAutoStart: false },
+  };
+  const appPrepared = (id: string, title: string) => ({
+    id,
+    snippet: { title },
+    status: { lifeCycleStatus: "ready", privacyStatus: "unlisted" },
+    contentDetails: { boundStreamId: KEY, enableAutoStart: true },
+  });
+  const r1 = appPrepared("_VVxNWtm910", "TEST 4 r1 — app-prepared 2026-12-06T19:05");
+  const r2 = appPrepared("K_qftPq8yZ0", "TEST 4 r2 — app-prepared 2026-12-06T19:08");
+  // Round 2: opening Studio's Stream tab made this one — public, auto-start, on our key.
+  const studio = {
+    id: "aEFaAs2qXvM",
+    snippet: { title: "صلاة العشاء - الشيخ سعد الشهوبي" },
+    status: { lifeCycleStatus: "ready", privacyStatus: "public" },
+    contentDetails: { boundStreamId: KEY, enableAutoStart: true },
+  };
+
+  it("round 0: says nothing will air when no auto-start broadcast is on the key", () => {
+    const listing = listWhatWillAir({ active: [], upcoming: [stub], streams, defaultStreamBoundId: KEY });
+    expect(listing.air).toEqual({ state: "nothing", id: null, title: null, leftovers: [] });
+  });
+
+  it("round 1: names the app-prepared broadcast as the one that will air", () => {
+    const listing = listWhatWillAir({
+      active: [],
+      upcoming: [stub, r1],
+      streams,
+      defaultStreamBoundId: KEY,
+      appCreatedIds: new Set([r1.id]),
+    });
+    expect(listing.air).toEqual({
+      state: "will-air",
+      id: "_VVxNWtm910",
+      title: "TEST 4 r1 — app-prepared 2026-12-06T19:05",
+      leftovers: [],
+    });
+  });
+
+  it("round 2: flags Studio's auto-start broadcast on the key as a leftover, and calls the key contested", () => {
+    const listing = listWhatWillAir({
+      active: [],
+      upcoming: [studio, stub, r2],
+      streams,
+      defaultStreamBoundId: KEY,
+      appCreatedIds: new Set([r2.id]),
+    });
+    expect(listing.air.state).toBe("contested");
+    expect(listing.air.leftovers).toEqual([
+      { id: "aEFaAs2qXvM", title: "صلاة العشاء - الشيخ سعد الشهوبي", privacyStatus: "public", autoStart: true },
+    ]);
+    // The row says so too, so the list can mark it next to its delete button.
+    expect(listing.entries.find((e) => e.id === "aEFaAs2qXvM")?.leftover).toBe(true);
+    expect(listing.entries.find((e) => e.id === "K_qftPq8yZ0")?.leftover).toBe(false);
+    // On no key at all: not competing for anything, so not a leftover on the key.
+    expect(listing.entries.find((e) => e.id === "H6KDxdNQEl8")?.leftover).toBe(false);
+  });
+
+  it("calls a broadcast on air on the key on-air, whatever else waits", () => {
+    const live = { ...r2, status: { lifeCycleStatus: "live", privacyStatus: "unlisted" } };
+    const listing = listWhatWillAir({
+      active: [live],
+      upcoming: [studio],
+      streams,
+      defaultStreamBoundId: KEY,
+      appCreatedIds: new Set([r2.id]),
+    });
+    expect(listing.air.state).toBe("on-air");
+    expect(listing.air.id).toBe("K_qftPq8yZ0");
+  });
+
+  it("trusts the default key when the stream list was not read, rather than calling it unknown", () => {
+    // The background refresh reads broadcasts, not keys — it must not spend a unit on the stream
+    // list just to learn what the operator already set.
+    const listing = listWhatWillAir({
+      active: [],
+      upcoming: [r1],
+      streams: null,
+      defaultStreamBoundId: KEY,
+      appCreatedIds: new Set([r1.id]),
+    });
+    expect(listing.encoderSource).toBe("setting");
+    expect(listing.air.state).toBe("will-air");
+  });
+
+  it("is unknown with no default key and no stream list — there is nothing to judge against", () => {
+    const listing = listWhatWillAir({ active: [], upcoming: [r1], streams: null, defaultStreamBoundId: null });
+    expect(listing.air.state).toBe("unknown");
+    expect(listing.verdict).toBe(
+      "No default ingestion key is set, so the app cannot say which broadcast will air. Set the default stream in Settings to the key OBS pushes to.",
+    );
+  });
+
+  it("isolates the Arabic title and key name in the verdict, so its quotes stay on its own side", () => {
+    const listing = listWhatWillAir({
+      active: [],
+      upcoming: [studio],
+      streams: [{ id: KEY, title: "مفتاح البث" }] as never[],
+      defaultStreamBoundId: KEY,
+    });
+    expect(listing.verdict).toContain(`“⁨صلاة العشاء - الشيخ سعد الشهوبي⁩” will air.`);
+    expect(listing.verdict).toContain(`“⁨مفتاح البث⁩”`);
+  });
+
+  it("leaves leftovers unread, and the state unknown, when the upcoming list was not read", () => {
+    const listing = listWhatWillAir({ active: [], upcoming: null, streams: null, defaultStreamBoundId: KEY });
+    expect(listing.air).toEqual({ state: "unknown", id: null, title: null, leftovers: null });
+  });
+});

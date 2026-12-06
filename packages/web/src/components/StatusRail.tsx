@@ -1,4 +1,5 @@
 import { describeBroadcastState, ACTION_GLOSSARY, HEALTH_GLOSSARY } from "@app/shared";
+import type { AirReadout, AirState } from "@app/shared";
 import type { DashboardState, QuotaSnapshot, HealthStatus } from "../api.js";
 import { HealthExplainer } from "./HealthExplainer.js";
 import { LAMP_FOR_KEY_COLOR } from "../lib/lamps.js";
@@ -22,7 +23,7 @@ function QuotaReadout({ quota }: { quota: QuotaSnapshot | undefined }) {
         <span className={`quota-bar quota-bar--${level}`}>
           <span className="quota-bar__fill" style={{ width: `${pct}%` }} />
         </span>
-        <span className="mono">
+        <span className="mono quota-count">
           {quota.used.toLocaleString()} / {quota.limit.toLocaleString()}
         </span>
       </span>
@@ -106,7 +107,9 @@ export function StatusRail({
           <span className="eyebrow">{broadcast.label}</span>
         </div>
         <div className="tally__state">{broadcast.badge}</div>
-        <div className="tally__title">
+        {/* dir="auto": the title is usually Arabic, and in a left-to-right box its line breaks
+            and trailing punctuation land on the wrong side. */}
+        <div className="tally__title" dir="auto">
           {noTarget
             ? "No broadcast — create or go live on YouTube"
             : (state?.status.title ?? "No metadata cached yet")}
@@ -117,10 +120,8 @@ export function StatusRail({
         <div className="readout">
           <span className="readout__label">Target</span>
           <span className="readout__value">
-            {/* Names how the target was chosen, not what kind of container it is. The old copy
-                said "Persistent container" [retired] whenever idle — a thing YouTube stopped creating on
-                2020-09-01, and never the actual answer. What matters to the operator is whether
-                they picked this broadcast or the app did. */}
+            {/* Names how the target was chosen, not what kind of broadcast it is: what matters
+                to the operator is whether they picked this broadcast or the app did. */}
             {noTarget
               ? "None"
               : isLive
@@ -136,6 +137,7 @@ export function StatusRail({
             {state?.status.privacyStatus ?? "—"}
           </span>
         </div>
+        {state?.air ? <AirReadoutRow air={state.air} /> : null}
         <div className="readout readout--health">
           <span className="readout__label">Health</span>
           <span className="readout__value">
@@ -204,5 +206,32 @@ export function StatusRail({
         ) : null}
       </div>
     </aside>
+  );
+}
+
+const AIR_LAMP: Record<AirState, string> = {
+  "on-air": "lamp--live",
+  "will-air": "lamp--ready",
+  contested: "lamp--warn",
+  nothing: "lamp--err",
+  unknown: "lamp--idle",
+};
+
+/**
+ * "If OBS starts now, what airs?" (PRD-18). Only a broadcast on the encoder's key with auto-start
+ * on airs. Test 4 round 0 was the encoder going active with none, and nothing on the dashboard
+ * saying so. The words come from the shared glossary; the full sentence is on hover.
+ */
+function AirReadoutRow({ air }: { air: AirReadout }) {
+  const leftovers = air.leftovers?.length ?? 0;
+  return (
+    <div className="readout">
+      <span className="readout__label">If OBS starts</span>
+      <span className="readout__value" title={air.meaning}>
+        <span className={`lamp ${AIR_LAMP[air.state]}`} />
+        {air.label}
+        {leftovers > 0 ? ` · ${leftovers} not made here` : null}
+      </span>
+    </div>
   );
 }

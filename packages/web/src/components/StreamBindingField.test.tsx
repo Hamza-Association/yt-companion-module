@@ -136,18 +136,32 @@ describe("StreamBindingField (issue 051)", () => {
     expect(document.activeElement).toBe(confirmBtn);
   });
 
-  it("does not let a click outside reach the modal it sits inside", () => {
+  it("keeps the question up through the click that left the field (mouse users)", () => {
     const onOutsideClick = vi.fn();
     render(
       <div onClick={onOutsideClick}>
         <StreamBindingField id="def-stream" label="Default stream binding" value={"a"} streams={streams} onCommit={commit} />
       </div>,
     );
-    typeAndLeave("b");
-    // The mousedown that blurs the field is often on the settings panel's backdrop; its click lands
-    // a moment later and used to close the panel and the question together, dropping the change.
+    // Leaving the field with the mouse is one gesture: its mousedown is the blur that raises the
+    // question, and its click lands a moment later. That click used to answer "cancel", so with a
+    // mouse the binding could never be changed. It is swallowed now — nothing behind the overlay
+    // is pressed by it — and the question stays up.
+    fireEvent.change(field(), { target: { value: "b" } });
+    fireEvent.mouseDown(document.body);
+    fireEvent.blur(field());
     fireEvent.click(document.body);
     expect(onOutsideClick).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /change the binding/i }));
+    expect(commit).toHaveBeenCalledWith("b");
+  });
+
+  it("cancels on a deliberate press outside the question", () => {
+    renderField("a");
+    typeAndLeave("b");
+    fireEvent.mouseDown(document.body);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(commit).not.toHaveBeenCalled();
     expect(field().value).toBe("a");

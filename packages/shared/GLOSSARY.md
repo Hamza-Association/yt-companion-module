@@ -39,6 +39,23 @@ chosen (the dashboard's Target readout, which says pinned vs automatic).
 | `upcoming` | The next upcoming broadcast |
 | `none` | No broadcast |
 
+## If OBS starts now (PRD-18)
+
+Consumed via `describeAir(snapshot)` / `AIR_GLOSSARY`. Answers what airs when the encoder starts:
+only a broadcast attached to the encoder's key with auto-start on does. Mirrored by hand in the
+Companion module as `air_state` / `air_label`.
+
+| Key | Label |
+|---|---|
+| `on-air` | On air |
+| `will-air` | Will air |
+| `contested` | Two could air |
+| `nothing` | Nothing will air |
+| `unknown` | Not known |
+
+A **Studio leftover** is an upcoming broadcast on the encoder's key that this app did not make
+(usually YouTube Studio's, from opening its Stream tab). It is flagged, never deleted for you.
+
 ## Actions
 
 Consumed via `ACTION_GLOSSARY`. These are the operator actions from PRD-07 §2 (#10).

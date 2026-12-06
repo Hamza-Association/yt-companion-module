@@ -58,7 +58,8 @@ describe("pushFillNotification", () => {
     }) as typeof fetch;
 
     expect(await pushFillNotification(notify(), arabic, "http://host:8080", doFetch)).toBe(true);
-    expect(body!.title).toBe("Fill “صلاة المغرب | {imam}”");
+    // Isolated, so the Arabic title does not pull the quotes across on the phone.
+    expect(body!.title).toBe("Fill “\u2068صلاة المغرب | {imam}\u2069”");
   });
 
   it("does nothing without a topic", async () => {

@@ -79,6 +79,21 @@ describe("buildInsertBody", () => {
   it("declares the broadcast not made for kids, which YouTube requires at insert", () => {
     expect(buildInsertBody(INPUT).status?.selfDeclaredMadeForKids).toBe(false);
   });
+
+  it("turns the monitor stream off, as OBS's own integration and Test 4's airing broadcasts did", () => {
+    expect(buildInsertBody(INPUT).contentDetails?.monitorStream).toEqual({
+      enableMonitorStream: false,
+    });
+  });
+
+  it("carries the category in the insert, so it is right from the first frame", () => {
+    const body = buildInsertBody({ ...INPUT, categoryId: "27" });
+    expect((body.snippet as { categoryId?: string }).categoryId).toBe("27");
+  });
+
+  it("leaves the category out when none was resolved, so YouTube's own default applies", () => {
+    expect(buildInsertBody(INPUT).snippet).not.toHaveProperty("categoryId");
+  });
 });
 
 describe("watchUrlFor", () => {
@@ -110,12 +125,66 @@ describe("prepareBroadcast", () => {
     });
   });
 
-  it("sets the category on the video resource, where the field actually lives", async () => {
-    const { yt, calls } = fakeYt();
+  it("sets the category at insert, and spends no video write when YouTube's answer carries it", async () => {
+    // The fake echoes the insert body back, which is what YouTube does once it takes the field.
+    const { yt, spy, calls } = fakeYt();
+    const result = await prepareBroadcast(yt, { ...INPUT, categoryId: "24" }, {
+      now: "2026-09-03T10:00:00.000Z",
+    });
+    expect(calls[0].params.requestBody.snippet.categoryId).toBe("24");
+    expect(spy.videos.update).not.toHaveBeenCalled();
+    expect(result.warning).toBeNull();
+  });
+
+  it("falls back to the video write when YouTube's answer does not carry the category", async () => {
+    // Documented since 2026-08-17 but not yet exercised on the channel (PRD-18): until it is,
+    // an answer without the category means the category did not land, and the old path sets it.
+    const { yt, calls } = fakeYt({ insert: () => ({ data: { id: "new-1" } }) });
     await prepareBroadcast(yt, { ...INPUT, categoryId: "24" }, { now: "2026-09-03T10:00:00.000Z" });
     const video = calls.find((c) => c.method === "videos.update");
     expect(video?.params.requestBody.snippet.categoryId).toBe("24");
     expect(video?.params.requestBody.id).toBe("new-1");
+  });
+
+  it("retries the insert without the category when YouTube refuses that field, then sets it on the video", async () => {
+    let attempts = 0;
+    const { yt, calls } = fakeYt({
+      insert: (params: any) => {
+        attempts += 1;
+        if (params.requestBody.snippet.categoryId !== undefined) {
+          throw Object.assign(
+            new Error('Invalid JSON payload received. Unknown name "categoryId" at \'resource.snippet\''),
+            { response: { status: 400, data: { error: { errors: [{ reason: "badRequest" }] } } } },
+          );
+        }
+        return { data: { id: "new-1", ...params.requestBody } };
+      },
+    });
+    const result = await prepareBroadcast(yt, { ...INPUT, categoryId: "24" }, {
+      now: "2026-09-03T10:00:00.000Z",
+    });
+    // A refused insert created nothing, so the retry cannot make a duplicate.
+    expect(attempts).toBe(2);
+    expect(calls.filter((c) => c.method === "liveBroadcasts.insert")).toHaveLength(2);
+    expect(calls.find((c) => c.method === "videos.update")?.params.requestBody.snippet.categoryId).toBe("24");
+    expect(result.broadcast.streamId).toBe("stream-9");
+    expect(result.warning).toBeNull();
+  });
+
+  it("does not retry an insert refused for some other reason", async () => {
+    let attempts = 0;
+    const { yt } = fakeYt({
+      insert: () => {
+        attempts += 1;
+        throw Object.assign(new Error("Scheduled start time is in the past"), {
+          response: { status: 400, data: { error: { errors: [{ reason: "invalidScheduledStartTime" }] } } },
+        });
+      },
+    });
+    await expect(
+      prepareBroadcast(yt, { ...INPUT, categoryId: "24" }, { now: "2026-09-03T10:00:00.000Z" }),
+    ).rejects.toBeInstanceOf(AppError);
+    expect(attempts).toBe(1);
   });
 
   it("leaves the category alone when none was resolved", async () => {
@@ -169,7 +238,7 @@ describe("prepareBroadcast", () => {
   });
 
   it("keeps the broadcast when only the category write fails, and says what is left to do", async () => {
-    const { yt, spy } = fakeYt();
+    const { yt, spy } = fakeYt({ insert: () => ({ data: { id: "new-1" } }) });
     (spy.videos.update as any).mockImplementation(async () => {
       throw new Error("category exploded");
     });

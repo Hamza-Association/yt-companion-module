@@ -2,7 +2,7 @@ import type { youtube_v3 } from "googleapis";
 
 // The list shapes are part of the shared API contract (the dashboard's broadcast list).
 export type { BroadcastListEntry, BroadcastListing } from "@app/shared";
-import type { BroadcastListEntry, BroadcastListing, StreamInfo } from "@app/shared";
+import { isolate, type AirLeftover, type AirSnapshot, type BroadcastListEntry, type BroadcastListing, type StreamInfo } from "@app/shared";
 
 /**
  * The listing minus what only the caller can know: the quota it cost. Keeping that out of the
@@ -13,10 +13,17 @@ export type WillAirResult = Omit<BroadcastListing, "quotaUnits">;
 export interface WillAirInput {
   /** Broadcasts YouTube reports as `active` — already on air. */
   active: youtube_v3.Schema$LiveBroadcast[];
-  /** Broadcasts YouTube reports as `upcoming`. */
-  upcoming: youtube_v3.Schema$LiveBroadcast[];
-  /** The channel's ingestion keys, used to name the bound stream rather than print an id. */
-  streams: StreamInfo[];
+  /**
+   * Broadcasts YouTube reports as `upcoming`. Null means the list was not read: the background
+   * refresh stops at the live broadcast. Leftovers are then unknown rather than "none".
+   */
+  upcoming: youtube_v3.Schema$LiveBroadcast[] | null;
+  /**
+   * The channel's ingestion keys, used to name the bound stream rather than print an id. Null
+   * means the keys were not read: the background refresh does not spend a unit on them. The
+   * default setting is then trusted as stated, because there is nothing to check it against.
+   */
+  streams: StreamInfo[] | null;
   /** The key this app binds to by default — the operator's statement of what OBS pushes to. */
   defaultStreamBoundId: string | null;
   /**
@@ -36,7 +43,10 @@ const EMPTY_IDS: ReadonlySet<string> = new Set<string>();
  * Pure on purpose: the ranking is the whole feature, and the only honest way to pin it is
  * against the recorded shapes from real go-lives rather than against a live channel.
  */
-export function listWhatWillAir(input: WillAirInput): WillAirResult {
+export function listWhatWillAir(raw: WillAirInput): WillAirResult {
+  const upcomingRead = raw.upcoming !== null;
+  const streamsRead = raw.streams !== null;
+  const input = { ...raw, upcoming: raw.upcoming ?? [], streams: raw.streams ?? [] };
   // Which key the encoder pushes to is the pivot of the whole answer, and the app is only ever
   // *told* it by the operator's default binding. A channel with exactly one ingestion key needs
   // no telling — there is nothing else OBS could be pointed at — but two keys and no setting is
@@ -45,14 +55,16 @@ export function listWhatWillAir(input: WillAirInput): WillAirResult {
   // A default naming a key the channel no longer has is its own case: the setting reads as an
   // answer while pointing at nothing, so it is reported as broken rather than quietly obeyed
   // (a broadcast can never be "attached to" a deleted key, so every row would read as out).
+  // With the keys unread there is nothing to check the setting against, so it is taken as given.
   const dangling =
+    streamsRead &&
     input.defaultStreamBoundId !== null &&
     !input.streams.some((s) => s.id === input.defaultStreamBoundId);
   const encoderSource: WillAirResult["encoderSource"] = dangling
     ? "dangling"
     : input.defaultStreamBoundId
       ? "setting"
-      : input.streams.length === 1
+      : streamsRead && input.streams.length === 1
         ? "only-key"
         : "unknown";
   const encoderStreamId =
@@ -91,6 +103,8 @@ export function listWhatWillAir(input: WillAirInput): WillAirResult {
         ...base(b, input.streams, appCreatedIds),
         isLive: true,
         willAir: true,
+        // On air is the answer, not a leftover, whoever made it.
+        leftover: false,
         reason:
           input.active.length > 1
             ? "On air now — and so is another broadcast. Only one of them is the encoder's."
@@ -108,11 +122,12 @@ export function listWhatWillAir(input: WillAirInput): WillAirResult {
         ...row,
         isLive: false,
         willAir: qualifies,
+        leftover: isLeftover(row, encoderStreamId),
         reason: !qualifies
           ? whyNot(row, encoderStreamId, onAir)
           : contenders.length > 1
-            ? `Competing for “${row.boundStreamTitle}” with ${contenders.length - 1} other auto-start broadcast${contenders.length === 2 ? "" : "s"} — only one of them airs.`
-            : `Bound to “${row.boundStreamTitle}” — the key the encoder pushes to — with auto-start on, so YouTube starts it when the encoder does.`,
+            ? `Competing for “${isolate(row.boundStreamTitle)}” with ${contenders.length - 1} other auto-start broadcast${contenders.length === 2 ? "" : "s"} — only one of them airs.`
+            : `Bound to “${isolate(row.boundStreamTitle)}” — the key the encoder pushes to — with auto-start on, so YouTube starts it when the encoder does.`,
       };
     }),
   ];
@@ -136,15 +151,56 @@ export function listWhatWillAir(input: WillAirInput): WillAirResult {
       : null,
     encoderSource,
     contested,
+    air: airOf({ entries, blocking, contenders, encoderStreamId, upcomingRead }),
     verdict: verdictFor({
       live: winners.filter((w) => w.isLive),
       upcoming: winners.filter((w) => !w.isLive),
       encoderLabel: encoderName(input.streams, encoderStreamId),
       encoderSource,
-      streamCount: input.streams.length,
+      streamCount: streamsRead ? input.streams.length : null,
       danglingId: dangling ? input.defaultStreamBoundId : null,
     }),
   };
+}
+
+/**
+ * Upcoming, on the encoder's key, and not ours (PRD-18). With the key unknown nothing is "on the
+ * key", so nothing is a leftover. Calling every foreign broadcast one would be a guess.
+ */
+function isLeftover(
+  row: Omit<BroadcastListEntry, "isLive" | "willAir" | "reason" | "leftover">,
+  encoderStreamId: string | null,
+): boolean {
+  return encoderStreamId !== null && row.boundStreamId === encoderStreamId && !row.appCreated;
+}
+
+/**
+ * The compact answer a Companion key holds: what airs if OBS starts now. The same facts the rows
+ * and the verdict are built from, reduced to one state.
+ */
+function airOf(v: {
+  entries: BroadcastListEntry[];
+  blocking: youtube_v3.Schema$LiveBroadcast[];
+  contenders: youtube_v3.Schema$LiveBroadcast[];
+  encoderStreamId: string | null;
+  upcomingRead: boolean;
+}): AirSnapshot {
+  const named = (b: youtube_v3.Schema$LiveBroadcast) => ({ id: b.id ?? null, title: b.snippet?.title ?? b.id ?? null });
+  const leftovers: AirLeftover[] | null = v.upcomingRead
+    ? v.entries
+        .filter((e) => e.leftover)
+        .sort((a, b) => Number(b.autoStart) - Number(a.autoStart))
+        .map((e) => ({ id: e.id, title: e.title, privacyStatus: e.privacyStatus, autoStart: e.autoStart }))
+    : null;
+  if (v.blocking.length > 0) return { state: "on-air", ...named(v.blocking[0]), leftovers };
+  // With the encoder's key unknown, a live broadcast elsewhere proves nothing about what OBS
+  // would air; with the upcoming list unread, neither does its absence.
+  if (v.encoderStreamId === null || !v.upcomingRead) {
+    return { state: "unknown", id: null, title: null, leftovers };
+  }
+  if (v.contenders.length > 1) return { state: "contested", id: null, title: null, leftovers };
+  if (v.contenders.length === 1) return { state: "will-air", ...named(v.contenders[0]), leftovers };
+  return { state: "nothing", id: null, title: null, leftovers };
 }
 
 /** The name to call the encoder's key by in copy, falling back to its raw id. */
@@ -155,7 +211,7 @@ function encoderName(streams: StreamInfo[], id: string | null): string {
 
 /** The disqualifying fact, most decisive first — an operator fixes one thing at a time. */
 function whyNot(
-  row: Omit<BroadcastListEntry, "isLive" | "willAir" | "reason">,
+  row: Omit<BroadcastListEntry, "isLive" | "willAir" | "reason" | "leftover">,
   encoderStreamId: string | null,
   onAir: boolean,
 ): string {
@@ -167,9 +223,9 @@ function whyNot(
   // support. Say what is actually true — it is attached to *a* key, and nobody said which one
   // matters — so the operator fixes the setting rather than the broadcast.
   if (encoderStreamId === null)
-    return `Attached to “${row.boundStreamTitle}”${row.autoStart ? " with auto-start on" : ", and auto-start is off"}. Whether that is the key the encoder pushes to is not something the app has been told.`;
+    return `Attached to “${isolate(row.boundStreamTitle)}”${row.autoStart ? " with auto-start on" : ", and auto-start is off"}. Whether that is the key the encoder pushes to is not something the app has been told.`;
   if (row.boundStreamId !== encoderStreamId)
-    return `Attached to “${row.boundStreamTitle}”, not the key the encoder pushes to.`;
+    return `Attached to “${isolate(row.boundStreamTitle)}”, not the key the encoder pushes to.`;
   return "Attached to the encoder's key, but auto-start is off — it waits for someone to press Go live.";
 }
 
@@ -179,12 +235,13 @@ function verdictFor(v: {
   upcoming: BroadcastListEntry[];
   encoderLabel: string;
   encoderSource: WillAirResult["encoderSource"];
-  streamCount: number;
+  /** Null when the keys were not read. */
+  streamCount: number | null;
   danglingId: string | null;
 }): string {
   // Already airing settles it, whatever the app does or does not know about ingestion keys.
   if (v.live.length > 1)
-    return `${v.live.length} broadcasts are on air at once — ${v.live.map((w) => `“${w.title}”`).join(", ")}. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others in YouTube Studio.`;
+    return `${v.live.length} broadcasts are on air at once — ${v.live.map((w) => `“${isolate(w.title)}”`).join(", ")}. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others in YouTube Studio.`;
   if (v.live.length === 1) {
     const live = v.live[0];
     // A live broadcast and an upcoming one both marked means they sit on different ingestion
@@ -192,26 +249,31 @@ function verdictFor(v: {
     // would hide the broadcast that starts the moment the operator opens OBS.
     if (v.upcoming.length === 0) return airing(live);
     if (v.upcoming.length === 1)
-      return `“${live.title}” is on air now, on a different ingestion key. Starting the encoder also airs “${v.upcoming[0].title}”, which is attached to “${v.encoderLabel}” with auto-start on.`;
-    return `“${live.title}” is on air now, on a different ingestion key, and ${v.upcoming.length} upcoming broadcasts are attached to “${v.encoderLabel}” with auto-start on. The encoder can only feed one of those, and YouTube — not this app — decides which.`;
+      return `“${isolate(live.title)}” is on air now, on a different ingestion key. Starting the encoder also airs “${isolate(v.upcoming[0].title)}”, which is attached to “${isolate(v.encoderLabel)}” with auto-start on.`;
+    return `“${isolate(live.title)}” is on air now, on a different ingestion key, and ${v.upcoming.length} upcoming broadcasts are attached to “${isolate(v.encoderLabel)}” with auto-start on. The encoder can only feed one of those, and YouTube — not this app — decides which.`;
   }
   // No ingestion key at all is a different problem from not knowing which key is the encoder's,
   // and the remedy for the latter — "set the default in Settings" — is impossible here.
   if (v.streamCount === 0)
     return "This channel has no ingestion keys, so there is nothing for an encoder to push to. Create a stream in YouTube Studio (Go live → Stream), then set it as the default in Settings.";
   if (v.encoderSource === "dangling")
-    return `The default ingestion key in Settings (“${v.danglingId}”) is not one of this channel's ${v.streamCount} keys — it was deleted or belongs to another channel — so the app cannot say which broadcast will air. Pick the key the encoder pushes to in Settings.`;
+    return `The default ingestion key in Settings (“${isolate(v.danglingId)}”) is not one of this channel's ${v.streamCount} keys — it was deleted or belongs to another channel — so the app cannot say which broadcast will air. Pick the key the encoder pushes to in Settings.`;
   if (v.encoderSource === "unknown")
-    return `This channel has ${v.streamCount} ingestion keys and none is set as the default, so the app cannot say which broadcast will air. Set the default stream in Settings to the key OBS pushes to.`;
+    return v.streamCount === null
+      ? "No default ingestion key is set, so the app cannot say which broadcast will air. Set the default stream in Settings to the key OBS pushes to."
+      : `This channel has ${v.streamCount} ingestion keys and none is set as the default, so the app cannot say which broadcast will air. Set the default stream in Settings to the key OBS pushes to.`;
   if (v.upcoming.length > 1)
-    return `${v.upcoming.length} broadcasts are attached to “${v.encoderLabel}” with auto-start on. The encoder can only feed one, and YouTube — not this app — decides which. Delete the ones you are not using.`;
+    return `${v.upcoming.length} broadcasts are attached to “${isolate(v.encoderLabel)}” with auto-start on. The encoder can only feed one, and YouTube — not this app — decides which. Delete the ones you are not using.`;
+  // Test 4 round 0 (2026-12-06) measured this: three minutes of OBS on a key with nothing bound,
+  // the key went active, nothing aired, and YouTube created no broadcast. The old wording said it
+  // would create one, which told the operator to expect a show that never came.
   if (v.upcoming.length === 0)
-    return `Nothing will air on its own. No upcoming broadcast is both attached to “${v.encoderLabel}” and set to auto-start, so starting the encoder makes YouTube create a broadcast of its own.`;
+    return `Nothing will air. No upcoming broadcast is both attached to “${isolate(v.encoderLabel)}” and set to auto-start, so starting the encoder airs nothing: YouTube receives the stream but has no broadcast to put it on. Prepare one first.`;
   return airing(v.upcoming[0]);
 }
 
 function airing(winner: BroadcastListEntry): string {
-  return `“${winner.title}” will air. ${winner.reason}`;
+  return `“${isolate(winner.title)}” will air. ${winner.reason}`;
 }
 
 /** Sort key for "closest to air": no scheduled start sorts after every real timestamp. */
@@ -224,7 +286,7 @@ function base(
   b: youtube_v3.Schema$LiveBroadcast,
   streams: StreamInfo[],
   appCreatedIds: ReadonlySet<string>,
-): Omit<BroadcastListEntry, "isLive" | "willAir" | "reason"> {
+): Omit<BroadcastListEntry, "isLive" | "willAir" | "reason" | "leftover"> {
   const boundStreamId = b.contentDetails?.boundStreamId ?? null;
   return {
     id: b.id!,

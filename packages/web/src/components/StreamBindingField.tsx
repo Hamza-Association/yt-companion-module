@@ -90,20 +90,33 @@ export function StreamBindingField({ id, label, value, streams, onCommit }: Prop
       }
     };
 
-    // A click anywhere but the dialog answers "cancel" — and answers it here, rather than letting
-    // the same click also close the settings panel behind us. The blur that raises this question is
-    // often itself a mousedown on that panel's backdrop, whose click lands a moment later.
-    const onClick = (e: MouseEvent) => {
+    // A press anywhere but the dialog answers "cancel". A *press* — mousedown — and not a click,
+    // because of how this question is usually raised: the operator leaves the field by clicking
+    // something else, that click's mousedown is the blur that opens the dialog, and its click
+    // lands a moment later. Cancelling on click answered the question with the very gesture that
+    // asked it, so with a mouse the binding could never be changed at all. The opening mousedown
+    // has already happened by the time this listener exists, so only a deliberate second press
+    // reaches it.
+    const onPress = (e: MouseEvent) => {
       if (dialogRef.current?.contains(e.target as Node)) return;
       e.stopPropagation();
       e.preventDefault();
       cancel();
     };
+    // The trailing click of that opening gesture is swallowed rather than obeyed, so it cannot
+    // press whatever the operator happened to be clicking on behind the overlay.
+    const onClick = (e: MouseEvent) => {
+      if (dialogRef.current?.contains(e.target as Node)) return;
+      e.stopPropagation();
+      e.preventDefault();
+    };
 
     document.addEventListener("keydown", onKey, true);
+    document.addEventListener("mousedown", onPress, true);
     document.addEventListener("click", onClick, true);
     return () => {
       document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("mousedown", onPress, true);
       document.removeEventListener("click", onClick, true);
     };
   });
