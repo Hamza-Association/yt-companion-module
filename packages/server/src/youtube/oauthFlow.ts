@@ -327,9 +327,11 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
     };
 
     // IPv4 loopback is the one that must work. IPv6 loopback is added beside it when the host
-    // has one, and only its absence is not a failure. The port taken on ::1 is: a browser that
-    // resolves localhost to ::1 would hand the code to whatever holds it, and the flow would sit
-    // out its whole timeout waiting for a redirect that went elsewhere.
+    // lets it be, and only one refusal there is fatal: the port taken. A browser that resolves
+    // localhost to ::1 would hand the code to whatever holds it, and the flow would sit out its
+    // whole timeout waiting for a redirect that went elsewhere. Every other refusal — no IPv6
+    // (EADDRNOTAVAIL, EAFNOSUPPORT), or a sandbox, container or Windows host saying EACCES, EPERM
+    // or EINVAL — means nothing is listening on ::1 at all, and IPv4 alone will do.
     const v4 = http.createServer(onRequest);
     servers.push(v4);
     v4.on("error", failToListen);
@@ -338,12 +340,12 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
       portsHeldHere.add(port);
       const v6 = http.createServer(onRequest);
       v6.on("error", (err: NodeJS.ErrnoException) => {
-        if (err.code === "EADDRNOTAVAIL" || err.code === "EAFNOSUPPORT") {
-          // No IPv6 loopback on this host — the IPv4 listener is enough.
-          start();
+        if (err.code === "EADDRINUSE") {
+          failToListen(err);
           return;
         }
-        failToListen(err);
+        // No usable IPv6 loopback on this host — the IPv4 listener is enough.
+        start();
       });
       v6.listen(port, "::1", () => {
         servers.push(v6);

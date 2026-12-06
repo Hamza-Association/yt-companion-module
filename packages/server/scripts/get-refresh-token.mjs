@@ -47,6 +47,9 @@ const closeAll = () => {
   for (const s of servers) s.close();
 };
 
+/** Set once a code is being redeemed: a reloaded tab must not redeem the same code twice. */
+let exchanging = false;
+
 const onRequest = async (req, res) => {
   if (!req.url?.startsWith("/oauth2callback")) {
     res.writeHead(404).end();
@@ -62,6 +65,12 @@ const onRequest = async (req, res) => {
     res.writeHead(400).end("No code in callback.");
     return;
   }
+  // Same guard as src/youtube/oauthFlow.ts: one exchange only.
+  if (exchanging) {
+    res.writeHead(409).end("This sign-in is already being completed. Check the terminal.");
+    return;
+  }
+  exchanging = true;
   try {
     const { tokens } = await oauth2.getToken(code);
     res.writeHead(200, { "Content-Type": "text/plain" });
@@ -106,10 +115,11 @@ v4.listen(PORT, "127.0.0.1", () => {
   servers.push(v4);
   const v6 = http.createServer(onRequest);
   v6.on("error", (err) => {
-    // No IPv6 loopback on this host — the IPv4 listener is enough. Anything else, such as the
-    // port taken on ::1, would swallow the redirect, so stop.
-    if (err.code === "EADDRNOTAVAIL" || err.code === "EAFNOSUPPORT") printUrl();
-    else portBusy(err);
+    // Only the port taken on ::1 is fatal: whatever holds it would swallow a redirect to
+    // localhost that resolved there. Any other refusal (no IPv6, or EACCES / EPERM / EINVAL on a
+    // sandboxed or Windows host) means nothing listens on ::1, and IPv4 alone will do.
+    if (err.code === "EADDRINUSE") portBusy(err);
+    else printUrl();
   });
   v6.listen(PORT, "::1", () => {
     servers.push(v6);

@@ -412,6 +412,37 @@ describe("runOAuthFlow protections", () => {
     }
   });
 
+  it.each(["EACCES", "EPERM", "EINVAL", "EADDRNOTAVAIL", "EAFNOSUPPORT"])(
+    "falls back to IPv4 alone when ::1 answers %s — only a taken port is fatal",
+    async (code) => {
+      // Sandboxed, containerised and Windows hosts refuse ::1 in more ways than "no IPv6 here".
+      // None of them means another program holds the port, so none may break Connect.
+      const real = http.createServer.bind(http);
+      let made = 0;
+      const servers = vi.spyOn(http, "createServer").mockImplementation(((...args: unknown[]) => {
+        const server = (real as (...a: unknown[]) => http.Server)(...args);
+        made += 1;
+        if (made === 2) {
+          server.listen = (() => {
+            process.nextTick(() =>
+              server.emit("error", Object.assign(new Error(`listen ${code} ::1`), { code })),
+            );
+            return server;
+          }) as unknown as typeof server.listen;
+        }
+        return server;
+      }) as unknown as typeof http.createServer);
+      try {
+        const { factory } = fakeOAuth("rt-v4");
+        await expect(
+          runOAuthFlow({ ...base, openBrowser: completeConsent(), oauthFactory: factory }),
+        ).resolves.toEqual({ refreshToken: "rt-v4" });
+      } finally {
+        servers.mockRestore();
+      }
+    },
+  );
+
   it("says another program holds the port when no sign-in from this app is waiting", async () => {
     // The CLI helper scripts/get-refresh-token.mjs listens on the same port, for one.
     const squatter = http.createServer((_req, res) => res.end("not the app"));
