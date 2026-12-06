@@ -47,8 +47,8 @@ files:
 # unsigned, code signing is future hardening.
 publish:
   provider: github
-  owner: H7ioo
-  repo: yt-companion-middleware
+  owner: Hamza-Association
+  repo: yt-companion-module
 
 asarUnpack:
   - "**/*.node"

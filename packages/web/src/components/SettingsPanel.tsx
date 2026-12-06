@@ -16,6 +16,7 @@ import {
 import { describeConnection } from "../lib/connection.js";
 import { CategorySelect } from "./CategorySelect.js";
 import { StreamBindingField } from "./StreamBindingField.js";
+import { copyText } from "../lib/clipboard.js";
 
 interface Props {
   settings: DefaultSettings;
@@ -94,6 +95,19 @@ export function SettingsPanel({
   // someone comes looking for — "X changed the title" is routine, "X made Y an admin" is not.
   const [auditEntries, setAuditEntries] = useState<AuditEntry[] | null>(null);
   const [auditNotableOnly, setAuditNotableOnly] = useState(true);
+
+  /**
+   * Copies a just-minted invite link or machine key, and says whether it worked. The press used
+   * to be silent either way — and over plain HTTP (no Clipboard API off a secure context) it did
+   * nothing at all, for a secret the server will never show again.
+   */
+  const copySecret = (value: string, what: string) => {
+    void copyText(value).then((ok) =>
+      ok
+        ? flash(`${what} copied`)
+        : flash(`Could not reach the clipboard — select the ${what.toLowerCase()} above and copy it by hand`, "err"),
+    );
+  };
 
   const loadStatus = () => api.setup.status().then(setStatus).catch(() => {});
   useEffect(() => {
@@ -573,7 +587,13 @@ export function SettingsPanel({
         ) : (
           <>
             <div className="conn">
-              <span className={`lamp ${view.connected ? "lamp--live" : "lamp--warn"}`} />
+              {/* Green for connected, the rack's "ready". Not the red tally: that lamp means on
+                  air everywhere else on this screen, and pulsing red beside "Connected" read as
+                  a fault. */}
+              <span
+                className={`lamp ${view.connected ? "lamp--ready" : "lamp--warn"}`}
+                aria-hidden="true"
+              />
               <div className="conn__meta">
                 <span className="conn__state">{view.connected ? "Connected" : "Not connected"}</span>
                 {view.flowLabel ? <span className="conn__flow">via {view.flowLabel}</span> : null}
@@ -851,7 +871,7 @@ export function SettingsPanel({
               <button
                 className="btn btn--ghost"
                 type="button"
-                onClick={() => void navigator.clipboard?.writeText(fresh.url)}
+                onClick={() => copySecret(fresh.url, "Invite link")}
               >
                 Copy
               </button>
@@ -1013,7 +1033,7 @@ export function SettingsPanel({
                 <button
                   className="btn btn--ghost"
                   type="button"
-                  onClick={() => void navigator.clipboard?.writeText(freshKey.token)}
+                  onClick={() => copySecret(freshKey.token, "Key")}
                 >
                   Copy
                 </button>

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "./config.js";
 
 /**
@@ -80,5 +80,57 @@ describe("PUBLIC_ORIGIN", () => {
     expect(() => loadConfig()).toThrow(/PUBLIC_ORIGIN/);
     process.env.PUBLIC_ORIGIN = "ftp://live.example.org";
     expect(() => loadConfig()).toThrow(/PUBLIC_ORIGIN/);
+  });
+});
+
+/**
+ * The numeric knobs. A zero or negative interval is not a slow poll or a paused one — a timer
+ * treats it as "now", so the poll loop spun without a pause and spent the day's YouTube quota in
+ * minutes. Fall back to the default and say so; do not honour it.
+ */
+describe("numeric settings", () => {
+  const NUMERIC = ["REFRESH_INTERVAL_SECONDS", "HEALTH_FAILURE_THRESHOLD", "YT_QUOTA_LIMIT"] as const;
+  let before: Record<string, string | undefined>;
+
+  beforeEach(() => {
+    before = Object.fromEntries(NUMERIC.map((k) => [k, process.env[k]]));
+    for (const key of NUMERIC) delete process.env[key];
+  });
+  afterEach(() => {
+    for (const key of NUMERIC) {
+      if (before[key] === undefined) delete process.env[key];
+      else process.env[key] = before[key];
+    }
+    vi.restoreAllMocks();
+  });
+
+  it("uses the documented defaults when unset", () => {
+    const config = loadConfig();
+    expect(config.refreshIntervalMs).toBe(60_000);
+    expect(config.healthFailureThreshold).toBe(3);
+    expect(config.quotaLimit).toBe(10_000);
+  });
+
+  it("honours a positive value", () => {
+    process.env.REFRESH_INTERVAL_SECONDS = "15";
+    process.env.HEALTH_FAILURE_THRESHOLD = "5";
+    process.env.YT_QUOTA_LIMIT = "50000";
+    const config = loadConfig();
+    expect(config.refreshIntervalMs).toBe(15_000);
+    expect(config.healthFailureThreshold).toBe(5);
+    expect(config.quotaLimit).toBe(50_000);
+  });
+
+  it.each(["0", "-5", "soon"])("falls back to the default for %s, and warns", (value) => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    process.env.REFRESH_INTERVAL_SECONDS = value;
+    process.env.HEALTH_FAILURE_THRESHOLD = value;
+    process.env.YT_QUOTA_LIMIT = value;
+    const config = loadConfig();
+    expect(config.refreshIntervalMs).toBe(60_000);
+    expect(config.healthFailureThreshold).toBe(3);
+    expect(config.quotaLimit).toBe(10_000);
+    expect(warned).toHaveBeenCalledTimes(3);
+    expect(String(warned.mock.calls[0]?.[0])).toContain("REFRESH_INTERVAL_SECONDS");
   });
 });

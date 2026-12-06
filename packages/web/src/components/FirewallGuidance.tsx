@@ -5,6 +5,7 @@ import {
   OFFLINE_EXPLANATION,
   OFFLINE_TITLE,
 } from "../lib/firewallGuidance.js";
+import { copyText } from "../lib/clipboard.js";
 
 interface Props {
   /** Apply freshly-fetched state so health re-evaluates; a restored link unmounts this panel. */
@@ -41,9 +42,11 @@ export function FirewallGuidance({ applyState, flash }: Props) {
   };
 
   const copyCommand = (command: string) => {
-    void navigator.clipboard
-      .writeText(command)
-      .then(() => flash("Command copied"));
+    void copyText(command).then((ok) =>
+      ok
+        ? flash("Command copied")
+        : flash("Could not reach the clipboard — select the command and copy it by hand", "err"),
+    );
   };
 
   return (

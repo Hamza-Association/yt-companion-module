@@ -68,7 +68,7 @@ export const targetConflictSchema = z.object({
     "PINNED_TARGET_GONE",
   ]),
   message: z.string(),
-  ids: z.array(z.string()).default([]),
+  ids: z.array(z.string()).prefault([]),
 });
 export type TargetConflict = z.infer<typeof targetConflictSchema>;
 
@@ -121,7 +121,7 @@ export const ingestionSnapshotSchema = z.object({
         description: z.string().nullable().default(null),
       }),
     )
-    .default([]),
+    .prefault([]),
   /** When this reading was taken. A stale reading is still worth showing — labelled as stale. */
   checkedAt: z.string(),
 });
@@ -149,7 +149,7 @@ export const cacheSchema = z.object({
        */
       persistentTarget: z.boolean().default(false),
     })
-    .default({
+    .prefault({
       broadcastId: null,
       title: null,
       privacyStatus: null,
@@ -493,34 +493,33 @@ export const preparedBroadcastSchema = z.object({
 export type PreparedBroadcast = z.infer<typeof preparedBroadcastSchema>;
 
 export const storeSchema = z.object({
-  credentials: credentialsSchema.default({ clientId: "", clientSecret: "", refreshToken: "" }),
-  liveEligibility: liveEligibilitySchema.default({
+  credentials: credentialsSchema.prefault({ clientId: "", clientSecret: "", refreshToken: "" }),
+  liveEligibility: liveEligibilitySchema.prefault({
     mode: "unknown",
     reason: null,
     message: null,
     checkedAt: null,
   }),
-  presets: z.array(presetSchema).default([]),
-  defaults: defaultSettingsSchema.default({
+  presets: z.array(presetSchema).prefault([]),
+  defaults: defaultSettingsSchema.prefault({
     defaultCategory: null,
     defaultStreamBoundId: null,
   }),
-  accounts: z.array(accountSchema).default([]),
-  sessions: z.array(sessionSchema).default([]),
-  invites: z.array(inviteSchema).default([]),
-  deviceTokens: z.array(deviceTokenSchema).default([]),
-  grace: graceSchema.default({}),
-  // The whole object, not `{}`: zod 4 returns a default as written instead of parsing it, so an
-  // empty one would leave `enforcing` undefined after that upgrade. This form means the same
-  // thing under both versions.
-  crossSite: crossSiteSchema.default({ enforcing: true }),
-  quota: quotaSchema.default({ date: null, used: 0 }),
-  webhook: webhookSchema.default({ url: null }),
-  notify: notifySchema.default({ ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "" }),
-  service: serviceSchema.default({ apiEnabled: true }),
+  accounts: z.array(accountSchema).prefault([]),
+  sessions: z.array(sessionSchema).prefault([]),
+  invites: z.array(inviteSchema).prefault([]),
+  deviceTokens: z.array(deviceTokenSchema).prefault([]),
+  grace: graceSchema.prefault({}),
+  // prefault, like every object default here: zod 4 returns a `.default()` as written without
+  // parsing it, so `{}` would leave `enforcing` undefined instead of on.
+  crossSite: crossSiteSchema.prefault({}),
+  quota: quotaSchema.prefault({ date: null, used: 0 }),
+  webhook: webhookSchema.prefault({ url: null }),
+  notify: notifySchema.prefault({ ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "" }),
+  service: serviceSchema.prefault({ apiEnabled: true }),
   targetPin: targetPinSchema.nullable().default(null),
-  preparedBroadcasts: z.array(preparedBroadcastSchema).default([]),
-  cache: cacheSchema.default({
+  preparedBroadcasts: z.array(preparedBroadcastSchema).prefault([]),
+  cache: cacheSchema.prefault({
     status: {
       broadcastId: null,
       title: null,

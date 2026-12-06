@@ -23,6 +23,7 @@ import {
   mountAuditTrail,
   mountBootRoutes,
   mountCrossSiteGuard,
+  mountErrorHandler,
   mountWebApp,
 } from "./app.js";
 import { type UpdateHost } from "./routes/appInfo.js";
@@ -90,6 +91,8 @@ async function bootOnce(
   const configured = isConfigured(creds);
 
   const app = express();
+  // Nothing reads the header, and it tells a stranger which framework to look up advisories for.
+  app.disable("x-powered-by");
   app.use(express.json());
   // Cloudflare (PRD-15) terminates TLS and proxies to this origin, so the client address and
   // scheme arrive in X-Forwarded-*. Trusting them is opt-in (TRUST_PROXY): when nothing is in
@@ -266,6 +269,9 @@ async function bootOnce(
 
   // Serve the built React dashboard, if present.
   mountWebApp(app, path.resolve(here, "../../web/dist"));
+
+  // Last, so it catches what every mount above passes on — see mountErrorHandler.
+  mountErrorHandler(app);
 
   const server = http.createServer(app);
   await new Promise<void>((resolve, reject) => {

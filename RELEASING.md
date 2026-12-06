@@ -145,7 +145,7 @@ What that needs from a release:
 The `Nightly` workflow ([.github/workflows/nightly.yml](.github/workflows/nightly.yml)) publishes a
 Windows build as a GitHub **pre-release** tagged `v<next-patch>-beta.<date>.<run>` — daily at
 03:00 UTC when `main` has new commits, or on demand via workflow_dispatch. It runs the same
-checks gate as a release, but only builds the desktop app (no Companion `.tgz`). The workflow's
+checks gate as a release, and attaches the Companion module `.tgz` at its own in-repo version too, so a tester gets the matching pair. The workflow's
 name is its cadence; `beta` is the channel it publishes into.
 
 Stable installs never see betas: electron-updater offers pre-releases only to apps whose own
