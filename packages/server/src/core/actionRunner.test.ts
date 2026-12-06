@@ -281,14 +281,22 @@ describe("ActionRunner.runUndo — the category", () => {
    * the broadcast. `false` is one where it does neither — the GET never carries it and a write
    * that sends it comes back without it — so the category lives on the video alone.
    * `reportsCategory` overrides the GET half on its own, for a channel that takes the field on a
-   * write but leaves it out of the read.
+   * write but leaves it out of the read. `staleCategory` is a GET that reports a category that is
+   * not the video's. `bindFails` fails the stream bind, after the metadata write has landed, and
+   * `control.updateFails` fails the broadcast write itself from the moment it is set.
    */
   function channel(
     takesCategory: boolean,
-    opts: { reportsCategory?: boolean; videoListFails?: boolean } = {},
+    opts: {
+      reportsCategory?: boolean;
+      videoListFails?: boolean;
+      staleCategory?: string;
+      bindFails?: boolean;
+    } = {},
   ) {
     const reportsCategory = opts.reportsCategory ?? takesCategory;
     const state = { category: "27", title: "Old" };
+    const control = { updateFails: false };
     const calls: string[] = [];
     const updates: any[] = [];
     const view = () => ({
@@ -296,7 +304,11 @@ describe("ActionRunner.runUndo — the category", () => {
       snippet: {
         title: state.title,
         description: "",
-        ...(reportsCategory ? { categoryId: state.category } : {}),
+        ...(opts.staleCategory !== undefined
+          ? { categoryId: opts.staleCategory }
+          : reportsCategory
+            ? { categoryId: state.category }
+            : {}),
       },
       status: { privacyStatus: "public", lifeCycleStatus: "live" },
       contentDetails: {},
@@ -309,6 +321,9 @@ describe("ActionRunner.runUndo — the category", () => {
         },
         update: async (p: { requestBody?: any }) => {
           calls.push("liveBroadcasts.update");
+          if (control.updateFails) {
+            throw Object.assign(new Error("Backend Error"), { response: { status: 503 } });
+          }
           const body = structuredClone(p.requestBody);
           updates.push(body);
           state.title = body.snippet.title;
@@ -318,6 +333,9 @@ describe("ActionRunner.runUndo — the category", () => {
         },
         bind: async () => {
           calls.push("liveBroadcasts.bind");
+          if (opts.bindFails) {
+            throw Object.assign(new Error("Backend Error"), { response: { status: 503 } });
+          }
           return { data: {} };
         },
         insert: async () => ({ data: {} }),
@@ -358,8 +376,85 @@ describe("ActionRunner.runUndo — the category", () => {
         .filter((e) => e.level === "warn")
         .map((e) => e.message)
         .reverse();
-    return { state, updates, runner, measure, warnings };
+    return { state, control, updates, runner, measure, warnings };
   }
+
+  it("keeps the video's category for undo when the write proves the broadcast's is not the real one", async () => {
+    // The GET says 1, but the write falls back to the video, whose category is 27: the fallback
+    // is the proof that the broadcast's value is not where the category lives.
+    const c = channel(false, { staleCategory: "1" });
+    await c.runner.runUpdate({ title: "New", category: "22" });
+    expect(c.state.category).toBe("22");
+
+    await c.runner.runUndo();
+
+    expect(c.state).toEqual({ category: "27", title: "Old" });
+  });
+
+  it("leaves the category alone on undo when the video fallback failed and the GET's value was not the real one", async () => {
+    // The broadcast write lands, then reading the video fails: the category never changed. Undo
+    // must not write the broadcast's stale value over the video's.
+    const c = channel(false, { staleCategory: "1", videoListFails: true });
+    await expect(c.runner.runUpdate({ title: "New", category: "22" })).rejects.toThrow();
+    expect(c.state).toEqual({ category: "27", title: "New" });
+
+    await c.runner.runUndo();
+
+    expect(c.state).toEqual({ category: "27", title: "Old" });
+  });
+
+  it("keeps the replaced category for undo even when a later step of the same press fails", async () => {
+    // The video write lands, then the stream bind fails. The category has changed on YouTube, so
+    // undo must still know what it was.
+    const c = channel(false, { bindFails: true });
+    await expect(
+      c.runner.runUpdate({ title: "New", category: "22", streamBoundId: "stream-2" }),
+    ).rejects.toThrow();
+    expect(c.state.category).toBe("22");
+
+    await c.runner.runUndo();
+
+    expect(c.state).toEqual({ category: "27", title: "Old" });
+  });
+
+  it("keeps the undo point when a press fails before its write lands", async () => {
+    const c = channel(true);
+    await c.runner.runUpdate({ title: "Misfire" });
+    c.control.updateFails = true;
+    await expect(c.runner.runUpdate({ title: "Fix attempt" })).rejects.toThrow();
+    c.control.updateFails = false;
+
+    await c.runner.runUndo();
+
+    // The failed press changed nothing on YouTube, so it must not have replaced the undo point.
+    expect(c.state.title).toBe("Old");
+  });
+
+  it("undoes the change in front of it in the queue, not the one before", async () => {
+    // An undo pressed while another action is still running waits its turn. It must undo what
+    // that action did, so it reads the undo point when its turn comes, not when it was pressed.
+    const c = channel(true);
+    await c.runner.runUpdate({ title: "First" });
+
+    const second = c.runner.runUpdate({ title: "Second" });
+    const undo = c.runner.runUndo();
+    await second;
+    await undo;
+
+    expect(c.state.title).toBe("First");
+  });
+
+  it("does not warn about the category on a press that never asked for one", async () => {
+    // Only the app default category rode along. Warning on every such press buries the warning.
+    await store.update((s) => {
+      s.defaults.defaultCategory = "22";
+    });
+    const c = channel(true, { reportsCategory: false });
+
+    await c.runner.runUpdate({ title: "New" });
+
+    expect(c.warnings()).toEqual([]);
+  });
 
   it("puts back a category the last change replaced, inside the broadcast write, for no extra units", async () => {
     const c = channel(true);

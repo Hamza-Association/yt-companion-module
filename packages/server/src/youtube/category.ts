@@ -56,8 +56,10 @@ export interface CategoryWriteHooks {
   /**
    * Called once the broadcast write has landed, before any video fallback. A fallback that then
    * fails does not undo it, so a caller that says what was saved needs to know it happened.
+   * `categoryOnBroadcast` says whether the category asked for landed with it (false when none
+   * was asked for, or when the video fallback is next).
    */
-  onBroadcastWritten?: () => void;
+  onBroadcastWritten?: (categoryOnBroadcast: boolean) => void;
   /**
    * Called once the video fallback has landed, with the category the video had before it (null
    * when it reported none). What undo keeps on a channel whose broadcast does not report one.
@@ -83,7 +85,7 @@ export async function writeBroadcastWithCategory(
   if (categoryId === null) {
     spend("liveBroadcasts.update");
     await writeBroadcast(yt, current, next);
-    hooks.onBroadcastWritten?.();
+    hooks.onBroadcastWritten?.(false);
     return null;
   }
   const withCategory: BroadcastResource = { ...next, snippet: { ...(next.snippet ?? {}), categoryId } };
@@ -98,8 +100,9 @@ export async function writeBroadcastWithCategory(
     await writeBroadcast(yt, current, next);
     answer = null;
   }
-  hooks.onBroadcastWritten?.();
-  if (categoryOf(answer) === categoryId) return "broadcast";
+  const landed = categoryOf(answer) === categoryId;
+  hooks.onBroadcastWritten?.(landed);
+  if (landed) return "broadcast";
   const id = (current.id as string | null | undefined) ?? null;
   if (!id) throw new AppError("NO_TARGET_FOUND", "Resolved broadcast has no id");
   spend("videos.list");
