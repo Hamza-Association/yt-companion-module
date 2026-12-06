@@ -77,6 +77,43 @@ describe("mapYouTubeError", () => {
     expect(mapYouTubeError(ytError(403)).code).toBe("YOUTUBE_AUTH_ERROR");
   });
 
+  // A revoked or expired refresh token is not refused by the YouTube API at all: the client asks
+  // Google's token endpoint for an access token first, and that answers HTTP 400 with an OAuth
+  // error body — `{ error: "invalid_grant" }`, a string where the API puts an object. It was read
+  // as "any other status", so the one failure that only a reconnect can fix never raised the
+  // reconnect banner. The shape below is what googleapis actually throws (captured against a
+  // local token endpoint).
+  describe("a refresh token Google no longer accepts", () => {
+    const invalidGrant = (description?: string) => ({
+      message: "invalid_grant",
+      status: 400,
+      response: {
+        status: 400,
+        data: { error: "invalid_grant", ...(description ? { error_description: description } : {}) },
+      },
+    });
+
+    it("is an auth error, so health reaches auth_error and the banner appears", () => {
+      const err = mapYouTubeError(invalidGrant("Token has been expired or revoked."));
+      expect(err.code).toBe("YOUTUBE_AUTH_ERROR");
+      expect(isAuthError(err)).toBe(true);
+    });
+
+    it("says what to do, not just Google's error code", () => {
+      const err = mapYouTubeError(invalidGrant("Token has been expired or revoked."));
+      expect(err.message).toMatch(/reconnect/i);
+      // Google's own words are kept: they tell "revoked" from "client changed".
+      expect(err.message).toContain("Token has been expired or revoked.");
+      expect(mapYouTubeError(invalidGrant()).message).toContain("invalid_grant");
+    });
+
+    it("does not catch other 400s — a bad request to the API is not a dead token", () => {
+      expect(mapYouTubeError(ytError(400, ["invalidTitle"], "bad title")).code).toBe("YOUTUBE_ERROR");
+      const otherOAuth = { message: "invalid_request", response: { status: 400, data: { error: "invalid_request" } } };
+      expect(mapYouTubeError(otherOAuth).code).toBe("YOUTUBE_ERROR");
+    });
+  });
+
   it("maps any other status to YOUTUBE_ERROR and keeps the message", () => {
     const err = mapYouTubeError(ytError(500, [], "server exploded"));
     expect(err.code).toBe("YOUTUBE_ERROR");

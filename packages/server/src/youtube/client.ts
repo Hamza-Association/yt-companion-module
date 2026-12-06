@@ -58,6 +58,24 @@ export function mapYouTubeError(err: unknown): AppError {
     return new AppError("NETWORK_ERROR", anyErr.message);
   }
 
+  // A refresh token Google no longer accepts — revoked, expired, or issued to another client.
+  // This is not the YouTube API refusing a call: the client asks Google's *token endpoint* for an
+  // access token first, and that answers HTTP 400 with an OAuth error body whose `error` is the
+  // string "invalid_grant" (the API's is an object). Read by status it fell through to
+  // YOUTUBE_ERROR, so the one failure only a reconnect can fix never raised the reconnect banner.
+  // Matched on the body, not on 400 alone: a bad request to the API is not a dead token.
+  const oauth = (rawErr.response?.data ?? {}) as { error?: unknown; error_description?: unknown };
+  if (oauth.error === "invalid_grant") {
+    const detail =
+      typeof oauth.error_description === "string" && oauth.error_description.trim()
+        ? scrubSecrets(oauth.error_description.trim())
+        : "invalid_grant";
+    return new AppError(
+      "YOUTUBE_AUTH_ERROR",
+      `YouTube no longer accepts this app's sign-in — reconnect the channel in Settings. (Google: ${detail})`,
+    );
+  }
+
   const status = Number(anyErr.response?.status ?? anyErr.status ?? anyErr.code);
   const reasons = anyErr.response?.data?.error?.errors?.map((e) => e.reason ?? "") ?? [];
   const message = anyErr.message;
