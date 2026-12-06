@@ -49,6 +49,12 @@ export type OAuthClientFactory = (
   clientId: string,
   clientSecret: string,
   redirect: string,
+  /**
+   * `signal` calls off the client's requests — the loopback flow aborts it when it gives up on an
+   * exchange, so the request stops instead of running on unwatched. Optional: the hosted flow
+   * passes none.
+   */
+  opts?: { signal?: AbortSignal },
 ) => OAuthClientLike;
 
 export interface RunOAuthFlowDeps {
@@ -62,6 +68,8 @@ export interface RunOAuthFlowDeps {
   oauthFactory?: OAuthClientFactory;
   /** How long to wait for consent before giving up and freeing the port. Default 5 minutes. */
   timeoutMs?: number;
+  /** How long Google gets to answer the token exchange. Default {@link OAUTH_EXCHANGE_TIMEOUT_MS}. */
+  exchangeTimeoutMs?: number;
 }
 
 /**
@@ -71,9 +79,24 @@ export interface RunOAuthFlowDeps {
  */
 export const OAUTH_TIMEOUT_MS = 5 * 60 * 1000;
 
+/**
+ * How long Google gets to answer the token exchange once the code is back. The consent timer stops
+ * when the code arrives, since the operator has done their part; without a limit of its own a
+ * `getToken` that never settled kept the port bound until the app restarted. One round trip to
+ * Google's token endpoint, so 30 s is generous.
+ */
+export const OAUTH_EXCHANGE_TIMEOUT_MS = 30 * 1000;
+
 /** The real googleapis client. Shared with the hosted flow, which differs only in its redirect. */
-export const defaultOAuthFactory: OAuthClientFactory = (clientId, clientSecret, redirect) => {
-  const client = new google.auth.OAuth2(clientId, clientSecret, redirect);
+export const defaultOAuthFactory: OAuthClientFactory = (clientId, clientSecret, redirect, opts) => {
+  // `getToken` takes no signal of its own, so it rides on the client's transport defaults, which
+  // gaxios hands to every request this client makes. An aborted request is not retried.
+  const client = new google.auth.OAuth2({
+    clientId,
+    clientSecret,
+    redirectUri: redirect,
+    ...(opts?.signal ? { transporterOptions: { signal: opts.signal } } : {}),
+  });
   return {
     generateAuthUrl: (opts) =>
       client.generateAuthUrl(opts as Parameters<typeof client.generateAuthUrl>[0]),
@@ -143,14 +166,16 @@ function listenFailure(err: NodeJS.ErrnoException, port: number): string {
  *   clients — and both loopback families are covered because a browser may resolve `localhost`
  *   to either.
  *
- * And it gives up after {@link OAUTH_TIMEOUT_MS}, so an abandoned consent tab frees the port. The
- * limit is on the operator, not on Google: once the code is back the timer stops, and the token
- * exchange runs to its own end.
+ * And it gives up after {@link OAUTH_TIMEOUT_MS}, so an abandoned consent tab frees the port. That
+ * limit is on the operator: once the code is back it stops, and Google gets
+ * {@link OAUTH_EXCHANGE_TIMEOUT_MS} of its own to answer the exchange, so a request that never
+ * settles cannot hold the port either.
  */
 export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshToken: string }> {
   const { clientId, clientSecret, openBrowser } = deps;
   const port = deps.port ?? OAUTH_PORT;
   const timeoutMs = deps.timeoutMs ?? OAUTH_TIMEOUT_MS;
+  const exchangeTimeoutMs = deps.exchangeTimeoutMs ?? OAUTH_EXCHANGE_TIMEOUT_MS;
   const redirect = `http://localhost:${port}/oauth2callback`;
 
   if (!clientId || !clientSecret) {
@@ -159,7 +184,11 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
 
   const state = randomBytes(24).toString("hex");
   const pkce = pkcePair();
-  const oauth = (deps.oauthFactory ?? defaultOAuthFactory)(clientId, clientSecret, redirect);
+  // Aborted when the flow ends, however it ends: nothing of it is left running afterwards.
+  const requests = new AbortController();
+  const oauth = (deps.oauthFactory ?? defaultOAuthFactory)(clientId, clientSecret, redirect, {
+    signal: requests.signal,
+  });
   const authUrl = oauth.generateAuthUrl({
     access_type: "offline", // ask Google for a refresh token
     prompt: "consent", // force it even if the user previously granted
@@ -180,6 +209,7 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
       if (done) return;
       done = true;
       if (timer) clearTimeout(timer);
+      requests.abort();
       if (holdingPort) portsHeldHere.delete(port);
       for (const server of servers) {
         server.closeAllConnections?.();
@@ -228,14 +258,27 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
         return;
       }
       exchanging = true;
-      // Consent is in. The timer was for an operator who never came back, and they have: left
-      // armed, it fired on a consent at 4:59 with a slow exchange, reset the tab and threw away
-      // the refresh token Google had just issued.
+      // Consent is in. The consent timer was for an operator who never came back, and they have:
+      // left armed, it fired on a consent at 4:59 with a slow exchange, reset the tab and threw
+      // away the refresh token Google had just issued. Google gets a limit of its own instead —
+      // without one, an exchange that never settled kept the port bound until the app restarted.
       if (timer) clearTimeout(timer);
-      timer = null;
+      timer = setTimeout(() => {
+        res.writeHead(504, { "Content-Type": "text/plain" });
+        res.end("Google did not answer in time. Return to the app and press Connect again.");
+        close();
+        reject(
+          new AppError(
+            "OAUTH_FAILED",
+            "Google did not answer the sign-in in time — press Connect to try again.",
+          ),
+        );
+      }, exchangeTimeoutMs);
       void (async () => {
         try {
           const { tokens } = await oauth.getToken(code, pkce.verifier);
+          // Given up on already: the tab has had its answer and the request was called off.
+          if (done) return;
           if (!tokens.refresh_token) {
             res.writeHead(200, { "Content-Type": "text/plain" });
             res.end("Connected, but no refresh token was returned — see the app.");
@@ -246,6 +289,8 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
           res.end("YouTube connected. You can close this tab and return to the app.");
           resolve({ refreshToken: tokens.refresh_token });
         } catch (err) {
+          // The abort that follows giving up lands here; that outcome is already reported.
+          if (done) return;
           res.writeHead(500).end("Token exchange failed. Return to the app.");
           reject(
             new AppError(

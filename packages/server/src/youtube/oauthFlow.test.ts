@@ -2,7 +2,14 @@ import { createHash } from "node:crypto";
 import http from "node:http";
 import os from "node:os";
 import { describe, expect, it, vi } from "vitest";
-import { runOAuthFlow, OAUTH_SCOPES, OAUTH_TIMEOUT_MS } from "./oauthFlow.js";
+import {
+  defaultOAuthFactory,
+  runOAuthFlow,
+  OAUTH_EXCHANGE_TIMEOUT_MS,
+  OAUTH_SCOPES,
+  OAUTH_TIMEOUT_MS,
+  type OAuthClientFactory,
+} from "./oauthFlow.js";
 import { AppError } from "../core/errors.js";
 
 // A test port distinct from the real 53682 so the suite never fights a running app for the port.
@@ -270,23 +277,109 @@ describe("runOAuthFlow protections", () => {
           },
         };
       };
-      let browser: Promise<{ status: number }> = Promise.resolve({ status: 0 });
+      let consentUrl = "";
+      let opened: () => void = () => {};
+      const browserOpened = new Promise<void>((r) => (opened = r));
       const flow = runOAuthFlow({
         ...base,
         oauthFactory: slow,
         openBrowser: (url) => {
-          browser = callback({ code: "c", state: stateOf(url) }).catch(() => ({ status: -1 }));
+          consentUrl = url;
+          opened();
         },
       });
-      await started;
+      await browserOpened;
 
-      vi.advanceTimersByTime(OAUTH_TIMEOUT_MS + 60_000);
+      // The operator comes back with a second to spare…
+      vi.advanceTimersByTime(OAUTH_TIMEOUT_MS - 1000);
+      const browser = callback({ code: "c", state: stateOf(consentUrl) }).catch(() => ({ status: -1 }));
+      await started;
+      // …and Google takes 20 s to answer: past the five minutes, inside the exchange's own limit.
+      vi.advanceTimersByTime(20_000);
       finishExchange();
 
       await expect(flow).resolves.toEqual({ refreshToken: "rt-late" });
       expect(await browser).toEqual({ status: 200 });
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("gives up on a token exchange Google never answers, and frees the port", async () => {
+    // Without a limit of its own, a getToken that never settled kept port 53682 bound until the
+    // app restarted, and every later Connect said the port was taken.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let signal: AbortSignal | undefined;
+    try {
+      const { factory } = fakeOAuth("rt");
+      let exchangeStarted: () => void = () => {};
+      const started = new Promise<void>((r) => (exchangeStarted = r));
+      const silent: OAuthClientFactory = (clientId, clientSecret, redirect, opts) => {
+        signal = opts?.signal;
+        return {
+          ...factory(clientId, clientSecret, redirect),
+          getToken: () => {
+            exchangeStarted();
+            return new Promise(() => {});
+          },
+        };
+      };
+      let browser: Promise<{ status: number }> = Promise.resolve({ status: 0 });
+      const flow = runOAuthFlow({
+        ...base,
+        oauthFactory: silent,
+        openBrowser: (url) => {
+          browser = callback({ code: "c", state: stateOf(url) }).catch(() => ({ status: -1 }));
+        },
+      }).catch((e) => e);
+      await started;
+
+      vi.advanceTimersByTime(OAUTH_EXCHANGE_TIMEOUT_MS);
+
+      const err = await flow;
+      expect(err).toBeInstanceOf(AppError);
+      expect(err.code).toBe("OAUTH_FAILED");
+      expect(err.message).toMatch(/Google did not answer the sign-in in time/);
+      // The tab is told too, rather than left loading.
+      expect(await browser).toEqual({ status: 504 });
+      // And the request itself is called off, not just ignored.
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await reachable("127.0.0.1", TEST_PORT)).toBe(false);
+  });
+
+  it("builds Google's client from the ID and redirect it is given, with or without a signal", () => {
+    // Shared with the hosted flow, which passes no signal. Offline: only the consent URL is built.
+    const redirect = `http://localhost:${TEST_PORT}/oauth2callback`;
+    for (const opts of [undefined, { signal: new AbortController().signal }]) {
+      const url = new URL(
+        defaultOAuthFactory("id.apps.googleusercontent.com", "secret", redirect, opts).generateAuthUrl({
+          access_type: "offline",
+          prompt: "consent",
+          scope: OAUTH_SCOPES,
+        }),
+      );
+      expect(url.searchParams.get("client_id")).toBe("id.apps.googleusercontent.com");
+      expect(url.searchParams.get("redirect_uri")).toBe(redirect);
+    }
+  });
+
+  it("hands Google's client the abort signal, so a called-off exchange stops its request", async () => {
+    // A signal already aborted: node-fetch refuses before opening a connection. The proxy is a
+    // dead local port, so even a client that ignored the signal could never reach Google here.
+    const proxy = process.env.HTTPS_PROXY;
+    process.env.HTTPS_PROXY = "http://127.0.0.1:9";
+    try {
+      const client = defaultOAuthFactory("id.apps.googleusercontent.com", "secret", `http://localhost:${TEST_PORT}/oauth2callback`, {
+        signal: AbortSignal.abort(),
+      });
+      const err = await client.getToken("code", "verifier").catch((e) => e);
+      expect(`${err?.name} ${err?.message}`).toMatch(/abort/i);
+    } finally {
+      if (proxy === undefined) delete process.env.HTTPS_PROXY;
+      else process.env.HTTPS_PROXY = proxy;
     }
   });
 
