@@ -605,7 +605,7 @@ export function App() {
             onShowNotes={() => setWhatsNew("offered")}
             onRetry={() => void checkForUpdates()}
             retrying={checkingUpdate}
-            canAdminister={admin}
+            canAdminister={askedWhoIAm ? admin : null}
             flash={flash}
           />
         ) : null}

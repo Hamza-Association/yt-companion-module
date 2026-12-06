@@ -14,8 +14,9 @@ interface Props {
   /**
    * False for a signed-in user. Installing restarts the app, which the server allows an admin
    * only — so a user is told an update is ready, and is not handed a button that answers 403.
+   * Null until "who am I" has answered: neither the button nor the note is shown on a guess.
    */
-  canAdminister: boolean;
+  canAdminister: boolean | null;
   flash: (message: string, kind?: "ok" | "err") => void;
 }
 
@@ -61,7 +62,7 @@ export function UpdateBanner({ info, onShowNotes, onRetry, retrying, canAdminist
         <span className="update__title">{banner.title}</span>
         <span className="update__note">
           {banner.note}
-          {banner.installable && !canAdminister ? " An admin can install it." : ""}
+          {banner.installable && canAdminister === false ? " An admin can install it." : ""}
         </span>
       </div>
       <div className="update__actions">
@@ -70,7 +71,7 @@ export function UpdateBanner({ info, onShowNotes, onRetry, retrying, canAdminist
             What&rsquo;s in it
           </button>
         ) : null}
-        {banner.installable && canAdminister ? (
+        {banner.installable && canAdminister === true ? (
           <button type="button" className="btn btn--primary" onClick={install} disabled={busy}>
             {busy ? "Installing…" : "Install & restart"}
           </button>

@@ -17,7 +17,7 @@ const staged: AppInfo = {
   updateNotes: null,
 };
 
-function mount(canAdminister: boolean) {
+function mount(canAdminister: boolean | null) {
   const flash = vi.fn();
   render(
     <UpdateBanner
@@ -44,6 +44,15 @@ describe("UpdateBanner for a user account", () => {
     mount(false);
     expect(screen.getByText(/an admin can install it/i)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /install & restart/i })).toBeNull();
+  });
+
+  // Before "who am I" has answered, nobody knows which of the two this is. Guessing "user"
+  // told an admin, for a moment on every page load, that only an admin could install.
+  it("shows neither the button nor the note until the role is known", () => {
+    mount(null);
+    expect(screen.getByRole("status")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /install & restart/i })).toBeNull();
+    expect(screen.queryByText(/an admin can install it/i)).toBeNull();
   });
 
   it("keeps the button, and adds no such note, for an admin", () => {
