@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { AppInfo, ReleaseNotes, UpdateState } from "@app/shared";
 import { findRelease } from "../core/changelog.js";
+import { AppError, toErrorBody } from "../core/errors.js";
 
 /**
  * The host's update capability (PRD-09 §A.1). Supplied by the Electron main process; absent on a
@@ -52,14 +53,18 @@ export function appInfoRouter({ version, changelog, updates }: AppInfoDeps): Rou
   // Operator-triggered re-check (issue: the launch check is the only one, so a release published
   // while the app runs is invisible until restart). Answers with the settled state so the
   // dashboard can say "up to date" or "found one — downloading" without polling.
+  //
+  // Refusals use the standard `{error: {code, message}}` body every other route answers with. They
+  // used to send `{error: "string"}`, which the dashboard could not read, so the operator saw
+  // "Request failed (409)" in place of the reason (spec 5.9).
   router.post("/update/check", (_req, res) => {
     if (!updates) {
-      res.status(409).json({ error: "This build does not update itself." });
+      res.status(409).json(toErrorBody(new AppError("UPDATE_UNSUPPORTED")));
       return;
     }
     void updates.check().then(
       ({ state, checked }) => res.json({ update: state, checked }),
-      () => res.status(500).json({ error: "Update check failed." }),
+      () => res.status(500).json(toErrorBody(new AppError("UPDATE_CHECK_FAILED"))),
     );
   });
 
@@ -67,11 +72,11 @@ export function appInfoRouter({ version, changelog, updates }: AppInfoDeps): Rou
   // itself, because a restart mid-stream is exactly what this updater exists to prevent.
   router.post("/update/install", (_req, res) => {
     if (!updates) {
-      res.status(409).json({ error: "This build does not update itself." });
+      res.status(409).json(toErrorBody(new AppError("UPDATE_UNSUPPORTED")));
       return;
     }
     if (!updates.installAndRestart()) {
-      res.status(409).json({ error: "No update is staged to install." });
+      res.status(409).json(toErrorBody(new AppError("NO_UPDATE_STAGED")));
       return;
     }
     res.status(202).json({ installing: true });

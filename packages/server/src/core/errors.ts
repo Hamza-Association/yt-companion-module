@@ -28,6 +28,9 @@ export type ErrorCode =
   | "BROADCAST_STATE_LOCKED"
   | "CONFIRMATION_REQUIRED"
   | "GO_REFUSED"
+  | "UPDATE_UNSUPPORTED"
+  | "NO_UPDATE_STAGED"
+  | "UPDATE_CHECK_FAILED"
   | "SERVER_ERROR";
 
 const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
@@ -89,6 +92,11 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   // Prepare-and-go would not start OBS (PRD-18): something public could air, and nothing asked
   // for public. Never a fault; the message names the broadcast and what to change.
   GO_REFUSED: "Not going live: starting OBS now could air something public that nothing asked to be public",
+  // The update routes (spec 5.9). Worded for the operator, because these reach the update notice
+  // as they are.
+  UPDATE_UNSUPPORTED: "This version of the app does not update itself.",
+  NO_UPDATE_STAGED: "There is no downloaded update to install. Check for updates first.",
+  UPDATE_CHECK_FAILED: "Could not check for updates. You are still on the current version; try again later.",
   SERVER_ERROR: "The server could not complete the request",
 };
 
