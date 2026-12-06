@@ -51,7 +51,7 @@ export type GoDecision =
   | { kind: "on-air"; broadcast: GoBroadcast }
   | { kind: "reuse"; broadcast: GoBroadcast; leftovers: AirLeftover[] }
   | { kind: "insert"; leftovers: AirLeftover[] }
-  | { kind: "refuse"; reason: "public-leftover" | "public-unasked" | "unbound-recent"; message: string };
+  | { kind: "refuse"; reason: "public-leftover" | "public-unasked" | "contested" | "unbound-recent"; message: string };
 
 export function decideGo(input: GoInput): GoDecision {
   const onKey = (b: youtube_v3.Schema$LiveBroadcast) => b.contentDetails?.boundStreamId === input.streamId;
@@ -60,14 +60,16 @@ export function decideGo(input: GoInput): GoDecision {
   const live = input.active.find(onKey);
   if (live) return { kind: "on-air", broadcast: fromResource(live) };
 
-  const ours = new Set(input.records.map((r) => r.id));
+  // Only standing records count as ours. A record this app retired, or one that aired, whose
+  // broadcast is still on the key is not one it will reuse, so it has to be checked like any other
+  // broadcast competing for the key, or a public one would slip past both checks below.
   const standing = new Map(
     input.records.filter((r) => r.airedAt === null && r.retiredAt === null).map((r) => [r.id, r]),
   );
 
-  // Not ours, on the key, and starting on its own when OBS does: these compete with ours.
+  // Not standing ours, on the key, and starting on its own when OBS does: these compete with ours.
   const leftovers: AirLeftover[] = input.upcoming
-    .filter((b) => onKey(b) && autoStart(b) && !ours.has(b.id ?? ""))
+    .filter((b) => onKey(b) && autoStart(b) && !standing.has(b.id ?? ""))
     .map((b) => ({
       id: b.id ?? "",
       title: b.snippet?.title ?? b.id ?? "",
@@ -79,26 +81,38 @@ export function decideGo(input: GoInput): GoDecision {
     return {
       kind: "refuse",
       reason: "public-leftover",
-      message: `Not going live: “${isolate(publicLeftover.title)}” is public, starts on its own, and is attached to the same key, and this app did not make it. YouTube decides which broadcast on a key airs, so starting OBS could put it on air publicly. Delete it on the Broadcasts page or make it private in Studio, then press again.`,
+      message: `Not going live: “${isolate(publicLeftover.title)}” is public, starts on its own, and is attached to the same key, and it is not a broadcast this app is using. YouTube decides which broadcast on a key airs, so starting OBS could put it on air publicly. Delete it on the Broadcasts page or make it private in Studio, then press again.`,
     };
   }
 
   const listed = input.upcoming
     .filter((b) => onKey(b) && autoStart(b) && standing.has(b.id ?? ""))
     .sort((a, b) => startKey(a).localeCompare(startKey(b)));
-  const candidate = listed[0];
-  if (candidate) {
-    const record = standing.get(candidate.id!)!;
-    const privacy = candidate.status?.privacyStatus ?? null;
-    // Public is fine when public is what it was prepared as, or what this press asked for. It
-    // is not fine when it turned public somewhere else after the app made it.
-    if (privacy === "public" && !input.askedPublic && record.privacyStatus !== "public") {
+  // Every one of ours on the key can air, not only the soonest, so every one is checked. Public
+  // is fine when public is what it was prepared as, or what this press asked for. It is not fine
+  // when it turned public somewhere else after the app made it.
+  for (const b of listed) {
+    const record = standing.get(b.id!)!;
+    if (b.status?.privacyStatus === "public" && !input.askedPublic && record.privacyStatus !== "public") {
       return {
         kind: "refuse",
         reason: "public-unasked",
-        message: `Not going live: “${isolate(candidate.snippet?.title ?? candidate.id)}” is public on YouTube, but it was prepared as ${record.privacyStatus ?? "not public"} and this press did not ask for public. Change it back on the Broadcasts page, or choose public on the button, then press again.`,
+        message: `Not going live: “${isolate(b.snippet?.title ?? b.id)}” is public on YouTube, but it was prepared as ${record.privacyStatus ?? "not public"} and this press did not ask for public. Change it back on the Broadcasts page, or choose public on the button, then press again.`,
       };
     }
+  }
+  // Two of ours both start when OBS does, and YouTube, not this app, picks which. Going ahead
+  // would be a guess about which title airs, so the press says so instead.
+  if (listed.length > 1) {
+    return {
+      kind: "refuse",
+      reason: "contested",
+      message: `Not going live: ${listed.length} broadcasts this app prepared are attached to the same key and start on their own: ${listed.map((b) => `“${isolate(b.snippet?.title ?? b.id)}”`).join(", ")}. YouTube decides which one airs. Delete the ones you are not using on the Broadcasts page, then press again.`,
+    };
+  }
+  const candidate = listed[0];
+  if (candidate) {
+    const record = standing.get(candidate.id!)!;
     return { kind: "reuse", broadcast: { ...fromResource(candidate), watchUrl: record.watchUrl }, leftovers };
   }
 

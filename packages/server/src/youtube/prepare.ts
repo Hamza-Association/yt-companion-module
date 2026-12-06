@@ -198,12 +198,18 @@ export async function prepareBroadcast(
       streamId: input.streamId,
     });
   } catch (err) {
+    // The category is set after the bind, so a failed bind leaves it unset too when the insert's
+    // answer did not carry it. Said, or the operator fixes the key in Studio and goes live on
+    // YouTube's default category.
+    const categoryMissing = input.categoryId !== null && categoryOf(created) !== input.categoryId;
     return {
       broadcast: record,
       warning:
         `The broadcast exists, but the ingestion key could not be bound to it ` +
-        `(${mapYouTubeError(err).message}). Bind it in YouTube Studio, or delete it and try ` +
-        `again — do not press create a second time, that makes a duplicate.`,
+        `(${mapYouTubeError(err).message}).` +
+        (categoryMissing ? ` Its category is not set either.` : ``) +
+        ` Bind it${categoryMissing ? " and set its category" : ""} in YouTube Studio, or delete it ` +
+        `and try again — do not press create a second time, that makes a duplicate.`,
       quotaUnits,
     };
   }
@@ -214,8 +220,7 @@ export async function prepareBroadcast(
   // Landed at insert when YouTube's answer carries it; otherwise the video write sets it.
   if (input.categoryId !== null && categoryOf(created) !== input.categoryId) {
     try {
-      spend(QUOTA_COST["videos.list"] + QUOTA_COST["videos.update"]);
-      await setVideoCategory(yt, id, input.categoryId);
+      await setVideoCategory(yt, id, input.categoryId, (method) => spend(QUOTA_COST[method]));
     } catch (err) {
       return {
         broadcast: bound,

@@ -642,11 +642,15 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
     expect(view.quotaUnits).toBe(2);
   });
 
-  it("reads the category off the broadcast when YouTube reports it there, saving the video read", async () => {
+  it("opens on the video's category even when the broadcast reports one of its own", async () => {
+    // A broadcast made before PRD-18 had its category set on the video; the broadcast resource
+    // may report YouTube's default (24) instead. The write path trusts the broadcast's field only
+    // once YouTube's answer confirms it, and this read follows the same rule: a form opened on 24
+    // would write 24 back on the next save.
     const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
     const yt = editableYt(edited, {
       id: "b1",
-      snippet: { title: "Sunday service", categoryId: "27" } as youtube_v3.Schema$LiveBroadcastSnippet,
+      snippet: { title: "Sunday service", categoryId: "24" } as youtube_v3.Schema$LiveBroadcastSnippet,
       status: { privacyStatus: "unlisted", lifeCycleStatus: "ready" },
       contentDetails: { boundStreamId: "s1" },
     });
@@ -654,7 +658,23 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
     close = m.close;
 
     const view = (await (await fetch(`${m.url}/b1/edit`)).json()) as BroadcastEditView;
+    expect(view.category).toBe("22");
+    expect(view.quotaUnits).toBe(2);
+  });
+
+  it("falls back to the broadcast's category when the video reports none", async () => {
+    const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
+    const yt = editableYt(edited, {
+      id: "b1",
+      snippet: { title: "Sunday service", categoryId: "27" } as youtube_v3.Schema$LiveBroadcastSnippet,
+      status: { privacyStatus: "unlisted", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    });
+    (yt.videos as unknown as { list: () => Promise<unknown> }).list = async () => ({ data: { items: [{ snippet: { title: "Sunday service" } }] } });
+    const m = await mount(ctxFor(yt));
+    close = m.close;
+
+    const view = (await (await fetch(`${m.url}/b1/edit`)).json()) as BroadcastEditView;
     expect(view.category).toBe("27");
-    expect(view.quotaUnits).toBe(1);
   });
 });

@@ -62,6 +62,27 @@ export function airVariables(state) {
   };
 }
 
+/** U+2066 LRI, U+2067 RLI, U+2068 FSI, U+2069 PDI. */
+const BIDI_ISOLATES = /[⁦-⁩]/g;
+
+/**
+ * Variable values with the bidi isolates taken out (PRD-18 review). The server wraps every title
+ * it embeds in a sentence in U+2068…U+2069, so an Arabic title keeps its quotes in place in a
+ * browser. A Companion key is not a browser: it can draw those invisible characters as boxes, and
+ * a variable compared against plain text would never match. Applied to every value the module
+ * sets, so no message path can forget it.
+ * @param {Record<string, any>} values
+ * @returns {Record<string, any>}
+ */
+export function plainVariables(values) {
+  /** @type {Record<string, any>} */
+  const out = {};
+  for (const [key, value] of Object.entries(values)) {
+    out[key] = typeof value === 'string' ? value.replace(BIDI_ISOLATES, '') : value;
+  }
+  return out;
+}
+
 /**
  * The red key (PRD-18): true only on an explicit "nothing will air". Unknown is not nothing. A key
  * that turns red whenever the app has not read the channel yet is a key the operator learns to

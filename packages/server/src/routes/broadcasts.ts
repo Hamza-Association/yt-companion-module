@@ -527,9 +527,13 @@ export function broadcastsRouter(ctx: AppContext): Router {
    * category. A form opened without them would be offering to blank fields the operator cannot
    * see, on a PUT that deletes what it omits.
    *
-   * One read for the broadcast; a second, on the video, only when the broadcast does not report
-   * its own category (`snippet.categoryId`, PRD-18). Cheap enough to spend when a row is opened,
-   * and never spent on a row that is not.
+   * Two reads: the broadcast, and the video for its category. The broadcast's own
+   * `snippet.categoryId` (PRD-18) is not trusted on its own yet: a broadcast made before PRD-18
+   * had its category set on the video, and may report YouTube's default instead, which a save
+   * would then write back. The write path trusts the field only once YouTube's answer confirms
+   * it; until the operator-run live check confirms it on this channel, the read goes to the
+   * video, and uses the broadcast's value only when the video reports none. Cheap enough to
+   * spend when a row is opened, and never spent on a row that is not.
    */
   router.get("/:id/edit", async (req, res) => {
     if (!ctx.store.get().service.apiEnabled) {
@@ -538,12 +542,8 @@ export function broadcastsRouter(ctx: AppContext): Router {
     }
     try {
       const current = await getBroadcast(ctx.yt, req.params.id);
-      let quotaUnits = QUOTA_COST["liveBroadcasts.list"];
-      let category = categoryOf(current);
-      if (category === null) {
-        category = await readCategory(ctx.yt, req.params.id);
-        quotaUnits += QUOTA_COST["videos.list"];
-      }
+      const category = (await readCategory(ctx.yt, req.params.id)) ?? categoryOf(current);
+      const quotaUnits = QUOTA_COST["liveBroadcasts.list"] + QUOTA_COST["videos.list"];
       res.json({ ...editViewOf(current), category, quotaUnits });
     } catch (err) {
       const mapped = mapYouTubeError(err);
@@ -839,9 +839,8 @@ const editBody = z
   .strict();
 
 /**
- * The video's current category, or null when YouTube reports none — read only when the broadcast
- * does not report its own. Read rather than assumed: the form's category control has to open on
- * what is actually set, and "the app default" is not that.
+ * The video's current category, or null when YouTube reports none. Read rather than assumed: the
+ * form's category control has to open on what is actually set, and "the app default" is not that.
  */
 async function readCategory(yt: youtube_v3.Youtube, videoId: string): Promise<string | null> {
   try {

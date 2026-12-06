@@ -8,6 +8,7 @@ import {
   goVariables,
   hasStudioLeftover,
   nothingWillAir,
+  plainVariables,
   bearerHeaders,
   categoryChoices,
   COMPANION_COLORS,
@@ -737,5 +738,23 @@ describe('goBody (PRD-18)', () => {
 
   it('refuses an unreadable start time before anything is sent', () => {
     expect(goBody({ start: 'whenever' }, NOW).error).toBeTruthy();
+  });
+});
+
+describe('plainVariables (PRD-18 review)', () => {
+  it('strips the bidi isolates the server wraps titles in, which a key would draw as boxes', () => {
+    const vars = plainVariables({
+      go_message: 'Going live on “⁨صلاة العشاء⁩”, prepared earlier.',
+      last_error: 'GO_REFUSED: “⁨Last week⁩” is public',
+    });
+    expect(vars).toEqual({
+      go_message: 'Going live on “صلاة العشاء”, prepared earlier.',
+      last_error: 'GO_REFUSED: “Last week” is public',
+    });
+  });
+
+  it('strips every isolate (LRI, RLI, FSI, PDI) and leaves everything else alone', () => {
+    expect(plainVariables({ t: '⁦a⁩ ⁧b⁩ ⁨c⁩' }).t).toBe('a b c');
+    expect(plainVariables({ n: 3, b: true, s: 'plain', u: undefined })).toEqual({ n: 3, b: true, s: 'plain', u: undefined });
   });
 });

@@ -195,6 +195,55 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
     expect(third.body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "new-1" } });
   });
 
+  it("never hands a press another press's answer when it asked for something different", async () => {
+    // The press that asked for public may go ahead past a public leftover; the one that did not
+    // must be refused. Joining the first would have given the second a `ready`, and OBS would
+    // have started with a public broadcast nobody on that key chose.
+    let release!: () => void;
+    const ch = channel({
+      upcoming: [bound("aEFaAs2qXvM", "Last week's show", "public")],
+      holdInsert: new Promise<void>((r) => (release = r)),
+    });
+    const url = await mount(ch);
+
+    const askedPublic = press(url, { presetId: "friday", privacyStatus: "public" });
+    await vi.waitFor(() => expect(ch.inserts).toHaveLength(1));
+    const didNotAsk = press(url, { presetId: "friday" });
+    release();
+    const [a, b] = await Promise.all([askedPublic, didNotAsk]);
+
+    expect(a.body.go.state).toBe("ready");
+    expect(b.status).toBe(409);
+    expect(b.body.go.state).toBe("refused");
+    expect(ch.inserts).toHaveLength(1);
+  });
+
+  it("answers failed, rather than leaving the press hanging, when something past YouTube throws", async () => {
+    // An ineligible channel makes the route note riding mode in the store; a store that cannot be
+    // written then throws out of the handler. Unanswered, the Companion group would wait on
+    // `working` forever, and every press after it would join the one that never ends.
+    const ch = channel({
+      insertError: Object.assign(new Error("Live streaming is not enabled"), {
+        response: { status: 403, data: { error: { errors: [{ reason: "liveStreamingNotEnabled" }] } } },
+      }),
+    });
+    const url = await mount(ch);
+    vi.spyOn(store, "update").mockRejectedValue(new Error("disk full"));
+
+    const answer = await Promise.race([
+      press(url),
+      new Promise<null>((r) => setTimeout(() => r(null), 2000)),
+    ]);
+
+    expect(answer).not.toBeNull();
+    expect(answer!.body.go.state).toBe("failed");
+    // YouTube's refusal is the answer, not the disk error behind it.
+    expect(answer!.body.error?.code).toBe("LIVE_NOT_ELIGIBLE");
+    // And the next press is not stuck behind it.
+    const next = await Promise.race([press(url), new Promise<null>((r) => setTimeout(() => r(null), 2000))]);
+    expect(next?.body.go.state).toBe("failed");
+  });
+
   it("refuses, and creates nothing, when Studio has left a public auto-start broadcast on the key", async () => {
     const ch = channel({ upcoming: [bound("aEFaAs2qXvM", "Last week's show", "public")] });
     const url = await mount(ch);

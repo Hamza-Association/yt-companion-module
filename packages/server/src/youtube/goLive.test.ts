@@ -116,7 +116,40 @@ describe("decideGo", () => {
       records: [record(r1.id!, { retiredAt: "2026-12-06T19:07:00Z" })],
     });
     // Still on the key and not on our books any more: it is a leftover, not ours to reuse.
-    expect(decision.kind).toBe("insert");
+    expect(decision).toMatchObject({ kind: "insert", leftovers: [{ id: r1.id }] });
+  });
+
+  it("refuses when a broadcast this app retired is still on the key, public, and nobody asked for public", () => {
+    // Retired on our books is not gone from YouTube. Left out of both "ours" and "leftovers", a
+    // public one would slip past the one check that keeps public broadcasts off air by accident.
+    const stillThere = broadcast(r1.id!, "Last week", { privacy: "public" });
+    const decision = decideGo({
+      ...base,
+      upcoming: [stillThere],
+      records: [record(r1.id!, { retiredAt: "2026-12-06T19:07:00Z", privacyStatus: "public" })],
+    });
+    expect(decision).toMatchObject({ kind: "refuse", reason: "public-leftover" });
+  });
+
+  it("checks every broadcast of ours on the key for public, not just the soonest", () => {
+    const soonest = broadcast("ours-1", "Tonight");
+    const later = { ...broadcast("ours-2", "Next week", { privacy: "public" }), snippet: { title: "Next week", scheduledStartTime: "2026-12-13T19:05:00Z" } };
+    const decision = decideGo({
+      ...base,
+      upcoming: [soonest, later],
+      records: [record("ours-1"), record("ours-2", { privacyStatus: "unlisted" })],
+    });
+    expect(decision).toMatchObject({ kind: "refuse", reason: "public-unasked" });
+  });
+
+  it("refuses when two broadcasts of ours would compete for the key", () => {
+    // Both start on their own when OBS does, and YouTube, not this app, picks which one airs.
+    const tonight = broadcast("ours-1", "Tonight");
+    const nextWeek = { ...broadcast("ours-2", "Next week"), snippet: { title: "Next week", scheduledStartTime: "2026-12-13T19:05:00Z" } };
+    const decision = decideGo({ ...base, upcoming: [tonight, nextWeek], records: [record("ours-1"), record("ours-2")] });
+    expect(decision).toMatchObject({ kind: "refuse", reason: "contested" });
+    if (decision.kind !== "refuse") throw new Error("unreachable");
+    expect(decision.message).toContain("⁨Next week⁩");
   });
 
   it("reuses a just-made broadcast YouTube's list does not show yet, so a quick second press never makes two", () => {

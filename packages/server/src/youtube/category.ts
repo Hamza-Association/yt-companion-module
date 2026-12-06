@@ -40,18 +40,36 @@ export function categoryOf(resource: { snippet?: unknown } | null | undefined): 
  * True when YouTube refused a broadcast write because of the category field itself — an unknown
  * field on a deployment that does not have it yet, or a category it will not take.
  *
- * Read off the mapped error's message on purpose: every call site in this repo maps at the call,
- * and a 400 maps to YOUTUBE_ERROR carrying YouTube's own text, which names the field it choked on.
- * Anything else — a past start time, an auth failure, a full channel — is not a reason to retry.
+ * YouTube's documented reason comes first: `invalidCategoryId` (a 400 on both
+ * `liveBroadcasts.insert` and `.update`), or any error located at `snippet.categoryId`. Read off
+ * the raw error, before mapping, so the reason decides even if it ever arrives on a 403, which
+ * the mapper would otherwise read as a sign-in failure. The message text is the backup, for a
+ * field YouTube does not know yet ("Unknown name categoryId"), which carries no such reason; it is
+ * trusted only on a refusal that maps to YOUTUBE_ERROR, never on an auth or quota one. Anything
+ * else (a past start time, an auth failure, a full channel) is not a reason to retry.
  */
 export function isCategoryRefusal(err: unknown): boolean {
+  const raw = err as {
+    response?: { data?: { error?: { errors?: Array<{ reason?: string; location?: string }> } } };
+  } | null;
+  const errors = raw?.response?.data?.error?.errors ?? [];
+  if (errors.some((e) => e.reason === "invalidCategoryId" || /categoryId/i.test(e.location ?? ""))) return true;
   const mapped = mapYouTubeError(err);
   return mapped.code === "YOUTUBE_ERROR" && /categor/i.test(mapped.message);
 }
 
+/** The resource without `snippet.categoryId`. */
+function withoutCategory(resource: BroadcastResource): BroadcastResource {
+  const { categoryId: _dropped, ...snippet } = (resource.snippet ?? {}) as SnippetWithCategory;
+  return { ...resource, snippet };
+}
+
 /** What a caller that reports its own spend, or its own partial landing, wants to hear. */
 export interface CategoryWriteHooks {
-  /** Called before each YouTube call, with its method — attempts, like the quota tracker counts. */
+  /**
+   * Called immediately before each YouTube call, with its method: calls actually made, as the
+   * quota tracker counts them, never one a guard or an earlier failure stopped.
+   */
   spend?: (method: QuotaMethod) => void;
   /**
    * Called once the broadcast write has landed, before any video fallback. A fallback that then
@@ -75,31 +93,31 @@ export async function writeBroadcastWithCategory(
   hooks: CategoryWriteHooks = {},
 ): Promise<CategoryLanding> {
   const spend = hooks.spend ?? (() => {});
+  const update = () => spend("liveBroadcasts.update");
   if (categoryId === null) {
-    spend("liveBroadcasts.update");
-    await writeBroadcast(yt, current, next);
+    await writeBroadcast(yt, current, next, update);
     hooks.onBroadcastWritten?.();
     return null;
   }
   const withCategory: BroadcastResource = { ...next, snippet: { ...(next.snippet ?? {}), categoryId } };
   let answer: youtube_v3.Schema$LiveBroadcast | null;
   try {
-    spend("liveBroadcasts.update");
-    answer = await writeBroadcast(yt, current, withCategory);
+    answer = await writeBroadcast(yt, current, withCategory, update);
   } catch (err) {
     if (!isCategoryRefusal(err)) throw err;
-    // The refused write changed nothing, so this is the write exactly as it was before PRD-18.
-    spend("liveBroadcasts.update");
-    await writeBroadcast(yt, current, next);
+    // The refused write changed nothing. The retry carries no category field at all: `next`
+    // still holds the one the GET returned, and sending the field YouTube just refused would be
+    // refused the same way, taking the title down with it. An omitted `snippet.categoryId` keeps
+    // its existing value (liveBroadcasts.update reference), and the video write below sets it.
+    // The guard compares against `current`, so the field leaves both sides of the check.
+    await writeBroadcast(yt, withoutCategory(current), withoutCategory(next), update);
     answer = null;
   }
   hooks.onBroadcastWritten?.();
   if (categoryOf(answer) === categoryId) return "broadcast";
   const id = (current.id as string | null | undefined) ?? null;
   if (!id) throw new AppError("NO_TARGET_FOUND", "Resolved broadcast has no id");
-  spend("videos.list");
-  spend("videos.update");
-  await setVideoCategory(yt, id, categoryId);
+  await setVideoCategory(yt, id, categoryId, spend);
   return "video";
 }
 
@@ -107,19 +125,22 @@ export async function writeBroadcastWithCategory(
  * The fallback: category on the video resource. A read-modify-write on the video snippet, because
  * `videos.update` deletes any snippet field the body omits — and the title is one of them.
  *
- * Costs a `videos.list` (1) and a `videos.update` (50). Written once here; it used to be three
- * copies, one per caller.
+ * Costs a `videos.list` (1) and a `videos.update` (50), each reported to `spend` just before it
+ * is made. Written once here; it used to be three copies, one per caller.
  */
 export async function setVideoCategory(
   yt: youtube_v3.Youtube,
   videoId: string,
   categoryId: string,
+  spend: (method: QuotaMethod) => void = () => {},
 ): Promise<void> {
   try {
+    spend("videos.list");
     const res = await yt.videos.list({ part: ["snippet"], id: [videoId] });
     const snippet = res.data.items?.[0]?.snippet;
     if (!snippet) throw new AppError("NO_TARGET_FOUND", `Video ${videoId} not found`);
     snippet.categoryId = categoryId;
+    spend("videos.update");
     await yt.videos.update({ part: ["snippet"], requestBody: { id: videoId, snippet } });
   } catch (err) {
     throw mapYouTubeError(err);

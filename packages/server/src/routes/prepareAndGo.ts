@@ -51,32 +51,69 @@ type GoBody = z.infer<typeof goBody>;
 
 export function prepareAndGoRouter(ctx: AppContext): Router {
   const router = Router();
-  // One go at a time. A second press while the first is still working joins it and gets the same
-  // answer. That is what makes a double press safe: it can never reach a second insert.
-  let inflight: Promise<Outcome> | null = null;
+  // One go at a time. A press identical to the one running joins it and gets its answer: that is
+  // the double press, and it can never reach a second insert. A press that asks for anything
+  // else (another key, preset or privacy) must get its own decision, never a borrowed `ready`, so
+  // it waits for the running one to finish and then decides for itself. By then the first press's
+  // broadcast is on the books, so the wait cannot lead to a second insert either.
+  let running: { key: string; outcome: Promise<Outcome> } | null = null;
+
+  async function serialized(body: GoBody): Promise<Outcome> {
+    const key = joinKey(body);
+    while (running) {
+      if (running.key === key) return running.outcome;
+      await running.outcome;
+    }
+    const entry = { key, outcome: goLiveSafely(ctx, body) };
+    running = entry;
+    try {
+      return await entry.outcome;
+    } finally {
+      if (running === entry) running = null;
+    }
+  }
 
   router.post("/", async (req, res) => {
-    if (!ctx.store.get().service.apiEnabled) {
-      send(res, refused(409, new AppError("SERVICE_DISABLED")));
-      return;
-    }
-    let body: GoBody;
+    // Every path answers. The Companion button waits on this reply before it decides about OBS,
+    // so a press left hanging stalls the whole group on `working`.
+    let outcome: Outcome;
     try {
-      body = goBody.parse(req.body ?? {});
+      if (!ctx.store.get().service.apiEnabled) {
+        outcome = refused(409, new AppError("SERVICE_DISABLED"));
+      } else {
+        const parsed = goBody.safeParse(req.body ?? {});
+        outcome = parsed.success ? await serialized(parsed.data) : refused(400, asAppError(parsed.error));
+      }
     } catch (err) {
-      send(res, refused(400, asAppError(err)));
-      return;
+      outcome = failed(ctx, unexpected(err));
     }
-    if (!inflight) {
-      inflight = goLive(ctx, body).finally(() => {
-        inflight = null;
-      });
-    }
-    const outcome = await inflight;
     send(res, outcome);
   });
 
   return router;
+}
+
+/**
+ * What a press asked for, minus the start time. The Companion action resolves `now` to the
+ * millisecond, so two presses of one key never agree on it, and it decides nothing about safety:
+ * which key, which preset, which privacy and which words do.
+ */
+function joinKey(body: GoBody): string {
+  const { scheduledStartTime: _ignored, ...rest } = body;
+  return JSON.stringify(rest, Object.keys(rest).sort());
+}
+
+/** `goLive`, guaranteed to settle with an answer: a throw it did not handle becomes `failed`. */
+async function goLiveSafely(ctx: AppContext, body: GoBody): Promise<Outcome> {
+  try {
+    return await goLive(ctx, body);
+  } catch (err) {
+    return failed(ctx, unexpected(err));
+  }
+}
+
+function unexpected(err: unknown): AppError {
+  return err instanceof AppError ? err : new AppError("SERVER_ERROR", err instanceof Error ? err.message : String(err));
 }
 
 async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
@@ -198,7 +235,17 @@ async function insertAndBind(
   } catch (err) {
     const mapped = mapYouTubeError(err);
     if (isEligibilityError(mapped) && mapped.reason) {
-      await noteRidingMode(ctx.store, { reason: mapped.reason, message: mapped.message, now: new Date().toISOString() });
+      // Best effort: the answer the operator needs is YouTube's refusal, and a store that cannot
+      // be written must not replace it (the next refresh notes riding mode anyway).
+      await noteRidingMode(ctx.store, { reason: mapped.reason, message: mapped.message, now: new Date().toISOString() }).catch(
+        (writeErr: unknown) =>
+          ctx.logger.push({
+            level: "warn",
+            category: "system",
+            code: null,
+            message: `Could not record riding mode: ${writeErr instanceof Error ? writeErr.message : String(writeErr)}`,
+          }),
+      );
     }
     const channelSide = isEligibilityError(mapped) || mapped.code === "BROADCAST_LIMIT_REACHED";
     return failed(ctx, mapped, null, channelSide ? 409 : 502);

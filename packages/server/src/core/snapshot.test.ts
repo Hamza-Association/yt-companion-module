@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeSignature, resolveDisplayLabel, type DashboardState } from "./snapshot.js";
+import { airReadout, changeSignature, resolveDisplayLabel, type DashboardState } from "./snapshot.js";
 import type { JsonStore } from "../storage/jsonStore.js";
 import type { Preset, PreparedBroadcast, Store } from "../storage/schema.js";
 import { describeAir, describeTargetState, summarizePrepared, type AirSnapshot } from "@app/shared";
@@ -258,5 +258,44 @@ describe("changeSignature and the air readout (PRD-18)", () => {
     expect(changeSignature(state({ air: air({ state: "contested" }) }))).not.toBe(
       changeSignature(state({ air: air({ state: "contested", leftovers: [leftover] }) })),
     );
+  });
+
+  it("changes when the broadcast that will air is retitled, so the key shows the new title", () => {
+    expect(changeSignature(state({ air: air({ state: "will-air", id: "b1", title: "Tonight" }) }))).not.toBe(
+      changeSignature(state({ air: air({ state: "will-air", id: "b1", title: "Tonight — Sh. Saad" }) })),
+    );
+  });
+
+  it("changes when a leftover is retitled", () => {
+    const leftover = { id: "studio", title: "Last week", privacyStatus: "public", autoStart: true };
+    expect(changeSignature(state({ air: air({ state: "contested", leftovers: [leftover] }) }))).not.toBe(
+      changeSignature(state({ air: air({ state: "contested", leftovers: [{ ...leftover, title: "Tonight" }] }) })),
+    );
+  });
+});
+
+// PRD-18 review: the readout is the answer from the last refresh that reached YouTube. While
+// refreshes fail, that answer is not current, and "Will air" must not be shown as if it were.
+describe("airReadout", () => {
+  const willAir: AirSnapshot = {
+    state: "will-air",
+    id: "b1",
+    title: "Tonight",
+    leftovers: [{ id: "studio", title: "Last week", privacyStatus: "private", autoStart: true }],
+  };
+
+  it("passes the cached answer through while the app is healthy", () => {
+    expect(airReadout(willAir, true, "ok")).toMatchObject({ state: "will-air", title: "Tonight", label: "Will air" });
+  });
+
+  it("says not known, with no leftovers, while refreshes are failing", () => {
+    for (const health of ["degraded", "offline", "auth_error"] as const) {
+      expect(airReadout(willAir, true, health)).toMatchObject({ state: "unknown", id: null, title: null, leftovers: null });
+    }
+  });
+
+  it("shows nothing while the API switch is off, or before the first answer", () => {
+    expect(airReadout(willAir, false, "ok")).toBeNull();
+    expect(airReadout(null, true, "ok")).toBeNull();
   });
 });
