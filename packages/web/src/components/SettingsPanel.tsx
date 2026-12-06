@@ -9,6 +9,7 @@ import {
   type DeviceSession,
   type DeviceTokenSummary,
   type GraceReadout,
+  type CrossSiteReadout,
   type SetupStatus,
   type StreamInfo,
 } from "../api.js";
@@ -85,6 +86,10 @@ export function SettingsPanel({
   const [freshKey, setFreshKey] = useState<{ id: string; name: string; token: string } | null>(null);
   const [grace, setGrace] = useState<GraceReadout | null>(null);
   const [flippingGrace, setFlippingGrace] = useState(false);
+  // Cross-site protection: its switch and what it has refused. Unlike the key requirement it
+  // matters most on an install with no accounts, so it is not tied to the Machines section.
+  const [crossSite, setCrossSite] = useState<CrossSiteReadout | null>(null);
+  const [flippingCrossSite, setFlippingCrossSite] = useState(false);
   // The audit log (issue 050). Opens on the account and role changes, because those are what
   // someone comes looking for — "X changed the title" is routine, "X made Y an admin" is not.
   const [auditEntries, setAuditEntries] = useState<AuditEntry[] | null>(null);
@@ -249,6 +254,48 @@ export function SettingsPanel({
         .catch(() => {});
     } finally {
       setFlippingGrace(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!canAdminister) return;
+    // No section rather than an error: an older server has no such route, and a user never asks.
+    void api.crossSite
+      .readout()
+      .then(setCrossSite)
+      .catch(() => setCrossSite(null));
+  }, [canAdminister]);
+
+  /**
+   * The mirror image of the key requirement's switch: there, turning it *on* is the risky
+   * direction; here, turning it *off* is — it re-opens the app to any web page — so that is the
+   * direction that confirms. Turning it back on is one click.
+   */
+  const setCrossSiteEnforcing = async (enforcing: boolean) => {
+    if (
+      !enforcing &&
+      !window.confirm(
+        "Turn off cross-site protection? Any web page open in a browser on this network can then change the stream. Only do this if it refused something that should have worked.",
+      )
+    ) {
+      return;
+    }
+    setFlippingCrossSite(true);
+    try {
+      setCrossSite(await api.crossSite.setEnforcing(enforcing));
+      flash(
+        enforcing
+          ? "Cross-site protection is on"
+          : "Cross-site protection is off — other websites are no longer refused",
+      );
+    } catch (e) {
+      flash((e as Error).message, "err");
+      await api.crossSite
+        .readout()
+        .then(setCrossSite)
+        .catch(() => {});
+    } finally {
+      setFlippingCrossSite(false);
     }
   };
 
@@ -1009,6 +1056,48 @@ export function SettingsPanel({
               ))}
             </ul>
           ) : null}
+        </section>
+      ) : null}
+
+      {/* ---- Cross-site protection (audit 2026-12-06, S1) ---- */}
+      {canAdminister && crossSite ? (
+        <section className="settings__section">
+          <h3 className="settings__title">Cross-site protection</h3>
+          <p className="empty" style={{ marginTop: 0 }}>
+            Refuses changes that come from another website open in a browser on this network.
+            Companion, this dashboard and the fill page are not affected.
+          </p>
+          <div className="grace">
+            <p className="grace__lede">
+              {crossSite.enforcing
+                ? "On. Requests from other websites are refused."
+                : "Off. Requests from other websites are let through."}
+            </p>
+            <p className="grace__last">
+              {crossSite.lastRefused
+                ? `${crossSite.refusedCount} ${crossSite.enforcing ? "refused" : "would have been refused"} since the app started. Last: ${
+                    crossSite.lastRefused.origin ?? "no origin"
+                  } → ${crossSite.lastRefused.route}${
+                    crossSite.lastRefused.reason === "content-type" ? " (body not sent as JSON)" : ""
+                  }`
+                : "Nothing refused since the app started."}
+            </p>
+            <div className="grace__switch">
+              <button
+                className={`btn btn--sm${crossSite.enforcing ? " btn--ghost" : ""}`}
+                type="button"
+                disabled={flippingCrossSite}
+                onClick={() => void setCrossSiteEnforcing(!crossSite.enforcing)}
+              >
+                {crossSite.enforcing ? "Turn protection off" : "Turn protection on"}
+              </button>
+              <span className="grace__switch-note">
+                {crossSite.enforcing
+                  ? "Turn it off only if it refused something that should have worked."
+                  : "Takes effect at once. No restart."}
+              </span>
+            </div>
+          </div>
         </section>
       ) : null}
 

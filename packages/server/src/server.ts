@@ -18,7 +18,13 @@ import { Logger } from "./core/logger.js";
 import { WebhookDispatcher } from "./core/webhook.js";
 import { FillRequests } from "./core/fillRequests.js";
 import type { AppContext } from "./routes/context.js";
-import { mountApiRoutes, mountAuditTrail, mountBootRoutes, mountWebApp } from "./app.js";
+import {
+  mountApiRoutes,
+  mountAuditTrail,
+  mountBootRoutes,
+  mountCrossSiteGuard,
+  mountWebApp,
+} from "./app.js";
 import { type UpdateHost } from "./routes/appInfo.js";
 import { loadChangelog } from "./core/changelog.js";
 import { mountDocsRoutes } from "./routes/docs.js";
@@ -130,6 +136,10 @@ async function bootOnce(
         applyCredentials: (c) => applyCredentials(c),
       })
     : undefined;
+
+  // Refuses state-changing requests that a browser marks as coming from another website. Ahead of
+  // the audit trail on purpose — see mountCrossSiteGuard.
+  mountCrossSiteGuard(app, auth);
 
   // Who did what, before anything that could be done (issue 050). Ahead of every route mount,
   // boot routes included: it hooks the response on the way in, so a route mounted first would
@@ -313,6 +323,14 @@ export async function startServer(options: StartServerOptions = {}): Promise<Boo
   // not sign everyone out. Seeding is idempotent and a no-op when no admin is configured, which is
   // how the desktop and LAN installs keep behaving exactly as they do today (issue 043).
   const auth = new Auth(store);
+  // The cross-site guard compares a browser's Origin with the host it reached this server on. A
+  // hosted deployment may be reached under a name the server never sees in `Host` (a proxy that
+  // rewrites it), so it is also told its public origin, and may read X-Forwarded-Host only where
+  // TRUST_PROXY already says the hop in front is ours.
+  auth.crossSite.configure({
+    publicOrigin: config.publicOrigin,
+    trustForwardedHost: Boolean(config.trustProxy),
+  });
   const seeded = await auth.seed(config.admin);
   // Built once and shared across restarts for the same reason as Auth — and a JSONL file beside
   // the store rather than a slice of it: every store write rewrites the whole document, and one

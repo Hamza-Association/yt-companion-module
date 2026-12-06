@@ -19,6 +19,7 @@ import {
   mountApiRoutes,
   mountAuditTrail,
   mountBootRoutes,
+  mountCrossSiteGuard,
   mountWebApp,
 } from "../app.js";
 import { AuditLog } from "../audit/log.js";
@@ -167,6 +168,7 @@ async function boot(seed: { name: string; password: string } | null): Promise<Ha
   app.use(express.json());
   // The same order server.ts mounts in — the order is half of what the audit is checking. The
   // audit trail goes on first, exactly as it does there, so the mount walk sees what ships.
+  mountCrossSiteGuard(app, auth);
   mountAuditTrail(app, { audit, auth });
   mountBootRoutes(app, {
     auth,
@@ -709,5 +711,188 @@ describe("a deployment with no accounts", () => {
     await res.body?.cancel();
     expect(res.status).toBe(403);
     expect(h.auth.grace.enforcing).toBe(false);
+  });
+});
+
+/**
+ * The cross-site guard (auth/crossSite.ts), against the real route table. Every test above this
+ * one already ran with the guard mounted and on — that is the proof it leaves the callers this
+ * server is built for alone. These pin what it refuses, on the install it exists for: one with
+ * no accounts, where every other guard is a pass-through.
+ *
+ * Headers are sent with `node:http` rather than `fetch`, which is free to drop or rewrite the
+ * ones a browser controls.
+ */
+describe("cross-site protection", () => {
+  beforeEach(async () => {
+    h = await boot(null);
+  });
+
+  function send(
+    method: string,
+    route: string,
+    headers: Record<string, string> = {},
+    body?: string,
+  ): Promise<{ status: number; body: any }> {
+    const { hostname, port } = new URL(h.url);
+    return new Promise((resolve, reject) => {
+      const req = http.request({ hostname, port, path: route, method, headers, agent: false }, (res) => {
+        let text = "";
+        res.on("data", (d) => (text += String(d)));
+        res.on("end", () => {
+          let parsed: unknown = null;
+          try {
+            parsed = text ? JSON.parse(text) : null;
+          } catch {
+            parsed = text;
+          }
+          resolve({ status: res.statusCode ?? 0, body: parsed });
+        });
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+  }
+  const host = () => new URL(h.url).host;
+  const json = (value: unknown) => {
+    const body = JSON.stringify(value);
+    return {
+      headers: { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) },
+      body,
+    };
+  };
+
+  it("is on by default", () => {
+    expect(h.auth.crossSite.enforcing).toBe(true);
+  });
+
+  it("refuses another website's bodiless POST — the request a browser sends without asking", async () => {
+    // The shape of the hole: no body, no preflight, and on this deployment no account to check.
+    for (const route of ["/api/action/privacy", "/api/action/undo", "/api/setup/disconnect"]) {
+      const viaOrigin = await send("POST", route, { origin: "https://evil.example" });
+      expect(viaOrigin.status, route).toBe(403);
+      expect(viaOrigin.body.error.code).toBe("FORBIDDEN");
+      const viaFetchMetadata = await send("POST", route, { "sec-fetch-site": "cross-site" });
+      expect(viaFetchMetadata.status, route).toBe(403);
+    }
+    // Sandboxed frames and file: pages announce themselves as `null`.
+    expect((await send("POST", "/api/action/undo", { origin: "null" })).status).toBe(403);
+    // Another port on the same machine is a different origin, whatever `same-site` suggests.
+    expect(
+      (
+        await send("POST", "/api/action/undo", {
+          origin: "http://127.0.0.1:1",
+          "sec-fetch-site": "same-site",
+        })
+      ).status,
+    ).toBe(403);
+    expect(h.auth.crossSite.readout().refusedCount).toBe(8);
+    expect(h.auth.crossSite.readout().lastRefused).toMatchObject({
+      origin: "http://127.0.0.1:1",
+      route: "/api/action/undo",
+      reason: "cross-site",
+    });
+  });
+
+  it("lets through everything that is not another website", async () => {
+    const reached = (status: number) => status !== 403 && status !== 415;
+    // The Companion module, Companion's HTTP module, curl: no browser labels at all.
+    expect(reached((await send("POST", "/api/action/undo")).status)).toBe(true);
+    // Node's fetch — what the module uses — adds this and nothing else.
+    expect(reached((await send("POST", "/api/action/undo", { "sec-fetch-mode": "cors" })).status)).toBe(true);
+    // The dashboard, the fill page and the Electron window: the browser says same-origin.
+    expect(
+      reached(
+        (await send("POST", "/api/action/undo", { origin: `http://${host()}`, "sec-fetch-site": "same-origin" }))
+          .status,
+      ),
+    ).toBe(true);
+    // An older browser with no Sec-Fetch-Site: the Origin matches the host it reached us on.
+    expect(reached((await send("POST", "/api/action/undo", { origin: `http://${host()}` })).status)).toBe(true);
+    // A JSON body from the dashboard.
+    const put = json({ apiEnabled: true });
+    expect(
+      (
+        await send(
+          "PUT",
+          "/api/dashboard/service",
+          { ...put.headers, origin: `http://${host()}`, "sec-fetch-site": "same-origin" },
+          put.body,
+        )
+      ).status,
+    ).toBe(200);
+    // Reads are never in scope: a page cannot read the answer without CORS, which is not granted.
+    expect((await send("GET", "/api/dashboard/state", { origin: "https://evil.example" })).status).toBe(200);
+    expect(h.auth.crossSite.readout().refusedCount).toBe(0);
+  });
+
+  it("accepts the public origin of a hosted deployment even when a proxy rewrote Host", async () => {
+    h.auth.crossSite.configure({ publicOrigin: "https://live.example.org" });
+    expect((await send("POST", "/api/action/undo", { origin: "https://live.example.org" })).status).not.toBe(403);
+    // And X-Forwarded-Host only where TRUST_PROXY says the hop in front is ours.
+    const forwarded = { origin: "https://other.example.org", "x-forwarded-host": "other.example.org" };
+    expect((await send("POST", "/api/action/undo", forwarded)).status).toBe(403);
+    h.auth.crossSite.configure({ trustForwardedHost: true });
+    expect((await send("POST", "/api/action/undo", forwarded)).status).not.toBe(403);
+  });
+
+  it("refuses a body that is not sent as JSON, and leaves a bodiless request alone", async () => {
+    // express.json() ignores other types, so this body was discarded and the action ran with its
+    // defaults — for /privacy, a toggle nobody asked for.
+    const text = '{"status":"public"}';
+    const res = await send(
+      "POST",
+      "/api/action/privacy",
+      { "content-type": "text/plain", "content-length": String(text.length) },
+      text,
+    );
+    expect(res.status).toBe(415);
+    expect(res.body.error.code).toBe("INVALID_REQUEST");
+    // What a browser and Node's fetch send with no body. Not a body; not asked for a type.
+    expect((await send("POST", "/api/action/undo", { "content-length": "0" })).status).not.toBe(415);
+  });
+
+  it("guards the socket handshake too — a page needs no permission to open one", async () => {
+    expect(await upgrade(h, "/api/dashboard/ws", undefined, { origin: "https://evil.example" })).toBe(403);
+    expect(await upgrade(h, "/api/feedback/ws", undefined, { origin: "https://evil.example" })).toBe(403);
+    // The dashboard's own socket, and the Companion module's (no Origin at all).
+    expect(await upgrade(h, "/api/dashboard/ws", undefined, { origin: `http://${host()}` })).toBe("open");
+    expect(await upgrade(h, "/api/feedback/ws")).toBe("open");
+  });
+
+  it("is a switch: off lets the request through but still counts it, and on is one PUT away", async () => {
+    const off = json({ enforcing: false });
+    const flipped = await send("PUT", "/api/dashboard/cross-site", off.headers, off.body);
+    expect(flipped.status).toBe(200);
+    expect(flipped.body.enforcing).toBe(false);
+
+    expect((await send("POST", "/api/action/undo", { origin: "https://evil.example" })).status).not.toBe(403);
+    expect(await upgrade(h, "/api/dashboard/ws", undefined, { origin: "https://evil.example" })).toBe("open");
+    // Still counted, so the evidence for turning it back on is there to read.
+    const readout = await send("GET", "/api/dashboard/cross-site");
+    expect(readout.body).toMatchObject({ enforcing: false, refusedCount: 2 });
+
+    const on = json({ enforcing: true });
+    expect((await send("PUT", "/api/dashboard/cross-site", on.headers, on.body)).body.enforcing).toBe(true);
+    expect((await send("POST", "/api/action/undo", { origin: "https://evil.example" })).status).toBe(403);
+  });
+
+  it("cannot be switched off by the website it is refusing", async () => {
+    const off = json({ enforcing: false });
+    const res = await send(
+      "PUT",
+      "/api/dashboard/cross-site",
+      { ...off.headers, origin: "https://evil.example" },
+      off.body,
+    );
+    expect(res.status).toBe(403);
+    expect(h.auth.crossSite.enforcing).toBe(true);
+  });
+
+  it("rejects a switch value that is not a boolean", async () => {
+    const bad = json({ enforcing: "yes" });
+    const res = await send("PUT", "/api/dashboard/cross-site", bad.headers, bad.body);
+    expect(res.status).toBe(400);
+    expect(h.auth.crossSite.enforcing).toBe(true);
   });
 });

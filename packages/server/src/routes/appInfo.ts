@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { AppInfo, ReleaseNotes, UpdateState } from "@app/shared";
 import { findRelease } from "../core/changelog.js";
+import { AppError, toErrorBody } from "../core/errors.js";
 
 /**
  * The host's update capability (PRD-09 §A.1). Supplied by the Electron main process; absent on a
@@ -65,9 +66,32 @@ export function appInfoRouter({ version, changelog, updates }: AppInfoDeps): Rou
 
   // The one path to an install. Deliberately a POST the operator triggers — the app never restarts
   // itself, because a restart mid-stream is exactly what this updater exists to prevent.
-  router.post("/update/install", (_req, res) => {
+  //
+  // Admin-only — the guards are on the mount in app.ts (see ADMIN_ONLY). And it must say it means
+  // it: the tray's install entry asks "do not do this mid-stream" before it restarts anything, and
+  // this route used to restart on a bare POST with no body, which is a request any script, any
+  // device token and (before the cross-site guard) any web page could send by accident or on
+  // purpose. The refusal carries the question, as the delete routes' does, so a caller that is not
+  // the dashboard can still put it to a person.
+  router.post("/update/install", (req, res) => {
     if (!updates) {
       res.status(409).json({ error: "This build does not update itself." });
+      return;
+    }
+    // Asked first, so a caller with nothing to install is told that rather than being asked to
+    // confirm a restart that would not happen.
+    if (updates.getState().status !== "downloaded") {
+      res.status(409).json({ error: "No update is staged to install." });
+      return;
+    }
+    if ((req.body as { confirm?: unknown } | undefined)?.confirm !== true) {
+      const warning =
+        "Installing restarts the app. Companion loses its connection for a few seconds — " +
+        "do not do this mid-stream.";
+      res.status(409).json({
+        ...toErrorBody(new AppError("CONFIRMATION_REQUIRED", warning)),
+        confirmation: { warning, field: "confirm" },
+      });
       return;
     }
     if (!updates.installAndRestart()) {

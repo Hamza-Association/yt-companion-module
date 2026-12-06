@@ -456,6 +456,31 @@ export interface GraceReadout {
 }
 
 /**
+ * What the cross-site guard has seen, for the switch that turns it on and off.
+ *
+ * The evidence sits beside the switch for the same reason grace mode's does: the person deciding
+ * whether the guard can stay on needs to see what it refused. Counted since the server started —
+ * not persisted, because a hostile page can produce these as fast as it likes and each one would
+ * otherwise be a write to the store.
+ */
+export interface CrossSiteReadout {
+  /** True while requests a browser marks as cross-site are refused. False: counted, let through. */
+  enforcing: boolean;
+  /** Requests refused (or, with the guard off, that would have been) since the server started. */
+  refusedCount: number;
+  /** The most recent one. Null when there has been none since the server started. */
+  lastRefused: {
+    at: string;
+    /** The `Origin` the browser reported, or null when it sent none. */
+    origin: string | null;
+    /** The route it was aimed at. */
+    route: string;
+    /** `cross-site`: another website. `content-type`: a body that was not sent as JSON. */
+    reason: "cross-site" | "content-type";
+  } | null;
+}
+
+/**
  * Who did the thing, as the audit log records them (issue 050, PRD-15 §3).
  *
  * A machine is named by its device token's name, never as "unknown" — a log that cannot tell one

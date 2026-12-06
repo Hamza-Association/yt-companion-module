@@ -28,6 +28,15 @@ export function UpdateBanner({ info, onShowNotes, onRetry, retrying, flash }: Pr
   if (!banner) return null;
 
   const install = async () => {
+    // The same question the tray asks. One click used to restart the app; a restart mid-stream
+    // is the one thing the updater must never cause, so the click now has to be meant.
+    if (
+      !window.confirm(
+        "Install the update and restart now? Companion loses its connection for a few seconds — do not do this mid-stream.",
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     try {
       await api.app.install();

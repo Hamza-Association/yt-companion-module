@@ -410,6 +410,23 @@ export const graceSchema = z.object({
 export type Grace = z.infer<typeof graceSchema>;
 
 /**
+ * The cross-site guard's switch (audit 2026-12-06, finding S1).
+ *
+ * A browser will send a state-changing request to this server from *any* web page — a bodiless
+ * POST needs no permission — so on an install with no accounts, a page open on any PC on the LAN
+ * could toggle a live broadcast public or disconnect the channel. The guard refuses requests a
+ * browser marks as coming from another site.
+ *
+ * On by default, and on a switch for the same reason the key requirement is (issue 049): if it
+ * ever refuses a client that should have got through, the rollback is one press, not a redeploy.
+ */
+export const crossSiteSchema = z.object({
+  /** True means cross-site state-changing requests are refused; false means only counted. */
+  enforcing: z.boolean().default(true),
+});
+export type CrossSite = z.infer<typeof crossSiteSchema>;
+
+/**
  * Whether YouTube lets this channel create broadcasts, or only lets this app ride along with
  * broadcasts somebody made in Studio (PRD-16 §6, issue 061).
  *
@@ -493,6 +510,7 @@ export const storeSchema = z.object({
   invites: z.array(inviteSchema).default([]),
   deviceTokens: z.array(deviceTokenSchema).default([]),
   grace: graceSchema.default({}),
+  crossSite: crossSiteSchema.default({}),
   quota: quotaSchema.default({ date: null, used: 0 }),
   webhook: webhookSchema.default({ url: null }),
   notify: notifySchema.default({ ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "" }),

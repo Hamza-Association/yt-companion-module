@@ -1,0 +1,57 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { AppInfo } from "../api.js";
+import { api } from "../api.js";
+import { UpdateBanner } from "./UpdateBanner.js";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const staged: AppInfo = {
+  version: "2.4.1",
+  notes: null,
+  update: { status: "downloaded", version: "2.5.0" },
+  updateNotes: null,
+};
+
+function show() {
+  const flash = vi.fn();
+  render(
+    <UpdateBanner info={staged} onShowNotes={() => {}} onRetry={() => {}} retrying={false} flash={flash} />,
+  );
+  return { flash, button: screen.getByRole("button", { name: /install & restart/i }) };
+}
+
+/**
+ * Installing restarts the app, and a restart mid-stream is the one thing the updater must never
+ * cause. The button used to do it on one click; now the click has to be confirmed, and only then
+ * is the request sent.
+ */
+describe("UpdateBanner install", () => {
+  it("asks first, and sends nothing when the operator backs out", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const install = vi.spyOn(api.app, "install").mockResolvedValue({ installing: true });
+    const { button } = show();
+
+    fireEvent.click(button);
+
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(String(confirm.mock.calls[0]?.[0])).toMatch(/mid-stream/);
+    expect(install).not.toHaveBeenCalled();
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("installs once confirmed", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const install = vi.spyOn(api.app, "install").mockResolvedValue({ installing: true });
+    const { button, flash } = show();
+
+    fireEvent.click(button);
+
+    await waitFor(() => expect(install).toHaveBeenCalledOnce());
+    await waitFor(() => expect(flash).toHaveBeenCalledWith("Installing update — the app will restart"));
+  });
+});

@@ -48,8 +48,20 @@ const saveCreds =
 const authorize =
   vi.fn<(override?: { clientId: string; clientSecret: string }) => Promise<{ url: string }>>();
 
+type CrossSite = {
+  enforcing: boolean;
+  refusedCount: number;
+  lastRefused: { at: string; origin: string | null; route: string; reason: "cross-site" | "content-type" } | null;
+};
+const crossSiteOf = vi.fn<() => Promise<CrossSite>>();
+const setCrossSite = vi.fn<(enforcing: boolean) => Promise<CrossSite>>();
+
 vi.mock("../api.js", () => ({
   api: {
+    crossSite: {
+      readout: () => crossSiteOf(),
+      setEnforcing: (enforcing: boolean) => setCrossSite(enforcing),
+    },
     setup: {
       status: () => status(),
       save: (c: { clientId: string; clientSecret: string; refreshToken: string }) => saveCreds(c),
@@ -175,8 +187,69 @@ beforeEach(() => {
   listMachines.mockResolvedValue({ tokens: [] });
   graceOf.mockResolvedValue(grace());
   listAudit.mockResolvedValue({ entries: [] });
+  crossSiteOf.mockReset();
+  setCrossSite.mockReset();
+  crossSiteOf.mockResolvedValue({ enforcing: true, refusedCount: 0, lastRefused: null });
 });
 afterEach(cleanup);
+
+/**
+ * Cross-site protection's switch. It has to be reachable on an install with no accounts — that is
+ * the install the guard exists for — so it is not part of the Machines section, which only shows
+ * once there are people.
+ */
+describe("cross-site protection", () => {
+  it("shows the switch to an admin even with no accounts, and not to a user", async () => {
+    const admin = panel(true);
+    expect(await screen.findByRole("button", { name: /turn protection off/i })).toBeTruthy();
+    expect(screen.getByText(/nothing refused since the app started/i)).toBeTruthy();
+    admin.unmount();
+
+    panel(false);
+    await screen.findByText(/only an admin can change/i);
+    expect(screen.queryByText(/cross-site protection/i)).toBeNull();
+    expect(crossSiteOf).toHaveBeenCalledTimes(1);
+  });
+
+  it("confirms before turning protection off, and does nothing if the operator backs out", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    panel(true);
+    fireEvent.click(await screen.findByRole("button", { name: /turn protection off/i }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(setCrossSite).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it("turns it back on in one click, and says what was refused while it was off", async () => {
+    crossSiteOf.mockResolvedValue({
+      enforcing: false,
+      refusedCount: 3,
+      lastRefused: {
+        at: "2026-12-06T20:00:00.000Z",
+        origin: "https://evil.example",
+        route: "/api/action/privacy",
+        reason: "cross-site",
+      },
+    });
+    setCrossSite.mockResolvedValue({ enforcing: true, refusedCount: 3, lastRefused: null });
+    const confirm = vi.spyOn(window, "confirm");
+    panel(true);
+    expect(await screen.findByText(/3 would have been refused/i)).toBeTruthy();
+    expect(screen.getByText(/evil\.example → \/api\/action\/privacy/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /turn protection on/i }));
+    await waitFor(() => expect(setCrossSite).toHaveBeenCalledWith(true));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: /turn protection off/i })).toBeTruthy();
+    confirm.mockRestore();
+  });
+
+  it("shows no section when the server has no such route", async () => {
+    crossSiteOf.mockRejectedValue(new Error("Request failed (404)"));
+    panel(true);
+    await screen.findByRole("button", { name: /reconnect/i });
+    expect(screen.queryByText(/cross-site protection/i)).toBeNull();
+  });
+});
 
 describe("the connection card", () => {
   it("gives an admin the connection controls", async () => {
