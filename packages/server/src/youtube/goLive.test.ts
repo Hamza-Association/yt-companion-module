@@ -174,6 +174,23 @@ describe("decideGo", () => {
     expect(decision.message).not.toMatch(/delete/i);
   });
 
+  it("words a contest of three for three", () => {
+    const at = (id: string, title: string, start: string) => ({ ...broadcast(id, title), snippet: { title, scheduledStartTime: start } });
+    const decision = decideGo({
+      ...base,
+      upcoming: [
+        at("ours-1", "Tonight", "2026-12-06T19:05:00Z"),
+        at("ours-2", "Next week", "2026-12-13T19:05:00Z"),
+        at("ours-3", "Eid", "2026-12-20T07:00:00Z"),
+      ],
+      records: [record("ours-1"), record("ours-2"), record("ours-3")],
+    });
+    if (decision.kind !== "refuse") throw new Error("expected a refusal");
+    expect(decision.message).toMatch(/YouTube may air any of them/);
+    expect(decision.message).toMatch(/edit the others/);
+    expect(decision.message).toContain("2026-12-20 07:00 UTC");
+  });
+
   it("reuses a just-made broadcast YouTube's list does not show yet, so a quick second press never makes two", () => {
     // The list can lag the insert by seconds. The ownership record is written the moment the
     // insert returns, so it is the faster witness that the broadcast exists.

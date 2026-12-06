@@ -180,9 +180,10 @@ export type ContestVerdict = { kind: "refuse"; message: string } | { kind: "go";
  */
 export function judgeContest(listed: youtube_v3.Schema$LiveBroadcast[], _nowMs: number): ContestVerdict {
   const named = listed.map((b) => `“${isolate(b.snippet?.title ?? b.id)}” (${startsAt(b)})`).join(", ");
+  const two = listed.length === 2;
   return {
     kind: "refuse",
-    message: `Not going live: ${listed.length} broadcasts this app prepared are attached to the same key, and each starts on its own when OBS does: ${named}. YouTube may air either, so this press will not guess. Choose the one to air now. On the Broadcasts page, edit the other and untick Start when the encoder starts (its link stays the same; tick it again before its own show), then press again.`,
+    message: `Not going live: ${listed.length} broadcasts this app prepared are attached to the same key, and each starts on its own when OBS does: ${named}. YouTube may air ${two ? "either" : "any of them"}, so this press will not guess. Choose the one to air now. On the Broadcasts page, edit ${two ? "the other and untick Start when the encoder starts (its link stays the same; tick it again before its own show)" : "the others and untick Start when the encoder starts (their links stay the same; tick it again before each one's own show)"}, then press again.`,
   };
 }
 
