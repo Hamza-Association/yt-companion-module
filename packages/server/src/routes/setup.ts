@@ -155,12 +155,21 @@ export function setupRouter(deps: SetupDeps): Router {
   // Env/CLI-supplied credentials live outside the store and are surfaced as read-only guidance,
   // so this route is only reached from the desktop connection settings.
   router.post("/disconnect", async (_req, res) => {
-    await store.update((s) => {
-      s.credentials = { clientId: "", clientSecret: "", refreshToken: "" };
-    });
-    // What YouTube allows was learned about the channel we just disconnected from; the next
-    // connect may well be a different channel (issue 061).
-    await resetEligibility(store);
+    try {
+      await store.update((s) => {
+        s.credentials = { clientId: "", clientSecret: "", refreshToken: "" };
+      });
+      // What YouTube allows was learned about the channel we just disconnected from; the next
+      // connect may well be a different channel (issue 061).
+      await resetEligibility(store);
+    } catch (err) {
+      // Express 4 does not catch a rejected handler: on a full or read-only data directory this
+      // was an unhandled rejection, which ends the process — and with it the show — instead of
+      // one failed request. Nothing restarts: the credentials on disk are the ones still in use.
+      console.error("[setup] disconnect failed:", err);
+      res.status(500).json(toErrorBody(new AppError("SERVER_ERROR")));
+      return;
+    }
     res.json({ ok: true, restarting: true });
     requestRestart();
   });

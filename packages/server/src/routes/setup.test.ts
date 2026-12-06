@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import http from "node:http";
 import os from "node:os";
@@ -78,6 +78,37 @@ describe("setup route", () => {
       expect(store.get().credentials).toEqual({ clientId: "", clientSecret: "", refreshToken: "" });
       expect(restarted).toBe(true);
     } finally {
+      await close();
+    }
+  });
+
+  it("disconnect answers 500 and keeps the credentials when the store cannot be written", async () => {
+    // The handler used to await the write with no catch. Express 4 does not catch a rejected
+    // handler, so a full or read-only data directory was an unhandled rejection — a dead process
+    // rather than a failed request.
+    await store.update((s) => {
+      s.credentials = { clientId: "mine.apps", clientSecret: "sec", refreshToken: "1//x" };
+    });
+    // A directory squatting on the temp path makes the next write fail on every platform.
+    await fs.mkdir(path.join(dir, "store.json.tmp"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    let restarted = false;
+    const { url, close } = await mount({
+      store,
+      configured: true,
+      requestRestart: () => {
+        restarted = true;
+      },
+    });
+    try {
+      const res = await fetch(`${url}/api/setup/disconnect`, { method: "POST" });
+      expect(res.status).toBe(500);
+      expect(await res.json()).toMatchObject({ success: false, error: { code: "SERVER_ERROR" } });
+      expect(store.get().credentials.refreshToken).toBe("1//x");
+      expect(restarted).toBe(false);
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
       await close();
     }
   });

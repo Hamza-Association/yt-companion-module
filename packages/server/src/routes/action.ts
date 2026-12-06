@@ -9,7 +9,7 @@ import type { MetadataPayload } from "../core/resolve.js";
 const presetBody = z.object({
   presetId: z.string().min(1),
   // Optional fill-in values for `{name}` template variables (PRD §4).
-  vars: z.record(z.string()).optional(),
+  vars: z.record(z.string(), z.string()).optional(),
 });
 
 const updateBody = z.object({

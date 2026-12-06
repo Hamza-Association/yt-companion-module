@@ -1,3 +1,4 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import { google } from "googleapis";
 import { AppError } from "../core/errors.js";
@@ -31,10 +32,17 @@ export interface OAuthClientLike {
     access_type: string;
     prompt: string;
     scope: string[];
-    /** Round-tripped through Google. Unused by the loopback flow; the hosted flow's CSRF nonce. */
+    /** Round-tripped through Google: each flow's CSRF nonce, checked when the redirect comes back. */
     state?: string;
+    /** PKCE (RFC 7636). Sent by the loopback flow, per Google's installed-app guidance. */
+    code_challenge?: string;
+    code_challenge_method?: "S256";
   }): string;
-  getToken(code: string): Promise<{ tokens: { refresh_token?: string | null } }>;
+  /** `codeVerifier` is the PKCE secret matching the `code_challenge` the consent URL carried. */
+  getToken(
+    code: string,
+    codeVerifier?: string,
+  ): Promise<{ tokens: { refresh_token?: string | null } }>;
 }
 
 export type OAuthClientFactory = (
@@ -52,63 +60,149 @@ export interface RunOAuthFlowDeps {
   port?: number;
   /** Override the OAuth client (tests only); production uses the real googleapis client. */
   oauthFactory?: OAuthClientFactory;
+  /** How long to wait for consent before giving up and freeing the port. Default 5 minutes. */
+  timeoutMs?: number;
 }
+
+/**
+ * How long the catcher waits for the browser to come back. Before this existed there was no limit:
+ * an operator who closed the consent tab left the request hanging and the port bound, and every
+ * later Connect failed with "address in use" until the app was restarted.
+ */
+export const OAUTH_TIMEOUT_MS = 5 * 60 * 1000;
 
 /** The real googleapis client. Shared with the hosted flow, which differs only in its redirect. */
 export const defaultOAuthFactory: OAuthClientFactory = (clientId, clientSecret, redirect) => {
   const client = new google.auth.OAuth2(clientId, clientSecret, redirect);
   return {
-    generateAuthUrl: (opts) => client.generateAuthUrl(opts),
-    getToken: async (code) => {
-      const { tokens } = await client.getToken(code);
+    generateAuthUrl: (opts) =>
+      client.generateAuthUrl(opts as Parameters<typeof client.generateAuthUrl>[0]),
+    getToken: async (code, codeVerifier) => {
+      const { tokens } = await client.getToken({ code, codeVerifier });
       return { tokens };
     },
   };
 };
 
+/** A PKCE verifier and its S256 challenge (RFC 7636 §4.1–4.2): 43 base64url characters each. */
+function pkcePair(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  return { verifier, challenge };
+}
+
+/** Constant-time comparison of the returned `state` with the one this flow issued. */
+function sameState(given: string | null, expected: string): boolean {
+  if (!given) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+
 /**
  * Runs the consent → code → token exchange and resolves with the refresh token. Rejects with an
- * {@link AppError} when credentials are missing, the exchange fails, or Google returns no refresh
- * token (already-granted case — the caller surfaces the revoke-and-retry guidance).
+ * {@link AppError} when credentials are missing, the exchange fails, consent is refused or never
+ * finished, or Google returns no refresh token (already-granted case — the caller surfaces the
+ * revoke-and-retry guidance).
+ *
+ * Three protections follow Google's installed-app guidance
+ * (developers.google.com/identity/protocols/oauth2/native-app):
+ *
+ * - **`state`.** A random nonce goes out in the consent URL and must come back on the redirect.
+ *   Without it, anything able to reach the port during a connect could hand the app an
+ *   authorization code for a *different* channel, and the app would connect to it. A redirect
+ *   with the wrong `state` is refused and the flow keeps waiting for the real one — failing the
+ *   flow instead would let the same stray request cancel every connect attempt.
+ * - **PKCE.** The code is only redeemable with a verifier that never leaves this process.
+ * - **Loopback only.** The catcher listens on 127.0.0.1 (and ::1 where the host has IPv6), not on
+ *   every interface, so the rest of the LAN cannot reach it at all. The redirect URI itself stays
+ *   `http://localhost:<port>/…` — it is registered character for character on existing OAuth
+ *   clients — and both loopback families are covered because a browser may resolve `localhost`
+ *   to either.
+ *
+ * And it gives up after {@link OAUTH_TIMEOUT_MS}, so an abandoned consent tab frees the port.
  */
 export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshToken: string }> {
   const { clientId, clientSecret, openBrowser } = deps;
   const port = deps.port ?? OAUTH_PORT;
+  const timeoutMs = deps.timeoutMs ?? OAUTH_TIMEOUT_MS;
   const redirect = `http://localhost:${port}/oauth2callback`;
 
   if (!clientId || !clientSecret) {
     throw new AppError("OAUTH_FAILED", "Missing OAuth client ID or secret.");
   }
 
+  const state = randomBytes(24).toString("hex");
+  const pkce = pkcePair();
   const oauth = (deps.oauthFactory ?? defaultOAuthFactory)(clientId, clientSecret, redirect);
   const authUrl = oauth.generateAuthUrl({
     access_type: "offline", // ask Google for a refresh token
     prompt: "consent", // force it even if the user previously granted
     scope: OAUTH_SCOPES,
+    state,
+    code_challenge: pkce.challenge,
+    code_challenge_method: "S256",
   });
 
   return await new Promise<{ refreshToken: string }>((resolve, reject) => {
-    const server = http.createServer((req, res) => {
+    let done = false;
+    let exchanging = false;
+    const servers: http.Server[] = [];
+    let timer: NodeJS.Timeout | null = null;
+
+    const close = () => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      for (const server of servers) {
+        server.closeAllConnections?.();
+        server.close();
+      }
+    };
+
+    const onRequest: http.RequestListener = (req, res) => {
       // The browser fetches favicon etc. against the loopback host — ignore anything that
       // isn't the OAuth redirect so a stray request can't resolve the flow.
       if (!req.url?.startsWith("/oauth2callback")) {
         res.writeHead(404).end();
         return;
       }
-      const code = new URL(req.url, redirect).searchParams.get("code");
+      const params = new URL(req.url, redirect).searchParams;
+      // Not ours: wrong or missing nonce. Refuse it and keep waiting for the real redirect.
+      if (!sameState(params.get("state"), state)) {
+        res.writeHead(400, { "Content-Type": "text/plain" });
+        res.end("This sign-in link was not issued by the app. Start the connect again from the app.");
+        return;
+      }
+      // Google reports a refusal on the same redirect (`error=access_denied` when the operator
+      // presses Cancel). That is an answer, not noise: end the flow now and free the port.
+      const refused = params.get("error");
+      if (refused) {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("The sign-in was not completed. You can close this tab and return to the app.");
+        close();
+        reject(new AppError("OAUTH_FAILED", `Google refused the sign-in: ${refused}`));
+        return;
+      }
+      const code = params.get("code");
       if (!code) {
         res.writeHead(400).end("No authorization code in the callback.");
         return;
       }
+      // One exchange only: a reloaded tab must not redeem the same code twice.
+      if (exchanging) {
+        res.writeHead(409).end("This sign-in is already being completed.");
+        return;
+      }
+      exchanging = true;
       void (async () => {
         try {
-          const { tokens } = await oauth.getToken(code);
+          const { tokens } = await oauth.getToken(code, pkce.verifier);
           if (!tokens.refresh_token) {
             res.writeHead(200, { "Content-Type": "text/plain" });
             res.end("Connected, but no refresh token was returned — see the app.");
-            reject(
-              new AppError("OAUTH_NO_REFRESH_TOKEN", NO_REFRESH_TOKEN_GUIDANCE),
-            );
+            reject(new AppError("OAUTH_NO_REFRESH_TOKEN", NO_REFRESH_TOKEN_GUIDANCE));
             return;
           }
           res.writeHead(200, { "Content-Type": "text/plain" });
@@ -126,22 +220,18 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
           close();
         }
       })();
-    });
-
-    let done = false;
-    const close = () => {
-      if (done) return;
-      done = true;
-      server.closeAllConnections?.();
-      server.close();
     };
 
-    server.on("error", (err) => {
-      close();
-      reject(new AppError("OAUTH_FAILED", `Could not start the loopback catcher: ${err.message}`));
-    });
-
-    server.listen(port, () => {
+    const start = () => {
+      timer = setTimeout(() => {
+        close();
+        reject(
+          new AppError(
+            "OAUTH_FAILED",
+            "The YouTube sign-in was not finished in time — press Connect to try again.",
+          ),
+        );
+      }, timeoutMs);
       void Promise.resolve(openBrowser(authUrl)).catch((err) => {
         close();
         reject(
@@ -150,6 +240,37 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
             err instanceof Error ? err.message : "Could not open the browser.",
           ),
         );
+      });
+    };
+
+    // IPv4 loopback is the one that must work. IPv6 loopback is added beside it when the host
+    // has one, and its absence (IPv6 disabled, or the port taken on ::1 only) is not a failure.
+    const v4 = http.createServer(onRequest);
+    servers.push(v4);
+    v4.on("error", (err: NodeJS.ErrnoException) => {
+      close();
+      reject(
+        new AppError(
+          "OAUTH_FAILED",
+          err.code === "EADDRINUSE"
+            ? "Another YouTube sign-in is still waiting in the browser — finish or close it, " +
+              "wait a few minutes, then press Connect again."
+            : `Could not start the loopback catcher: ${err.message}`,
+        ),
+      );
+    });
+    v4.listen(port, "127.0.0.1", () => {
+      const v6 = http.createServer(onRequest);
+      v6.on("error", () => {
+        /* no IPv6 loopback here — the IPv4 listener is enough */
+        start();
+      });
+      v6.listen(port, "::1", () => {
+        servers.push(v6);
+        // From here on a late error on ::1 must not start the flow a second time.
+        v6.removeAllListeners("error");
+        v6.on("error", () => {});
+        start();
       });
     });
   });

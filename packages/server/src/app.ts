@@ -1,4 +1,4 @@
-import express, { type Express, type RequestHandler } from "express";
+import express, { type ErrorRequestHandler, type Express, type RequestHandler } from "express";
 import fs from "node:fs";
 import path from "node:path";
 import type { AppContext } from "./routes/context.js";
@@ -31,6 +31,7 @@ import { devicesRouter } from "./routes/devices.js";
 import { auditRouter } from "./routes/audit.js";
 import type { Auth } from "./auth/actor.js";
 import { auditTrail, type AuditTrailDeps } from "./audit/middleware.js";
+import { AppError, toErrorBody } from "./core/errors.js";
 
 /**
  * Mounts that answer without a session, each for a stated reason (issue 044).
@@ -312,4 +313,43 @@ export function mountWebApp(app: Express, webDist: string): void {
   app.get(/^(?!\/api\/).*/, (_req, res) => {
     res.sendFile(path.join(webDist, "index.html"));
   });
+}
+
+/**
+ * The last word on a request that failed outside a route's own try/catch: a JSON body in this
+ * app's error shape, never express's default page.
+ *
+ * Two things reached that default page before this existed. A body that is not valid JSON fails
+ * inside `express.json()`, ahead of every route, and a route that passes an error to `next()` has
+ * nowhere else to send it. Express answers both with an HTML document carrying the stack trace —
+ * absolute install paths included — unless NODE_ENV is `production`, which the desktop build does
+ * not set. Every caller of this API parses JSON, so that page was also simply the wrong currency.
+ *
+ * Mounted **last**, after every route and the dashboard catch-all, which is where express looks
+ * for an error handler. The status code is kept as the failing middleware set it (400 for a body
+ * that does not parse, 413 for one that is too large), so only the body changes.
+ */
+export function mountErrorHandler(app: Express): void {
+  const handler: ErrorRequestHandler = (err: unknown, _req, res, next) => {
+    // Once the response has started there is nothing left to rewrite; express's own handler
+    // closes the connection, which is the documented thing to do here.
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const { status, type } = (err ?? {}) as { status?: unknown; type?: unknown };
+    if (typeof status === "number" && status >= 400 && status < 500) {
+      const message =
+        type === "entity.parse.failed"
+          ? "The request body is not valid JSON."
+          : type === "entity.too.large"
+            ? "The request body is too large."
+            : undefined;
+      res.status(status).json(toErrorBody(new AppError("INVALID_REQUEST", message)));
+      return;
+    }
+    console.error("[server] request failed:", err);
+    res.status(500).json(toErrorBody(new AppError("SERVER_ERROR")));
+  };
+  app.use(handler);
 }

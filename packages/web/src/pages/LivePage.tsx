@@ -66,11 +66,19 @@ export function LivePage() {
             >
               Toggle privacy
             </button>
+            {/* Off when there is no broadcast to write to, exactly as Toggle privacy is: the form
+                would otherwise collect a whole update only for the push to fail. */}
             <button
               className="btn btn--sm"
               onClick={openAdHoc}
-              disabled={!apiEnabled}
-              title={apiEnabled ? undefined : "YouTube API is paused"}
+              disabled={(state?.status.noTarget ?? false) || !apiEnabled}
+              title={
+                !apiEnabled
+                  ? "YouTube API is paused"
+                  : state?.status.noTarget
+                    ? "No broadcast to update — prepare one on Schedule, or go live"
+                    : undefined
+              }
             >
               Ad-hoc update…
             </button>

@@ -23,7 +23,7 @@ function QuotaReadout({ quota }: { quota: QuotaSnapshot | undefined }) {
         <span className={`quota-bar quota-bar--${level}`}>
           <span className="quota-bar__fill" style={{ width: `${pct}%` }} />
         </span>
-        <span className="mono">
+        <span className="mono quota-count">
           {quota.used.toLocaleString()} / {quota.limit.toLocaleString()}
         </span>
       </span>
@@ -107,7 +107,9 @@ export function StatusRail({
           <span className="eyebrow">{broadcast.label}</span>
         </div>
         <div className="tally__state">{broadcast.badge}</div>
-        <div className="tally__title">
+        {/* dir="auto": the title is usually Arabic, and in a left-to-right box its line breaks
+            and trailing punctuation land on the wrong side. */}
+        <div className="tally__title" dir="auto">
           {noTarget
             ? "No broadcast — create or go live on YouTube"
             : (state?.status.title ?? "No metadata cached yet")}
@@ -118,10 +120,8 @@ export function StatusRail({
         <div className="readout">
           <span className="readout__label">Target</span>
           <span className="readout__value">
-            {/* Names how the target was chosen, not what kind of container it is. The old copy
-                said "Persistent container" [retired] whenever idle — a thing YouTube stopped creating on
-                2020-09-01, and never the actual answer. What matters to the operator is whether
-                they picked this broadcast or the app did. */}
+            {/* Names how the target was chosen, not what kind of broadcast it is: what matters
+                to the operator is whether they picked this broadcast or the app did. */}
             {noTarget
               ? "None"
               : isLive
