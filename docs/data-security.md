@@ -35,6 +35,12 @@ by an older version:
 | `store.json` | `0600` | Only the service user may read it. |
 | `audit.log` | `0600` | It names people and what they did. |
 
+**These modes are Linux and macOS only.** Windows has no POSIX modes, so on the Windows desktop app
+the server sets nothing (`packages/server/src/storage/secretFiles.ts` skips `win32`). There the
+files are protected only by the ACL `%APPDATA%` already carries — the signed-in Windows user, and
+any administrator of that PC, can read the token. Treat the Windows account that runs the app the
+way the next paragraph treats the service user.
+
 Credential values are also scrubbed out of the activity feed, the audit log, the health message
 served by `/api/feedback/health` and posted to webhooks, and any error message that reaches a
 browser — so a screenshot or a pasted error cannot leak what the file protects. The audit log is

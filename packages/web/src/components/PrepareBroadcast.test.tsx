@@ -337,6 +337,56 @@ describe("PrepareBroadcast", () => {
       fireEvent.click(screen.getByRole("button", { name: "Create broadcast" }));
     }
 
+    it("clears the start so one more press cannot make a duplicate", async () => {
+      // Left filled in with Create still lit, a second press put a second public broadcast on
+      // the channel under the same title.
+      mount();
+      await create();
+      await screen.findByText("https://www.youtube.com/watch?v=made-1");
+
+      const button = screen.getByRole("button", { name: "Create broadcast" }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      expect(screen.getByRole("button", { name: /^Starts / }).textContent).toMatch(/Pick a day/);
+      // The choice that carries over to the next one stays.
+      expect((screen.getByLabelText("From preset") as HTMLSelectElement).value).toBe("friday");
+      expect(prepare).toHaveBeenCalledTimes(1);
+    });
+
+    it("clears a one-off title too", async () => {
+      mount();
+      fireEvent.change(await screen.findByLabelText("Title"), {
+        target: { value: "محاضرة: السيرة النبوية" },
+      });
+      setStart("Friday, September 4th, 2026", "19:00");
+      fireEvent.change(screen.getByLabelText("Ingestion key"), { target: { value: "stream-A" } });
+      fireEvent.click(screen.getByRole("button", { name: "Create broadcast" }));
+      await screen.findByText("https://www.youtube.com/watch?v=made-1");
+      expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("");
+    });
+
+    it("drops the broadcast list's session copy, so Broadcasts shows the one just made", async () => {
+      const lists = await import("./BroadcastList.js");
+      const reset = vi.spyOn(lists, "resetBroadcastCache");
+      mount();
+      await create();
+      await screen.findByText("https://www.youtube.com/watch?v=made-1");
+      await waitFor(() => expect(reset).toHaveBeenCalled());
+      reset.mockRestore();
+    });
+
+    it("puts the link on screen when the clipboard cannot be reached (plain HTTP)", async () => {
+      // No Clipboard API outside a secure context: the press used to throw and do nothing.
+      Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+      preparedList.mockResolvedValue([
+        made({ id: "old-1", title: "Last Friday", watchUrl: "https://www.youtube.com/watch?v=old-1" }),
+      ]);
+      mount();
+      fireEvent.click(await screen.findByRole("button", { name: "Copy link" }));
+      expect(await screen.findByText(/copy it by hand/i)).toBeTruthy();
+      expect(screen.getByText("https://www.youtube.com/watch?v=old-1")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+    });
+
     it("shows what the broadcast was created with, not only its title and link", async () => {
       // What an operator checks at a glance before sending the link to a hundred people.
       mount();

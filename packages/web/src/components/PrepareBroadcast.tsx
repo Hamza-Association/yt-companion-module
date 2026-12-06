@@ -18,6 +18,8 @@ import { describePrepareCost, isoToLocalInput, localInputToIso } from "../lib/pr
 import { bindingLabel } from "../lib/streamBinding.js";
 import { extractVars, resolvePresetText } from "../lib/template.js";
 import { useCopied } from "../lib/useCopied.js";
+import { copyText } from "../lib/clipboard.js";
+import { resetBroadcastCache } from "./BroadcastList.js";
 
 const PRIVACY: PrivacyStatus[] = ["public", "unlisted", "private"];
 
@@ -92,6 +94,12 @@ export function PrepareBroadcast({
    * because it is the one refusal here the operator can fix with a press rather than a decision.
    */
   const [channelFull, setChannelFull] = useState(false);
+  /**
+   * A link the clipboard would not take. Held as the URL, not as a sentence: the "Made here" rows
+   * show a title and a button, never the link, so "copy it by hand" is only useful with the link
+   * itself put on screen beside it.
+   */
+  const [uncopiedUrl, setUncopiedUrl] = useState<string | null>(null);
 
   const preset = useMemo(
     () => presets.find((p) => p.id === presetId) ?? null,
@@ -188,6 +196,14 @@ export function PrepareBroadcast({
     setWarning(result.warning);
     setChannelFull(false);
     setCopiedUrl(null);
+    setUncopiedUrl(null);
+    // The form is spent. Left filled in, with Create still lit, one more press made a second
+    // public broadcast under the same title — the duplicate the strip above exists to prevent.
+    // What identifies *this* broadcast goes; the choices that usually carry over to the next one
+    // (preset, privacy, category, key) stay.
+    setTitle("");
+    setStartsAt("");
+    setVars({});
     await reload();
   }
 
@@ -207,6 +223,7 @@ export function PrepareBroadcast({
     setBusy(true);
     try {
       const { retired } = await api.broadcasts.retire();
+      if (retired.length > 0) resetBroadcastCache();
       setError(
         retired.length === 0
           ? "Nothing here was old enough to remove. The broadcasts filling the channel were not made by this app — delete them in YouTube Studio."
@@ -222,6 +239,11 @@ export function PrepareBroadcast({
   }
 
   async function reload() {
+    // The channel just changed under the broadcast list's session copy (BroadcastList keeps one
+    // so moving between Live and Broadcasts costs nothing). Kept, it would greet the operator on
+    // Broadcasts — where the strip sends them — without the broadcast they have just made, or
+    // with the one they have just deleted. Dropped, the next list shown reads the channel again.
+    resetBroadcastCache();
     try {
       setPrepared(await api.broadcasts.prepared());
       setRecord("ready");
@@ -232,10 +254,14 @@ export function PrepareBroadcast({
   }
 
   function copy(url: string) {
-    void navigator.clipboard.writeText(url).then(
-      () => setCopiedUrl(url),
-      () => setError("Could not copy the link — select it and copy by hand."),
-    );
+    void copyText(url).then((ok) => {
+      if (ok) {
+        setUncopiedUrl(null);
+        setCopiedUrl(url);
+      } else {
+        setUncopiedUrl(url);
+      }
+    });
   }
 
   // The one just made is in this list too, not filtered out of it. The strip above is the
@@ -260,7 +286,9 @@ export function PrepareBroadcast({
         {fresh ? (
           <div className="prep__made">
             <span className="eyebrow">Share this</span>
-            <p className="prep__made-title">{fresh.title}</p>
+            <p className="prep__made-title" dir="auto">
+              {fresh.title}
+            </p>
             <div className="prep__link">
               <code className="mono prep__link-url">{fresh.watchUrl}</code>
               <button type="button" className="btn btn--sm" onClick={() => copy(fresh.watchUrl)}>
@@ -293,6 +321,13 @@ export function PrepareBroadcast({
               Find it on <Link to="/broadcasts">Broadcasts</Link> to change or remove it.
             </p>
           </div>
+        ) : null}
+
+        {uncopiedUrl ? (
+          <p className="prep__error" role="status">
+            Could not reach the clipboard — here is the link, copy it by hand:{" "}
+            <code className="mono prep__link-url">{uncopiedUrl}</code>
+          </p>
         ) : null}
 
         {error ? (
@@ -335,6 +370,7 @@ export function PrepareBroadcast({
                 <label htmlFor="prep-title">Title</label>
                 <input
                   id="prep-title"
+                  dir="auto"
                   // The preset's title *as it will be created* — the raw `{topic}` template is
                   // not what goes on air, and showing it here is how a broadcast gets named
                   // after a placeholder.
@@ -353,6 +389,7 @@ export function PrepareBroadcast({
                     <label htmlFor={`prep-var-${v.name}`}>{v.name}</label>
                     <input
                       id={`prep-var-${v.name}`}
+                      dir="auto"
                       value={vars[v.name] ?? ""}
                       placeholder={
                         v.default != null ? v.default : v.required ? "required" : "leave blank for fallback"

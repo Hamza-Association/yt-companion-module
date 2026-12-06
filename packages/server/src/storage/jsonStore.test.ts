@@ -135,3 +135,41 @@ describe.skipIf(process.platform === "win32")("JsonStore file permissions", () =
     expect(((await fs.stat(file)).mode & 0o777).toString(8)).toBe("600");
   });
 });
+
+describe("JsonStore failed updates", () => {
+  // A mutator works on the live cache object. If the update then fails — the document no longer
+  // validates, or the disk refuses the write — the caller is told it failed, so memory must not
+  // have changed either: otherwise the server acts on state that a restart will silently undo.
+  it("leaves the in-memory store untouched when an update fails validation", async () => {
+    const store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    await expect(
+      store.update((s) => {
+        s.defaults.defaultCategory = "20";
+        (s.service as { apiEnabled: unknown }).apiEnabled = "not-a-boolean";
+      }),
+    ).rejects.toThrow();
+    expect(store.get().defaults.defaultCategory).toBeNull();
+    expect(store.get().service.apiEnabled).toBe(true);
+  });
+
+  it("leaves the in-memory store untouched when the write to disk fails", async () => {
+    const file = path.join(dir, "store.json");
+    const store = new JsonStore(file);
+    await store.init();
+    // A directory squatting on the temp path makes the write fail on every platform.
+    await fs.mkdir(`${file}.tmp`);
+    await expect(
+      store.update((s) => {
+        s.credentials = { clientId: "id", clientSecret: "secret", refreshToken: "token" };
+      }),
+    ).rejects.toThrow();
+    expect(store.get().credentials.refreshToken).toBe("");
+    // And the queue is still usable once the disk recovers.
+    await fs.rmdir(`${file}.tmp`);
+    await store.update((s) => {
+      s.defaults.defaultCategory = "22";
+    });
+    expect(store.get().defaults.defaultCategory).toBe("22");
+  });
+});

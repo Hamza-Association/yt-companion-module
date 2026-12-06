@@ -35,6 +35,11 @@ Re-tested in August 2026 with the event correctly attached to the reusable key:
 So PRD-13's premise holds, and the Studio-open suspicion is unfounded. **What has *not* been tested
 is a broadcast this app created** — see the prerequisite below.
 
+_Refined by [Test 4](#test-4-settled-2026-12-06-the-studio-dependency-measured) (2026-12-06): an
+open Studio does not take the stream from a broadcast that is already bound, but **opening Studio's
+Stream tab creates a new broadcast on the key**, carrying the previous show's title and visibility.
+"Studio changes things" was half right._
+
 The API side is confirmed against the docs: `contentDetails.enableAutoStart` and
 `enableAutoStop` are settable on `liveBroadcasts.insert` and `update`, and YouTube's own guide
 names them as the way to skip the testing stage and let the encoder start the show.
@@ -66,6 +71,52 @@ Two consequences for the work downstream:
 - **A rival `ready` broadcast does not protect an operator from a mistake.** Ours won on the same
   key without warning. That is exactly why issue 062 must never insert as a side effect, and why
   issue 064's ownership record is the only safe basis for cleanup.
+
+## Test 4: settled 2026-12-06, the Studio dependency measured
+
+**The operator's report:** OBS pushes to the channel's custom "OBS Laptop" key, and nothing airs
+unless someone opens YouTube Studio first. Test 4 measured why, and whether a broadcast this app
+prepares airs with nobody opening Studio. Research behind it:
+[docs/research/2026-12-06-youtube-live-go-live.md](../docs/research/2026-12-06-youtube-live-go-live.md).
+
+Measured with [`test4-studio-dependency.mjs`](../packages/server/scripts/test4-studio-dependency.mjs)
+(raw timeline: [`test4-findings.json`](../packages/server/scripts/test4-findings.json)), driving OBS
+33.0.3 over obs-websocket 5.7.6 and polling the API every 2–5 s. Every test broadcast was unlisted.
+Studio had been open some time before the test, but nobody opened it during rounds 0 and 1. The OBS
+laptop was uploading to Google Drive throughout, which caused one 18 s `noData` dip in round 0 and
+affected no result.
+
+| Round | Setup | Result |
+| --- | --- | --- |
+| 0 — the cause | Nothing bound to the key, Studio not opened. OBS streams 3 min | Key went `active`/`good` within 8 s. **Nothing aired. YouTube created no broadcast.** |
+| Studio opened | Operator opens Create → Go live → **Stream** tab, which loads the OBS Laptop key | **Studio created a broadcast bound to the key** (`aEFaAs2qXvM`, 19:09:28Z): auto-start on, the previous show's title, visibility **public**. It did this while its page showed "stream key is currently assigned … change it in TEST 4 r2". |
+| 1 — the fix | App-style broadcast inserted unlisted, auto-start + auto-stop on, **monitor stream off**, bound to the key. Studio not opened | **Live 12 s after OBS started, with its own title.** Auto-stop completed it 86 s after OBS stopped. |
+| 2 — Studio open | Ours (unlisted, created 19:08:35Z) and Studio's (above), both bound with auto-start, Studio tab left open | **Ours aired in 12 s.** Studio's stayed `ready` and never aired. Auto-stop completed ours 87 s after OBS stopped. |
+
+**What this settles:**
+
+- **The cause.** Video on a key with nothing bound goes nowhere, and YouTube does not make a
+  broadcast for it. Opening the Stream tab is what creates and binds one, so "open Studio once"
+  worked, and had to be repeated after every stream because auto-stop uses each broadcast up.
+- **The old-title problem has the same root.** Every Stream-tab visit leaves an auto-start
+  broadcast on the key with the *previous* title and visibility. That is the "goes public with
+  whatever title YouTube's saved stream settings carried" failure in PRD-12.
+- **The fix works without Studio.** A broadcast bound before OBS starts, with auto-start on, airs
+  in about 12 s. Monitor stream off (Test 4) and on (Test 3) both work with auto-start; off matches
+  OBS's own integration and removes the documented testing-stage requirement.
+- **Two broadcasts on one key: ours won both times observed.** In Test 3 ours was created after the
+  rival, in Test 4 before it. YouTube does not document the rule, so the app must still keep the key
+  down to one broadcast instead of relying on this.
+
+**Privacy.** Studio's broadcast was created public. The test switched it to private at 19:11:23Z,
+about two minutes later; it never aired. Every Stream-tab visit can do the same with whatever
+visibility the last show had. Test broadcasts on this channel are unlisted or private, never public.
+
+**Cleanup.** All four broadcasts involved (both test broadcasts, Studio's, and an old Sept-10
+leftover) were deleted after the test and confirmed gone as broadcasts and as videos. OBS's stream
+settings were never changed.
+
+What gets built from this: [PRD-18](prd-18-go-live-without-studio.md).
 
 ## Solution
 
@@ -226,6 +277,8 @@ _Proposed — starting position for review, not settled fact._
 - **Ownership record.** Persist which broadcasts this app created; only those are cleanup
   candidates, and target resolution prefers them while they live.
 - **Quota.** Insert and bind are 50-unit writes each (~100 per preparation, against 10,000/day).
+  _Superseded 2026-12-06: YouTube's quota table now lists every `liveBroadcasts.*` and
+  `liveStreams.*` method at 1 unit; only `videos.update` is still 50. See PRD-18._
   List calls are cheap reads, but a *list* refreshed on an interval costs more than one target —
   budget it before adding polling.
 - **Copy.** Retire "persistent container" from dashboard, guide and glossary; it names something

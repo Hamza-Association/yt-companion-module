@@ -29,9 +29,13 @@ import { shouldAnnounce, readLastSeen, markSeen } from "./lib/whatsNew.js";
 import { appInfoChanged } from "./lib/appInfo.js";
 import { canAdminister } from "./lib/session.js";
 import { clearConnectReturn, readConnectReturn } from "./lib/connectReturn.js";
+import { copyText } from "./lib/clipboard.js";
 import type { DashboardContext } from "./pages/context.js";
 
 type Toast = { message: string; kind: "ok" | "err" } | null;
+
+/** How long a toast stands. Long enough to read a sentence, short enough not to pile up. */
+const TOAST_MS = 3200;
 
 export function App() {
   const [state, setState] = useState<DashboardState | null>(null);
@@ -68,10 +72,24 @@ export function App() {
   // Pages are reached by URL, so anything that used to open a panel now navigates to one.
   const navigate = useNavigate();
 
+  // One timer for the one toast. Each flash used to start its own and never cancel the last, so
+  // the previous toast's timer cleared the next one early — press two things a second apart and
+  // the answer to the second vanished almost as it appeared.
+  const toastTimer = useRef<number | null>(null);
   const flash = useCallback((message: string, kind: "ok" | "err" = "ok") => {
     setToast({ message, kind });
-    window.setTimeout(() => setToast(null), 3200);
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => {
+      toastTimer.current = null;
+      setToast(null);
+    }, TOAST_MS);
   }, []);
+  useEffect(
+    () => () => {
+      if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    },
+    [],
+  );
 
   // The hosted connect flow returns the browser here, not to a promise (issue 052): reconnecting
   // from Settings navigates to Google and comes back as a fresh page load, so the outcome is
@@ -150,8 +168,16 @@ export function App() {
     // Only the first read decides the page's shape; a failed reload keeps the presets on screen
     // and is reported by the action that asked for it.
     void loadPresets().catch(() => setPresetsRead("failed"));
-    void api.settings.get().then(setSettings);
-    void api.webhook.get().then((w) => setWebhookUrl(w.url ?? ""));
+    // Caught like their neighbours: an unread default leaves the field showing "none", which is
+    // what the Settings page then says, rather than an unhandled rejection in the console.
+    void api.settings
+      .get()
+      .then(setSettings)
+      .catch(() => {});
+    void api.webhook
+      .get()
+      .then((w) => setWebhookUrl(w.url ?? ""))
+      .catch(() => {});
     void api.notify
       .get()
       .then(setNotify)
@@ -406,10 +432,15 @@ export function App() {
       settings.defaultStreamBoundId)
     : null;
 
+  // Through copyText, not navigator.clipboard: over plain HTTP on the LAN the API is absent and
+  // the press used to throw and do nothing. The text being copied is printed on the card, so a
+  // failure points at it rather than pretending.
   const copy = (value: string, label: string) => {
-    void navigator.clipboard
-      .writeText(value)
-      .then(() => flash(`${label} copied`));
+    void copyText(value).then((ok) =>
+      ok
+        ? flash(`${label} copied`)
+        : flash(`Could not reach the clipboard — select it on the card and copy it by hand`, "err"),
+    );
   };
 
   const togglePrivacy = async () => {
@@ -681,11 +712,15 @@ export function App() {
         />
       ) : null}
 
-      {toast ? (
-        <div className={`toast ${toast.kind === "err" ? "toast--err" : ""}`}>
-          {toast.message}
-        </div>
-      ) : null}
+      {/* A live region that is always mounted, so a screen reader hears each answer: a region
+          created together with its message is not reliably announced. */}
+      <div className="toast-region" role="status" aria-live="polite">
+        {toast ? (
+          <div className={`toast ${toast.kind === "err" ? "toast--err" : ""}`}>
+            {toast.message}
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }

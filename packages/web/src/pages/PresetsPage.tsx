@@ -90,7 +90,7 @@ export function PresetsPage() {
                   {p.title}
                 </div>
                 {p.description ? (
-                  <div className="card__desc" dir="auto">
+                  <div className="card__desc">
                     {p.description}
                   </div>
                 ) : null}

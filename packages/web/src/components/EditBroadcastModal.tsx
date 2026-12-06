@@ -157,6 +157,7 @@ export function EditBroadcastModal({ broadcastId, streams, categories, onClose, 
                   <label htmlFor="edit-title-field">Title</label>
                   <input
                     id="edit-title-field"
+                    dir="auto"
                     value={form.title}
                     disabled={busy}
                     onChange={(e) => set("title", e.target.value)}
@@ -167,6 +168,7 @@ export function EditBroadcastModal({ broadcastId, streams, categories, onClose, 
                   <label htmlFor="edit-description">Description</label>
                   <textarea
                     id="edit-description"
+                    dir="auto"
                     value={form.description}
                     disabled={busy}
                     onChange={(e) => set("description", e.target.value)}

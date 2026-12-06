@@ -95,3 +95,22 @@ describe("nightly.yml", () => {
     expect(String(upload.with.path)).toContain("release/beta.yml");
   });
 });
+
+// The feed is where installed apps fetch (unsigned) updates from. It pointed at the repo's old
+// owner and name for months and worked only through GitHub's rename redirect — which ends the day
+// anyone creates a repo under the old name, handing them the update channel. Pin it to the repo
+// the releases are actually published in.
+describe("the update feed", () => {
+  it("points at the repo that publishes the releases, on both channels", () => {
+    const base = /** @type {any} */ (read(BASE));
+    expect(base.publish).toMatchObject({
+      provider: "github",
+      owner: "Hamza-Association",
+      repo: "yt-companion-module",
+    });
+    // The beta config extends the base and must not carry a second copy that could drift.
+    const beta = /** @type {any} */ (read(BETA));
+    expect(beta.publish.owner).toBeUndefined();
+    expect(beta.publish.repo).toBeUndefined();
+  });
+});
