@@ -1,0 +1,92 @@
+/**
+ * "If OBS starts now, what airs?" — as one readout a Companion key can hold (PRD-18).
+ *
+ * Test 4 (2026-12-06) measured the failure this exists for. YouTube puts video on air only through
+ * a broadcast bound to the key OBS pushes to. With nothing bound, OBS reports that it is streaming,
+ * YouTube reports that it is receiving, and nothing is on air. Neither side shows an error. The
+ * habit that "fixes" it, opening Studio's Stream tab, quietly makes a broadcast on the key with the
+ * previous show's title and visibility. That can be public the moment the page loads.
+ *
+ * The answer is computed by the pure `listWhatWillAir` on the server, over broadcast lists the
+ * background refresh already reads, so holding it on a key costs no extra quota. The words travel
+ * with the state, the same way the ingestion and prepared readouts do. The Companion module is
+ * bundled standalone and cannot import this glossary at runtime.
+ */
+import { z } from "zod";
+
+/**
+ * - `on-air`: a broadcast on the encoder's key is live now.
+ * - `will-air`: exactly one upcoming broadcast is on that key with auto-start on.
+ * - `contested`: more than one is, and YouTube rather than this app picks which airs.
+ * - `nothing`: none is, so starting OBS airs nothing.
+ * - `unknown`: the app cannot tell (no default key, or the lists were not read).
+ */
+export type AirState = "on-air" | "will-air" | "contested" | "nothing" | "unknown";
+
+/**
+ * A broadcast on the encoder's key that this app did not create: no ownership record names it.
+ * Usually Studio's, made when its Stream tab was opened. Flagged, never deleted automatically.
+ * Only the operator removes a broadcast the app did not make.
+ */
+export const airLeftoverSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  privacyStatus: z.string().nullable(),
+  /** Whether it starts on its own when OBS does, which is what makes it compete with ours. */
+  autoStart: z.boolean(),
+});
+export type AirLeftover = z.infer<typeof airLeftoverSchema>;
+
+export const airSnapshotSchema = z.object({
+  state: z.enum(["on-air", "will-air", "contested", "nothing", "unknown"]),
+  /** The broadcast that is on air or will air. Null unless exactly one answers the question. */
+  id: z.string().nullable(),
+  title: z.string().nullable(),
+  /**
+   * Leftovers on the encoder's key, auto-start first. Null when the upcoming list was not read,
+   * which happens while something is on air, because resolution stops at the live broadcast.
+   */
+  leftovers: z.array(airLeftoverSchema).nullable(),
+});
+export type AirSnapshot = z.infer<typeof airSnapshotSchema>;
+
+export interface AirTerm {
+  /** Short enough for a Companion key. */
+  label: string;
+  /** One or two sentences an operator can act on. */
+  meaning: string;
+}
+
+export const AIR_GLOSSARY: Record<AirState, AirTerm> = {
+  "on-air": {
+    label: "On air",
+    meaning: "A broadcast on the encoder's key is live now.",
+  },
+  "will-air": {
+    label: "Will air",
+    meaning:
+      "One broadcast is attached to the encoder's key with auto-start on, so starting OBS airs it.",
+  },
+  contested: {
+    label: "Two could air",
+    meaning:
+      "More than one broadcast is attached to the encoder's key with auto-start on. YouTube, not this app, decides which one airs. Delete the ones you are not using.",
+  },
+  nothing: {
+    label: "Nothing will air",
+    meaning:
+      "No broadcast is attached to the encoder's key with auto-start on, so starting OBS now airs nothing. YouTube receives the stream but has no broadcast to put it on. Prepare one first.",
+  },
+  unknown: {
+    label: "Not known",
+    meaning:
+      "The app cannot tell what would air: no default ingestion key is set, or it has not read the channel yet.",
+  },
+};
+
+/** The readout with its words attached: what the dashboard state carries. */
+export interface AirReadout extends AirSnapshot, AirTerm {}
+
+export function describeAir(snapshot: AirSnapshot): AirReadout {
+  return { ...snapshot, ...AIR_GLOSSARY[snapshot.state] };
+}

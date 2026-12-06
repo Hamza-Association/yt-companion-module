@@ -27,6 +27,7 @@ import {
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
 import { resolvePresetText } from "../core/template.js";
 import { privacyStatusSchema, type PreparedBroadcast } from "../storage/schema.js";
+import { isolate } from "@app/shared";
 
 // BroadcastListing is part of the shared API contract (the dashboard's broadcast list).
 export type { BroadcastEditView, BroadcastListing } from "@app/shared";
@@ -155,8 +156,8 @@ export function broadcastsRouter(ctx: AppContext): Router {
         category: "action",
         code: null,
         message: warning
-          ? `Prepared “${prepared.title}” — ${prepared.watchUrl} — ${warning}`
-          : `Prepared “${prepared.title}” — ${prepared.watchUrl}`,
+          ? `Prepared “${isolate(prepared.title)}” — ${prepared.watchUrl} — ${warning}`
+          : `Prepared “${isolate(prepared.title)}” — ${prepared.watchUrl}`,
       });
       // A prepared broadcast is usually the next thing to air, so the rail should not wait up to
       // 60s to say so.
@@ -276,7 +277,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
           record?.retiredAt
             ? new AppError(
                 "INVALID_REQUEST",
-                `“${record.title}” has already been removed from YouTube.`,
+                `“${isolate(record.title)}” has already been removed from YouTube.`,
               )
             : new AppError(
                 "NO_TARGET_FOUND",
@@ -355,7 +356,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
       category: "action",
       code: null,
       message:
-        `Deleted “${subject.title}” from YouTube — ${reason} Its link no longer works.` +
+        `Deleted “${isolate(subject.title)}” from YouTube — ${reason} Its link no longer works.` +
         (pinCleared ? " It was the edit target, so actions now choose automatically." : ""),
     });
     void ctx.cache.refresh({ force: true });
@@ -440,7 +441,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
         toErrorBody(
           new AppError(
             "BROADCAST_STATE_LOCKED",
-            `“${current.snippet?.title ?? id}” cannot have ${attempted.join(", ")} changed. ${lock.reason}`,
+            `“${isolate(current.snippet?.title ?? id)}” cannot have ${attempted.join(", ")} changed. ${lock.reason}`,
           ),
         ),
       );
@@ -510,7 +511,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
       level: "info",
       category: "action",
       code: null,
-      message: `Edited “${edit.title ?? current.snippet?.title ?? id}” — changed ${Object.keys(edit).join(", ")}.`,
+      message: `Edited “${isolate(edit.title ?? current.snippet?.title ?? id)}” — changed ${Object.keys(edit).join(", ")}.`,
     });
     // Retiming reorders the will-air ranking, so the rail's answer may have just changed.
     void ctx.cache.refresh({ force: true });
@@ -561,7 +562,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
 function airedRefusal(title: string): AppError {
   return new AppError(
     "INVALID_REQUEST",
-    `“${title}” has been on air, so it is a recording now. ` +
+    `“${isolate(title)}” has been on air, so it is a recording now. ` +
       `Delete it in YouTube Studio if that is really what you want.`,
   );
 }
@@ -645,7 +646,7 @@ async function runSweep(ctx: AppContext): Promise<SweepResult> {
       level: "info",
       category: "action",
       code: null,
-      message: `Retired “${r.title}” — ${r.retiredReason}`,
+      message: `Retired “${isolate(r.title)}” — ${r.retiredReason}`,
     });
   }
   for (const g of result.gone) {
@@ -653,7 +654,7 @@ async function runSweep(ctx: AppContext): Promise<SweepResult> {
       level: "info",
       category: "action",
       code: null,
-      message: `“${g.title}” is no longer on YouTube — ${g.retiredReason}`,
+      message: `“${isolate(g.title)}” is no longer on YouTube — ${g.retiredReason}`,
     });
   }
   for (const f of result.failed) {
@@ -661,7 +662,7 @@ async function runSweep(ctx: AppContext): Promise<SweepResult> {
       level: "warn",
       category: "action",
       code: null,
-      message: `Could not retire “${f.title}” — ${f.message}`,
+      message: `Could not retire “${isolate(f.title)}” — ${f.message}`,
     });
   }
   return result;
@@ -671,7 +672,7 @@ async function runSweep(ctx: AppContext): Promise<SweepResult> {
  * The sweep as a courtesy before a preparation: it must never be the reason tonight's broadcast
  * does not get made. A cleanup that cannot run is a note in the feed, not a failed press.
  */
-async function sweepQuietly(ctx: AppContext): Promise<number> {
+export async function sweepQuietly(ctx: AppContext): Promise<number> {
   try {
     return (await runSweep(ctx)).quotaUnits;
   } catch (err) {
@@ -687,7 +688,7 @@ async function sweepQuietly(ctx: AppContext): Promise<number> {
   }
 }
 
-const prepareBody = z.object({
+export const prepareBody = z.object({
   /** Prepare from a preset, or null/absent for the ad-hoc fields below. */
   presetId: z.string().min(1).nullable().default(null),
   /** Values for the preset's `{name}` template variables, exactly as the apply path takes them. */
@@ -708,7 +709,7 @@ const prepareBody = z.object({
  * cannot be one. Preset text is resolved here rather than inside the YouTube call so a missing
  * variable costs nothing.
  */
-function resolvePrepareInput(
+export function resolvePrepareInput(
   ctx: AppContext,
   body: z.infer<typeof prepareBody>,
 ): PrepareInput {
@@ -716,7 +717,7 @@ function resolvePrepareInput(
   if (Number.isNaN(scheduled.getTime())) {
     throw new AppError(
       "INVALID_REQUEST",
-      `“${body.scheduledStartTime}” is not a date and time YouTube can schedule against.`,
+      `“${isolate(body.scheduledStartTime)}” is not a date and time YouTube can schedule against.`,
     );
   }
 

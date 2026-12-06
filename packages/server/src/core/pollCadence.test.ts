@@ -23,6 +23,7 @@ function armed(agoMs: number, isLive = false): CacheState {
       capturedAt: new Date(NOW - agoMs).toISOString(),
     },
     ingestion: null,
+    air: null,
     lastTargetId: "old-broadcast",
   };
 }

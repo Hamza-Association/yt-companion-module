@@ -97,6 +97,32 @@ describe("resolveTarget (PRD §2/§6 target precedence)", () => {
     });
   });
 
+  // PRD-18: the air readout is computed from the lists resolution already reads, so the
+  // background refresh learns "will anything air?" without a single extra call.
+  it("hands each list it read to the caller, and only those", async () => {
+    const seen: Array<[string, string[]]> = [];
+    const onList = (status: "active" | "upcoming", items: { id?: string | null }[]) =>
+      seen.push([status, items.map((b) => b.id!)]);
+    await resolveTarget(fakeYt({ upcoming: [{ id: "up-1" }] }), NOW, null, onList);
+    expect(seen).toEqual([
+      ["active", []],
+      ["upcoming", ["up-1"]],
+    ]);
+
+    // Live stops at the active list, so the upcoming one is never read and never reported.
+    seen.length = 0;
+    await resolveTarget(fakeYt({ active: [{ id: "live-1" }], upcoming: [{ id: "up-1" }] }), NOW, null, onList);
+    expect(seen).toEqual([["active", ["live-1"]]]);
+  });
+
+  it("reports the lists even when they end in NO_TARGET_FOUND", async () => {
+    const seen: string[] = [];
+    await expect(
+      resolveTarget(fakeYt({}), NOW, null, (status) => seen.push(status)),
+    ).rejects.toMatchObject({ code: "NO_TARGET_FOUND" });
+    expect(seen).toEqual(["active", "upcoming"]);
+  });
+
   it("marks a just-created broadcast starting about now as an auto-start mint", async () => {
     const yt = fakeYt({
       upcoming: [
@@ -198,6 +224,23 @@ describe("pickUpcoming", () => {
     expect(pickUpcoming([tonight, other], NOW)?.conflict?.code).toBe(
       "MULTIPLE_UPCOMING",
     );
+  });
+
+  it("isolates an Arabic title in the conflict message, so the quotes stay on its own side", () => {
+    // Without U+2068…U+2069 around it, an RTL title pulls the surrounding quotes and punctuation
+    // onto the wrong side when the banner renders.
+    const arabic = "صلاة العشاء - الشيخ سعد الشهوبي";
+    const tonight = {
+      ...real,
+      snippet: { ...real.snippet, title: arabic, scheduledStartTime: hoursAhead(1) },
+    };
+    const other = {
+      id: "other",
+      status: { lifeCycleStatus: "ready" },
+      snippet: { scheduledStartTime: hoursAhead(2) },
+      contentDetails: { boundStreamId: "stream-B" },
+    };
+    expect(pickUpcoming([tonight, other], NOW)?.conflict?.message).toContain(`“⁨${arabic}⁩”`);
   });
 
   it("stays quiet when the pick is the auto-start mint — that is the show, not ambiguity", () => {

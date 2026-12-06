@@ -1,0 +1,165 @@
+import { describe, expect, it } from "vitest";
+import type { youtube_v3 } from "googleapis";
+import type { PreparedBroadcast } from "@app/shared";
+import { decideGo, FRESH_RECORD_MS } from "./goLive.js";
+
+/**
+ * Prepare-and-go's decision (PRD-18), against Test 4's shapes (`scripts/test4-findings.json`,
+ * 2026-12-06). Pure: no client, no clock but the one passed in.
+ */
+const KEY = "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438";
+const NOW = Date.parse("2026-12-06T19:10:00Z");
+
+const broadcast = (
+  id: string,
+  title: string,
+  over: { privacy?: string; key?: string | null; autoStart?: boolean; life?: string } = {},
+): youtube_v3.Schema$LiveBroadcast => ({
+  id,
+  snippet: { title, scheduledStartTime: "2026-12-06T19:05:00Z" },
+  status: { lifeCycleStatus: over.life ?? "ready", privacyStatus: over.privacy ?? "unlisted" },
+  contentDetails: { boundStreamId: over.key === undefined ? KEY : over.key, enableAutoStart: over.autoStart ?? true },
+});
+
+const record = (id: string, over: Partial<PreparedBroadcast> = {}): PreparedBroadcast => ({
+  id,
+  title: "TEST 4 r1 — app-prepared",
+  privacyStatus: "unlisted",
+  scheduledStartTime: "2026-12-06T19:05:00Z",
+  streamId: KEY,
+  watchUrl: `https://www.youtube.com/watch?v=${id}`,
+  createdAt: "2026-12-06T19:06:01Z",
+  presetId: null,
+  airedAt: null,
+  retiredAt: null,
+  retiredReason: null,
+  ...over,
+});
+
+// The round-0 channel: a months-old Studio stub on no key, and nothing else.
+const stub = broadcast("H6KDxdNQEl8", "Hz. Hamza Cami | جامع حمزة is live", { key: null, autoStart: false, life: "created" });
+const r1 = broadcast("_VVxNWtm910", "TEST 4 r1 — app-prepared 2026-12-06T19:05");
+// What opening Studio's Stream tab made in round 2: public, auto-start, on our key.
+const studioPublic = broadcast("aEFaAs2qXvM", "صلاة العشاء - الشيخ سعد الشهوبي", { privacy: "public" });
+
+const base = { active: [], streamId: KEY, askedPublic: false, nowMs: NOW };
+
+describe("decideGo", () => {
+  it("inserts when nothing of ours is bound to the key (round 0)", () => {
+    expect(decideGo({ ...base, upcoming: [stub], records: [] })).toEqual({ kind: "insert", leftovers: [] });
+  });
+
+  it("reuses the app-prepared broadcast already bound with auto-start (round 1)", () => {
+    const decision = decideGo({ ...base, upcoming: [stub, r1], records: [record(r1.id!)] });
+    expect(decision).toMatchObject({
+      kind: "reuse",
+      broadcast: { id: "_VVxNWtm910", title: "TEST 4 r1 — app-prepared 2026-12-06T19:05", privacyStatus: "unlisted" },
+    });
+  });
+
+  it("calls a broadcast already on air on the key done — there is nothing to prepare", () => {
+    const live = broadcast("K_qftPq8yZ0", "TEST 4 r2", { life: "live" });
+    expect(decideGo({ ...base, active: [live], upcoming: [], records: [] })).toMatchObject({
+      kind: "on-air",
+      broadcast: { id: "K_qftPq8yZ0" },
+    });
+  });
+
+  it("refuses when Studio has left a public auto-start broadcast on the key and nothing asked for public", () => {
+    // Round 2's exact hazard. YouTube, not this app, picks which of two auto-start broadcasts on
+    // one key airs, so OBS starting could put this one on air, publicly, with last week's title.
+    const decision = decideGo({ ...base, upcoming: [studioPublic, r1], records: [record(r1.id!)] });
+    expect(decision).toMatchObject({ kind: "refuse", reason: "public-leftover" });
+    if (decision.kind !== "refuse") throw new Error("unreachable");
+    // Isolated, so the Arabic title does not drag the quotes and the sentence's punctuation across.
+    expect(decision.message).toContain("“⁨صلاة العشاء - الشيخ سعد الشهوبي⁩”");
+  });
+
+  it("goes ahead past a private Studio leftover, and says it is there", () => {
+    const studioPrivate = broadcast("aEFaAs2qXvM", "صلاة العشاء", { privacy: "private" });
+    const decision = decideGo({ ...base, upcoming: [studioPrivate, r1], records: [record(r1.id!)] });
+    expect(decision).toMatchObject({
+      kind: "reuse",
+      leftovers: [{ id: "aEFaAs2qXvM", privacyStatus: "private", autoStart: true }],
+    });
+  });
+
+  it("goes ahead past a public leftover when the press itself asked for public", () => {
+    const decision = decideGo({ ...base, askedPublic: true, upcoming: [studioPublic], records: [] });
+    expect(decision.kind).toBe("insert");
+  });
+
+  it("refuses to reuse ours when YouTube reports it public and nobody asked for that", () => {
+    // Prepared unlisted, then made public somewhere else — Studio, the phone app, another operator.
+    const flipped = broadcast(r1.id!, "TEST 4 r1", { privacy: "public" });
+    const decision = decideGo({ ...base, upcoming: [flipped], records: [record(r1.id!, { privacyStatus: "unlisted" })] });
+    expect(decision).toMatchObject({ kind: "refuse", reason: "public-unasked" });
+  });
+
+  it("reuses a public broadcast of ours when public is what it was prepared as", () => {
+    const pub = broadcast(r1.id!, "Friday", { privacy: "public" });
+    const decision = decideGo({ ...base, upcoming: [pub], records: [record(r1.id!, { privacyStatus: "public" })] });
+    expect(decision.kind).toBe("reuse");
+  });
+
+  it("does not reuse ours when it is on another key, or not set to start on its own", () => {
+    const elsewhere = broadcast("a", "A", { key: "other-key" });
+    const manual = broadcast("b", "B", { autoStart: false });
+    const decision = decideGo({ ...base, upcoming: [elsewhere, manual], records: [record("a"), record("b")] });
+    expect(decision.kind).toBe("insert");
+  });
+
+  it("does not reuse a record this app already retired, or one that has aired", () => {
+    const decision = decideGo({
+      ...base,
+      upcoming: [r1],
+      records: [record(r1.id!, { retiredAt: "2026-12-06T19:07:00Z" })],
+    });
+    // Still on the key and not on our books any more: it is a leftover, not ours to reuse.
+    expect(decision.kind).toBe("insert");
+  });
+
+  it("reuses a just-made broadcast YouTube's list does not show yet, so a quick second press never makes two", () => {
+    // The list can lag the insert by seconds. The ownership record is written the moment the
+    // insert returns, so it is the faster witness that the broadcast exists.
+    const fresh = record("new-1", { createdAt: new Date(NOW - 20_000).toISOString(), title: "Tonight" });
+    const decision = decideGo({ ...base, upcoming: [], records: [fresh] });
+    expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "new-1", title: "Tonight" } });
+  });
+
+  it("reuses a just-made broadcast the list shows before it shows the bind", () => {
+    // Listed, but with no key yet: the insert reached the list, the bind did not. The record says
+    // the bind landed. Inserting again here is the duplicate a quick second press must never make.
+    const listedUnbound = broadcast("new-1", "Tonight", { key: null });
+    const fresh = record("new-1", { createdAt: new Date(NOW - 20_000).toISOString(), title: "Tonight" });
+    const decision = decideGo({ ...base, upcoming: [listedUnbound], records: [fresh] });
+    expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "new-1" } });
+  });
+
+  it("does not reuse a just-made broadcast the list shows on another key", () => {
+    // Someone moved it in Studio. It will not air from this key, whatever the record says.
+    const moved = broadcast("new-1", "Tonight", { key: "other-key" });
+    const fresh = record("new-1", { createdAt: new Date(NOW - 20_000).toISOString() });
+    expect(decideGo({ ...base, upcoming: [moved], records: [fresh] }).kind).toBe("insert");
+  });
+
+  it("does not trust an old record the list no longer shows — it is gone, not lagging", () => {
+    const stale = record("old-1", { createdAt: new Date(NOW - FRESH_RECORD_MS - 1000).toISOString() });
+    expect(decideGo({ ...base, upcoming: [], records: [stale] }).kind).toBe("insert");
+  });
+
+  it("refuses rather than make a second broadcast while the last press's one is still unbound", () => {
+    // The bind failed after the insert. Pressing again must not put a second link on the channel;
+    // the one already made needs binding or deleting first.
+    const unbound = record("new-1", { createdAt: new Date(NOW - 20_000).toISOString(), streamId: null, title: "Tonight" });
+    const decision = decideGo({ ...base, upcoming: [], records: [unbound] });
+    expect(decision).toMatchObject({ kind: "refuse", reason: "unbound-recent" });
+    if (decision.kind !== "refuse") throw new Error("unreachable");
+    expect(decision.message).toContain("Tonight");
+  });
+
+  it("does not let an old unbound record block a press", () => {
+    const old = record("old-1", { createdAt: new Date(NOW - FRESH_RECORD_MS - 1000).toISOString(), streamId: null });
+    expect(decideGo({ ...base, upcoming: [], records: [old] }).kind).toBe("insert");
+  });
+});
