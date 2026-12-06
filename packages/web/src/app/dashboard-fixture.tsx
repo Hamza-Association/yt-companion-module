@@ -56,6 +56,8 @@ export function fakeDashboard(over: Partial<Dashboard> = {}): Dashboard {
     pushAdHoc: vi.fn().mockResolvedValue(true),
     categories: [],
     streams: [],
+    listsRefused: null,
+    rereadLists: vi.fn(),
     settings: null,
     notify: null,
     webhookUrl: null,

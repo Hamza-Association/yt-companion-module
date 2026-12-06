@@ -15,6 +15,7 @@ import type { BaseUrlInfo } from "@app/shared";
 import { privacyChangedMessage } from "../lib/broadcastList.js";
 import { flash, messageOf } from "../lib/flash.js";
 import { canAdminister } from "../lib/session.js";
+import { refusalMessage } from "../lib/refusal.js";
 import type { Liveness } from "../lib/liveness.js";
 import { useLiveState } from "./live-state.js";
 
@@ -58,6 +59,14 @@ export interface Dashboard {
 
   categories: Category[];
   streams: StreamInfo[];
+  /**
+   * The server's words when it refused reading the category or stream-key list as a cross-site
+   * request (#71). Null otherwise: other failures leave the lists empty and belong to the offline
+   * and connection notices.
+   */
+  listsRefused: string | null;
+  /** Reads the category and stream-key lists again. */
+  rereadLists: () => void;
   settings: DefaultSettings | null;
   notify: NotifyState | null;
   webhookUrl: string | null;
@@ -111,6 +120,7 @@ export function DashboardProvider({
   const [togglingPrivacy, setTogglingPrivacy] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [streams, setStreams] = useState<StreamInfo[]>([]);
+  const [listsRefused, setListsRefused] = useState<string | null>(null);
   const [settings, setSettings] = useState<DefaultSettings | null>(null);
   const [notify, setNotify] = useState<NotifyState | null>(null);
   const [webhookUrl, setWebhookUrl] = useState<string | null>(null);
@@ -131,15 +141,25 @@ export function DashboardProvider({
     };
   }, []);
 
-  // Once, on load: the free reads, and the two that cost a unit each (categories, keys).
+  // The two lists that cost a unit each. A cross-site refusal is kept, in the server's words.
+  const rereadLists = useCallback(() => {
+    setListsRefused(null);
+    const refused = (err: unknown) => {
+      const message = refusalMessage(err);
+      if (message) setListsRefused(message);
+    };
+    api.categories.list().then(setCategories, refused);
+    api.streams.list().then(setStreams, refused);
+  }, []);
+
+  // Once, on load: the free reads, and the two lists.
   useEffect(() => {
     api.settings.get().then(setSettings, () => {});
     api.notify.get().then(setNotify, () => {});
     api.webhook.get().then((w) => setWebhookUrl(w.url), () => {});
-    api.categories.list().then(setCategories, () => {});
-    api.streams.list().then(setStreams, () => {});
+    rereadLists();
     api.baseUrl().then(setBaseUrl, () => {});
-  }, []);
+  }, [rereadLists]);
 
   const apiKnown = state !== null;
   const apiEnabled = apiOverride ?? state?.apiEnabled ?? true;
@@ -234,6 +254,8 @@ export function DashboardProvider({
       pushAdHoc,
       categories,
       streams,
+      listsRefused,
+      rereadLists,
       settings,
       notify,
       webhookUrl,
@@ -259,6 +281,8 @@ export function DashboardProvider({
       pushAdHoc,
       categories,
       streams,
+      listsRefused,
+      rereadLists,
       settings,
       notify,
       webhookUrl,

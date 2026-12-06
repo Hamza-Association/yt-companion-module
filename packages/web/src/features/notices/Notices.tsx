@@ -7,6 +7,7 @@ import {
   KeyRound,
   OctagonAlert,
   RefreshCw,
+  ShieldAlert,
   Ship,
   Unplug,
   WifiOff,
@@ -68,6 +69,7 @@ export function Notices() {
       {s?.health === "offline" && <OfflineNotice />}
       {s?.targetConflict && <TargetConflictNotice conflict={s.targetConflict} />}
       {s?.liveEligibility.mode === "riding" && <RidingNotice state={s} />}
+      {d.listsRefused && <ListsRefusedNotice message={d.listsRefused} />}
     </div>
   );
 }
@@ -470,6 +472,32 @@ function RidingNotice({ state }: { state: DashboardState }) {
             )}
           </div>
         )}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/**
+ * #71: the server refused reading the category or stream-key list as a cross-site request, so
+ * those menus are empty. The server's sentence names what to set (PUBLIC_ORIGIN) and the way out
+ * (CROSS_SITE_GUARD), so it is shown word for word.
+ */
+function ListsRefusedNotice({ message }: { message: string }) {
+  const { rereadLists } = useDashboard();
+  useAnnouncement("The app refused to read the category and stream-key lists.", "polite");
+  return (
+    <Alert variant="warning" role={undefined}>
+      <ShieldAlert aria-hidden />
+      <AlertTitle>The app refused to read the category and stream-key lists</AlertTitle>
+      <AlertDescription className="grid gap-2">
+        <p>Their menus stay empty until this is fixed. The app said:</p>
+        <p className="rounded-md bg-muted px-3 py-2 text-foreground">{message}</p>
+        <div>
+          <Button size="sm" variant="outline" onClick={rereadLists}>
+            <RefreshCw data-icon="inline-start" aria-hidden />
+            Read them again
+          </Button>
+        </div>
       </AlertDescription>
     </Alert>
   );
