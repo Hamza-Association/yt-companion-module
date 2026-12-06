@@ -8,6 +8,7 @@ import type { BroadcastResource } from "./resolve.js";
 import { AppError } from "./errors.js";
 import { JsonStore } from "../storage/jsonStore.js";
 import { StateCache } from "./stateCache.js";
+import { QuotaTracker, instrumentQuota } from "./quota.js";
 import type { Preset } from "../storage/schema.js";
 
 describe("togglePrivacy", () => {
@@ -57,6 +58,14 @@ describe("snapshotOf (undo capture)", () => {
   it("omits stream binding when the target has none", () => {
     const snap = snapshotOf({ ...broadcast, contentDetails: {} });
     expect(snap.payload.streamBoundId).toBeUndefined();
+  });
+
+  it("captures the category the change is about to replace, so undo can put it back", () => {
+    expect(snapshotOf(broadcast, "27").payload.category).toBe("27");
+  });
+
+  it("captures no category when the change leaves it alone — undo then never writes one", () => {
+    expect(snapshotOf(broadcast).payload).not.toHaveProperty("category");
   });
 });
 
@@ -240,5 +249,159 @@ describe("ActionRunner cache writes", () => {
 
     await runnerFor().runUpdate({ title: "Tonight" });
     expect(store.get().cache.targetConflict?.code).toBe("TARGET_DRIFT");
+  });
+});
+
+/**
+ * Undo puts the category back (owner's decision, 2026-12-07), through the same write as every
+ * other category change: on the broadcast's `snippet.categoryId` inside the guarded
+ * `liveBroadcasts.update`, with `videos.update` as the fallback when YouTube does not take the
+ * field (PRD-18). Driven through the runner against a fake channel whose calls are metered by the
+ * real quota tracker, so the units asserted are the ones the dashboard would print.
+ */
+describe("ActionRunner.runUndo — the category", () => {
+  let store: JsonStore;
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "undo-category-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+
+  /**
+   * One live broadcast whose category starts at 27 (Education).
+   *
+   * `takesCategory: true` is a channel where YouTube reports and accepts `snippet.categoryId` on
+   * the broadcast. `false` is one where it does neither — the GET never carries it and a write
+   * that sends it comes back without it — so the category lives on the video alone.
+   */
+  function channel(takesCategory: boolean) {
+    const state = { category: "27", title: "Old" };
+    const calls: string[] = [];
+    const updates: any[] = [];
+    const view = () => ({
+      id: "live-1",
+      snippet: {
+        title: state.title,
+        description: "",
+        ...(takesCategory ? { categoryId: state.category } : {}),
+      },
+      status: { privacyStatus: "public", lifeCycleStatus: "live" },
+      contentDetails: {},
+    });
+    const raw = {
+      liveBroadcasts: {
+        list: async (p: youtube_v3.Params$Resource$Livebroadcasts$List) => {
+          calls.push("liveBroadcasts.list");
+          return { data: { items: p.broadcastStatus === "upcoming" ? [] : [view()] } };
+        },
+        update: async (p: { requestBody?: any }) => {
+          calls.push("liveBroadcasts.update");
+          const body = structuredClone(p.requestBody);
+          updates.push(body);
+          state.title = body.snippet.title;
+          if (!takesCategory) delete body.snippet.categoryId;
+          else if (body.snippet.categoryId) state.category = body.snippet.categoryId;
+          return { data: body };
+        },
+        bind: async () => {
+          calls.push("liveBroadcasts.bind");
+          return { data: {} };
+        },
+        insert: async () => ({ data: {} }),
+        delete: async () => ({ data: {} }),
+      },
+      videos: {
+        list: async () => {
+          calls.push("videos.list");
+          return { data: { items: [{ snippet: { title: state.title, categoryId: state.category } }] } };
+        },
+        update: async (p: { requestBody?: any }) => {
+          calls.push("videos.update");
+          state.category = p.requestBody.snippet.categoryId;
+          return { data: {} };
+        },
+      },
+    } as unknown as youtube_v3.Youtube;
+    const quota = new QuotaTracker(store, 10_000);
+    quota.init();
+    const yt = instrumentQuota(raw, quota);
+    const cache = new StateCache(yt, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    const runner = new ActionRunner(yt, store, cache);
+    /** Runs `fn` and reports the YouTube calls it made and the units they cost. */
+    const measure = async (fn: () => Promise<unknown>) => {
+      const before = quota.snapshot().used;
+      calls.length = 0;
+      await fn();
+      return { calls: [...calls], units: quota.snapshot().used - before };
+    };
+    return { state, updates, runner, measure };
+  }
+
+  it("puts back a category the last change replaced, inside the broadcast write, for no extra units", async () => {
+    const c = channel(true);
+    const change = await c.measure(() => c.runner.runUpdate({ title: "New", category: "22" }));
+    // The GET already said what the category was: nothing extra was read to remember it.
+    expect(change.calls).not.toContain("videos.list");
+
+    const undo = await c.measure(() => c.runner.runUndo());
+
+    expect(c.state).toEqual({ category: "27", title: "Old" });
+    expect(c.updates.at(-1).snippet.categoryId).toBe("27");
+    // Find the live broadcast (1), read it (1), write it back with the category riding along (1).
+    expect(undo).toEqual({
+      calls: ["liveBroadcasts.list", "liveBroadcasts.list", "liveBroadcasts.update"],
+      units: 3,
+    });
+  });
+
+  it("falls back to the video write when YouTube does not take the category on the broadcast", async () => {
+    const c = channel(false);
+    await c.runner.runUpdate({ title: "New", category: "22" });
+    expect(c.state.category).toBe("22");
+
+    const undo = await c.measure(() => c.runner.runUndo());
+
+    expect(c.state).toEqual({ category: "27", title: "Old" });
+    expect(undo.calls.filter((m) => m === "videos.update")).toHaveLength(1);
+    // 3 for the undo itself, 1 to remember the category it replaces (so the undo can be undone),
+    // and the fallback's videos.list + videos.update (1 + 50).
+    expect(undo.units).toBe(55);
+  });
+
+  it.each([
+    ["takes the category on the broadcast", true],
+    ["does not take the category on the broadcast", false],
+  ])(
+    "writes nothing extra undoing a change that left the category alone (channel %s)",
+    async (_label, takesCategory) => {
+      const c = channel(takesCategory);
+      await c.runner.runUpdate({ title: "New" });
+
+      const undo = await c.measure(() => c.runner.runUndo());
+
+      expect(c.state).toEqual({ category: "27", title: "Old" });
+      expect(undo).toEqual({
+        calls: ["liveBroadcasts.list", "liveBroadcasts.list", "liveBroadcasts.update"],
+        units: 3,
+      });
+    },
+  );
+
+  it("writes nothing extra undoing a change that set the category the broadcast already had", async () => {
+    // A preset whose category is the one already on air. It changed nothing about the category,
+    // so its undo must not pay the 51-unit fallback to "restore" the same value.
+    const c = channel(false);
+    await c.runner.runUpdate({ title: "New", category: "27" });
+
+    const undo = await c.measure(() => c.runner.runUndo());
+
+    expect(undo.calls).not.toContain("videos.update");
+    expect(undo.units).toBe(3);
   });
 });

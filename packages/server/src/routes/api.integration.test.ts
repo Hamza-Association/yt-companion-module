@@ -18,6 +18,7 @@ import { attachStateSocket } from "./socket.js";
 import WebSocket from "ws";
 import type { AppContext } from "./context.js";
 import { Auth, SESSION_COOKIE } from "../auth/actor.js";
+import { createAccount } from "../auth/accounts.js";
 
 /**
  * Route integration tests (PRD-05 §2.1): the real route table from app.ts, over real HTTP, with a
@@ -137,6 +138,8 @@ interface Harness {
   /** Exposed so the socket tests can drive a push without going through an action. */
   events: StateEvents;
   regionCode: string;
+  /** Exposed so a test can wait for the trail: entries are written after the response is sent. */
+  audit: AuditLog;
   close: () => Promise<void>;
 }
 
@@ -212,6 +215,7 @@ async function boot(): Promise<Harness> {
     state,
     events,
     regionCode,
+    audit,
     close: async () => {
       // Sockets are dropped first: an open connection keeps server.close from ever calling back.
       for (const client of wss.clients) client.terminate();
@@ -1190,5 +1194,117 @@ describe("prepare and go through the real route table (PRD-18)", () => {
     const second = await call("POST", "/api/dashboard/broadcasts/prepare-and-go", { presetId: id });
     expect(second.body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "made-1" } });
     expect(h.state.inserts).toHaveLength(1);
+  });
+});
+
+/**
+ * The "Companion address" setting (owner's decision, 2026-12-07): where the fill page may send the
+ * operator back to. Through the real route table, because the split it draws lives in the
+ * mounting — any session reads it (the fill page checks redirects against it), only an admin
+ * changes it.
+ */
+describe("the Companion address setting", () => {
+  const ADMIN = { name: "operator", password: "a-long-enough-secret" };
+  const USER = { name: "camera", password: "another-long-secret", role: "user" as const };
+
+  async function cookieOf(who: { name: string; password: string }): Promise<string> {
+    const res = await fetch(`${h.url}/api/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: who.name, password: who.password }),
+    });
+    expect(res.status).toBe(200);
+    return res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`))!.split(";")[0];
+  }
+
+  async function as(
+    cookie: string,
+    method: "GET" | "PUT",
+    route: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: any }> {
+    const res = await fetch(`${h.url}${route}`, {
+      method,
+      headers: { cookie, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+  }
+
+  const ROUTE = "/api/dashboard/companion-address";
+
+  it("starts unset", async () => {
+    const res = await call("GET", ROUTE);
+    expect(res).toEqual({ status: 200, body: { companionAddress: null } });
+  });
+
+  it("saves the origin, normalised, and reads it back", async () => {
+    const put = await call("PUT", ROUTE, { companionAddress: " http://Companion.HamzaCami.org:8000/ " });
+    expect(put).toEqual({ status: 200, body: { companionAddress: "http://companion.hamzacami.org:8000" } });
+    expect((await call("GET", ROUTE)).body).toEqual({ companionAddress: "http://companion.hamzacami.org:8000" });
+    expect(h.store.get().companionAddress).toBe("http://companion.hamzacami.org:8000");
+  });
+
+  it("clears it with an empty value or null", async () => {
+    await call("PUT", ROUTE, { companionAddress: "http://companion.local:8000" });
+    expect((await call("PUT", ROUTE, { companionAddress: "" })).body).toEqual({ companionAddress: null });
+    await call("PUT", ROUTE, { companionAddress: "http://companion.local:8000" });
+    expect((await call("PUT", ROUTE, { companionAddress: null })).body).toEqual({ companionAddress: null });
+  });
+
+  it("refuses anything but an origin with the reason, and keeps what was saved", async () => {
+    await call("PUT", ROUTE, { companionAddress: "http://companion.local:8000" });
+    const res = await call("PUT", ROUTE, { companionAddress: "http://companion.local:8000/tablet" });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("INVALID_REQUEST");
+    expect(res.body.error.message).toMatch(/without a path/i);
+    expect(h.store.get().companionAddress).toBe("http://companion.local:8000");
+  });
+
+  it("refuses a body that does not name the field, rather than reading it as a clear", async () => {
+    await call("PUT", ROUTE, { companionAddress: "http://companion.local:8000" });
+    const res = await call("PUT", ROUTE, {});
+    expect(res.status).toBe(400);
+    expect(h.store.get().companionAddress).toBe("http://companion.local:8000");
+  });
+
+  it("lets any session read it but only an admin change it", async () => {
+    await h.auth.seed(ADMIN);
+    await createAccount(h.store, USER);
+    const admin = await cookieOf(ADMIN);
+    const user = await cookieOf(USER);
+
+    expect((await as(admin, "PUT", ROUTE, { companionAddress: "http://companion.local:8000" })).status).toBe(200);
+    // The fill page runs under whoever opened the link — often the user account on a phone.
+    expect(await as(user, "GET", ROUTE)).toEqual({
+      status: 200,
+      body: { companionAddress: "http://companion.local:8000" },
+    });
+    const refused = await as(user, "PUT", ROUTE, { companionAddress: "https://evil.example" });
+    expect(refused.status).toBe(403);
+    expect(h.store.get().companionAddress).toBe("http://companion.local:8000");
+    // And a signed-out caller reads nothing.
+    expect((await call("GET", ROUTE)).status).toBe(401);
+  });
+
+  it("records who changed it, and to what, in the audit log", async () => {
+    await h.auth.seed(ADMIN);
+    const admin = await cookieOf(ADMIN);
+    await as(admin, "PUT", ROUTE, { companionAddress: "http://companion.local:8000" });
+    await as(admin, "PUT", ROUTE, { companionAddress: "" });
+    await new Promise((r) => setImmediate(r));
+    await h.audit.settled();
+
+    const log = await as(admin, "GET", "/api/dashboard/audit");
+    // Newest first. Same path both times: the note is what tells setting from clearing.
+    const [cleared, set] = log.body.entries;
+    expect(cleared).toMatchObject({ action: "cleared the Companion address", notable: true });
+    expect(set).toMatchObject({
+      action: "set the Companion address",
+      target: "http://companion.local:8000",
+      notable: true,
+      actor: { name: "operator" },
+    });
   });
 });

@@ -125,3 +125,23 @@ export async function setVideoCategory(
     throw mapYouTubeError(err);
   }
 }
+
+/**
+ * The category on the video resource, for a caller that needs to know it and found no
+ * `snippet.categoryId` on the broadcast. One `videos.list` (1 unit).
+ *
+ * Null when the video reports none, and null when the read fails: every caller asks in order to
+ * remember something, never to decide whether to write, so a failed read must not stop the write
+ * it precedes. A failure that matters (auth, quota) fails that write too, loudly.
+ */
+export async function readVideoCategory(
+  yt: youtube_v3.Youtube,
+  videoId: string,
+): Promise<string | null> {
+  try {
+    const res = await yt.videos.list({ part: ["snippet"], id: [videoId] });
+    return categoryOf(res.data.items?.[0]);
+  } catch {
+    return null;
+  }
+}

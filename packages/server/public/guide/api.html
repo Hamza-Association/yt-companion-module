@@ -116,7 +116,9 @@
             </div>
             <div class="ep__body">
               <p>
-                Revert the last action. Empty body. Returns
+                Revert the last action: title, description, privacy and stream
+                key as they were, and the category too when that action changed
+                it. Empty body. Returns
                 <code>NO_UNDO_AVAILABLE</code> when there's nothing to undo.
               </p>
             </div>
@@ -482,6 +484,19 @@
                   </td>
                   <td><code>/api/dashboard/webhook</code></td>
                   <td>Read / set the change webhook URL.</td>
+                </tr>
+                <tr>
+                  <td>
+                    <span class="m get">GET</span> /
+                    <span class="m put">PUT</span>
+                  </td>
+                  <td><code>/api/dashboard/companion-address</code></td>
+                  <td>
+                    Read / set the Companion address the fill page may return
+                    to: <code>{ "companionAddress": "http://companion.local:8000" }</code>,
+                    or <code>null</code> to clear. Any session reads it; only an
+                    admin sets it. See §14.
+                  </td>
                 </tr>
                 <tr>
                   <td><span class="m get">GET</span></td>

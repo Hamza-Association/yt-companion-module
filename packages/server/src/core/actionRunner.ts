@@ -14,6 +14,7 @@ import type { StateCache } from "./stateCache.js";
 import type { StateEvents } from "./events.js";
 import { categoryForCode, levelForCode, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
+import { categoryOf, readVideoCategory } from "../youtube/category.js";
 import { isolate } from "@app/shared";
 
 /**
@@ -31,11 +32,16 @@ export function togglePrivacy(current: PrivacyStatus | string | null | undefined
 const PRIVACY_VALUES: readonly string[] = ["public", "unlisted", "private"];
 
 /**
- * Extracts the owned metadata fields from a live broadcast into an undo payload. Category
- * lives on the video resource (not fetched here), so undo restores title/description/
- * privacy/stream-binding and leaves category untouched.
+ * Extracts the owned metadata fields from a live broadcast into an undo payload: title,
+ * description, privacy and stream binding, as the GET returned them.
+ *
+ * `replacedCategory` is the category the change is about to overwrite, when it overwrites one
+ * (see {@link ActionRunner}'s `replacedCategory`). Undo puts it back through the same guarded
+ * broadcast write as the rest, with `videos.update` as the fallback (PRD-18). Absent when the
+ * change leaves the category as it is, so undoing that change never writes a category — which
+ * on a channel where the fallback is needed would be 51 units for nothing.
  */
-export function snapshotOf(current: BroadcastResource): UndoSnapshot {
+export function snapshotOf(current: BroadcastResource, replacedCategory?: string): UndoSnapshot {
   const privacy = current.status?.privacyStatus;
   const boundStreamId = current.contentDetails?.boundStreamId;
   return {
@@ -47,6 +53,7 @@ export function snapshotOf(current: BroadcastResource): UndoSnapshot {
           ? (privacy as PrivacyStatus)
           : undefined,
       streamBoundId: typeof boundStreamId === "string" ? boundStreamId : undefined,
+      ...(replacedCategory !== undefined ? { category: replacedCategory } : {}),
     },
     label: (current.snippet?.title as string | undefined) ?? null,
     capturedAt: new Date().toISOString(),
@@ -223,9 +230,15 @@ export class ActionRunner {
   }
 
   /**
-   * Restores the metadata captured before the most recent change (PRD feature: undo).
+   * Restores the metadata captured before the most recent change (PRD feature: undo): title,
+   * description, privacy, stream binding, and the category when that change replaced it.
    * Recovers a misfired ad-hoc update or preset on a live stream. Throws NO_UNDO_AVAILABLE
    * if nothing has been changed yet. Clears the active preset since state now diverges.
+   *
+   * The category goes through the same write as any other category change — on the broadcast,
+   * `videos.update` as the fallback — so it costs what it costs there: nothing extra where the
+   * broadcast takes it, 51 units where it does not. An undo whose change left the category alone
+   * writes none.
    */
   async runUndo(): Promise<ActionResult> {
     this.assertEnabled();
@@ -266,6 +279,26 @@ export class ActionRunner {
     });
   }
 
+  /**
+   * The category a write is about to replace — what undo must put back — or undefined when the
+   * write leaves the category as it is (none asked for, or the one already set).
+   *
+   * Read off the broadcast GET, free, where YouTube reports `snippet.categoryId`. Where it does
+   * not (the field is not yet exercised on this channel — see youtube/category.ts), the video is
+   * asked instead: one `videos.list`, spent only on a press that sets a category, which on such a
+   * channel is already paying 51 for the `videos.update` fallback.
+   */
+  private async replacedCategory(
+    current: BroadcastResource,
+    categoryId: string | null,
+  ): Promise<string | undefined> {
+    if (categoryId === null) return undefined;
+    const before =
+      categoryOf(current) ??
+      (typeof current.id === "string" ? await readVideoCategory(this.yt, current.id) : null);
+    return before !== null && before !== categoryId ? before : undefined;
+  }
+
   /** A drift conflict already on the cache, which only a later refresh can clear. */
   private keptDrift(): TargetConflict | null {
     const existing = this.store.get().cache.targetConflict;
@@ -287,8 +320,6 @@ export class ActionRunner {
       );
       const current = await getBroadcast(this.yt, target.id);
       const payload = typeof input === "function" ? input(current as BroadcastResource) : input;
-      // Capture the current owned fields so the last change can be undone (PRD feature: undo).
-      await this.cache.setUndoSnapshot(snapshotOf(current as BroadcastResource));
       // skipDefaults suppresses the app-default fallback for category/stream binding (an
       // explicit payload value still wins) — so a targeted action like privacy-toggle or
       // undo doesn't drag in the default category/stream it never meant to touch.
@@ -296,6 +327,14 @@ export class ActionRunner {
         ? { defaultCategory: null, defaultStreamBoundId: null }
         : this.store.get().defaults;
       const plan = resolve(current as BroadcastResource, payload, defaults);
+      // Capture the current owned fields so the last change can be undone (PRD feature: undo) —
+      // the category too, when this change is about to replace it.
+      await this.cache.setUndoSnapshot(
+        snapshotOf(
+          current as BroadcastResource,
+          await this.replacedCategory(current as BroadcastResource, plan.categoryId),
+        ),
+      );
       await applyPlan(this.yt, plan);
       // Stamped before the latch is armed below, so the latch this very action creates always
       // carries the later timestamp and is never mistaken for superseded by its own action.
