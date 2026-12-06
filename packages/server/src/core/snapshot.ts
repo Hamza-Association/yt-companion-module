@@ -9,6 +9,7 @@ export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
 import { summarizePrepared, type IngestionSnapshot } from "@app/shared";
 import { describeAir } from "@app/shared";
+import { isFastWindow } from "./pollCadence.js";
 
 /** Assembles the current state from its sources — the single source of truth for the state
  *  route, the SSE stream, and webhook payloads. */
@@ -50,6 +51,15 @@ export function buildDashboardState(
     // Cached by the refresh, worded here (PRD-18). Not shown while the switch is off: the app
     // has stopped reading the channel, so the last answer would be presented as if current.
     air: store.get().service.apiEnabled && c.air ? describeAir(c.air) : null,
+    // The latch, read with the poll loop's own predicate, so "a title is waiting to land" means
+    // exactly what makes the server probe fast: applied while idle, inside the 30-minute window,
+    // with the switch on and nothing yet on air (spec 5.6, trigger 3).
+    armed: isFastWindow({
+      cache: c,
+      apiEnabled: store.get().service.apiEnabled,
+      normalIntervalMs: 0,
+      now: Date.now(),
+    }),
   };
 }
 
@@ -133,5 +143,8 @@ export function changeSignature(s: DashboardState): string {
     // The state, the broadcast it names, and which leftovers sit on the key. A leftover appearing
     // under an unchanged state (still "contested") is exactly what the deck must hear about.
     s.air ? [s.air.state, s.air.id, s.air.leftovers?.map((l) => [l.id, l.privacyStatus]) ?? null] : null,
+    // Arming and disarming change whether "Nothing will air" is urgent on the dashboard, so they
+    // push on their own rather than waiting for something else to move.
+    s.armed,
   ]);
 }

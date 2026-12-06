@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { changeSignature, resolveDisplayLabel, type DashboardState } from "./snapshot.js";
+import { buildDashboardState, changeSignature, resolveDisplayLabel, type DashboardState } from "./snapshot.js";
 import type { JsonStore } from "../storage/jsonStore.js";
-import type { Preset, PreparedBroadcast, Store } from "../storage/schema.js";
+import {
+  cacheSchema,
+  type CacheState,
+  type Preset,
+  type PreparedBroadcast,
+  type Store,
+} from "../storage/schema.js";
+import type { StateCache } from "./stateCache.js";
+import type { ActionRunner } from "./actionRunner.js";
+import type { QuotaTracker } from "./quota.js";
+import type { FillRequests } from "./fillRequests.js";
 import { describeAir, describeTargetState, summarizePrepared, type AirSnapshot } from "@app/shared";
 
 /** Minimal JsonStore stand-in exposing just the presets `resolveDisplayLabel` reads. */
@@ -48,6 +58,7 @@ function state(over: Partial<DashboardState> = {}): DashboardState {
     fillRequest: null,
     targetConflict: null,
     air: null,
+    armed: false,
     ...over,
   };
 }
@@ -258,5 +269,66 @@ describe("changeSignature and the air readout (PRD-18)", () => {
     expect(changeSignature(state({ air: air({ state: "contested" }) }))).not.toBe(
       changeSignature(state({ air: air({ state: "contested", leftovers: [leftover] }) })),
     );
+  });
+});
+
+// Spec 5.6, trigger 3: "Nothing will air" turns urgent when a title is waiting to land. The latch
+// lived only inside the server, so it is pushed, and read with the poll loop's own predicate, so
+// the dashboard's "armed" and the server's fast probing can never disagree.
+describe("buildDashboardState and the armed latch (spec 5.6)", () => {
+  const cacheWith = (over: Partial<CacheState> = {}): CacheState =>
+    cacheSchema.parse({ status: { title: null, privacyStatus: null, isLive: false }, ...over });
+  const build = (cache: CacheState, apiEnabled = true) =>
+    buildDashboardState(
+      {
+        get: () =>
+          ({
+            presets: [],
+            service: { apiEnabled },
+            targetPin: null,
+            liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
+            preparedBroadcasts: [],
+          }) as unknown as Store,
+      } as JsonStore,
+      { snapshot: () => cache } as unknown as StateCache,
+      { isBusy: () => false } as unknown as ActionRunner,
+      {
+        snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }),
+      } as unknown as QuotaTracker,
+      { pending: () => null } as unknown as FillRequests,
+    );
+  const latch = (capturedAt: string) => ({
+    payload: { title: "Tonight" },
+    targetId: "bc1",
+    capturedAt,
+  });
+  const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+
+  it("is not armed with no latch", () => {
+    expect(build(cacheWith()).armed).toBe(false);
+  });
+
+  it("is armed while a title applied in the last 30 minutes is waiting to land", () => {
+    expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(5)) })).armed).toBe(true);
+  });
+
+  it("is not armed once the go-live window has passed", () => {
+    expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(31)) })).armed).toBe(false);
+  });
+
+  it("is not armed while the API switch is off", () => {
+    expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(1)) }), false).armed).toBe(false);
+  });
+
+  it("is not armed once something is on air", () => {
+    const onAir = cacheWith({
+      pendingMetadata: latch(minutesAgo(1)),
+      status: { broadcastId: "bc1", title: "T", privacyStatus: "public", isLive: true, noTarget: false },
+    });
+    expect(build(onAir).armed).toBe(false);
+  });
+
+  it("pushes when the latch arms or disarms", () => {
+    expect(changeSignature(state({ armed: true }))).not.toBe(changeSignature(state({ armed: false })));
   });
 });
