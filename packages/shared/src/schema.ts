@@ -510,7 +510,10 @@ export const storeSchema = z.object({
   invites: z.array(inviteSchema).default([]),
   deviceTokens: z.array(deviceTokenSchema).default([]),
   grace: graceSchema.default({}),
-  crossSite: crossSiteSchema.default({}),
+  // The whole object, not `{}`: zod 4 returns a default as written instead of parsing it, so an
+  // empty one would leave `enforcing` undefined after that upgrade. This form means the same
+  // thing under both versions.
+  crossSite: crossSiteSchema.default({ enforcing: true }),
   quota: quotaSchema.default({ date: null, used: 0 }),
   webhook: webhookSchema.default({ url: null }),
   notify: notifySchema.default({ ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "" }),
