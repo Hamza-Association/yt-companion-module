@@ -74,7 +74,9 @@ export function PreparedList({ items, record, copiedUrl, onCopy, onDelete }: Pro
           const aired = p.airedAt !== null;
           return (
             <li key={p.id} className={`prep__item${retired ? " prep__item--retired" : ""}`}>
-              <span className="prep__item-title">{p.title}</span>
+              <span className="prep__item-title" dir="auto">
+                {p.title}
+              </span>
               <span className="prep__item-when">
                 {retired
                   ? (p.retiredReason ?? "Removed from YouTube.")

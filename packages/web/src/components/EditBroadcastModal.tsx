@@ -55,7 +55,7 @@ interface Props {
  *
  * Only what moved is sent. The server re-reads and re-sends the whole resource around it, so a
  * body carrying unchanged fields buys nothing — and a category-only edit must not spend a
- * 50-unit broadcast write on a broadcast nobody changed.
+ * broadcast write on a broadcast nobody changed.
  */
 export function EditBroadcastModal({ broadcastId, streams, categories, onClose, onSaved }: Props) {
   const [view, setView] = useState<BroadcastEditView | null>(null);
@@ -157,6 +157,7 @@ export function EditBroadcastModal({ broadcastId, streams, categories, onClose, 
                   <label htmlFor="edit-title-field">Title</label>
                   <input
                     id="edit-title-field"
+                    dir="auto"
                     value={form.title}
                     disabled={busy}
                     onChange={(e) => set("title", e.target.value)}
@@ -167,6 +168,7 @@ export function EditBroadcastModal({ broadcastId, streams, categories, onClose, 
                   <label htmlFor="edit-description">Description</label>
                   <textarea
                     id="edit-description"
+                    dir="auto"
                     value={form.description}
                     disabled={busy}
                     onChange={(e) => set("description", e.target.value)}

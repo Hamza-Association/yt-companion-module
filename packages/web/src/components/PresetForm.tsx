@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type { Category, Preset, PresetInput, PrivacyStatus, StreamInfo } from "../api.js";
 import { CategorySelect } from "./CategorySelect.js";
 import { StreamSelect } from "./StreamSelect.js";
 import { detectVars, type VarRef } from "../lib/template.js";
 import { isStaleBinding } from "../lib/streamBinding.js";
-import { useEscape } from "../lib/useEscape.js";
+import { useDialogFocus } from "../lib/useDialogFocus.js";
 
 const PRIVACY: PrivacyStatus[] = ["public", "unlisted", "private"];
 
@@ -41,7 +41,12 @@ export function PresetForm({
     streamBoundId: initial?.streamBoundId ?? null,
   });
   const [saving, setSaving] = useState(false);
-  useEscape(onCancel);
+  // A real dialog, not a box that looks like one: named for a screen reader, Escape closes it,
+  // and Tab stays inside instead of wandering onto the page the overlay covers. The same hook
+  // the edit and delete dialogs use (issue 070), so all of them keep one keyboard contract.
+  const dialogRef = useRef<HTMLFormElement>(null);
+  const titleId = useId();
+  useDialogFocus(dialogRef, onCancel);
 
   const set = <K extends keyof PresetInput>(key: K, value: PresetInput[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -68,9 +73,17 @@ export function PresetForm({
 
   return (
     <div className="overlay" onMouseDown={onCancel}>
-      <form className="modal" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
+      <form
+        className="modal"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onMouseDown={(e) => e.stopPropagation()}
+        onSubmit={submit}
+      >
         <div className="panel__head">
-          <h2>{title}</h2>
+          <h2 id={titleId}>{title}</h2>
         </div>
         <div className="panel__body">
           <div className="field">

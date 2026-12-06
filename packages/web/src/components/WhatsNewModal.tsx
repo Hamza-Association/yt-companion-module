@@ -1,6 +1,7 @@
+import { useId, useRef } from "react";
 import type { ReleaseNotes } from "../api.js";
 import { splitScope } from "../lib/whatsNew.js";
-import { useEscape } from "../lib/useEscape.js";
+import { useDialogFocus } from "../lib/useDialogFocus.js";
 
 interface Props {
   /**
@@ -27,7 +28,12 @@ interface Props {
  * "what did I get" are one screen, not two.
  */
 export function WhatsNewModal({ notes, kind, onClose, onCheckUpdates, checkingUpdates }: Props) {
-  useEscape(onClose);
+  // A real dialog, not a box that looks like one: named for a screen reader, Escape closes it,
+  // and Tab stays inside instead of wandering onto the page the overlay covers. The same hook
+  // the edit and delete dialogs use (issue 070), so all of them keep one keyboard contract.
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useDialogFocus(dialogRef, onClose);
 
   // Plain-text feed notes (offered version) vs. structured changelog notes (running version).
   const structured = notes !== null && typeof notes !== "string" ? notes : null;
@@ -35,9 +41,16 @@ export function WhatsNewModal({ notes, kind, onClose, onCheckUpdates, checkingUp
 
   return (
     <div className="overlay" onMouseDown={onClose}>
-      <div className="modal" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+      <div
+        className="modal"
+        ref={dialogRef}
+        onMouseDown={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
         <div className="panel__head">
-          <h2>{kind === "offered" ? "In the update" : "What's new"}</h2>
+          <h2 id={titleId}>{kind === "offered" ? "In the update" : "What's new"}</h2>
           {structured ? (
             <span className="whatsnew__stamp mono">
               v{structured.version} <span aria-hidden="true">·</span> {structured.date}

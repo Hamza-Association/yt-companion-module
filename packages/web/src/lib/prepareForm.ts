@@ -13,7 +13,7 @@
 export function localInputToIso(value: string): string | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value.trim());
   if (!m) return null;
-  const [, y, mo, d, h, min] = m.map(Number) as unknown as number[];
+  const [, y, mo, d, h, min] = m.map(Number);
   const at = new Date(y, mo - 1, d, h, min);
   return Number.isNaN(at.getTime()) ? null : at.toISOString();
 }
