@@ -39,8 +39,12 @@ export type HealthStatus = z.infer<typeof healthStatusSchema>;
 
 /**
  * The owned metadata captured before the most recent change, so it can be restored via
- * /api/action/undo. Category is not captured (it lives on the video resource, not the
- * broadcast GET), so undo leaves category untouched.
+ * /api/action/undo.
+ *
+ * `category` is present only when that change replaced the category: it is the one to put back,
+ * set like any other category write (on the broadcast, `videos.update` as the fallback — PRD-18).
+ * A change that left the category alone captures none, so undoing it writes no category at all.
+ * Snapshots saved before this field existed simply have none.
  */
 export const undoSnapshotSchema = z.object({
   payload: z.object({
@@ -48,6 +52,7 @@ export const undoSnapshotSchema = z.object({
     description: z.string().optional(),
     privacyStatus: privacyStatusSchema.optional(),
     streamBoundId: z.string().optional(),
+    category: z.string().optional(),
   }),
   /** Title of the state being replaced — shown on the dashboard's undo affordance. */
   label: z.string().nullable().default(null),
