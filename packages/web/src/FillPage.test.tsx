@@ -49,10 +49,13 @@ describe("FillPage — where it returns after applying", () => {
 
     expect(await screen.findByText("Applied “Jumu'ah”")).toBeTruthy();
     expect(apply).toHaveBeenCalledTimes(1);
+    // The verdict is judged beside the apply, so the refusal can land a moment after it.
+    await waitFor(() => {
+      const status = screen.getByRole("status").textContent ?? "";
+      expect(status).toContain("https://evil.example/");
+      expect(status).toContain("Settings → Companion address");
+    });
     expect(navigate).not.toHaveBeenCalled();
-    const status = screen.getByRole("status").textContent ?? "";
-    expect(status).toContain("https://evil.example/");
-    expect(status).toContain("Settings → Companion address");
   });
 
   it("returns to the saved Companion address on redirect=companion", async () => {
@@ -70,8 +73,42 @@ describe("FillPage — where it returns after applying", () => {
 
     expect(await screen.findByText("Applied “Jumu'ah”")).toBeTruthy();
     expect(apply).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toMatch(/could not read the saved Companion address/i),
+    );
     expect(navigate).not.toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toMatch(/could not read the saved Companion address/i);
+  });
+
+  it("applies at once while the address request hangs, then refuses the return when it times out", async () => {
+    // A return address can never stop a title change: the request for the saved address never
+    // answers, and the preset must not wait on it.
+    readAddress.mockReturnValue(new Promise(() => {}));
+    const navigate = vi.fn();
+    render(
+      <FillPage
+        route={{ presetId: "jumuah", redirect: "companion" }}
+        navigate={navigate}
+        redirectTimeoutMs={200}
+      />,
+    );
+
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1), { timeout: 150 });
+    expect(await screen.findByText("Applied “Jumu'ah”")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toMatch(/could not read the saved Companion address/i),
+    );
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("follows a local return address without waiting for the saved address at all", async () => {
+    readAddress.mockReturnValue(new Promise(() => {}));
+    const navigate = vi.fn();
+    render(
+      <FillPage route={{ presetId: "jumuah", redirect: "http://192.168.1.20:8000/tablet" }} navigate={navigate} />,
+    );
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("http://192.168.1.20:8000/tablet"));
+    expect(readAddress).not.toHaveBeenCalled();
   });
 
   it("does not read the address at all when the link has no redirect", async () => {

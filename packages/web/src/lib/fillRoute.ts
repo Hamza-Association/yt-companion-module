@@ -1,4 +1,4 @@
-import { COMPANION_REDIRECT } from "@app/shared";
+import { COMPANION_REDIRECT, isCompanionShorthand } from "@app/shared";
 
 /**
  * Parses the Companion deep-link route `GET /fill?preset=<id>&redirect=<url>` (PRD §6).
@@ -37,9 +37,10 @@ export function buildFillUrl(
   redirect?: string | null,
 ): string {
   const params = new URLSearchParams({ preset: presetId });
-  if (redirect && (redirect === COMPANION_REDIRECT || isHttpUrl(redirect))) {
-    params.set("redirect", redirect);
-  }
+  // The shorthand is read exactly as the fill page reads it (isCompanionShorthand), and written
+  // in its plain form.
+  if (redirect && isCompanionShorthand(redirect)) params.set("redirect", COMPANION_REDIRECT);
+  else if (redirect && isHttpUrl(redirect)) params.set("redirect", redirect);
   return `${origin.replace(/\/$/, "")}/fill?${params.toString()}`;
 }
 

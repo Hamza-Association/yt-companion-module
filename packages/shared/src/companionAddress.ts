@@ -83,16 +83,26 @@ export interface FillRedirectContext {
 /** The value of `redirect` that means "the saved Companion address". */
 export const COMPANION_REDIRECT = "companion";
 
+/**
+ * True when `redirect` is the shorthand for the saved Companion address. Trimmed and
+ * case-insensitive, and used by everything that reads it — the link builder and the rule — so a
+ * link one accepts is never one the other reads differently.
+ */
+export function isCompanionShorthand(value: string): boolean {
+  return value.trim().toLowerCase() === COMPANION_REDIRECT;
+}
+
 const SETTING = "Settings → Companion address";
 
 /**
  * Decides whether the fill page may follow `redirect` after applying. Allowed:
  *
- * 1. `companion` — the saved Companion address;
+ * 1. `companion` (trimmed, any case) — the saved Companion address;
  * 2. an http(s) URL on exactly the saved address's origin (scheme, host and port);
- * 3. an http(s) URL whose host is, by its text alone, local: `localhost`, a loopback or private
- *    IP literal (127/8, 10/8, 172.16/12, 192.168/16, `::1`, fc00::/7), or a name ending in
- *    `.local`;
+ * 3. an http(s) URL whose host is, by its text alone, local: `localhost`, a loopback, private,
+ *    Tailscale or link-local IP literal (127/8, 10/8, 172.16/12, 192.168/16, 100.64/10,
+ *    169.254/16, `::1`, fc00::/7), or a name ending in `.local`. A Tailscale MagicDNS name
+ *    (`*.ts.net`) is a name like any other and goes through the saved address;
  * 4. a URL on the fill page's own origin — a relative path such as `/presets`.
  *
  * Everything else is refused: other domains, other schemes (`javascript:`, `data:`), and
@@ -115,7 +125,7 @@ export function checkFillRedirect(raw: string, ctx: FillRedirectContext): FillRe
     ? `It is not the saved Companion address or a local address, so the fill page will not go there. An admin can allow it in ${SETTING}.`
     : `No Companion address is saved and this is not a local address, so the fill page will not go there. An admin can set one in ${SETTING}.`;
 
-  if (raw.trim().toLowerCase() === COMPANION_REDIRECT) {
+  if (isCompanionShorthand(raw)) {
     if (!saved) {
       return refuse(
         `The link asks to return to Companion, but no Companion address is saved. An admin can set one in ${SETTING}.`,
@@ -158,7 +168,16 @@ function isLocalHostname(hostname: string): boolean {
   if (v4) {
     const a = Number(v4[1]);
     const b = Number(v4[2]);
-    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+    return (
+      a === 127 ||
+      a === 10 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      // 100.64.0.0/10, carrier-grade NAT: the range Tailscale hands its devices.
+      (a === 100 && b >= 64 && b <= 127) ||
+      // Link-local: a cable straight between two machines, no DHCP.
+      (a === 169 && b === 254)
+    );
   }
   if (host.startsWith("[") && host.endsWith("]")) {
     const v6 = host.slice(1, -1);

@@ -9,7 +9,12 @@ interface Props {
   route: FillRoute;
   /** How to leave for an allowed redirect. Injectable so a test can see where it would go. */
   navigate?: (url: string) => void;
+  /** How long to wait for the saved Companion address before refusing the return. */
+  redirectTimeoutMs?: number;
 }
+
+/** Long enough for a slow phone on Wi-Fi, short enough that nobody stares at a stuck page. */
+const REDIRECT_TIMEOUT_MS = 3000;
 
 /**
  * Terminal states for the Companion deep-link landing. The fill popup itself owns the
@@ -27,49 +32,79 @@ const goTo = (url: string) => {
   window.location.href = url;
 };
 
+/** `promise`, or a rejection saying nobody answered once `ms` has passed. */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no answer after ${ms / 1000} s`)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 /**
- * The verdict on the link's `redirect`, against the saved Companion address — or null when the
- * link carries none. Never rejects: the apply waits on this, and a return address must not be
- * able to stop a title change. An unreadable setting refuses the return and says so.
+ * The verdict on the link's `redirect`, or null when the link carries none. Never rejects, and
+ * settles within `timeoutMs`.
+ *
+ * Runs beside the apply, never in front of it: a return address must not be able to hold back a
+ * title change. Local and same-origin returns need no setting, so they are decided at once with
+ * no request. Anything else needs the saved Companion address; one that cannot be read in time
+ * refuses the return and says so.
  */
-async function judgeRedirect(redirect: string | null): Promise<FillRedirectVerdict | null> {
+async function judgeRedirect(
+  redirect: string | null,
+  timeoutMs: number,
+): Promise<FillRedirectVerdict | null> {
   if (!redirect) return null;
   const origin = window.location.origin;
+  const unaided = checkFillRedirect(redirect, { companionAddress: null, origin });
+  if (unaided.ok) return unaided;
   try {
-    const { companionAddress } = await api.companionAddress.get();
+    const { companionAddress } = await withTimeout(api.companionAddress.get(), timeoutMs);
     return checkFillRedirect(redirect, { companionAddress, origin });
   } catch (e) {
-    const verdict = checkFillRedirect(redirect, { companionAddress: null, origin });
-    if (verdict.ok) return verdict;
     return {
-      ...verdict,
+      ...unaided,
       reason: `Could not read the saved Companion address (${(e as Error).message}), so the fill page will not return there. Check Settings → Companion address.`,
     };
   }
 }
 
-export function FillPage({ route, navigate = goTo }: Props) {
+export function FillPage({ route, navigate = goTo, redirectTimeoutMs = REDIRECT_TIMEOUT_MS }: Props) {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   // Companion may reload the same deep link; guard the variable-less auto-fire so it runs once.
   const fired = useRef(false);
   // Set when a fill actually applied, so the popup's close is read as success, not cancel.
   const applied = useRef(false);
-  // Where to go after applying, decided once the saved Companion address has been read.
+  // Where to go after applying. Judged beside the apply, and shown once it is known.
   const [verdict, setVerdict] = useState<FillRedirectVerdict | null>(null);
-  const verdictRef = useRef<FillRedirectVerdict | null>(null);
+  const judging = useRef<Promise<FillRedirectVerdict | null>>(Promise.resolve(null));
 
   useEffect(() => {
     let active = true;
+    const judged = judgeRedirect(route.redirect, redirectTimeoutMs);
+    judging.current = judged;
+    void judged.then((v) => {
+      if (active) setVerdict(v);
+    });
 
     const fireVarless = async (preset: Preset) => {
       try {
         const r = await api.action.preset(preset.id);
         if (!active) return;
         if (r.success) {
+          setPhase({ kind: "applied", preset });
           // Only a return the rule allows is followed; a refused one leaves the operator on the
           // applied state, which names it and says why.
-          if (verdictRef.current?.ok) return navigate(verdictRef.current.url);
-          setPhase({ kind: "applied", preset });
+          const v = await judged;
+          if (active && v?.ok) navigate(v.url);
         } else {
           setPhase({ kind: "error", message: r.error?.message ?? "Action failed." });
         }
@@ -78,11 +113,11 @@ export function FillPage({ route, navigate = goTo }: Props) {
       }
     };
 
-    Promise.all([api.presets.list(), judgeRedirect(route.redirect)])
-      .then(([presets, judged]) => {
+    // Not joined to the redirect check: the preset fires the moment the presets arrive.
+    api.presets
+      .list()
+      .then((presets) => {
         if (!active) return;
-        verdictRef.current = judged;
-        setVerdict(judged);
         const preset = presets.find((p) => p.id === route.presetId);
         if (!preset) {
           setPhase({
@@ -108,15 +143,17 @@ export function FillPage({ route, navigate = goTo }: Props) {
     return () => {
       active = false;
     };
-  }, [route.presetId, route.redirect, navigate]);
+  }, [route.presetId, route.redirect, navigate, redirectTimeoutMs]);
 
-  // The popup fires the action and returns its result; on success we bounce to Companion when the
-  // rule allows it. A refused return lands on the applied state once the popup closes.
+  // The popup fires the action and returns its result at once; on success we bounce to Companion
+  // when the rule allows it. A refused return lands on the applied state once the popup closes.
   const fire = async (presetId: string, vars: Record<string, string>) => {
     const r = await api.action.preset(presetId, vars);
     if (r.success) {
       applied.current = true;
-      if (verdictRef.current?.ok) navigate(verdictRef.current.url);
+      void judging.current.then((v) => {
+        if (v?.ok) navigate(v.url);
+      });
     }
     return r;
   };
