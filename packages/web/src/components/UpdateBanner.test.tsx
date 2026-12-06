@@ -17,13 +17,41 @@ const staged: AppInfo = {
   updateNotes: null,
 };
 
-function show() {
+function mount(canAdminister: boolean) {
   const flash = vi.fn();
   render(
-    <UpdateBanner info={staged} onShowNotes={() => {}} onRetry={() => {}} retrying={false} flash={flash} />,
+    <UpdateBanner
+      info={staged}
+      onShowNotes={() => {}}
+      onRetry={() => {}}
+      retrying={false}
+      canAdminister={canAdminister}
+      flash={flash}
+    />,
   );
+  return flash;
+}
+
+function show() {
+  const flash = mount(true);
   return { flash, button: screen.getByRole("button", { name: /install & restart/i }) };
 }
+
+// The server lets only an admin install (it restarts the app). A user still learns an update is
+// waiting, but is not handed a button whose only answer is a 403.
+describe("UpdateBanner for a user account", () => {
+  it("says an update is ready and that an admin installs it, with no install button", () => {
+    mount(false);
+    expect(screen.getByText(/an admin can install it/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /install & restart/i })).toBeNull();
+  });
+
+  it("keeps the button, and adds no such note, for an admin", () => {
+    mount(true);
+    expect(screen.getByRole("button", { name: /install & restart/i })).toBeTruthy();
+    expect(screen.queryByText(/an admin can install it/i)).toBeNull();
+  });
+});
 
 /**
  * Installing restarts the app, and a restart mid-stream is the one thing the updater must never

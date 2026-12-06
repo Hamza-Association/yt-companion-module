@@ -11,6 +11,11 @@ interface Props {
   onRetry: () => void;
   /** Whether that re-check is in flight, so the retry button can't be double-clicked. */
   retrying: boolean;
+  /**
+   * False for a signed-in user. Installing restarts the app, which the server allows an admin
+   * only — so a user is told an update is ready, and is not handed a button that answers 403.
+   */
+  canAdminister: boolean;
   flash: (message: string, kind?: "ok" | "err") => void;
 }
 
@@ -22,7 +27,7 @@ interface Props {
  *
  * Renders nothing on hosts with no updater (Docker, portable, dev) or with nothing to offer.
  */
-export function UpdateBanner({ info, onShowNotes, onRetry, retrying, flash }: Props) {
+export function UpdateBanner({ info, onShowNotes, onRetry, retrying, canAdminister, flash }: Props) {
   const [busy, setBusy] = useState(false);
   const banner = describeUpdate(info.update);
   if (!banner) return null;
@@ -54,7 +59,10 @@ export function UpdateBanner({ info, onShowNotes, onRetry, retrying, flash }: Pr
       <div className="update__meta">
         <span className="eyebrow">Update</span>
         <span className="update__title">{banner.title}</span>
-        <span className="update__note">{banner.note}</span>
+        <span className="update__note">
+          {banner.note}
+          {banner.installable && !canAdminister ? " An admin can install it." : ""}
+        </span>
       </div>
       <div className="update__actions">
         {hasUpdateNotes(info) ? (
@@ -62,7 +70,7 @@ export function UpdateBanner({ info, onShowNotes, onRetry, retrying, flash }: Pr
             What&rsquo;s in it
           </button>
         ) : null}
-        {banner.installable ? (
+        {banner.installable && canAdminister ? (
           <button type="button" className="btn btn--primary" onClick={install} disabled={busy}>
             {busy ? "Installing…" : "Install & restart"}
           </button>
