@@ -106,25 +106,69 @@ describe("the last-resort error handler", () => {
     expect(await res.json()).toMatchObject({ success: false, error: { code: "INVALID_REQUEST" } });
   });
 
-  it("keeps another error's own status without calling it an invalid payload", async () => {
+  it("answers another client error under its own status, as the client's fault, without logging it", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     const url = await serve((app) => {
-      app.get("/api/gone", (_req, _res, next) => next(Object.assign(new Error("Not Found"), { status: 404 })));
-      app.get("/api/busy", (_req, _res, next) =>
-        next(Object.assign(new Error("upstream down"), { statusCode: 503 })),
+      // http-errors marks 4xx messages safe to show (`expose`); those are kept.
+      app.get("/api/decode", (_req, _res, next) =>
+        next(Object.assign(new Error("Failed to decode param '%E0%A4%A'"), { status: 400, expose: true })),
       );
+      // One without `expose` gets the status line instead of its own text.
+      app.get("/api/gone", (_req, _res, next) =>
+        next(Object.assign(new Error("ENOENT /srv/data/thing"), { status: 404 })),
+      );
+      app.get("/api/locked", (_req, _res, next) => next(Object.assign(new Error("Forbidden"), { status: 403, expose: true })));
+    });
+
+    const decode = await fetch(`${url}/api/decode`);
+    expect(decode.status).toBe(400);
+    expect(await decode.json()).toEqual({
+      success: false,
+      error: { code: "INVALID_REQUEST", message: "Failed to decode param '%E0%A4%A'" },
     });
 
     const gone = await fetch(`${url}/api/gone`);
     expect(gone.status).toBe(404);
-    const goneBody = (await gone.json()) as { error: { code: string; message: string } };
-    expect(goneBody.error.code).not.toBe("INVALID_REQUEST");
-    expect(goneBody.error.message).not.toMatch(/payload/i);
+    const goneText = await gone.text();
+    expect(JSON.parse(goneText)).toEqual({ success: false, error: { code: "INVALID_REQUEST", message: "Not Found" } });
+    expect(goneText).not.toContain("/srv/data");
 
+    const locked = await fetch(`${url}/api/locked`);
+    expect(locked.status).toBe(403);
+    expect(await locked.json()).toMatchObject({ error: { code: "FORBIDDEN" } });
+
+    // A client's mistake is not a server failure.
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("answers a 5xx under its own status as a server failure, and logs it", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const url = await serve((app) =>
+      app.get("/api/busy", (_req, _res, next) =>
+        next(Object.assign(new Error("upstream down at /srv/data"), { statusCode: 503 })),
+      ),
+    );
     const busy = await fetch(`${url}/api/busy`);
     expect(busy.status).toBe(503);
-    expect(await busy.json()).toMatchObject({ success: false, error: { code: "SERVER_ERROR" } });
+    const text = await busy.text();
+    expect(JSON.parse(text)).toMatchObject({ success: false, error: { code: "SERVER_ERROR" } });
+    expect(text).not.toContain("/srv/data");
     expect(logged).toHaveBeenCalled();
+  });
+
+  it("answers in JSON on /api itself and /api?query, and in plain text on a path that only starts the same", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const boom = (_req: unknown, _res: unknown, next: (err: unknown) => void) => next(new Error("boom"));
+    const url = await serve((app) => {
+      app.get("/api", boom);
+      app.get("/apiary", boom);
+    });
+    for (const path of ["/api", "/api?x=1"]) {
+      const res = await fetch(`${url}${path}`);
+      expect(res.headers.get("content-type"), path).toMatch(/application\/json/);
+    }
+    const page = await fetch(`${url}/apiary`);
+    expect(page.headers.get("content-type")).toMatch(/text\/plain/);
   });
 
   it("answers off /api/ in plain text, so a missing dashboard build is not a JSON body", async () => {

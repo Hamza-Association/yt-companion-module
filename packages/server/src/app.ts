@@ -331,9 +331,10 @@ export function mountWebApp(app: Express, webDist: string): void {
  * that does not parse, 413 for one that is too large, 404 for a file that is not there), so only
  * the body changes.
  *
- * Only the body parser's refusals are INVALID_REQUEST: they are the ones that are about the
- * payload. Anything else is logged and answered as SERVER_ERROR under its own status. And only
- * `/api/` answers in JSON — off it the caller is a browser loading a page, such as `/` with the
+ * A 4xx is the client's: INVALID_REQUEST (FORBIDDEN or UNAUTHENTICATED where the status says
+ * so), with the error's own message when it is marked safe to show, and nothing logged. A 5xx is
+ * this server failing: SERVER_ERROR with no detail in the body, and the error in the log. And only
+ * the API answers in JSON — off it the caller is a browser loading a page, such as `/` with the
  * dashboard build missing, so it gets the status line in plain text.
  */
 export function mountErrorHandler(app: Express): void {
@@ -344,39 +345,48 @@ export function mountErrorHandler(app: Express): void {
       next(err);
       return;
     }
-    const { type } = (err ?? {}) as { type?: unknown };
     const status = errorStatus(err);
-    const refusal = typeof type === "string" ? BODY_PARSER_REFUSALS.get(type) : undefined;
-    if (refusal === undefined || status >= 500) {
-      console.error("[server] request failed:", err);
-    }
-    if (!req.originalUrl.startsWith("/api/")) {
+    if (status >= 500) console.error("[server] request failed:", err);
+    if (!API_PATH.test(req.originalUrl)) {
       res.status(status).type("text/plain").send(http.STATUS_CODES[status] ?? "Error");
       return;
     }
-    const appError =
-      refusal !== undefined && status < 500
-        ? new AppError("INVALID_REQUEST", refusal ?? undefined)
-        : new AppError("SERVER_ERROR");
-    res.status(status).json(toErrorBody(appError));
+    res
+      .status(status)
+      .json(toErrorBody(status >= 500 ? new AppError("SERVER_ERROR") : clientError(err, status)));
   };
   app.use(handler);
 }
 
+/** `/api`, `/api/…` and `/api?…` — not a page whose path merely starts the same, like `/apiary`. */
+const API_PATH = /^\/api(\/|$|\?)/;
+
+/** What a client error passed to `next()` says: see {@link mountErrorHandler}. */
+function clientError(err: unknown, status: number): AppError {
+  const { type, expose, message } = (err ?? {}) as {
+    type?: unknown;
+    expose?: unknown;
+    message?: unknown;
+  };
+  if (status === 401) return new AppError("UNAUTHENTICATED");
+  if (status === 403) return new AppError("FORBIDDEN");
+  // http-errors (and so the body parser and express's router) set `expose` on a 4xx whose message
+  // is written for the client. Anything else may quote a path or a stack, so it gets the status line.
+  const safe = expose === true && typeof message === "string" && message ? message : undefined;
+  const curated = typeof type === "string" ? BODY_PARSER_REFUSALS.get(type) : undefined;
+  return new AppError("INVALID_REQUEST", curated ?? safe ?? http.STATUS_CODES[status]);
+}
+
 /**
- * The body parser's error types that are the caller's fault, with what to say for each (null:
- * the code's default). From body-parser's README, "Errors". Its two 500s — `stream.encoding.set`
- * and `stream.not.readable` — are this server's own mistakes, so they are not here.
+ * Plainer words for the body parser's commonest refusals (types from its README, "Errors"). The
+ * rest keep the parser's own message, which it marks safe to show. Its 500s are not refusals:
+ * they are answered as this server's failure like any other 5xx.
  */
-const BODY_PARSER_REFUSALS = new Map<string, string | null>([
+const BODY_PARSER_REFUSALS = new Map<string, string>([
   ["entity.parse.failed", "The request body is not valid JSON."],
   ["entity.too.large", "The request body is too large."],
-  ["entity.verify.failed", null],
-  ["request.aborted", null],
-  ["request.size.invalid", null],
   ["encoding.unsupported", "The request body's content encoding is not supported."],
   ["charset.unsupported", "The request body's character set is not supported."],
-  ["parameters.too.many", null],
 ]);
 
 /** The status an error carries (`status` or `statusCode`, as http-errors sets both), else 500. */
