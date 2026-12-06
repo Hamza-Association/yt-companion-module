@@ -6,7 +6,7 @@
   "main": "main.mjs",
   "description": "Electron desktop wrapper — runs the middleware server in-process and shows the dashboard in a native window.",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "icons": "node scripts/make-icons.mjs",
@@ -15,7 +15,7 @@
   },
   "devDependencies": {
     "@napi-rs/canvas": "^0.1.65",
-    "@types/node": "^22.10.2",
+    "@types/node": "^24.0.0",
     "electron": "^45.6.1",
     "electron-builder": "^25.1.8",
     "typescript": "^5.7.2"
