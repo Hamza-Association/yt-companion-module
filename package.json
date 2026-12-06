@@ -15,7 +15,9 @@
     "packages/desktop"
   ],
   "allowScripts": {
-    "esbuild@0.25.12": true
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.1": true,
+    "esbuild@0.21.5": true
   },
   "scripts": {
     "dev": "npm run dev -w @app/server",

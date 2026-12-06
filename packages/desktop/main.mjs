@@ -33,7 +33,14 @@ process.env.PORT = String(PORT);
 process.env.DATA_DIR = resolveDataDir(process.env, app.getPath("userData"));
 
 // Only one instance may own the server port — focus the existing window on a second launch.
-if (!app.requestSingleInstanceLock()) {
+//
+// app.quit() does not stop this module: it asks the app to quit and returns, and the rest of the
+// file keeps running. The result is kept so the startup below can be skipped in a second
+// instance, the way Electron's own example nests it in the `else` branch. Without that, a second
+// launch could reach whenReady() first and try to start a second server on the same port — an
+// "address in use" error dialog in front of an operator who only double-clicked the icon twice.
+const isPrimaryInstance = app.requestSingleInstanceLock();
+if (!isPrimaryInstance) {
   app.quit();
 }
 
@@ -237,6 +244,8 @@ async function loadBundledClient() {
 app.on("second-instance", showWindow);
 
 app.whenReady().then(async () => {
+  // A second launch is already on its way out (see isPrimaryInstance): start nothing.
+  if (!isPrimaryInstance) return;
   try {
     await startEmbeddedServer();
   } catch (err) {
