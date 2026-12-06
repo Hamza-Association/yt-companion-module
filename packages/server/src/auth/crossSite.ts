@@ -35,12 +35,45 @@ import { AppError, toErrorBody } from "../core/errors.js";
  * type is also what forces a browser to ask permission (a preflight) first, which this server
  * never grants. A request with no body is not asked for a content type: there is nothing to label.
  *
- * **Not covered:** DNS rebinding (a page whose own hostname is re-pointed at this server is
+ * **Reads that spend.** GETs are otherwise out of scope — a page cannot read the answer without
+ * CORS, which is never granted — but a few of them cost YouTube quota on every call, and a page
+ * needs no permission to fire `new Image().src = …` at one in a loop. Ten thousand units go in
+ * seconds, and privacy, title and undo then fail for the rest of the day. Those routes, listed in
+ * {@link QUOTA_SPENDING_READS}, get the same origin check on GET. Only those: the key images,
+ * health and the cached feedback routes are meant to be fetched or embedded from elsewhere.
+ *
+ * **Not covered:** a browser too old to send `Sec-Fetch-Site` gives a no-cors GET no marking at
+ * all (no `Origin` either), so the read rule cannot see it. And DNS rebinding (a page whose own hostname is re-pointed at this server is
  * "same-origin" by every header there is). That needs a Host allow-list, which a LAN install
  * reached by IP address cannot have without configuration.
  */
 
 const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/**
+ * GET mounts whose handlers call YouTube, so every request can cost quota (audited 2026-12-07 by
+ * reading each GET route for `ctx.yt` use):
+ *
+ * - `/api/dashboard/broadcasts` — the list (three calls, uncached) and `/:id/edit` (one or two).
+ * - `/api/dashboard/ingestion` — one `liveStreams.list`, uncached.
+ * - `/api/dashboard/streams` — one call whenever its 1-minute cache is cold or the call failed.
+ * - `/api/dashboard/categories` — one call until the first success is cached.
+ *
+ * Prefixes, so everything under a mount is covered. A route added under one of these is covered
+ * without anyone remembering to list it; a *new* quota-spending mount has to be added here, and
+ * the guard test fails if an entry stops naming a real mount.
+ */
+export const QUOTA_SPENDING_READS: readonly string[] = [
+  "/api/dashboard/broadcasts",
+  "/api/dashboard/ingestion",
+  "/api/dashboard/streams",
+  "/api/dashboard/categories",
+];
+
+function spendsQuota(path: string): boolean {
+  const p = path.toLowerCase();
+  return QUOTA_SPENDING_READS.some((prefix) => p === prefix || p.startsWith(`${prefix}/`));
+}
 
 export type CrossSiteVerdict =
   | { allowed: true }
@@ -53,7 +86,7 @@ export interface CrossSiteRequest {
   origin?: string;
   /** Every host this server may legitimately be addressed as for this request, `host[:port]`. */
   hosts: Array<string | undefined>;
-  /** Full origins that are this deployment by configuration (PUBLIC_ORIGIN, the public base URL). */
+  /** Full origins that are this deployment by configuration (PUBLIC_ORIGIN). */
   ownOrigins?: string[];
 }
 
@@ -63,14 +96,23 @@ function first(value: string | string[] | undefined): string | undefined {
 }
 
 /**
- * Whether the request actually has a body. Not express's own test, which counts
- * `Content-Length: 0` as one — and that is exactly what a browser and Node's `fetch` send with a
- * bodiless POST, so the "press undo" kind of request would be asked to label a body it lacks.
+ * Whether the request carries a body that has to be labelled. Not express's own test, which
+ * counts `Content-Length: 0` as one — and that is exactly what a browser and Node's `fetch` send
+ * with a bodiless POST, so the "press undo" kind of request would be asked to label a body it
+ * lacks.
+ *
+ * `Transfer-Encoding` alone proves nothing either: it says how a body would be framed, and some
+ * clients send every POST chunked, empty ones included. Without reading the stream the only
+ * evidence of a chunked body is that the sender labelled it — so chunked counts when a
+ * Content-Type came with it. A chunked body with no type at all is let through; express ignores
+ * it, which leaves a request no different from the bodiless one that is allowed anyway.
  */
 function carriesBody(req: IncomingMessage): boolean {
-  if (req.headers["transfer-encoding"] !== undefined) return true;
   const length = Number(req.headers["content-length"]);
-  return Number.isFinite(length) && length > 0;
+  if (Number.isFinite(length) && length > 0) return true;
+  return (
+    req.headers["transfer-encoding"] !== undefined && req.headers["content-type"] !== undefined
+  );
 }
 
 /** `host[:port]` of an origin, with the scheme's default port dropped — how a Host header reads. */
@@ -143,6 +185,7 @@ export class CrossSiteGuard {
   private trusts: TrustFn = () => false;
   private disabledByOperator = false;
   private refusedCount = 0;
+  private letThroughCount = 0;
   private lastRefused: CrossSiteReadout["lastRefused"] = null;
 
   constructor(store: JsonStore, now: () => number = Date.now) {
@@ -196,6 +239,7 @@ export class CrossSiteGuard {
       enforcing: this.enforcing,
       disabledByOperator: this.disabledByOperator,
       refusedCount: this.refusedCount,
+      letThroughCount: this.letThroughCount,
       lastRefused: this.lastRefused,
     };
   }
@@ -207,12 +251,15 @@ export class CrossSiteGuard {
    */
   middleware(): RequestHandler {
     return (req: Request, res: Response, next: NextFunction) => {
-      if (!STATE_CHANGING.has(req.method) || !req.path.toLowerCase().startsWith("/api/")) {
+      const writes = STATE_CHANGING.has(req.method) && req.path.toLowerCase().startsWith("/api/");
+      // A read is judged only where reading costs quota — see QUOTA_SPENDING_READS.
+      const costlyRead = req.method === "GET" && spendsQuota(req.path);
+      if (!writes && !costlyRead) {
         next();
         return;
       }
       let verdict = this.judge(req);
-      if (verdict.allowed && carriesBody(req) && !req.is("application/json")) {
+      if (writes && verdict.allowed && carriesBody(req) && !req.is("application/json")) {
         verdict = { allowed: false, reason: "content-type", origin: first(req.headers.origin) ?? null };
       }
       if (verdict.allowed) {
@@ -273,7 +320,11 @@ export class CrossSiteGuard {
   }
 
   private judge(req: IncomingMessage): CrossSiteVerdict {
-    const ownOrigins = [this.publicOrigin, this.store.get().notify.publicBaseUrl].filter(Boolean);
+    // PUBLIC_ORIGIN only — set at boot, by whoever runs the server. Deliberately not the notify
+    // settings' "public base URL": every signed-in account and device token can write that, so
+    // trusting it would let any of them name another site as this server's own, which is the
+    // admin-only off switch by another door.
+    const ownOrigins = [this.publicOrigin].filter(Boolean);
     const peer = req.socket.remoteAddress;
     const forwardedHost =
       peer && this.trusts(peer, 0) ? first(req.headers["x-forwarded-host"]) : undefined;
@@ -286,13 +337,16 @@ export class CrossSiteGuard {
   }
 
   private record(verdict: Extract<CrossSiteVerdict, { allowed: false }>, route: string): void {
-    this.refusedCount += 1;
+    const enforced = this.enforcing;
+    if (enforced) this.refusedCount += 1;
+    else this.letThroughCount += 1;
     this.lastRefused = {
       at: new Date(this.now()).toISOString(),
       // Capped: this is a header a stranger wrote, shown on a settings page.
       origin: verdict.origin ? verdict.origin.slice(0, 200) : null,
       route: route.slice(0, 200),
       reason: verdict.reason,
+      enforced,
     };
   }
 }

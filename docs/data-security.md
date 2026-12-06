@@ -68,6 +68,15 @@ The server therefore refuses state-changing requests, and WebSocket connections,
 marks as coming from another website (**cross-site protection**, on by default). It also refuses a
 request body that is not sent as JSON, **from any caller**.
 
+Reads are left alone, with one exception: the few that cost YouTube quota on every call (the
+broadcast list and its edit form, the ingestion check, the stream-key and category lists). A page
+can request those in a loop without asking and empty the day's quota in seconds, so another
+website's GET on them is refused too. Key images, health and cached state can still be fetched
+from anywhere.
+
+What counts as "this server" for the check is the address in the request's `Host` header and
+`PUBLIC_ORIGIN`. Nothing set in the dashboard widens it.
+
 Requests that carry no browser markings at all — the Companion module, Companion's HTTP module,
 `curl`, scripts — are exempt from the "which website sent this" check. They are not exempt from
 the JSON rule: a script that sends a body must send it with `Content-Type: application/json`.

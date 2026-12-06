@@ -25,6 +25,7 @@ import {
 import { AuditLog } from "../audit/log.js";
 import { createAccount } from "../auth/accounts.js";
 import { attachStateSocket, WS_ROUTES } from "./socket.js";
+import { QUOTA_SPENDING_READS } from "../auth/crossSite.js";
 import { mountDocsRoutes } from "./docs.js";
 import type { AppContext } from "./context.js";
 import { Auth, SESSION_COOKIE } from "../auth/actor.js";
@@ -879,8 +880,9 @@ describe("cross-site protection", () => {
       // Said out loud, so nobody wonders why the switch below reads "on" and nothing is refused.
       const readout = (await send("GET", "/api/dashboard/cross-site")).body;
       expect(readout).toMatchObject({ enforcing: false, disabledByOperator: true });
-      // Still counted: the evidence for fixing the real cause keeps accumulating.
-      expect(readout.refusedCount).toBeGreaterThan(0);
+      // Still counted — as let through, apart from the two that really were refused above.
+      expect(readout.refusedCount).toBe(2);
+      expect(readout.letThroughCount).toBe(2);
     });
 
     it("refuses to pretend the switch works while the override is in force", async () => {
@@ -923,6 +925,102 @@ describe("cross-site protection", () => {
     expect((await send("POST", "/api/action/undo", { "content-length": "0" })).status).not.toBe(415);
   });
 
+  it("does not mistake chunked framing for a body", async () => {
+    // Transfer-Encoding says how a body *would* arrive, not that one does. Some HTTP clients
+    // send every POST chunked; an empty one with no content type is a bodiless request.
+    expect((await send("POST", "/api/action/undo", { "transfer-encoding": "chunked" })).status).not.toBe(415);
+    // Chunked and labelled as something other than JSON is a body that is not JSON.
+    const labelled = await send(
+      "POST",
+      "/api/action/privacy",
+      { "transfer-encoding": "chunked", "content-type": "text/plain" },
+      '{"status":"public"}',
+    );
+    expect(labelled.status).toBe(415);
+    // And chunked JSON is fine.
+    const ok = await send(
+      "PUT",
+      "/api/dashboard/service",
+      { "transfer-encoding": "chunked", "content-type": "application/json" },
+      '{"apiEnabled":true}',
+    );
+    expect(ok.status).toBe(200);
+  });
+
+  // A GET changes nothing here — but some of them *spend*. The broadcast list costs YouTube quota
+  // on every call, a page needs no permission to fire `new Image().src = …` in a loop, and ten
+  // thousand units are gone in seconds: privacy, title and undo then fail for the rest of the day.
+  describe("reads that spend YouTube quota", () => {
+    // What a browser sends for a no-cors GET from another site: the marker, and no Origin.
+    const image = { "sec-fetch-site": "cross-site", "sec-fetch-dest": "image" };
+
+    it("refuses another website's GET on every one of them", async () => {
+      for (const route of [
+        "/api/dashboard/broadcasts",
+        "/api/dashboard/broadcasts?1",
+        "/api/dashboard/broadcasts/abc123/edit",
+        "/api/dashboard/ingestion",
+        "/api/dashboard/streams",
+        "/api/dashboard/categories",
+      ]) {
+        expect((await send("GET", route, image)).status, route).toBe(403);
+        expect((await send("GET", route, { origin: "https://evil.example" })).status, route).toBe(403);
+      }
+      expect(h.auth.crossSite.readout().refusedCount).toBe(12);
+      expect(h.auth.crossSite.readout().lastRefused).toMatchObject({ route: "/api/dashboard/categories" });
+    });
+
+    it("names real mounts — a renamed route must not silently fall out of the list", () => {
+      const mounted = new Set(mountsOf(h.app).map((m) => m.label));
+      expect(QUOTA_SPENDING_READS.filter((prefix) => !mounted.has(prefix))).toEqual([]);
+      expect(QUOTA_SPENDING_READS.length).toBeGreaterThan(0);
+    });
+
+    it("lets the dashboard and the Companion module read them", async () => {
+      const reached = (status: number) => status !== 403;
+      for (const route of ["/api/dashboard/broadcasts", "/api/dashboard/streams", "/api/dashboard/categories"]) {
+        // The module: Node fetch, no Origin, no Sec-Fetch-Site.
+        expect(reached((await send("GET", route, { "sec-fetch-mode": "cors" })).status), route).toBe(true);
+        // The dashboard.
+        expect(reached((await send("GET", route, { "sec-fetch-site": "same-origin" })).status), route).toBe(true);
+        // Typed into the address bar.
+        expect(reached((await send("GET", route, { "sec-fetch-site": "none" })).status), route).toBe(true);
+      }
+      expect(h.auth.crossSite.readout().refusedCount).toBe(0);
+    });
+
+    it("leaves every other read embeddable — key images, health, cached state", async () => {
+      for (const route of [
+        "/api/feedback/slug.png",
+        "/api/feedback/health",
+        "/api/feedback/status",
+        "/api/dashboard/state",
+        "/api/dashboard/presets",
+      ]) {
+        expect((await send("GET", route, image)).status, route).toBe(200);
+      }
+      expect(h.auth.crossSite.readout().refusedCount).toBe(0);
+    });
+
+    it("follows the switch and the operator's override like every other refusal", async () => {
+      await h.auth.crossSite.setEnforcing(false);
+      expect((await send("GET", "/api/dashboard/broadcasts", image)).status).not.toBe(403);
+      await h.auth.crossSite.setEnforcing(true);
+      h.auth.crossSite.configure({ disabledByOperator: true });
+      expect((await send("GET", "/api/dashboard/broadcasts", image)).status).not.toBe(403);
+      expect(h.auth.crossSite.readout()).toMatchObject({ refusedCount: 0, letThroughCount: 2 });
+    });
+  });
+
+  // The notify settings are open to every signed-in account and every device token. If the
+  // guard trusted the "public base URL" stored there, any of them could name an attacker's site
+  // as this server's own — the admin-only off switch, by another door.
+  it("does not let a setting any account can write widen what it trusts", async () => {
+    const put = json({ ntfyServer: "", ntfyTopic: "", publicBaseUrl: "https://evil.example" });
+    expect((await send("PUT", "/api/dashboard/notify", put.headers, put.body)).status).toBe(200);
+    expect((await send("POST", "/api/action/undo", { origin: "https://evil.example" })).status).toBe(403);
+  });
+
   it("guards the socket handshake too — a page needs no permission to open one", async () => {
     expect(await upgrade(h, "/api/dashboard/ws", undefined, { origin: "https://evil.example" })).toBe(403);
     expect(await upgrade(h, "/api/feedback/ws", undefined, { origin: "https://evil.example" })).toBe(403);
@@ -941,11 +1039,17 @@ describe("cross-site protection", () => {
     expect(await upgrade(h, "/api/dashboard/ws", undefined, { origin: "https://evil.example" })).toBe("open");
     // Still counted, so the evidence for turning it back on is there to read.
     const readout = await send("GET", "/api/dashboard/cross-site");
-    expect(readout.body).toMatchObject({ enforcing: false, refusedCount: 2 });
+    // Two numbers, because one count labelled by the switch's *current* state lies as soon as
+    // the switch changes: these two were let through, and stay so after it is turned back on.
+    expect(readout.body).toMatchObject({ enforcing: false, refusedCount: 0, letThroughCount: 2 });
+    expect(readout.body.lastRefused.enforced).toBe(false);
 
     const on = json({ enforcing: true });
     expect((await send("PUT", "/api/dashboard/cross-site", on.headers, on.body)).body.enforcing).toBe(true);
     expect((await send("POST", "/api/action/undo", { origin: "https://evil.example" })).status).toBe(403);
+    const after = (await send("GET", "/api/dashboard/cross-site")).body;
+    expect(after).toMatchObject({ refusedCount: 1, letThroughCount: 2 });
+    expect(after.lastRefused.enforced).toBe(true);
   });
 
   it("cannot be switched off by the website it is refusing", async () => {
