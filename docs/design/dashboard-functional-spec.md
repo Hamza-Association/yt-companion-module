@@ -45,8 +45,6 @@ or *action* say what the person must be told, asked or able to do. They do not n
 - **[PR #71]**, **[PR #77]**: still open. Build their behaviour; they are expected to merge.
 - **[REDESIGN]**: required behaviour that differs from today's dashboard. Build it as written,
   instead of copying today's behaviour. All of them are collected in section 12.
-- **[OWNER DECISION PENDING]**: current behaviour the owner has not yet ruled on. Keep it exactly as
-  it is today. Do not change it in the redesign.
 - **[T]** in the checklist: a current web test asserts this behaviour. Section 10.3 maps tests to
   areas.
 
@@ -1172,10 +1170,16 @@ These are on Live.
   - Its explanation: "Revert the last change (was “{label}”)" or "Nothing to undo yet".
   - Message: "Reverted to previous state".
   - Server: "No previous state to undo — no change has been made yet".
-  - **[OWNER DECISION PENDING]** Undo restores title, description, privacy and key binding, but
-    not the category. `actionRunner.ts` documents this as deliberate, because the category lived on
-    the video. #68 now writes it on the broadcast. Keep today's behaviour: Undo leaves the category
-    as it is.
+  - Today Undo restores title, description, privacy and key binding, but not the category.
+    `actionRunner.ts` documents this as deliberate, because the category lived on the video.
+  - **[REDESIGN]** (owner's decision, being built on `feat/undo-category-and-fill-redirect`) Undo
+    restores the category too, as it was before the last change, together with the other fields.
+    - The category goes in the same guarded `liveBroadcasts.update` as the rest of the undo, with
+      the same target checks as every write.
+    - When YouTube does not take the category on the broadcast, it falls back to `videos.update`,
+      as edits and Prepare do (4.4). The fallback costs what it costs there.
+    - The explanation and the messages stay as above. "Revert the last change" now includes the
+      category.
 - **Toggle privacy** (`POST /api/dashboard/action/privacy {mode:"toggle"}`) flips the target
   between private and public.
   - Unavailable while busy, with no target, or while paused. Explanation: "Flip the live target
@@ -1422,6 +1426,25 @@ Shown only when the server answers the readout, so an older server shows nothing
   address won't reach the phone (Tailscale, another subnet, a reverse proxy). Saves when you leave a
   field."
 - Messages: "Phone push saved" / "Phone push disabled".
+
+#### 4.16.9 Companion address **[REDESIGN]** (admin, or anyone on an install without accounts)
+
+The owner's decision, being built on `feat/undo-category-and-fill-redirect`. The field is likely
+`companionAddress`; take the final name, route and copy from that branch's PR.
+
+- **What it is.** The web address of the operator's Companion, an `http(s)` origin. The fill page
+  may return there after applying (6.1). It is the address of Companion, not of this app. This
+  app's own reachable address is a different thing (7.1).
+- **Why it exists.** Some operators reach Companion through a real domain whose DNS points at
+  `127.0.0.1` (for example `companion.hamzacami.org`). The fill page never looks names up, so a
+  domain like that is allowed only when it is saved here.
+- **Input.** Optional, trimmed, and saved like the other Settings inputs. Empty clears it.
+  - Only an origin is accepted: scheme `http` or `https`, host, and optional port. No path, query
+    or fragment.
+  - Anything else is refused with a reason, and the saved value is kept.
+- **Reading it.** Any session that can open a fill link can read it, because the fill page checks
+  redirects against it. It is not a secret. Changing it is admin only.
+- **Where it is referred to.** The fill page's refusal points here (6.2).
 
 ### 4.17 What's New and updates
 
@@ -1829,9 +1852,21 @@ from a person. Companion cannot show a prompt (issues 002, 003).
 1. **A Companion key opens the fill URL.** The address is `{base}/fill?preset={id}`, plus
    optionally `&redirect={url}`. Presets offer it under "Copy URL". `{base}` must be the server's
    reachable base URL **[REDESIGN]** (7.1).
-   - `redirect` is honoured only for `http(s)` URLs. Anything else is dropped (`lib/fillRoute.ts`).
-   - **[OWNER DECISION PENDING]** Any `http(s)` address is accepted, by design (issue 003, LAN
-     trust). PR #70 left restricting it for a decision. Keep today's behaviour unchanged.
+   - Today `redirect` is honoured for any `http(s)` URL (issue 003, LAN trust). Anything else is
+     dropped silently (`lib/fillRoute.ts`).
+   - **[REDESIGN]** (owner's decision, being built on `feat/undo-category-and-fill-redirect`) Only
+     these redirect targets are allowed:
+     1. `redirect=companion`, which goes to the saved Companion address (4.16.9);
+     2. an absolute `http(s)` URL with exactly the saved Companion address's origin (scheme, host
+        and port);
+     3. an `http(s)` URL whose host is `localhost`, a loopback or private IP literal (127.0.0.0/8,
+        10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, `::1`, fc00::/7), or a name ending in `.local`;
+     4. a relative path on the same origin as the fill page: it starts with a single `/`.
+        `//host` and `/\host` are other origins, not relative paths.
+   - Everything else is refused (6.2). That covers other domains, other schemes such as
+     `javascript:` or `data:`, and `redirect=companion` with no address saved.
+   - **No DNS lookups.** A host is judged by its text alone. A domain that resolves to `127.0.0.1`
+     is allowed only through the saved Companion address.
 2. **A Companion "Request fill" key** sends `POST /api/dashboard/fill-request {presetId}`.
    - The server keeps a single pending request, which lives for 30 s and is replaced by a newer
      press.
@@ -1854,6 +1889,11 @@ from a person. Companion cannot show a prompt (issues 002, 003).
   `Applying “{title}”…` / "Firing the preset action.". Then:
   - with a redirect, the browser goes there ("Returning to Companion…");
   - otherwise "Applied “{title}”" / "Live target updated on YouTube."
+- **Refused redirect [REDESIGN].** A redirect outside the allowed targets (6.1) is never followed.
+  - The page says that the preset was applied, and why it is not returning. It names the refused
+    address, and points to Settings → Companion address (4.16.9), where an admin can allow it.
+  - The refusal is announced with the phase.
+  - Applying does not depend on the redirect. A refused return never blocks or undoes the apply.
 - **Preset with variables.** The fill step (4.12).
   - Success: redirect, or the applied state.
   - Cancel: go to the dashboard (`/`).
@@ -1912,6 +1952,8 @@ from a person. Companion cannot show a prompt (issues 002, 003).
 - **Cross-site protection** (4.16.4) **[PR #71]** does not affect Companion. Companion sends no
   browser markings.
 - **The fill URL** and the **API body** `{ "presetId": "{id}" }` per preset (4.10).
+- **The Companion address [REDESIGN]** (4.16.9). Where the fill page may return to:
+  `redirect=companion`, or a URL on that origin (6.1).
 - **The button label (slug)** per preset (4.11). It appears on the Companion button instead of an
   Arabic title that would render as boxes.
 - **The state webhook** (4.16.7) and **phone push** (4.16.8).
@@ -2052,7 +2094,7 @@ call; 50 only for a video write.
 | POST | `/api/dashboard/action/preset` | Apply a preset `{presetId, vars}` | session or device key | write |
 | POST | `/api/dashboard/action/update` | Ad-hoc update | session or device key | write |
 | POST | `/api/dashboard/action/privacy` | `{mode:"toggle"}` | session or device key | write |
-| POST | `/api/dashboard/action/undo` | Revert the last change | session or device key | write |
+| POST | `/api/dashboard/action/undo` | Revert the last change. **[REDESIGN]** Includes the category (4.14). | session or device key | write; the video fallback adds its cost |
 | POST | `/api/dashboard/action/refresh` | Refresh from YouTube; works while paused | session or device key | read |
 | POST | `/api/dashboard/fill-request` | Companion asks for a fill `{presetId}` | session or device key | – |
 | GET | `/api/dashboard/people` | People and roles | admin | – |
@@ -2081,6 +2123,8 @@ Notes:
 - The webhook URL must start with `http://` or `https://`: "The webhook URL must start with http://
   or https://".
 - Companion also uses `/api/action/*`, the same actions under the older path. Both paths are kept.
+- **[REDESIGN]** The Companion address (4.16.9) needs a read for any session and a write for
+  admins. Its route and field name come with the PR from `feat/undo-category-and-fill-redirect`.
 
 ---
 
@@ -2092,7 +2136,7 @@ Notes:
   WS → SSE → poll transport.
 - `packages/web/src/lib/`:
   - `appInfo.ts`, `broadcastEditForm.ts`, `connection.ts`, `connectReturn.ts`,
-    `dateTimeField.ts`, `fillRoute.ts`;
+    `dateTimeField.ts`, `fillRoute.ts` (its redirect rule changes, 6.1 **[REDESIGN]**);
   - `firewallGuidance.ts`, `healthExplainer.ts`, `logFeed.ts`, `nav.ts`, `prepareForm.ts`,
     `session.ts`;
   - `streamBinding.ts`, `template.ts`, `watch.ts`, `whatsNew.ts`;
@@ -2229,7 +2273,8 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
    reverts the last change this app made."
 54. Undo is unavailable while busy, paused or with nothing to undo, and names the change it would
    revert.
-55. Undo leaves the category as it is. Keep it so. [OWNER DECISION PENDING]
+55. Undo restores the category too, through the guarded broadcast update, with the
+   `videos.update` fallback. [REDESIGN]
 56. Toggle privacy is unavailable while busy, paused or with no target, and says why.
 57. Ad-hoc update is unavailable while paused, and with no target. [PR #70] [T]
 58. The Live list offers no per-broadcast actions (copy, edit, delete). [T]
@@ -2528,114 +2573,120 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
    `localhost` link is offered as if it worked elsewhere. [REDESIGN]
 276. The same address is shown beside the fill links on Presets. [REDESIGN]
 277. Phone push: topic, server (default ntfy.sh), public base URL; each saved on leaving.
+278. Companion address (admin): optional `http(s)` origin only, trimmed, empty clears, refused
+   otherwise with a reason; readable by any session. [REDESIGN]
 
 ### What's New and updates
 
-278. What's New opens from the version marker (running), from the update notice (offered), and once
+279. What's New opens from the version marker (running), from the update notice (offered), and once
    after a version change; never on a fresh install. [T]
-279. Plain notes split into paragraphs; structured notes with scope split out. [T]
-280. Empty: "No release notes shipped with this version."
-281. "Check for updates" only for the running build, where supported, with its four outcomes.
-282. Update downloading, ready and failed states; nothing for the other states. [T]
-283. Install only on an explicit press, and asked first. [PR #71]
-284. A user sees the update notice with "An admin can install it." and no install action. [PR #71]
-285. Update errors are human sentences, mapped per error; "Request failed (409)" is never shown.
+280. Plain notes split into paragraphs; structured notes with scope split out. [T]
+281. Empty: "No release notes shipped with this version."
+282. "Check for updates" only for the running build, where supported, with its four outcomes.
+283. Update downloading, ready and failed states; nothing for the other states. [T]
+284. Install only on an explicit press, and asked first. [PR #71]
+285. A user sees the update notice with "An admin can install it." and no install action. [PR #71]
+286. Update errors are human sentences, mapped per error; "Request failed (409)" is never shown.
    [REDESIGN]
-286. Retry download runs a check.
-287. "What's in it" when notes exist.
-288. What's New is a named dialog with focus kept inside. [PR #70]
+287. Retry download runs a check.
+288. "What's in it" when notes exist.
+289. What's New is a named dialog with focus kept inside. [PR #70]
 
 ### Global notices
 
-289. Session expiring: today, tomorrow or in N days; "Stay signed in" renews without the password;
+290. Session expiring: today, tomorrow or in N days; "Stay signed in" renews without the password;
    the error shown next to the deadline. [T]
-290. Connection lost on auth error only; admin reconnect by mode; users told who can fix it. [T]
-291. A refresh token Google refuses raises the auth-error state, with "YouTube no longer accepts
+291. Connection lost on auth error only; admin reconnect by mode; users told who can fix it. [T]
+292. A refresh token Google refuses raises the auth-error state, with "YouTube no longer accepts
    this app's sign-in — reconnect the channel in Settings. (Google: Token has been expired or
    revoked.)" [PR #77]
-292. Can't reach YouTube on offline only; Windows and Linux steps; copy commands; Test again; never
+293. Can't reach YouTube on offline only; Windows and Linux steps; copy commands; Test again; never
    Reconnect.
-293. Target conflict: glossary title, the server's note, broadcast ids (omitted when none),
+294. Target conflict: glossary title, the server's note, broadcast ids (omitted when none),
    Re-check locked while running, announced as status. [T]
-294. The target-conflict notice includes the glossary remedy for its code, word for word.
+295. The target-conflict notice includes the glossary remedy for its code, word for word.
    [REDESIGN]
-295. Riding: only when riding; canonical words; YouTube's verbatim evidence when given; status;
+296. Riding: only when riding; canonical words; YouTube's verbatim evidence when given; status;
    nothing to press. [T]
-296. "Nothing will air" is part of the always-visible "If OBS starts" status, in the glossary's
+297. "Nothing will air" is part of the always-visible "If OBS starts" status, in the glossary's
    words. [PR #76]
-297. It becomes an urgent warning when the state is "Nothing will air" and the operator is about to
+298. It becomes an urgent warning when the state is "Nothing will air" and the operator is about to
    go live: video arriving on the key, a prepared start within 30 minutes or past, or a title
    waiting to land. [REDESIGN]
-298. The urgent warning says starting OBS airs nothing, gives the remedy (Prepare here, or the
+299. The urgent warning says starting OBS airs nothing, gives the remedy (Prepare here, or the
    prepare-and-go key), and says Studio is not the fix. [REDESIGN]
-299. The urgent warning is announced once as an alert, cannot be dismissed while it holds, and
+300. The urgent warning is announced once as an alert, cannot be dismissed while it holds, and
    returns to a status when it clears. [REDESIGN]
 
 ### Setup, sign-in and invite
 
-300. Setup leads with one click when a bundled client exists; credentials folded away. [T]
-301. The unverified-app screen is called expected. [T]
-302. Own client: both halves required, trimmed; the redirect URI shown. [T]
-303. Headless: three credentials required; secrets masked. [T]
-304. Waits 15 s for the restart, and says so if the server never returns. [T]
-305. Hosted: the browser goes to Google; a paste fallback; waits out the first-run restart; clears
+301. Setup leads with one click when a bundled client exists; credentials folded away. [T]
+302. The unverified-app screen is called expected. [T]
+303. Own client: both halves required, trimmed; the redirect URI shown. [T]
+304. Headless: three credentials required; secrets masked. [T]
+305. Waits 15 s for the restart, and says so if the server never returns. [T]
+306. Hosted: the browser goes to Google; a paste fallback; waits out the first-run restart; clears
    the result from the URL. [T]
-306. Falls back to the manual form if the status probe fails. [T]
-307. Setup pending says what is missing and who can fix it, and offers nothing that would be
+307. Falls back to the manual form if the status probe fails. [T]
+308. Setup pending says what is missing and who can fix it, and offers nothing that would be
    refused. [T]
-308. Sign-in: cannot submit empty; trims the username; locks while running. [T]
-309. Sign-in refusals shown verbatim (incorrect, rate limit); password cleared; stays on screen.
+309. Sign-in: cannot submit empty; trims the username; locks while running. [T]
+310. Sign-in refusals shown verbatim (incorrect, rate limit); password cleared; stays on screen.
    [T]
-310. Invite says what it grants before typing; Admin named as admin. [T]
-311. A dead invite is a dead end with no inputs. [T]
-312. Invite password must be at least 12 characters before submit. [T]
-313. Invite refusals shown; password cleared; success signs in and leaves the address bar clean.
+311. Invite says what it grants before typing; Admin named as admin. [T]
+312. A dead invite is a dead end with no inputs. [T]
+313. Invite password must be at least 12 characters before submit. [T]
+314. Invite refusals shown; password cleared; success signs in and leaves the address bar clean.
    [T]
 
 ### Fill page
 
-314. Parses `preset` and `redirect`; drops non-http(s) redirects; accepts any http(s) redirect.
-   Keep it so. [T] [OWNER DECISION PENDING]
-315. Behind sign-in, skipping the setup gate, and standing on its own.
-316. Unknown preset message naming the id.
-317. Preset without variables applies once, guarded against reload.
-318. On success, redirect ("Returning to Companion…") or show applied.
-319. Preset with variables uses the fill step; Cancel goes to the dashboard.
-320. Failure stays on the page with the error and "Open dashboard".
-321. The phase is announced as status.
+315. Parses `preset` and `redirect`. [T]
+316. Redirects allowed only to: `redirect=companion` (the saved address), that exact origin,
+   `localhost`, loopback or private IP literals, `*.local`, or a same-origin relative path; no DNS
+   lookups. [REDESIGN]
+317. A refused redirect is not followed. The page says the preset was applied, names the address and
+   points to Settings → Companion address. [REDESIGN]
+318. Behind sign-in, skipping the setup gate, and standing on its own.
+319. Unknown preset message naming the id.
+320. Preset without variables applies once, guarded against reload.
+321. On success, redirect ("Returning to Companion…") or show applied.
+322. Preset with variables uses the fill step; Cancel goes to the dashboard.
+323. Failure stays on the page with the error and "Open dashboard".
+324. The phase is announced as status.
 
 ### Date and time input
 
-322. Weekday-first day and a separate time; the value only when both are set. [T]
-323. Choosing a day keeps the time; retyping the time keeps the day. [T]
-324. Past days can be chosen, and are called past. [T]
-325. "That start has already gone by.", "Add a start time.", or "Your own clock — {zone}." [T]
-326. Escape closes the calendar only and returns focus. [T]
-327. Arrow keys move through the grid. [T]
-328. Pressing the chosen day again closes the calendar. [T]
-329. The browsed month stays while the time is edited. [T]
-330. Locked while busy; clears when the parent clears. [T]
+325. Weekday-first day and a separate time; the value only when both are set. [T]
+326. Choosing a day keeps the time; retyping the time keeps the day. [T]
+327. Past days can be chosen, and are called past. [T]
+328. "That start has already gone by.", "Add a start time.", or "Your own clock — {zone}." [T]
+329. Escape closes the calendar only and returns focus. [T]
+330. Arrow keys move through the grid. [T]
+331. Pressing the chosen day again closes the calendar. [T]
+332. The browsed month stays while the time is edited. [T]
+333. Locked while busy; clears when the parent clears. [T]
 
 ### Cross-cutting
 
-331. Every copy action works over plain HTTP, and says when it failed with the text on screen.
+334. Every copy action works over plain HTTP, and says when it failed with the text on screen.
    [PR #70]
-332. All Arabic-capable text takes its direction from content, per line where multi-line.
+335. All Arabic-capable text takes its direction from content, per line where multi-line.
    [PR #70]
-333. Every unavailable action says why.
-334. No assets from third-party hosts. [T]
-335. No operator copy contains raw API words. [T]
-336. "Refresh from YouTube" and "Refresh list" stay distinct. [T]
-337. Placeholders only on first load; announced once; reduced motion respected.
-338. Every dialog is named, keeps focus inside, closes on Escape and restores focus. [PR #70]
-339. The README says Companion needs no key on an install without accounts, and that keys come from
+336. Every unavailable action says why.
+337. No assets from third-party hosts. [T]
+338. No operator copy contains raw API words. [T]
+339. "Refresh from YouTube" and "Refresh list" stay distinct. [T]
+340. Placeholders only on first load; announced once; reduced motion respected.
+341. Every dialog is named, keeps focus inside, closes on Escape and restores focus. [PR #70]
+342. The README says Companion needs no key on an install without accounts, and that keys come from
    Settings → Machines on a hosted install with accounts. [REDESIGN] (fixed in this PR)
 
 ---
 
-## 12. Redesign requirements and open decisions
+## 12. Redesign requirements and the owner's decisions
 
-The first draft listed thirteen questions. The owner has ruled on most of them. Their numbers are
+The first draft listed thirteen questions. The owner has ruled on all of them. Their numbers are
 kept, so earlier review comments still line up. Each requirement is also in the checklist
 (section 11) and marked **[REDESIGN]** where it is specified.
 
@@ -2670,6 +2721,16 @@ kept, so earlier review comments still line up. Each requirement is also in the 
   - *Support:* expose the computed base URL (`phoneBaseUrl` / `lanIPv4` in
     `core/baseUrl.ts`, with its source) through `GET /api/dashboard/app`, `GET /api/setup/status`,
     or a new route.
+- **(10) Fill redirects are limited (6.1, 6.2, 4.16.9).** A new admin setting, "Companion
+  address", holds an optional `http(s)` origin.
+  - Allowed: `redirect=companion` (the saved address), that exact origin, `localhost`, loopback or
+    private IP literals, `*.local`, and same-origin relative paths.
+  - Everything else is refused on the fill page, with a reason that points to Settings. No DNS
+    lookups.
+  - The saved address exists because real domains can point at `127.0.0.1`.
+  - Being built on `feat/undo-category-and-fill-redirect`. Take the final field name from its PR.
+- **(11) Undo restores the category (4.14).** It goes through the guarded `liveBroadcasts.update`,
+  with the `videos.update` fallback. Being built on `feat/undo-category-and-fill-redirect`.
 - **(12) The README's token wording is corrected.** Done in this PR. Companion needs no key on an
   install without accounts. On a hosted install with accounts, an admin creates one per Companion
   machine under Settings → Machines.
@@ -2691,13 +2752,6 @@ Added in this revision:
   admin can install it." and no install action (1.3, 5.9).
 - **(13) No copy yet for "Nothing will air" and "Studio leftover".** Resolved by **[PR #76]**. The
   exact words, `air` in pushed state and the `leftover` flag are specified in 3.2, 4.2, 5.6 and 5.7.
-
-### 12.3 Owner decision pending: keep today's behaviour
-
-- **(10) `/fill?redirect=` accepts any `http(s)` URL** (6.1). This is by design for LAN trust
-  (issue 003). **[OWNER DECISION PENDING]**: do not restrict it in the redesign.
-- **(11) Undo does not restore the category** (4.14). **[OWNER DECISION PENDING]**: Undo keeps
-  leaving the category as it is.
 
 ---
 
