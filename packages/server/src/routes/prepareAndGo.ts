@@ -9,6 +9,7 @@ import { prepareBroadcast, watchUrlFor, type PrepareInput } from "../youtube/pre
 import { decideGo, type GoBroadcast } from "../youtube/goLive.js";
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
 import { prepareBody, resolvePrepareInput, sweepQuietly } from "./broadcasts.js";
+import { nonEmptyText } from "./fields.js";
 
 /**
  * One press that makes sure the show will air, then says whether OBS may start (PRD-18).
@@ -46,7 +47,7 @@ interface Outcome {
 }
 
 /** The prepare request, with the start time optional: a press with none means "now". */
-const goBody = prepareBody.extend({ scheduledStartTime: z.string().min(1).optional() });
+const goBody = prepareBody.extend({ scheduledStartTime: nonEmptyText("scheduledStartTime").optional() });
 type GoBody = z.infer<typeof goBody>;
 
 export function prepareAndGoRouter(ctx: AppContext): Router {

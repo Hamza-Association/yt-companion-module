@@ -387,6 +387,43 @@ describe("action routes: always 200, success/error in the body (PRD-01 §7)", ()
   });
 });
 
+/**
+ * Companion shows `error.message` as it stands, in its log and on button-sized variables. zod 4's
+ * own wording ("Invalid input: expected string, received undefined") is long and names no field,
+ * so the bodies Companion sends carry short messages of their own (#73 review).
+ */
+describe("the messages Companion shows for a body it got wrong", () => {
+  const PRIVACY = "must be public, unlisted or private.";
+  it.each([
+    ["POST", "/api/action/preset", {}, "presetId is required."],
+    ["POST", "/api/action/preset", { presetId: "" }, "presetId is required."],
+    ["POST", "/api/action/preset", { presetId: 7 }, "presetId must be text."],
+    ["POST", "/api/action/preset", { presetId: "p", vars: { speaker: 1 } }, "Each var must be text."],
+    ["POST", "/api/action/preset", { presetId: "p", vars: "speaker" }, "vars must be an object of names to text."],
+    ["POST", "/api/action/update", {}, "title is required."],
+    ["POST", "/api/action/update", { title: "" }, "title is required."],
+    ["POST", "/api/action/update", { title: "T", description: 3 }, "description must be text."],
+    ["POST", "/api/action/update", { title: "T", privacyStatus: "secret" }, `privacyStatus ${PRIVACY}`],
+    ["POST", "/api/action/update", { title: "T", category: "" }, "category must not be empty."],
+    ["POST", "/api/action/update", { title: "T", streamBoundId: "" }, "streamBoundId must not be empty."],
+    ["POST", "/api/action/privacy", { status: "hidden" }, `status ${PRIVACY}`],
+    ["POST", "/api/action/privacy", { mode: "flip" }, 'mode can only be "toggle".'],
+    ["POST", "/api/dashboard/fill-request", {}, "presetId is required."],
+    ["PUT", "/api/dashboard/service", { apiEnabled: "yes" }, "apiEnabled must be true or false."],
+    ["POST", "/api/dashboard/broadcasts/prepare", {}, "scheduledStartTime is required."],
+    [
+      "POST",
+      "/api/dashboard/broadcasts/prepare",
+      { scheduledStartTime: "2026-12-07T18:00:00Z", privacyStatus: "nope" },
+      `privacyStatus ${PRIVACY}`,
+    ],
+    ["POST", "/api/dashboard/broadcasts/prepare-and-go", { title: "" }, "title must not be empty."],
+  ] as const)("%s %s %j → %s", async (method, route, body, message) => {
+    const res = await call(method, route, body);
+    expect(res.body.error).toEqual({ code: "INVALID_REQUEST", message });
+  });
+});
+
 describe("action routes: YouTube error mapping survives the round trip", () => {
   it("maps a 401 to YOUTUBE_AUTH_ERROR", async () => {
     h.state.error = httpError(401);
