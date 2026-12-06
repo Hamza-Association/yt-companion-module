@@ -221,7 +221,10 @@ async function boot(): Promise<Harness> {
       // still in flight when the request returns. Without this the rm below races it and fails
       // with ENOTEMPTY — the audit write recreates the file under the directory being removed.
       await audit.settled();
-      await fs.rm(dir, { recursive: true, force: true });
+      // maxRetries: a store write started by the last request (the cache refresh after a prepare,
+      // a grace-mode stamp) can still be landing its temp file here, and rm then fails ENOTEMPTY —
+      // seen once in CI on 2026-12-06. Node retries exactly that error when asked to.
+      await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     },
   };
 }
@@ -953,6 +956,24 @@ describe("webhook route", () => {
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe("INVALID_REQUEST");
     expect(h.store.get().webhook.url).toBe("https://hooks.example.test/state");
+  });
+
+  it.each(["file:///etc/passwd", "javascript:alert(1)", "ftp://hooks.example.test/state"])(
+    "rejects %s — a url, but not one a webhook can be delivered to",
+    async (url) => {
+      await call("PUT", "/api/dashboard/webhook", { url: "https://hooks.example.test/state" });
+      const res = await call("PUT", "/api/dashboard/webhook", { url });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("INVALID_REQUEST");
+      expect(res.body.error.message).toMatch(/http:\/\/ or https:\/\//);
+      expect(h.store.get().webhook.url).toBe("https://hooks.example.test/state");
+    },
+  );
+
+  it("still accepts a plain http url — a LAN receiver has no certificate", async () => {
+    const res = await call("PUT", "/api/dashboard/webhook", { url: "http://192.168.1.20:9000/hook" });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ url: "http://192.168.1.20:9000/hook" });
   });
 
   it("rejects a body with no url field", async () => {

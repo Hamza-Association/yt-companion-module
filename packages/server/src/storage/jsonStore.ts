@@ -51,13 +51,18 @@ export class JsonStore {
 
   /**
    * Apply a mutation and atomically persist. Mutations are queued so they run one
-   * at a time. The mutator receives the current store and may mutate it in place
-   * and/or return a replacement.
+   * at a time. The mutator receives a copy of the current store and may mutate it in
+   * place and/or return a replacement; nothing is visible through get() until the
+   * write has landed.
    */
   async update(mutator: (store: Store) => Store | void): Promise<Store> {
     const run = async (): Promise<Store> => {
-      const current = this.get();
-      const result = mutator(current) ?? current;
+      // The mutator gets a copy, not the live cache. Mutators edit in place, and an update can
+      // still fail after that — validation, or the write itself on a full or read-only disk. On
+      // the live object that left memory holding a change the caller was told had failed, and
+      // which the next restart silently undid.
+      const draft = structuredClone(this.get());
+      const result = mutator(draft) ?? draft;
       const validated = storeSchema.parse(result);
       await this.persist(validated);
       this.cache = validated;
