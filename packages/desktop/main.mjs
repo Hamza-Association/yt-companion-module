@@ -20,6 +20,7 @@ import {
   resolvePort,
   windowOpenAction,
   trayTemplate,
+  createStartupGate,
 } from "./host.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -241,7 +242,11 @@ async function loadBundledClient() {
   }
 }
 
-app.on("second-instance", showWindow);
+// A second launch asks this instance to come forward. While this instance is still starting its
+// server there is no window yet, and showing one would create a second (see createStartupGate) —
+// so until startup finishes the request is only remembered.
+const startup = createStartupGate();
+app.on("second-instance", () => startup.request(showWindow));
 
 app.whenReady().then(async () => {
   // A second launch is already on its way out (see isPrimaryInstance): start nothing.
@@ -258,6 +263,11 @@ app.whenReady().then(async () => {
   }
   createTray();
   createWindow();
+  // The one window now exists. If someone launched the app again while it was starting, bring
+  // this window forward rather than leaving their double-click unanswered — once its page has
+  // loaded, not now: show()/focus() on a window created a moment ago crashed the process
+  // (SIGTRAP) when tried on Linux, and the window is already on screen from being created.
+  if (startup.finish()) mainWindow?.webContents.once("did-finish-load", showWindow);
   startUpdates();
 
   app.on("activate", () => {

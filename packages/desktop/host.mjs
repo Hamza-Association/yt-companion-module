@@ -146,3 +146,30 @@ export function installPromptOptions(version) {
 
 /** The dialog index that means "go ahead" — paired with installPromptOptions' button order. */
 export const INSTALL_CONFIRMED = 0;
+
+/**
+ * Holds "show the window" requests until startup has made the window.
+ *
+ * A second launch reaches the first instance as a `second-instance` event, and that can arrive
+ * while the first is still awaiting its server. Showing a window then means *creating* one — none
+ * exists yet — and startup goes on to create its own: two windows, one orphaned and loaded
+ * against a server that was not listening. So before startup finishes a request is only noted;
+ * `finish()` says whether one was, and startup brings its single window forward if so.
+ * @returns {{ request: (show: () => void) => void, finish: () => boolean }}
+ */
+export function createStartupGate() {
+  let started = false;
+  let requested = false;
+  return {
+    request(show) {
+      if (started) show();
+      else requested = true;
+    },
+    finish() {
+      started = true;
+      const wanted = requested;
+      requested = false;
+      return wanted;
+    },
+  };
+}

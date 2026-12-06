@@ -7,6 +7,7 @@ import {
   trayTemplate,
   pickBundledClient,
   installPromptOptions,
+  createStartupGate,
 } from "./host.mjs";
 
 describe("resolvePort", () => {
@@ -227,5 +228,35 @@ describe("installPromptOptions", () => {
     const options = installPromptOptions("2.5.0");
     expect(options.message).toContain("2.5.0");
     expect(options.detail).toMatch(/mid-stream/);
+  });
+});
+
+// A second launch while the first is still starting its server. The first instance's
+// `second-instance` handler used to create a window on the spot — there was none yet — and then
+// startup created its own: two windows, one of them pointed at a server not yet listening.
+describe("createStartupGate", () => {
+  it("does not show a window before startup has finished, only remembers it was asked for", () => {
+    const gate = createStartupGate();
+    const show = vi.fn();
+    gate.request(show);
+    gate.request(show);
+    expect(show).not.toHaveBeenCalled();
+    // Startup creates the one window, then asks whether anybody wanted it brought forward.
+    expect(gate.finish()).toBe(true);
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it("reports nothing to bring forward when no second launch happened during startup", () => {
+    expect(createStartupGate().finish()).toBe(false);
+  });
+
+  it("shows the window straight away once startup has finished", () => {
+    const gate = createStartupGate();
+    gate.finish();
+    const show = vi.fn();
+    gate.request(show);
+    expect(show).toHaveBeenCalledOnce();
+    // And a request made before startup is spent by finish(), not replayed later.
+    expect(gate.finish()).toBe(false);
   });
 });
