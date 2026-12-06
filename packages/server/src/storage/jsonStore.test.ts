@@ -37,6 +37,23 @@ describe("JsonStore", () => {
     expect(b.get().defaults.defaultCategory).toBe("20");
   });
 
+  it("loads a store saved before PRD-18, dropping the retired persistentTarget flag", async () => {
+    // Issue 076 wrote `persistentTarget` into the cached status; issue 079 removed it. A store a
+    // beta build left on disk must still boot rather than fail validation on the stale key.
+    const file = path.join(dir, "store.json");
+    const old = emptyStore();
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        ...old,
+        cache: { ...old.cache, status: { ...old.cache.status, persistentTarget: true } },
+      }),
+    );
+    const store = new JsonStore(file);
+    await store.init();
+    expect(store.get().cache.status).not.toHaveProperty("persistentTarget");
+  });
+
   it("serializes concurrent updates without losing writes", async () => {
     const store = new JsonStore(path.join(dir, "store.json"));
     await store.init();

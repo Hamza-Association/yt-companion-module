@@ -208,7 +208,7 @@ describe("PrepareBroadcast", () => {
 
   it("states what a preparation costs, where the decision is made", async () => {
     mount();
-    expect(await screen.findByText(/100 of the day's 10,000/)).toBeTruthy();
+    expect(await screen.findByText(/^Costs 2 of the day's 10,000 quota units — create and bind\.$/)).toBeTruthy();
   });
 
   it("reports a refusal in the app's own words rather than failing silently", async () => {
@@ -287,8 +287,9 @@ describe("PrepareBroadcast", () => {
 
   it("counts an inherited category into the stated cost, not just a chosen one", async () => {
     mount({ defaultCategory: "24" });
-    // The operator picked nothing, but the app default still costs the read and the write.
-    expect(await screen.findByText(/151 of the day's 10,000/)).toBeTruthy();
+    // The operator picked nothing, but the app default is still a category, and the line says what
+    // its video fallback would cost.
+    expect(await screen.findByText(/51 more if YouTube needs it set on the video/)).toBeTruthy();
   });
 
   describe("a templated preset", () => {

@@ -3,10 +3,9 @@
  * (issue 070): **what actually changed**, and **what pressing Save will cost**.
  *
  * Both are the same question asked twice. The form holds every field, but a PUT that re-sends
- * the whole resource is charged per resource touched — so an edit of the title costs one read
- * and one write, and an edit of the category costs a different read and a different write on the
- * video. Sending only what moved is what keeps the cost line honest, and it is what stops a
- * category-only edit from spending 50 units re-writing a broadcast nobody changed.
+ * the whole resource is charged per call — a read and a write, 1 unit each — and the category
+ * now rides in that same write (PRD-18), with the 51-unit video write only as the fallback.
+ * Sending only what moved is what keeps the cost line honest.
  */
 import type { BroadcastEditRequest, BroadcastEditView, PrivacyStatus } from "../api.js";
 import { isoToLocalInput, localInputToIso } from "./prepareForm.js";
@@ -110,24 +109,22 @@ export function touchesSetup(edit: BroadcastEditRequest): boolean {
  * What Save will spend, stated in the form before the press (PRD-16 §9).
  *
  * Every edit starts with a read, because the whole resource has to be re-sent and only YouTube
- * knows what the rest of it currently is. Then a write per resource actually touched: the
- * broadcast, the video the category lives on, and the bind.
+ * knows what the rest of it currently is. Then the broadcast write (category included) and the
+ * bind, 1 unit each in YouTube's quota table; the video write is named only as the fallback.
  */
 export function describeEditCost(edit: BroadcastEditRequest): string {
-  const touchesBroadcast = Object.keys(edit).some((k) => k !== "category" && k !== "streamId");
+  const touchesBroadcast = Object.keys(edit).some((k) => k !== "streamId");
+  const withCategory = edit.category !== undefined && edit.category !== null;
   let units = 1;
   const parts: string[] = ["read the broadcast"];
   if (touchesBroadcast) {
-    units += 50;
-    parts.push("write it back whole");
-  }
-  if (edit.category !== undefined && edit.category !== null) {
-    units += 51;
-    parts.push("read and write the video for the category");
+    units += 1;
+    parts.push(withCategory ? "write it back whole with the category" : "write it back whole");
   }
   if (edit.streamId !== undefined) {
-    units += 50;
+    units += 1;
     parts.push("rebind the key");
   }
-  return `Costs ${units} of the day's 10,000 quota units — ${parts.join(", ")}.`;
+  const fallback = withCategory ? " (51 more if YouTube needs the category set on the video instead)" : "";
+  return `Costs ${units} of the day's 10,000 quota units — ${parts.join(", ")}${fallback}.`;
 }

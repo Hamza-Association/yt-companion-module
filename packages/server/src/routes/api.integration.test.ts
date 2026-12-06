@@ -63,7 +63,7 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
           );
           return { data: { items: byId } };
         }
-        // `active` resolves; `persistent` comes back empty, so an absent broadcast walks the full
+        // `active` resolves; anything else comes back empty, so an absent broadcast walks the full
         // resolveTarget fallback chain and ends in NO_TARGET_FOUND.
         const matches = params.broadcastStatus === "active";
         return { data: { items: matches ? items() : [] } };

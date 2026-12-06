@@ -313,9 +313,6 @@ export class ActionRunner {
       const status = {
         ...toStatus(plan.broadcast),
         noTarget: false,
-        // From the resolution, not from the broadcast resource: `persistent` is which list the
-        // target came out of, and nothing on the resource itself says so reliably.
-        persistentTarget: target.persistent,
       };
       await this.cache.writeCache({
         status,

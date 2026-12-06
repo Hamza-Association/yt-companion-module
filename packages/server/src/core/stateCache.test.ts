@@ -282,7 +282,6 @@ describe("StateCache pending-metadata replay", () => {
         privacyStatus: "public",
         isLive: false,
         noTarget: false,
-        persistentTarget: false,
       };
     });
 
@@ -786,7 +785,7 @@ describe("StateCache fast probe while armed (issue 054 / PRD-14)", () => {
 
     await cache.pollOnce();
 
-    expect(tracker.snapshot().used - afterRefresh).toBe(QUOTA_COST.read * FAST_PROBE_COST_UNITS);
+    expect(tracker.snapshot().used - afterRefresh).toBe(QUOTA_COST["liveBroadcasts.list"] * FAST_PROBE_COST_UNITS);
   });
 
   it("keeps running the full refresh on the normal interval inside the fast window", async () => {

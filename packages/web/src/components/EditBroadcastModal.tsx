@@ -54,8 +54,8 @@ interface Props {
  * marker is the app's own ranking, and YouTube's refusal turns on its own record.
  *
  * Only what moved is sent. The server re-reads and re-sends the whole resource around it, so a
- * body carrying unchanged fields buys nothing — and a category-only edit must not spend a
- * 50-unit broadcast write on a broadcast nobody changed.
+ * body carrying unchanged fields buys nothing — and an edit that touches nothing must not spend
+ * a broadcast write at all.
  */
 export function EditBroadcastModal({ broadcastId, streams, categories, onClose, onSaved }: Props) {
   const [view, setView] = useState<BroadcastEditView | null>(null);
