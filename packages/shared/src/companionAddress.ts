@@ -61,3 +61,109 @@ export function parseCompanionAddress(raw: string | null | undefined): Companion
 }
 
 const EXAMPLE_ADDRESS = "http://companion.local:8000";
+
+/** Where the fill page may send the operator, or why it will not. */
+export type FillRedirectVerdict =
+  | { ok: true; url: string }
+  | {
+      ok: false;
+      /** The redirect as the link carried it, for the page to name. */
+      target: string;
+      /** Why it is refused, ending with where to fix it. */
+      reason: string;
+    };
+
+export interface FillRedirectContext {
+  /** The saved setting, as `GET /api/dashboard/companion-address` returns it. */
+  companionAddress: string | null;
+  /** The fill page's own origin (`window.location.origin`). */
+  origin: string;
+}
+
+/** The value of `redirect` that means "the saved Companion address". */
+export const COMPANION_REDIRECT = "companion";
+
+const SETTING = "Settings → Companion address";
+
+/**
+ * Decides whether the fill page may follow `redirect` after applying. Allowed:
+ *
+ * 1. `companion` — the saved Companion address;
+ * 2. an http(s) URL on exactly the saved address's origin (scheme, host and port);
+ * 3. an http(s) URL whose host is, by its text alone, local: `localhost`, a loopback or private
+ *    IP literal (127/8, 10/8, 172.16/12, 192.168/16, `::1`, fc00::/7), or a name ending in
+ *    `.local`;
+ * 4. a URL on the fill page's own origin — a relative path such as `/presets`.
+ *
+ * Everything else is refused: other domains, other schemes (`javascript:`, `data:`), and
+ * `companion` with no address saved. **No name is ever looked up**: a domain whose DNS points at
+ * 127.0.0.1 is allowed only through the saved address, which is why the setting exists.
+ *
+ * Targets are parsed with `new URL(raw, origin)` and judged by the parsed origin, never by string
+ * prefix — `//evil.example` and `/\evil.example` read like paths and are other hosts. An allowed
+ * verdict carries the parsed `href`, so the page navigates to exactly what was checked.
+ *
+ * Refusing never touches the fill itself: the caller applies the preset either way and only
+ * skips the return trip.
+ */
+export function checkFillRedirect(raw: string, ctx: FillRedirectContext): FillRedirectVerdict {
+  const parsedSaved = parseCompanionAddress(ctx.companionAddress);
+  // A stored value that no longer parses (a hand-edited store) counts as none, not as a crash.
+  const saved = parsedSaved.ok ? parsedSaved.value : null;
+  const refuse = (reason: string): FillRedirectVerdict => ({ ok: false, target: raw, reason });
+  const notAllowed = saved
+    ? `It is not the saved Companion address or a local address, so the fill page will not go there. An admin can allow it in ${SETTING}.`
+    : `No Companion address is saved and this is not a local address, so the fill page will not go there. An admin can set one in ${SETTING}.`;
+
+  if (raw.trim().toLowerCase() === COMPANION_REDIRECT) {
+    if (!saved) {
+      return refuse(
+        `The link asks to return to Companion, but no Companion address is saved. An admin can set one in ${SETTING}.`,
+      );
+    }
+    return { ok: true, url: new URL(saved).href };
+  }
+
+  let url: URL;
+  let ownOrigin: string | null;
+  try {
+    url = new URL(raw, ctx.origin);
+  } catch {
+    return refuse(notAllowed);
+  }
+  try {
+    ownOrigin = new URL(ctx.origin).origin;
+  } catch {
+    ownOrigin = null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return refuse(`Only an http or https address can be returned to. An admin can allow Companion's address in ${SETTING}.`);
+  }
+  if (url.origin === ownOrigin || url.origin === saved || isLocalHostname(url.hostname)) {
+    return { ok: true, url: url.href };
+  }
+  return refuse(notAllowed);
+}
+
+/**
+ * True when a URL's hostname is local by its text alone. Expects the WHATWG parser's canonical
+ * form — lowercased, IPv4 in dotted decimal (so `0x7f.1` arrives as `127.0.0.1`), IPv6 bracketed
+ * and compressed — which is what `URL.hostname` gives.
+ */
+function isLocalHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  if (host === "localhost") return true;
+  if (host.length > ".local".length && host.endsWith(".local")) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const a = Number(v4[1]);
+    const b = Number(v4[2]);
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  if (host.startsWith("[") && host.endsWith("]")) {
+    const v6 = host.slice(1, -1);
+    // fc00::/7 is a first group of fc00–fdff, which the canonical form always writes in full.
+    return v6 === "::1" || /^f[cd][0-9a-f]{2}:/.test(v6);
+  }
+  return false;
+}

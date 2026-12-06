@@ -131,8 +131,56 @@
             The direct route still exists for anything that can navigate on its
             own: <code>/fill?preset=&lt;id&gt;[&amp;redirect=&lt;url&gt;]</code>
             opens the same fill page from a bookmark or a custom integration, and
-            bounces to <code>redirect</code> on success (any
-            <code>http(s)</code> URL, no allowlist).
+            on success returns to <code>redirect</code> — if it is an address the
+            fill page is allowed to go to.
+          </p>
+
+          <h4 id="companion-address">Where the fill page may return: the Companion address</h4>
+          <p>
+            A fill link that returned to <em>any</em> address would let anyone
+            send a signed-in operator from this app to a site of their choosing.
+            So after applying, the fill page follows <code>redirect</code> only
+            when it is one of these:
+          </p>
+          <ul>
+            <li>
+              <code>redirect=companion</code> — goes to the saved
+              <strong>Companion address</strong>;
+            </li>
+            <li>
+              any URL on exactly the Companion address (same scheme, host and
+              port);
+            </li>
+            <li>
+              a local address: <code>localhost</code>, a loopback or private IP
+              (<code>127.x</code>, <code>10.x</code>, <code>172.16–31.x</code>,
+              <code>192.168.x</code>, <code>::1</code>, <code>fc00::/7</code>),
+              or a name ending in <code>.local</code>;
+            </li>
+            <li>a path on this app, such as <code>/presets</code>.</li>
+          </ul>
+          <p>
+            Anything else is refused. <strong>The preset is still applied</strong>
+            — only the return trip is skipped — and the fill page names the
+            address it refused and points to
+            <em>Settings → Companion address</em>.
+          </p>
+          <p>
+            <strong>Reach Companion through a name like
+            <code>companion.hamzacami.org</code>?</strong> The fill page never
+            looks names up, so a domain is not "local" even when its DNS points at
+            <code>127.0.0.1</code>. Save it as the Companion address (an admin
+            does this once): <code>http://companion.hamzacami.org:8000</code> —
+            scheme, host and port, no path. Then link with
+            <code>redirect=companion</code>, or keep the full URLs you already
+            use on that address. Links to a LAN IP or <code>localhost</code> keep
+            working with no setting at all.
+          </p>
+          <p>
+            Until the dashboard's Settings page has the field, an admin can set it
+            from the API console (<code>/docs</code>) or with
+            <code>PUT /api/dashboard/companion-address</code> and the body
+            <code>{ "companionAddress": "http://companion.hamzacami.org:8000" }</code>.
           </p>
 
           <div class="callout tip">

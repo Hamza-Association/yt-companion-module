@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCompanionAddress } from "./companionAddress.js";
+import { checkFillRedirect, parseCompanionAddress } from "./companionAddress.js";
 
 /**
  * The "Companion address" setting: where the fill page may send the operator back to. An origin
@@ -44,5 +44,106 @@ describe("parseCompanionAddress", () => {
     const parsed = parseCompanionAddress(raw);
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) expect(parsed.reason).toMatch(reason);
+  });
+});
+
+/**
+ * Where the fill page may send the operator after applying. The rule from the owner's decision:
+ * `redirect=companion`, the saved Companion address's origin, local addresses judged by their
+ * text alone (no DNS), and same-origin paths. Everything else is refused, with a reason that
+ * points at the setting.
+ */
+describe("checkFillRedirect", () => {
+  const ORIGIN = "https://yt.example.org";
+  const SAVED = { companionAddress: "http://companion.hamzacami.org:8000", origin: ORIGIN };
+  const UNSET = { companionAddress: null, origin: ORIGIN };
+
+  it("sends redirect=companion to the saved address", () => {
+    expect(checkFillRedirect("companion", SAVED)).toEqual({
+      ok: true,
+      url: "http://companion.hamzacami.org:8000/",
+    });
+  });
+
+  it("refuses redirect=companion when no address is saved, pointing at the setting", () => {
+    const verdict = checkFillRedirect("companion", UNSET);
+    expect(verdict.ok).toBe(false);
+    if (!verdict.ok) {
+      expect(verdict.reason).toMatch(/no Companion address is saved/i);
+      expect(verdict.reason).toContain("Settings → Companion address");
+    }
+  });
+
+  it.each([
+    // On the saved origin: the reason the setting exists — this name resolves to 127.0.0.1.
+    "http://companion.hamzacami.org:8000/tablet?page=2",
+    "HTTP://Companion.HamzaCami.org:8000",
+    // Local by their text alone.
+    "http://localhost:8000/",
+    "http://127.0.0.1:8000",
+    "http://127.20.30.40",
+    "http://10.1.2.3:8000",
+    "http://172.16.0.1",
+    "http://172.31.255.254:8000",
+    "http://192.168.1.20:8000/emulator",
+    "http://[::1]:8000/",
+    "http://[fd12:3456::1]:8000",
+    "http://[fc00::1]",
+    "http://companion.local:8000",
+    "https://stream-pc.local/",
+  ])("allows %s", (raw) => {
+    const verdict = checkFillRedirect(raw, SAVED);
+    expect(verdict).toEqual({ ok: true, url: new URL(raw).href });
+  });
+
+  it.each([
+    ["/", "https://yt.example.org/"],
+    ["/presets?tab=fill#top", "https://yt.example.org/presets?tab=fill#top"],
+    ["https://yt.example.org/presets", "https://yt.example.org/presets"],
+  ])("allows %s on the fill page's own origin", (raw, url) => {
+    expect(checkFillRedirect(raw, UNSET)).toEqual({ ok: true, url });
+  });
+
+  it.each([
+    "https://evil.example/",
+    // A different port on the saved host is a different origin.
+    "http://companion.hamzacami.org:9000/",
+    "https://companion.hamzacami.org:8000/",
+    // Look like relative paths, are other origins.
+    "//evil.example/fill",
+    "/\\evil.example",
+    "/\t/evil.example",
+    // Other schemes, local host or not.
+    "javascript:alert(1)",
+    "data:text/html,hello",
+    "ftp://192.168.1.20/",
+    // Near misses on the local ranges.
+    "http://172.32.0.1",
+    "http://172.15.0.1",
+    "http://11.0.0.1",
+    "http://192.169.0.1",
+    "http://[fe80::1]",
+    "http://[::ffff:7f00:1]",
+    "http://localhost.evil.example",
+    "http://127.0.0.1.nip.io",
+    "http://companion.local.evil.example",
+  ])("refuses %s, naming it and pointing at the setting", (raw) => {
+    const verdict = checkFillRedirect(raw, SAVED);
+    expect(verdict.ok).toBe(false);
+    if (!verdict.ok) {
+      expect(verdict.target).toBe(raw);
+      expect(verdict.reason).toContain("Settings → Companion address");
+    }
+  });
+
+  it("refuses the Companion host by name while no address is saved — DNS is never asked", () => {
+    const verdict = checkFillRedirect("http://companion.hamzacami.org:8000", UNSET);
+    expect(verdict.ok).toBe(false);
+    if (!verdict.ok) expect(verdict.reason).toMatch(/no Companion address is saved/i);
+  });
+
+  it("treats a saved address that no longer parses as none, rather than throwing", () => {
+    const verdict = checkFillRedirect("companion", { companionAddress: "garbage", origin: ORIGIN });
+    expect(verdict.ok).toBe(false);
   });
 });
