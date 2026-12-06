@@ -76,10 +76,66 @@ describe("the last-resort error handler", () => {
     expect(logged).toHaveBeenCalled();
   });
 
-  it("leaves a response alone once a route has answered", async () => {
-    const url = await serve((app) => app.get("/api/fine", (_req, res) => res.json({ ok: true })));
-    const res = await fetch(`${url}/api/fine`);
+  it("leaves a response alone once a route has started it, handing the error to express", async () => {
+    // Nothing can be rewritten once the headers are out; express's own handler cuts the
+    // connection. This handler must not try — or log the error as if it had answered it.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const url = await serve((app) =>
+      app.get("/api/half", (_req, res, next) => {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.write("partial");
+        next(new Error("failed halfway"));
+      }),
+    );
+    const res = await fetch(`${url}/api/half`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true });
+    expect(res.headers.get("content-type")).toMatch(/text\/plain/);
+    const body = await res.text().catch(() => "partial");
+    expect(body).toBe("partial");
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("keeps the code INVALID_REQUEST for the body parser's own refusals", async () => {
+    const url = await serve((app) => app.post("/api/thing", (_req, res) => res.json({ ok: true })));
+    const res = await fetch(`${url}/api/thing`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Content-Encoding": "bogus" },
+      body: "{}",
+    });
+    expect(res.status).toBe(415);
+    expect(await res.json()).toMatchObject({ success: false, error: { code: "INVALID_REQUEST" } });
+  });
+
+  it("keeps another error's own status without calling it an invalid payload", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const url = await serve((app) => {
+      app.get("/api/gone", (_req, _res, next) => next(Object.assign(new Error("Not Found"), { status: 404 })));
+      app.get("/api/busy", (_req, _res, next) =>
+        next(Object.assign(new Error("upstream down"), { statusCode: 503 })),
+      );
+    });
+
+    const gone = await fetch(`${url}/api/gone`);
+    expect(gone.status).toBe(404);
+    const goneBody = (await gone.json()) as { error: { code: string; message: string } };
+    expect(goneBody.error.code).not.toBe("INVALID_REQUEST");
+    expect(goneBody.error.message).not.toMatch(/payload/i);
+
+    const busy = await fetch(`${url}/api/busy`);
+    expect(busy.status).toBe(503);
+    expect(await busy.json()).toMatchObject({ success: false, error: { code: "SERVER_ERROR" } });
+    expect(logged).toHaveBeenCalled();
+  });
+
+  it("answers off /api/ in plain text, so a missing dashboard build is not a JSON body", async () => {
+    const url = await serve((app) =>
+      app.get("/", (_req, res) => res.sendFile("/no/such/build/index.html")),
+    );
+    const res = await fetch(`${url}/`);
+    expect(res.status).toBe(404);
+    expect(res.headers.get("content-type")).toMatch(/text\/plain/);
+    const text = await res.text();
+    expect(text).not.toMatch(/^\s*\{/);
+    expect(text).not.toContain("/no/such/build");
   });
 });

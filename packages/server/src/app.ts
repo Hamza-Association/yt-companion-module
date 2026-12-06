@@ -1,5 +1,6 @@
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from "express";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import type { AppContext } from "./routes/context.js";
 import { actionRouter } from "./routes/action.js";
@@ -327,29 +328,62 @@ export function mountWebApp(app: Express, webDist: string): void {
  *
  * Mounted **last**, after every route and the dashboard catch-all, which is where express looks
  * for an error handler. The status code is kept as the failing middleware set it (400 for a body
- * that does not parse, 413 for one that is too large), so only the body changes.
+ * that does not parse, 413 for one that is too large, 404 for a file that is not there), so only
+ * the body changes.
+ *
+ * Only the body parser's refusals are INVALID_REQUEST: they are the ones that are about the
+ * payload. Anything else is logged and answered as SERVER_ERROR under its own status. And only
+ * `/api/` answers in JSON — off it the caller is a browser loading a page, such as `/` with the
+ * dashboard build missing, so it gets the status line in plain text.
  */
 export function mountErrorHandler(app: Express): void {
-  const handler: ErrorRequestHandler = (err: unknown, _req, res, next) => {
+  const handler: ErrorRequestHandler = (err: unknown, req, res, next) => {
     // Once the response has started there is nothing left to rewrite; express's own handler
     // closes the connection, which is the documented thing to do here.
     if (res.headersSent) {
       next(err);
       return;
     }
-    const { status, type } = (err ?? {}) as { status?: unknown; type?: unknown };
-    if (typeof status === "number" && status >= 400 && status < 500) {
-      const message =
-        type === "entity.parse.failed"
-          ? "The request body is not valid JSON."
-          : type === "entity.too.large"
-            ? "The request body is too large."
-            : undefined;
-      res.status(status).json(toErrorBody(new AppError("INVALID_REQUEST", message)));
+    const { type } = (err ?? {}) as { type?: unknown };
+    const status = errorStatus(err);
+    const refusal = typeof type === "string" ? BODY_PARSER_REFUSALS.get(type) : undefined;
+    if (refusal === undefined || status >= 500) {
+      console.error("[server] request failed:", err);
+    }
+    if (!req.originalUrl.startsWith("/api/")) {
+      res.status(status).type("text/plain").send(http.STATUS_CODES[status] ?? "Error");
       return;
     }
-    console.error("[server] request failed:", err);
-    res.status(500).json(toErrorBody(new AppError("SERVER_ERROR")));
+    const appError =
+      refusal !== undefined && status < 500
+        ? new AppError("INVALID_REQUEST", refusal ?? undefined)
+        : new AppError("SERVER_ERROR");
+    res.status(status).json(toErrorBody(appError));
   };
   app.use(handler);
+}
+
+/**
+ * The body parser's error types that are the caller's fault, with what to say for each (null:
+ * the code's default). From body-parser's README, "Errors". Its two 500s — `stream.encoding.set`
+ * and `stream.not.readable` — are this server's own mistakes, so they are not here.
+ */
+const BODY_PARSER_REFUSALS = new Map<string, string | null>([
+  ["entity.parse.failed", "The request body is not valid JSON."],
+  ["entity.too.large", "The request body is too large."],
+  ["entity.verify.failed", null],
+  ["request.aborted", null],
+  ["request.size.invalid", null],
+  ["encoding.unsupported", "The request body's content encoding is not supported."],
+  ["charset.unsupported", "The request body's character set is not supported."],
+  ["parameters.too.many", null],
+]);
+
+/** The status an error carries (`status` or `statusCode`, as http-errors sets both), else 500. */
+function errorStatus(err: unknown): number {
+  const { status, statusCode } = (err ?? {}) as { status?: unknown; statusCode?: unknown };
+  const given = typeof status === "number" ? status : statusCode;
+  return typeof given === "number" && Number.isInteger(given) && given >= 400 && given <= 599
+    ? given
+    : 500;
 }
