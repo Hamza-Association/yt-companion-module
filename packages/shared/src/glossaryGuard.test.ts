@@ -12,8 +12,8 @@ import { describe, expect, it } from "vitest";
  * mistake that puts the wrong title on air.
  *
  * The phrase survives in two legitimate places, and both are deliberately out of scope: the
- * `broadcastType: "persistent"` API parameter (YouTube's word, in server code and dev scripts,
- * kept for the pre-2020 channels that still have one) and the Companion module's "persistent
+ * `broadcastType: "persistent"` API parameter (YouTube's word, in dev scripts and the comment that
+ * records why the server stopped asking for it, PRD-18) and the Companion module's "persistent
  * WebSocket". So the guard matches the noun phrase, not the word, and scans only the surfaces an
  * operator reads.
  *

@@ -3,7 +3,7 @@
 // so the environment is declared per-file rather than globally.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { BROADCAST_STATE, describeTargetState, HEALTH_GLOSSARY, PREPARED_GLOSSARY } from "@app/shared";
+import { AIR_GLOSSARY, BROADCAST_STATE, describeAir, describeTargetState, HEALTH_GLOSSARY, PREPARED_GLOSSARY } from "@app/shared";
 import type { DashboardState } from "../api.js";
 import { StatusRail } from "./StatusRail.js";
 
@@ -36,6 +36,7 @@ const state = (over: Partial<DashboardState> = {}): DashboardState => ({
     null,
   ),
   prepared: { state: "none", ...PREPARED_GLOSSARY.none, id: null, title: null, watchUrl: null, scheduledStartTime: null, streamId: null },
+  air: null,
   ...over,
 });
 
@@ -135,6 +136,39 @@ describe("StatusRail", () => {
       render(<StatusRail {...props} state={state()} />);
 
       expect(targetReadout()).toBe("Chosen automatically");
+    });
+  });
+
+  // PRD-18: "if OBS starts now, what airs?" Test 4 round 0 was a key that went active while
+  // nothing aired, with nothing on the dashboard saying so.
+  describe("the If OBS starts readout", () => {
+    const airReadout = () => screen.queryByText("If OBS starts")?.parentElement ?? null;
+
+    it("says nothing will air, red, with the reason on hover", () => {
+      render(<StatusRail {...props} state={state({ air: describeAir({ state: "nothing", id: null, title: null, leftovers: [] }) })} />);
+
+      const readout = airReadout()!;
+      expect(readout.textContent).toContain(AIR_GLOSSARY.nothing.label);
+      expect(readout.querySelector(".lamp--err")).not.toBeNull();
+      expect(readout.querySelector("[title]")?.getAttribute("title")).toBe(AIR_GLOSSARY.nothing.meaning);
+    });
+
+    it("counts the broadcasts on the key this app did not make", () => {
+      const studio = { id: "aEFaAs2qXvM", title: "صلاة العشاء", privacyStatus: "public", autoStart: true };
+      render(
+        <StatusRail
+          {...props}
+          state={state({ air: describeAir({ state: "contested", id: null, title: null, leftovers: [studio] }) })}
+        />,
+      );
+
+      expect(airReadout()!.textContent).toContain("1 not made here");
+    });
+
+    it("is absent until the server has an answer", () => {
+      render(<StatusRail {...props} state={state({ air: null })} />);
+
+      expect(airReadout()).toBeNull();
     });
   });
 

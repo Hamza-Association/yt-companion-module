@@ -5,6 +5,7 @@ import { AppError, toErrorBody } from "../core/errors.js";
 import { notifySchema } from "../storage/schema.js";
 import { pushFillNotification } from "../core/ntfy.js";
 import { phoneBaseUrl } from "../core/baseUrl.js";
+import { isolate } from "@app/shared";
 
 const requestBody = z.object({
   presetId: z.string().min(1),
@@ -32,7 +33,7 @@ export function fillRequestRouter(ctx: AppContext): Router {
         level: "info",
         category: "action",
         code: null,
-        message: `Fill requested for “${preset.title}” — waiting for an operator to pick it up`,
+        message: `Fill requested for “${isolate(preset.title)}” — waiting for an operator to pick it up`,
       });
       const notify = ctx.store.get().notify;
       if (notify.ntfyTopic.trim()) {
@@ -58,7 +59,7 @@ export function fillRequestRouter(ctx: AppContext): Router {
               level: "warn",
               category: "action",
               code: null,
-              message: `ntfy push for “${preset.title}” failed — dashboard popup still pending`,
+              message: `ntfy push for “${isolate(preset.title)}” failed — dashboard popup still pending`,
             });
           }
         }

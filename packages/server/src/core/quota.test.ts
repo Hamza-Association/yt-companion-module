@@ -22,8 +22,8 @@ describe("QuotaTracker", () => {
   it("accumulates cost-weighted usage", () => {
     const t = new QuotaTracker(fakeStore({ date: pacificDate(), used: 0 }), 10000);
     t.init();
-    t.record(QUOTA_COST.read); // 1
-    t.record(QUOTA_COST.write); // 50
+    t.record(1);
+    t.record(50);
     const snap = t.snapshot();
     expect(snap.used).toBe(51);
     expect(snap.remaining).toBe(9949);
@@ -104,29 +104,57 @@ describe("instrumentQuota", () => {
     } as unknown as youtube_v3.Youtube;
   }
 
-  it("charges a broadcast delete as a write, so a cleanup sweep shows up in the budget", async () => {
+  /**
+   * Every figure below is YouTube's own quota table (developers.google.com/youtube/v3/
+   * determine_quota_cost, read 2026-12-06), not a number derived from this code: every
+   * liveBroadcasts.* and liveStreams.* method costs 1, videos.list 1, videos.update 50.
+   */
+  it("charges each method what YouTube's quota table says it costs", async () => {
+    const cases: Array<[string, (yt: youtube_v3.Youtube) => Promise<unknown>, number]> = [
+      ["liveBroadcasts.list", (yt) => yt.liveBroadcasts.list({}), 1],
+      ["liveBroadcasts.insert", (yt) => yt.liveBroadcasts.insert({}), 1],
+      ["liveBroadcasts.update", (yt) => yt.liveBroadcasts.update({}), 1],
+      ["liveBroadcasts.bind", (yt) => yt.liveBroadcasts.bind({}), 1],
+      ["liveBroadcasts.delete", (yt) => yt.liveBroadcasts.delete({ id: "a" }), 1],
+      ["liveStreams.list", (yt) => yt.liveStreams.list({}), 1],
+      ["videos.list", (yt) => yt.videos.list({}), 1],
+      ["videos.update", (yt) => yt.videos.update({}), 50],
+    ];
+    for (const [method, call, cost] of cases) {
+      const t = new QuotaTracker(fakeStore({ date: pacificDate(), used: 0 }), 10000);
+      t.init();
+      await call(instrumentQuota(stubClient(), t));
+      expect({ method, used: t.snapshot().used }).toEqual({ method, used: cost });
+    }
+  });
+
+  it("charges a preset apply 1 unit for the broadcast write, not the 50 a video write costs", async () => {
     const t = new QuotaTracker(fakeStore({ date: pacificDate(), used: 0 }), 10000);
     t.init();
     const yt = instrumentQuota(stubClient(), t);
 
-    // One sweep that removed three ghosts: the read that found them, then a write each (issue 064).
+    // The guarded read-modify-write a preset apply does: one GET, one PUT.
+    await yt.liveBroadcasts.list({});
+    await yt.liveBroadcasts.update({});
+
+    expect(t.snapshot().used).toBe(2);
+  });
+
+  it("charges a cleanup sweep 1 unit per ghost removed, plus the read that found them", async () => {
+    const t = new QuotaTracker(fakeStore({ date: pacificDate(), used: 0 }), 10000);
+    t.init();
+    const yt = instrumentQuota(stubClient(), t);
+
     await yt.liveBroadcasts.list({});
     await yt.liveBroadcasts.delete({ id: "a" });
     await yt.liveBroadcasts.delete({ id: "b" });
     await yt.liveBroadcasts.delete({ id: "c" });
-    expect(t.snapshot().used).toBe(1 + 3 * QUOTA_COST.write);
+    expect(t.snapshot().used).toBe(4);
   });
 
-  it("charges a broadcast insert as a write, so a preparation shows up in the budget", async () => {
-    const t = new QuotaTracker(fakeStore({ date: pacificDate(), used: 0 }), 10000);
-    t.init();
-    const yt = instrumentQuota(stubClient(), t);
-
-    // What one preparation costs: insert + bind (issue 062).
-    await yt.liveBroadcasts.insert({});
-    await yt.liveBroadcasts.bind({});
-
-    expect(t.snapshot().used).toBe(QUOTA_COST.write * 2);
+  it("publishes the per-method table it charges from, so a route can state what it spent", () => {
+    expect(QUOTA_COST["liveBroadcasts.update"]).toBe(1);
+    expect(QUOTA_COST["videos.update"]).toBe(50);
   });
 });
 
@@ -160,7 +188,7 @@ describe("QuotaTracker persistence failures", () => {
       const logger = new Logger();
       const t = new QuotaTracker(failingStore(), 10000, undefined, logger);
       t.init();
-      t.record(QUOTA_COST.write);
+      t.record(50);
 
       // Past the debounce, then far enough into the microtask queue for the rejection to land.
       await new Promise((r) => setTimeout(r, 300));

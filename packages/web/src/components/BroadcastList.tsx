@@ -11,6 +11,7 @@ import {
 } from "../api.js";
 import { watchUrl } from "../lib/watch.js";
 import { useCopied } from "../lib/useCopied.js";
+import { copyText } from "../lib/clipboard.js";
 import { DeleteBroadcastDialog } from "./DeleteBroadcastDialog.js";
 import { EditBroadcastModal } from "./EditBroadcastModal.js";
 import { Skeleton } from "./Skeleton.js";
@@ -204,24 +205,19 @@ export function BroadcastList({
 
   /** Puts the audience's link on the clipboard, or shows the link so it can be taken by hand. */
   function copy(url: string) {
-    // Read the API out before using it: this app is normally reached over plain HTTP on the LAN,
-    // and there `navigator.clipboard` is not merely a failing promise but absent entirely. An
-    // optional call on it short-circuits the whole chain, so the button would do nothing at all
-    // and the fallback below — the one thing that leaves the operator a link — would never be
-    // shown.
-    const clipboard = navigator.clipboard;
+    // copyText knows the plain-HTTP case: no Clipboard API off a secure context, so it falls
+    // back to the legacy copy command and answers false only when nothing reached the clipboard.
     // Telling someone to copy the link by hand only helps if there is a link on the screen: the
     // row shows the broadcast's id and a button, never the URL. So the failure renders the URL
     // itself, which is also the whole of the recovery.
-    const failed = () => setUncopiedUrl(url);
-    if (!clipboard) {
-      failed();
-      return;
-    }
-    void clipboard.writeText(url).then(() => {
+    void copyText(url).then((ok) => {
+      if (!ok) {
+        setUncopiedUrl(url);
+        return;
+      }
       setUncopiedUrl(null);
       setCopiedUrl(url);
-    }, failed);
+    });
   }
 
   useEffect(() => {
@@ -506,7 +502,9 @@ function Row({
         />
         <span className="rundown__meta">
           <span className="rundown__head">
-            <span className="rundown__title">{entry.title}</span>
+            <span className="rundown__title" dir="auto">
+              {entry.title}
+            </span>
             {pinned ? (
               <span className="rundown__flag rundown__flag--pinned">Target</span>
             ) : null}
@@ -515,6 +513,17 @@ function Row({
             ) : marked ? (
               <span className={`rundown__flag rundown__flag--${contested ? "contested" : "airs"}`}>
                 {contested ? "Competing" : "Will air"}
+              </span>
+            ) : null}
+            {/* PRD-18: on the encoder's key, and this app did not make it — usually Studio's, made
+                when its Stream tab was opened. Flagged so the operator can delete it here; the
+                app never deletes it on its own. */}
+            {entry.leftover ? (
+              <span
+                className="rundown__flag rundown__flag--leftover"
+                title="On the key OBS pushes to, and this app did not make it. Usually YouTube Studio made it when its Stream tab was opened. If it starts on its own it can air instead of yours. Delete it here if it is not tonight's show."
+              >
+                Not made here
               </span>
             ) : null}
           </span>

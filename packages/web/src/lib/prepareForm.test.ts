@@ -22,12 +22,17 @@ describe("isoToLocalInput", () => {
   });
 });
 
+// The figures are YouTube's quota table (read 2026-12-06): insert 1, bind 1, videos.update 50.
 describe("describePrepareCost", () => {
-  it("names the two writes a preparation always costs", () => {
-    expect(describePrepareCost(false)).toContain("100");
+  it("names the two calls a preparation always costs, at 1 unit each", () => {
+    expect(describePrepareCost(false)).toBe(
+      "Costs 2 of the day's 10,000 quota units — create and bind.",
+    );
   });
 
-  it("adds the category write when one will be set", () => {
-    expect(describePrepareCost(true)).toContain("151");
+  it("sets the category at create, and names the 51 the video fallback would add", () => {
+    const text = describePrepareCost(true);
+    expect(text).toContain("Costs 2 of the day's 10,000 quota units");
+    expect(text).toContain("51 more");
   });
 });

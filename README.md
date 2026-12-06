@@ -40,7 +40,7 @@ SmartScreen dialog. That is the missing code-signing certificate, not a virus wa
 release page has nothing else to double-click. Run the same server in Docker instead:
 
 ```bash
-git clone <this repo> && cd yt-companion-middleware
+git clone <this repo> && cd yt-companion-module
 cp .env.example .env      # fill in the YT_* values — see step 2
 docker compose up -d      # dashboard + API on http://<host>:8080, data in ./data
 ```

@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type { Preset, PresetActionResult, VarSource } from "../api.js";
 import { extractVars, resolvePresetText } from "../lib/template.js";
-import { useEscape } from "../lib/useEscape.js";
+import { useDialogFocus } from "../lib/useDialogFocus.js";
 
 interface Props {
   preset: Preset;
@@ -43,7 +43,12 @@ export function PresetFillModal({ preset, fire, onClose, onDirty }: Props) {
   });
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<PresetActionResult | null>(null);
-  useEscape(onClose);
+  // A real dialog, not a box that looks like one: named for a screen reader, Escape closes it,
+  // and Tab stays inside instead of wandering onto the page the overlay covers. The same hook
+  // the edit and delete dialogs use (issue 070), so all of them keep one keyboard contract.
+  const dialogRef = useRef<HTMLFormElement>(null);
+  const titleId = useId();
+  useDialogFocus(dialogRef, onClose);
 
   const preview = useMemo(() => resolvePresetText(preset, values), [preset, values]);
   const sourceOf = (name: string): VarSource | undefined =>
@@ -86,9 +91,17 @@ export function PresetFillModal({ preset, fire, onClose, onDirty }: Props) {
 
   return (
     <div className="overlay" onMouseDown={onClose}>
-      <form className="modal" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
+      <form
+        className="modal"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onMouseDown={(e) => e.stopPropagation()}
+        onSubmit={submit}
+      >
         <div className="panel__head">
-          <h2>Fill “{preset.title}”</h2>
+          <h2 id={titleId}>Fill “{preset.title}”</h2>
         </div>
         <div className="panel__body">
           <p className="empty" style={{ marginTop: 0 }}>
@@ -112,6 +125,7 @@ export function PresetFillModal({ preset, fire, onClose, onDirty }: Props) {
                 </label>
                 <input
                   id={`fill-${v.name}`}
+                  dir="auto"
                   value={values[v.name] ?? ""}
                   placeholder={placeholder}
                   aria-invalid={v.required && values[v.name].trim() === ""}
@@ -131,13 +145,13 @@ export function PresetFillModal({ preset, fire, onClose, onDirty }: Props) {
           <div className="fill-preview" aria-live="polite">
             <div className="fill-preview__field">
               <span className="fill-preview__label">Resolved title</span>
-              <span className="fill-preview__text">
+              <span className="fill-preview__text" dir="auto">
                 {preview.title || <span className="fill-preview__empty">—</span>}
               </span>
             </div>
             <div className="fill-preview__field">
               <span className="fill-preview__label">Resolved description</span>
-              <span className="fill-preview__text">
+              <span className="fill-preview__text fill-preview__text--lines">
                 {preview.description || <span className="fill-preview__empty">—</span>}
               </span>
             </div>

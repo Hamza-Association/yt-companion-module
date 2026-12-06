@@ -63,7 +63,7 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
           );
           return { data: { items: byId } };
         }
-        // `active` resolves; `persistent` comes back empty, so an absent broadcast walks the full
+        // `active` resolves; anything else comes back empty, so an absent broadcast walks the full
         // resolveTarget fallback chain and ends in NO_TARGET_FOUND.
         const matches = params.broadcastStatus === "active";
         return { data: { items: matches ? items() : [] } };
@@ -221,7 +221,10 @@ async function boot(): Promise<Harness> {
       // still in flight when the request returns. Without this the rm below races it and fails
       // with ENOTEMPTY — the audit write recreates the file under the directory being removed.
       await audit.settled();
-      await fs.rm(dir, { recursive: true, force: true });
+      // maxRetries: a store write started by the last request (the cache refresh after a prepare,
+      // a grace-mode stamp) can still be landing its temp file here, and rm then fails ENOTEMPTY —
+      // seen once in CI on 2026-12-06. Node retries exactly that error when asked to.
+      await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     },
   };
 }
@@ -955,6 +958,24 @@ describe("webhook route", () => {
     expect(h.store.get().webhook.url).toBe("https://hooks.example.test/state");
   });
 
+  it.each(["file:///etc/passwd", "javascript:alert(1)", "ftp://hooks.example.test/state"])(
+    "rejects %s — a url, but not one a webhook can be delivered to",
+    async (url) => {
+      await call("PUT", "/api/dashboard/webhook", { url: "https://hooks.example.test/state" });
+      const res = await call("PUT", "/api/dashboard/webhook", { url });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("INVALID_REQUEST");
+      expect(res.body.error.message).toMatch(/http:\/\/ or https:\/\//);
+      expect(h.store.get().webhook.url).toBe("https://hooks.example.test/state");
+    },
+  );
+
+  it("still accepts a plain http url — a LAN receiver has no certificate", async () => {
+    const res = await call("PUT", "/api/dashboard/webhook", { url: "http://192.168.1.20:9000/hook" });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ url: "http://192.168.1.20:9000/hook" });
+  });
+
   it("rejects a body with no url field", async () => {
     const res = await call("PUT", "/api/dashboard/webhook", {});
     expect(res.status).toBe(400);
@@ -1148,5 +1169,26 @@ describe("preparing a broadcast is a deliberate press, never a side effect", () 
 
     const listed = await call("GET", "/api/dashboard/broadcasts/prepared");
     expect(listed.body.map((p: { id: string }) => p.id)).toEqual(["made-1"]);
+  });
+});
+
+/**
+ * PRD-18. Mounted beside the broadcasts router, so what only shows up here is that the path
+ * reaches its own handler rather than a broadcasts `/:id` route. The fake's list never shows the
+ * bind, as YouTube's can lag it, so the second press also proves a sequential press reuses.
+ */
+describe("prepare and go through the real route table (PRD-18)", () => {
+  it("makes one broadcast on the first press and reuses it on the second", async () => {
+    h.state.broadcast = null; // idle: nothing on air, so the press has something to prepare
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s1" });
+    const id = await createPreset({ title: "Tonight", privacyStatus: "unlisted" });
+
+    const first = await call("POST", "/api/dashboard/broadcasts/prepare-and-go", { presetId: id });
+    expect(first.status).toBe(200);
+    expect(first.body.go).toMatchObject({ state: "ready", reused: false, broadcast: { id: "made-1" } });
+
+    const second = await call("POST", "/api/dashboard/broadcasts/prepare-and-go", { presetId: id });
+    expect(second.body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "made-1" } });
+    expect(h.state.inserts).toHaveLength(1);
   });
 });

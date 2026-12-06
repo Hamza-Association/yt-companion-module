@@ -1,4 +1,4 @@
-import type { NotifyState, Preset } from "@app/shared";
+import { isolate, type NotifyState, type Preset } from "@app/shared";
 
 const TIMEOUT_MS = 5000;
 
@@ -35,7 +35,7 @@ export async function pushFillNotification(
       method: "POST",
       body: JSON.stringify({
         topic,
-        title: `Fill “${preset.title}”`,
+        title: `Fill “${isolate(preset.title)}”`,
         message: "Tap to fill and apply on this phone.",
         click: fillLink(baseUrl, preset.id),
         priority: 4, // "high"

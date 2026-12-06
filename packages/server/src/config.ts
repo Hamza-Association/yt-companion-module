@@ -16,6 +16,22 @@ function optionalInt(name: string, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+/**
+ * A count or a duration that only means something above zero. Anything else falls back to the
+ * default and says so, rather than being honoured: `REFRESH_INTERVAL_SECONDS=0` (or a negative
+ * number, which a timer treats the same way) made the poll loop reschedule itself with no delay
+ * and spend the day's YouTube quota in minutes, and a threshold or budget of zero is never what
+ * the person who typed it meant.
+ */
+function positiveInt(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  console.warn(`[config] ${name}=${raw} is not a positive whole number — using the default (${fallback})`);
+  return fallback;
+}
+
 export interface AppConfig {
   youtube: {
     clientId: string;
@@ -71,10 +87,10 @@ export function loadConfig(): AppConfig {
     port: optionalInt("PORT", 8080),
     dataDir,
     storePath: path.join(dataDir, "store.json"),
-    refreshIntervalMs: optionalInt("REFRESH_INTERVAL_SECONDS", 60) * 1000,
-    healthFailureThreshold: optionalInt("HEALTH_FAILURE_THRESHOLD", 3),
+    refreshIntervalMs: positiveInt("REFRESH_INTERVAL_SECONDS", 60) * 1000,
+    healthFailureThreshold: positiveInt("HEALTH_FAILURE_THRESHOLD", 3),
     regionCode: (process.env.YT_REGION_CODE?.trim() || "US").toUpperCase(),
-    quotaLimit: optionalInt("YT_QUOTA_LIMIT", 10000),
+    quotaLimit: positiveInt("YT_QUOTA_LIMIT", 10000),
     admin: adminSeed(),
     trustProxy: trustProxySetting(),
     publicOrigin: publicOrigin(),

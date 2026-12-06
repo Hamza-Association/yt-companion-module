@@ -10,6 +10,7 @@
  * Reads YT_CLIENT_ID / YT_CLIENT_SECRET from .env, opens the consent URL, catches
  * the redirect on localhost, and prints YT_REFRESH_TOKEN for your .env.
  */
+import { randomBytes } from "node:crypto";
 import http from "node:http";
 import { google } from "googleapis";
 import { config as loadEnv } from "dotenv";
@@ -29,10 +30,15 @@ if (!clientId || !clientSecret) {
 
 const oauth2 = new google.auth.OAuth2(clientId, clientSecret, REDIRECT);
 
+// A nonce that must come back on the redirect, so a request from anywhere else cannot hand this
+// script an authorization code for a different channel (same check as src/youtube/oauthFlow.ts).
+const state = randomBytes(24).toString("hex");
+
 const authUrl = oauth2.generateAuthUrl({
   access_type: "offline", // ask for a refresh token
   prompt: "consent", // force it even if previously granted
   scope: SCOPES,
+  state,
 });
 
 const server = http.createServer(async (req, res) => {
@@ -40,7 +46,12 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(404).end();
     return;
   }
-  const code = new URL(req.url, REDIRECT).searchParams.get("code");
+  const params = new URL(req.url, REDIRECT).searchParams;
+  if (params.get("state") !== state) {
+    res.writeHead(400).end("This sign-in link was not issued by this script. Open the URL it printed.");
+    return;
+  }
+  const code = params.get("code");
   if (!code) {
     res.writeHead(400).end("No code in callback.");
     return;
@@ -65,7 +76,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
+// Loopback only: the redirect comes from a browser on this machine, never from the network.
+server.listen(PORT, "127.0.0.1", () => {
   console.log("Open this URL in your browser (must be the channel's Google account):\n");
   console.log(authUrl + "\n");
 });

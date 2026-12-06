@@ -14,6 +14,7 @@ import type { StateCache } from "./stateCache.js";
 import type { StateEvents } from "./events.js";
 import { categoryForCode, levelForCode, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
+import { isolate } from "@app/shared";
 
 /**
  * A payload, or a function that builds one from the freshly-GET'd broadcast. The function
@@ -313,9 +314,6 @@ export class ActionRunner {
       const status = {
         ...toStatus(plan.broadcast),
         noTarget: false,
-        // From the resolution, not from the broadcast resource: `persistent` is which list the
-        // target came out of, and nothing on the resource itself says so reliably.
-        persistentTarget: target.persistent,
       };
       await this.cache.writeCache({
         status,
@@ -333,7 +331,7 @@ export class ActionRunner {
         level: "info",
         category: "action",
         code: null,
-        message: `Updated broadcast${status.title ? ` — “${status.title}”` : ""}`,
+        message: `Updated broadcast${status.title ? ` — “${isolate(status.title)}”` : ""}`,
       });
       return { status, target };
     } catch (err) {
