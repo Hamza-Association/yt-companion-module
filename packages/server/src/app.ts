@@ -7,6 +7,7 @@ import { feedbackRouter } from "./routes/feedback.js";
 import { presetsRouter } from "./routes/presets.js";
 import { settingsRouter } from "./routes/settings.js";
 import { stateRouter } from "./routes/state.js";
+import { baseUrlRouter } from "./routes/baseUrl.js";
 import { categoriesRouter } from "./routes/categories.js";
 import { streamsRouter } from "./routes/streams.js";
 import { targetRouter } from "./routes/target.js";
@@ -294,6 +295,8 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
   // Companion key → dashboard-popup/phone-push fill flow (issue 003 trigger).
   app.use("/api/dashboard/fill-request", fillRequestRouter(ctx));
   app.use("/api/dashboard/notify", notifyRouter(ctx));
+  // Where other machines reach this app — fill links and Companion's base URL (spec 7.1).
+  app.use("/api/dashboard/base-url", baseUrlRouter(ctx));
   // Live SSE stream so the dashboard reacts instantly instead of polling.
   app.get("/api/dashboard/stream", streamHandler(ctx));
   // Same handler under a dashboard-namespaced base. The split is by caller, not

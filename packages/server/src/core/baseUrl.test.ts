@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type os from "node:os";
-import { lanIPv4, phoneBaseUrl } from "./baseUrl.js";
+import { lanIPv4, phoneBaseUrl, reachableBaseUrl } from "./baseUrl.js";
 
 /** A minimal NetworkInterfaceInfo — only the fields lanIPv4 reads. */
 const nic = (address: string, internal = false) =>
@@ -65,5 +65,50 @@ describe("phoneBaseUrl", () => {
     expect(phoneBaseUrl({ publicBaseUrl: "", protocol: "http", host: undefined }, lan)).toBe(
       "http://192.168.1.50",
     );
+  });
+});
+
+// Spec 7.1: the dashboard builds fill links from this and shows it for Companion setup, so it has
+// to say where the address came from, and never offer localhost as if it worked elsewhere.
+describe("reachableBaseUrl", () => {
+  const lan = () => "192.168.1.50";
+  const base = { publicBaseUrl: "", publicOrigin: "", protocol: "http" };
+
+  it("puts the Public base URL first, then PUBLIC_ORIGIN", () => {
+    expect(
+      reachableBaseUrl(
+        { ...base, publicBaseUrl: "https://studio.ts.net/", publicOrigin: "https://live.example.org", host: "x" },
+        lan,
+      ),
+    ).toEqual({ url: "https://studio.ts.net", source: "public-base-url" });
+    expect(
+      reachableBaseUrl({ ...base, publicOrigin: "https://live.example.org", host: "10.0.0.2:8080" }, lan),
+    ).toEqual({ url: "https://live.example.org", source: "public-origin" });
+  });
+
+  it("keeps the host the request reached when it is not loopback, scheme untouched", () => {
+    expect(reachableBaseUrl({ ...base, host: "192.168.1.20:8080" }, lan)).toEqual({
+      url: "http://192.168.1.20:8080",
+      source: "request-host",
+    });
+  });
+
+  it("names the LAN address when the request came over loopback (the desktop window)", () => {
+    expect(reachableBaseUrl({ ...base, host: "localhost:8080" }, lan)).toEqual({
+      url: "http://192.168.1.50:8080",
+      source: "lan-address",
+    });
+  });
+
+  it("offers nothing, not localhost, when only loopback answers", () => {
+    expect(reachableBaseUrl({ ...base, host: "127.0.0.1:8080" }, () => null)).toEqual({
+      url: null,
+      source: null,
+    });
+  });
+
+  it("gives phoneBaseUrl the same answer it always gave", () => {
+    const opts = { publicBaseUrl: "", protocol: "http", host: "localhost:8080" };
+    expect(phoneBaseUrl(opts, lan)).toBe(reachableBaseUrl({ ...opts, publicOrigin: "" }, lan).url);
   });
 });

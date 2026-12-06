@@ -1,4 +1,5 @@
 import os from "node:os";
+import type { BaseUrlInfo } from "@app/shared";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
@@ -51,20 +52,41 @@ export function phoneBaseUrl(
   opts: { publicBaseUrl: string; protocol: string; host: string | undefined },
   lookup: () => string | null = lanIPv4,
 ): string | null {
+  return reachableBaseUrl({ ...opts, publicOrigin: "" }, lookup).url;
+}
+
+/**
+ * The address other machines reach this app on, and where it came from (spec 7.1): what the
+ * dashboard builds fill links from and shows for Companion's "Middleware base URL". The same
+ * priority as {@link phoneBaseUrl}, with `PUBLIC_ORIGIN` beside the Public base URL — on a hosted
+ * install that is the address everyone outside reaches.
+ *
+ * Never rewrites the scheme: a LAN install is plain `http://`, and an `https://` link would not
+ * open. `url` is null when nothing but loopback answers; a `localhost` link would point every
+ * other machine at itself.
+ */
+export function reachableBaseUrl(
+  opts: { publicBaseUrl: string; publicOrigin: string; protocol: string; host: string | undefined },
+  lookup: () => string | null = lanIPv4,
+): BaseUrlInfo {
   const explicit = opts.publicBaseUrl.trim();
-  if (explicit) return explicit.replace(/\/$/, "");
+  if (explicit) return { url: explicit.replace(/\/$/, ""), source: "public-base-url" };
+  const origin = opts.publicOrigin.trim();
+  if (origin) return { url: origin.replace(/\/$/, ""), source: "public-origin" };
 
   const host = opts.host?.trim() ?? "";
   if (!host) {
     const ip = lookup();
-    return ip ? `${opts.protocol}://${ip}` : null;
+    return ip ? { url: `${opts.protocol}://${ip}`, source: "lan-address" } : NONE;
   }
 
   const { hostname, port } = splitHostPort(host);
   if (LOOPBACK.has(hostname)) {
     const ip = lookup();
-    if (!ip) return null;
-    return `${opts.protocol}://${ip}${port ? `:${port}` : ""}`;
+    if (!ip) return NONE;
+    return { url: `${opts.protocol}://${ip}${port ? `:${port}` : ""}`, source: "lan-address" };
   }
-  return `${opts.protocol}://${host}`;
+  return { url: `${opts.protocol}://${host}`, source: "request-host" };
 }
+
+const NONE: BaseUrlInfo = { url: null, source: null };

@@ -214,6 +214,26 @@ export interface DashboardState {
 }
 
 /**
+ * Where other machines reach this app: Companion's "Middleware base URL", and the phone that opens
+ * a fill link (spec 7.1). `GET /api/dashboard/base-url`.
+ *
+ * - `public-base-url`: the Public base URL set under Phone push.
+ * - `public-origin`: `PUBLIC_ORIGIN` on a hosted install.
+ * - `request-host`: the address this request reached the server on, when it is not loopback.
+ * - `lan-address`: the request came over loopback (the desktop window), so the machine's LAN IPv4
+ *   stands in, keeping the port.
+ *
+ * `url` is null when no other machine can reach it: loopback only, and no LAN address detected.
+ * A `localhost` link is never offered in its place.
+ */
+export type BaseUrlSource = "public-base-url" | "public-origin" | "request-host" | "lan-address";
+
+export interface BaseUrlInfo {
+  url: string | null;
+  source: BaseUrlSource | null;
+}
+
+/**
  * What POST /api/dashboard/broadcasts/prepare takes (PRD-16 §2, issue 062).
  *
  * A preset id, or the ad-hoc fields, or both — the fields given win over the preset's, which is

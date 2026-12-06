@@ -223,6 +223,7 @@ async function bootOnce(
       auth,
       audit,
       regionCode: config.regionCode,
+      publicOrigin: config.publicOrigin,
     };
 
     webhooks = new WebhookDispatcher(store, cache, runner, quota, events, fills);
