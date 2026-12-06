@@ -67,5 +67,31 @@ export async function connectYouTube(deps: ConnectDeps): Promise<void> {
     // credentials, so the two never part.
     forgetEligibility(s);
   });
-  await deps.applyCredentials(creds);
+  await applySavedCredentials(deps.applyCredentials, creds);
+}
+
+/**
+ * What the operator is told when the connect worked and is on disk, but the running app could not
+ * switch to it. A restart reads the saved credentials, so that is the whole fix.
+ */
+export const SAVED_NOT_APPLIED =
+  "YouTube is connected and the new credentials are saved, but the running app could not switch " +
+  "to them. Restart the app to use them.";
+
+/**
+ * Hands just-saved credentials to the running app. Shared by both connect flows, which call it
+ * only after the store write has landed. A failure here is not a failed connect: answering it as
+ * one ("connect failed", "the sign-in did not complete") would send the operator round the
+ * consent screen again for nothing. It is this server's failure, logged, with the way out.
+ */
+export async function applySavedCredentials(
+  apply: ConnectDeps["applyCredentials"],
+  creds: CredentialsState,
+): Promise<void> {
+  try {
+    await apply(creds);
+  } catch (err) {
+    console.error("[connect] the new credentials are saved but could not be applied:", err);
+    throw new AppError("SERVER_ERROR", SAVED_NOT_APPLIED);
+  }
 }

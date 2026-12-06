@@ -209,8 +209,9 @@ export function setupRouter(deps: SetupDeps): Router {
       }
       if (err instanceof AppError) {
         // The flow's own answers — refused, not finished in time, no refresh token — which the
-        // connect screen shows as written.
-        res.status(400).json(toErrorBody(err));
+        // connect screen shows as written. SERVER_ERROR among them is "saved, but restart to use
+        // it" (connect.ts): the server's failure, so a 500, but its words are the way out.
+        res.status(err.code === "SERVER_ERROR" ? 500 : 400).json(toErrorBody(err));
         return;
       }
       // Anything else is this server failing, most often the store write after a good consent;

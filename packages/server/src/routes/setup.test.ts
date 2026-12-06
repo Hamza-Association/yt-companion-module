@@ -229,6 +229,13 @@ describe("setup route", () => {
       const refused = await postJson(`${url}/api/setup/oauth/start`, {});
       expect(refused.status).toBe(400);
       expect(await refused.json()).toMatchObject({ error: { code: "OAUTH_FAILED" } });
+
+      // Saved but not applied: the server's failure, said in the connect flow's own words.
+      const message = "YouTube is connected and the new credentials are saved. Restart the app to use them.";
+      failure = new AppError("SERVER_ERROR", message);
+      const unapplied = await postJson(`${url}/api/setup/oauth/start`, {});
+      expect(unapplied.status).toBe(500);
+      expect(await unapplied.json()).toEqual({ success: false, error: { code: "SERVER_ERROR", message } });
     } finally {
       logged.mockRestore();
       await close();

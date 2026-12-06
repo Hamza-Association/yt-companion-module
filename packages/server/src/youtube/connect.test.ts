@@ -129,6 +129,30 @@ describe("connectYouTube and channel eligibility (issue 061)", () => {
     });
   });
 
+  it("says the credentials are saved and a restart applies them when only the apply fails", async () => {
+    // The consent worked and the token is on disk; "connect failed" would send the operator round
+    // the consent screen again for nothing.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const store = fakeStore(EMPTY);
+    const err = await connectYouTube({
+      store,
+      bundledClient: { clientId: "bundled-id", clientSecret: "bundled-secret" },
+      openBrowser: vi.fn(),
+      applyCredentials: vi.fn(() => {
+        throw new Error("client rebuild blew up");
+      }),
+      runFlow: vi.fn(async () => ({ refreshToken: "rt" })),
+    }).catch((e) => e);
+
+    expect(err).toBeInstanceOf(AppError);
+    expect(err.code).toBe("SERVER_ERROR");
+    expect(err.message).toMatch(/saved/);
+    expect(err.message).toMatch(/restart/i);
+    expect(store.get().credentials.refreshToken).toBe("rt");
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
   it("writes the new credentials and the forgotten eligibility as one store write", async () => {
     // Two writes could part halfway: the new channel's credentials on disk beside the old
     // channel's refusal, which disables broadcast creation on a channel that refused nothing.

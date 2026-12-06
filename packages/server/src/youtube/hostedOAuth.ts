@@ -5,6 +5,7 @@ import { AppError } from "../core/errors.js";
 import { NO_REFRESH_TOKEN_GUIDANCE, OAUTH_SCOPES, defaultOAuthFactory } from "./oauthFlow.js";
 import type { OAuthClientFactory } from "./oauthFlow.js";
 import { forgetEligibility } from "./eligibility.js";
+import { applySavedCredentials } from "./connect.js";
 
 /**
  * The hosted "Connect YouTube" flow (issue 052, PRD-15 §5).
@@ -183,7 +184,7 @@ export class HostedOAuth {
       // entirely (issue 061). Same reasoning, and the same single write, as connect.ts.
       forgetEligibility(s);
     });
-    await this.deps.applyCredentials(creds);
+    await applySavedCredentials(this.deps.applyCredentials, creds);
   }
 
   /**
