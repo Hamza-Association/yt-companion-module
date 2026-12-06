@@ -472,6 +472,12 @@ export interface GraceReadout {
 export interface CrossSiteReadout {
   /** True while requests a browser marks as cross-site are refused. False: counted, let through. */
   enforcing: boolean;
+  /**
+   * True when the server was started with CROSS_SITE_GUARD=off. `enforcing` is then false
+   * whatever the switch was last set to, and the switch has no effect until the variable is
+   * removed — said here so Settings can explain why nothing is being refused.
+   */
+  disabledByOperator: boolean;
   /** Requests refused (or, with the guard off, that would have been) since the server started. */
   refusedCount: number;
   /** The most recent one. Null when there has been none since the server started. */

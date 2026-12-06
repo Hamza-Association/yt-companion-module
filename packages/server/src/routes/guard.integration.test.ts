@@ -829,11 +829,82 @@ describe("cross-site protection", () => {
   it("accepts the public origin of a hosted deployment even when a proxy rewrote Host", async () => {
     h.auth.crossSite.configure({ publicOrigin: "https://live.example.org" });
     expect((await send("POST", "/api/action/undo", { origin: "https://live.example.org" })).status).not.toBe(403);
-    // And X-Forwarded-Host only where TRUST_PROXY says the hop in front is ours.
+  });
+
+  // X-Forwarded-Host is a header the caller can type. It is believed on exactly the terms
+  // TRUST_PROXY sets for X-Forwarded-For — express's own evaluation of the peer address — and not
+  // merely because TRUST_PROXY is set to something. These requests arrive from 127.0.0.1.
+  it("believes X-Forwarded-Host only from a peer TRUST_PROXY actually trusts", async () => {
     const forwarded = { origin: "https://other.example.org", "x-forwarded-host": "other.example.org" };
-    expect((await send("POST", "/api/action/undo", forwarded)).status).toBe(403);
-    h.auth.crossSite.configure({ trustForwardedHost: true });
-    expect((await send("POST", "/api/action/undo", forwarded)).status).not.toBe(403);
+    const tryIt = async () => (await send("POST", "/api/action/undo", forwarded)).status;
+
+    expect(await tryIt()).toBe(403); // unset: trust nobody
+    h.auth.crossSite.configure({ trustProxy: false });
+    expect(await tryIt()).toBe(403);
+    // A subnet the caller is not in: the setting is "on", and this peer is still a stranger.
+    h.auth.crossSite.configure({ trustProxy: "10.0.0.0/8" });
+    expect(await tryIt()).toBe(403);
+    // The caller's own address, as a name, a subnet, and a hop count of one.
+    h.auth.crossSite.configure({ trustProxy: "loopback" });
+    expect(await tryIt()).not.toBe(403);
+    h.auth.crossSite.configure({ trustProxy: "127.0.0.0/8" });
+    expect(await tryIt()).not.toBe(403);
+    h.auth.crossSite.configure({ trustProxy: 1 });
+    expect(await tryIt()).not.toBe(403);
+    // The socket handshake is judged the same way.
+    h.auth.crossSite.configure({ trustProxy: "10.0.0.0/8" });
+    expect(await upgrade(h, "/api/dashboard/ws", undefined, forwarded)).toBe(403);
+    h.auth.crossSite.configure({ trustProxy: "loopback" });
+    expect(await upgrade(h, "/api/dashboard/ws", undefined, forwarded)).toBe("open");
+  });
+
+  // The switch is a request like any other, so when the guard misjudges the dashboard itself —
+  // a proxy that rewrites Host, no PUBLIC_ORIGIN, a browser with no Sec-Fetch-Site — the dashboard
+  // cannot press it. Exempting the switch would let any page turn the guard off, so the way out
+  // is on the operator's side of the server instead: an environment variable.
+  describe("the operator's override", () => {
+    const misjudged = { origin: "https://live.example.org" }; // Host is 127.0.0.1:<port>
+
+    it("is the way out when the dashboard's own writes are refused, switch included", async () => {
+      const off = json({ enforcing: false });
+      expect((await send("POST", "/api/action/undo", misjudged)).status).toBe(403);
+      expect(
+        (await send("PUT", "/api/dashboard/cross-site", { ...off.headers, ...misjudged }, off.body)).status,
+      ).toBe(403);
+
+      h.auth.crossSite.configure({ disabledByOperator: true });
+
+      expect((await send("POST", "/api/action/undo", misjudged)).status).not.toBe(403);
+      expect(await upgrade(h, "/api/dashboard/ws", undefined, misjudged)).toBe("open");
+      // Said out loud, so nobody wonders why the switch below reads "on" and nothing is refused.
+      const readout = (await send("GET", "/api/dashboard/cross-site")).body;
+      expect(readout).toMatchObject({ enforcing: false, disabledByOperator: true });
+      // Still counted: the evidence for fixing the real cause keeps accumulating.
+      expect(readout.refusedCount).toBeGreaterThan(0);
+    });
+
+    it("refuses to pretend the switch works while the override is in force", async () => {
+      h.auth.crossSite.configure({ disabledByOperator: true });
+      const on = json({ enforcing: true });
+      const res = await send("PUT", "/api/dashboard/cross-site", on.headers, on.body);
+      expect(res.status).toBe(409);
+      expect(res.body.error.message).toMatch(/CROSS_SITE_GUARD/);
+    });
+
+    it("is named, with PUBLIC_ORIGIN, in the refusals a locked-out operator will read", async () => {
+      const refused = await send("POST", "/api/action/undo", misjudged);
+      expect(refused.body.error.message).toMatch(/PUBLIC_ORIGIN/);
+      expect(refused.body.error.message).toMatch(/CROSS_SITE_GUARD=off/);
+      const text = "x";
+      const wrongType = await send(
+        "POST",
+        "/api/action/undo",
+        { "content-type": "text/plain", "content-length": "1" },
+        text,
+      );
+      expect(wrongType.status).toBe(415);
+      expect(wrongType.body.error.message).toMatch(/CROSS_SITE_GUARD=off/);
+    });
   });
 
   it("refuses a body that is not sent as JSON, and leaves a bodiless request alone", async () => {
@@ -894,5 +965,52 @@ describe("cross-site protection", () => {
     const res = await send("PUT", "/api/dashboard/cross-site", bad.headers, bad.body);
     expect(res.status).toBe(400);
     expect(h.auth.crossSite.enforcing).toBe(true);
+  });
+});
+
+/**
+ * Grace mode counts tokenless Companion callers, and that count is the evidence an admin reads
+ * before turning the key requirement on. A web page can reach the Companion-facing GETs too — an
+ * `EventSource` on /api/feedback/stream, or the socket while the guard is switched off — and it
+ * carries no key either. Counted, it would read as "a Companion machine is still connecting
+ * without a key" forever. A page is not a Companion machine.
+ */
+describe("a web page is not counted as a keyless Companion", () => {
+  beforeEach(async () => {
+    h = await boot(ADMIN);
+  });
+
+  /** Opens a streaming GET, waits for the response head, and hangs up. */
+  function openStream(headers: Record<string, string> = {}): Promise<number> {
+    const { hostname, port } = new URL(h.url);
+    return new Promise((resolve, reject) => {
+      const req = http.get(
+        { hostname, port, path: "/api/feedback/stream", headers, agent: false },
+        (res) => {
+          const status = res.statusCode ?? 0;
+          res.destroy();
+          resolve(status);
+        },
+      );
+      req.on("error", reject);
+    });
+  }
+  const counted = () => h.auth.grace.readout().tokenlessCount;
+
+  it("does not count a cross-site EventSource, and still counts a real keyless caller", async () => {
+    expect(await openStream({ origin: "https://evil.example" })).toBe(200);
+    expect(await openStream({ "sec-fetch-site": "cross-site" })).toBe(200);
+    expect(counted()).toBe(0);
+
+    expect(await openStream()).toBe(200);
+    expect(counted()).toBe(1);
+  });
+
+  it("does not count a cross-site socket admitted while the guard is off", async () => {
+    await h.auth.crossSite.setEnforcing(false);
+    expect(await upgrade(h, "/api/feedback/ws", undefined, { origin: "https://evil.example" })).toBe("open");
+    expect(counted()).toBe(0);
+    expect(await upgrade(h, "/api/feedback/ws")).toBe("open");
+    expect(counted()).toBe(1);
   });
 });

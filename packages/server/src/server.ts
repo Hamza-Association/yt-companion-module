@@ -331,12 +331,21 @@ export async function startServer(options: StartServerOptions = {}): Promise<Boo
   const auth = new Auth(store);
   // The cross-site guard compares a browser's Origin with the host it reached this server on. A
   // hosted deployment may be reached under a name the server never sees in `Host` (a proxy that
-  // rewrites it), so it is also told its public origin, and may read X-Forwarded-Host only where
-  // TRUST_PROXY already says the hop in front is ours.
+  // rewrites it), so it is also told its public origin, and reads X-Forwarded-Host on the same
+  // terms TRUST_PROXY sets for X-Forwarded-For — from a peer express would trust, and no other.
+  // CROSS_SITE_GUARD=off is the operator's way out when the guard refuses the dashboard itself.
   auth.crossSite.configure({
     publicOrigin: config.publicOrigin,
-    trustForwardedHost: Boolean(config.trustProxy),
+    trustProxy: config.trustProxy,
+    disabledByOperator: config.crossSiteGuardOff,
   });
+  if (config.crossSiteGuardOff) {
+    console.warn(
+      "[server] CROSS_SITE_GUARD=off — cross-site protection is disabled. Any web page open in a " +
+        "browser that can reach this server can change the stream. Remove it once PUBLIC_ORIGIN " +
+        "(or the proxy's Host header) is right.",
+    );
+  }
   const seeded = await auth.seed(config.admin);
   // Built once and shared across restarts for the same reason as Auth — and a JSONL file beside
   // the store rather than a slice of it: every store write rewrites the whole document, and one

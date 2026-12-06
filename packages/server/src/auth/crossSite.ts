@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import type { NextFunction, Request, RequestHandler, Response } from "express";
+import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import type { CrossSiteReadout } from "@app/shared";
 import type { JsonStore } from "../storage/jsonStore.js";
 import { AppError, toErrorBody } from "../core/errors.js";
@@ -113,11 +113,35 @@ export function judgeOrigin(req: CrossSiteRequest): CrossSiteVerdict {
   return { allowed: false, reason: "cross-site", origin };
 }
 
+
+/** Express's own answer to "is this peer a proxy we trust?", for one `trust proxy` setting. */
+type TrustFn = (address: string, hop: number) => boolean;
+
+/**
+ * Compiled by express itself rather than re-implemented: `trust proxy` may be `true`, a hop count,
+ * `loopback`, or a list of addresses and subnets, and the meaning of each is express's to define.
+ * A throwaway app compiles the setting, and `trust proxy fn` is where express keeps the result — the
+ * function behind `req.ip` and `req.hostname`. It is an express-internal name, so the guard tests
+ * pin every form (off, subnet, name, hop count) and fail if a future express moves it.
+ */
+function compileTrust(setting: boolean | number | string): TrustFn {
+  const probe = express();
+  probe.set("trust proxy", setting);
+  return probe.get("trust proxy fn") as TrustFn;
+}
+
+/** What a refused caller is told to do about it — the same two routes in both refusals. */
+const WAY_OUT =
+  "If this request should have worked: on a hosted install set PUBLIC_ORIGIN to the address the " +
+  "dashboard is opened at; an admin can turn cross-site protection off in Settings; and if " +
+  "Settings itself is refused, start the server with CROSS_SITE_GUARD=off.";
+
 export class CrossSiteGuard {
   private readonly store: JsonStore;
   private readonly now: () => number;
   private publicOrigin = "";
-  private trustForwardedHost = false;
+  private trusts: TrustFn = () => false;
+  private disabledByOperator = false;
   private refusedCount = 0;
   private lastRefused: CrossSiteReadout["lastRefused"] = null;
 
@@ -127,18 +151,38 @@ export class CrossSiteGuard {
   }
 
   /**
-   * What only the boot configuration knows: the public origin of a hosted deployment, and whether
-   * a proxy's `X-Forwarded-Host` may be believed (the same TRUST_PROXY that governs
-   * `X-Forwarded-For` — unset, the header is whatever the caller typed and is ignored).
+   * What only the boot configuration knows. Each field is applied only when given, so a caller
+   * can set one without resetting the others.
+   *
+   * - `publicOrigin`: the public origin of a hosted deployment (PUBLIC_ORIGIN).
+   * - `trustProxy`: express's `trust proxy` setting (TRUST_PROXY). `X-Forwarded-Host` is believed
+   *   on exactly the terms that setting gives `X-Forwarded-For`: only when the *peer address* is
+   *   one express would trust. A hop count or a subnet is therefore honoured as written — "a
+   *   proxy is configured somewhere" is not a reason to believe a header any caller can type.
+   * - `disabledByOperator`: CROSS_SITE_GUARD=off. The guard still judges and counts, and refuses
+   *   nothing, whatever the switch says. It exists because the switch is itself a request the
+   *   guard can refuse: when the guard misjudges the dashboard (a proxy that rewrites Host, no
+   *   PUBLIC_ORIGIN, a browser that sends no Sec-Fetch-Site) the dashboard cannot turn it off.
+   *   Exempting the switch from the check would hand that same button to any web page.
    */
-  configure(opts: { publicOrigin?: string; trustForwardedHost?: boolean }): void {
-    this.publicOrigin = opts.publicOrigin ?? "";
-    this.trustForwardedHost = Boolean(opts.trustForwardedHost);
+  configure(opts: {
+    publicOrigin?: string;
+    trustProxy?: boolean | number | string;
+    disabledByOperator?: boolean;
+  }): void {
+    if (opts.publicOrigin !== undefined) this.publicOrigin = opts.publicOrigin;
+    if (opts.trustProxy !== undefined) this.trusts = compileTrust(opts.trustProxy);
+    if (opts.disabledByOperator !== undefined) this.disabledByOperator = opts.disabledByOperator;
   }
 
   /** True while cross-site requests are refused rather than only counted. */
   get enforcing(): boolean {
-    return this.store.get().crossSite.enforcing;
+    return !this.disabledByOperator && this.store.get().crossSite.enforcing;
+  }
+
+  /** True when CROSS_SITE_GUARD=off is in force, so the switch has no effect. */
+  get overridden(): boolean {
+    return this.disabledByOperator;
   }
 
   async setEnforcing(enforcing: boolean): Promise<void> {
@@ -150,6 +194,7 @@ export class CrossSiteGuard {
   readout(): CrossSiteReadout {
     return {
       enforcing: this.enforcing,
+      disabledByOperator: this.disabledByOperator,
       refusedCount: this.refusedCount,
       lastRefused: this.lastRefused,
     };
@@ -186,7 +231,7 @@ export class CrossSiteGuard {
             toErrorBody(
               new AppError(
                 "INVALID_REQUEST",
-                "Send the request body as JSON (Content-Type: application/json).",
+                `Send the request body as JSON (Content-Type: application/json). ${WAY_OUT}`,
               ),
             ),
           );
@@ -198,8 +243,7 @@ export class CrossSiteGuard {
           toErrorBody(
             new AppError(
               "FORBIDDEN",
-              "Refused: this request came from another website, not from this app's own pages. " +
-                "If it should have worked, an admin can turn off cross-site protection in Settings.",
+              `Refused: this request came from another website, not from this app's own pages. ${WAY_OUT}`,
             ),
           ),
         );
@@ -219,15 +263,24 @@ export class CrossSiteGuard {
     return !this.enforcing;
   }
 
+  /**
+   * Whether a browser marks this request as coming from another website. For callers that are
+   * not refusing anything — grace mode asks, so that a web page reaching a Companion-facing GET
+   * is not counted as a Companion machine connecting without a key. Counts nothing itself.
+   */
+  fromAnotherSite(req: IncomingMessage): boolean {
+    return !this.judge(req).allowed;
+  }
+
   private judge(req: IncomingMessage): CrossSiteVerdict {
     const ownOrigins = [this.publicOrigin, this.store.get().notify.publicBaseUrl].filter(Boolean);
+    const peer = req.socket.remoteAddress;
+    const forwardedHost =
+      peer && this.trusts(peer, 0) ? first(req.headers["x-forwarded-host"]) : undefined;
     return judgeOrigin({
       site: first(req.headers["sec-fetch-site"]),
       origin: first(req.headers.origin),
-      hosts: [
-        first(req.headers.host),
-        this.trustForwardedHost ? first(req.headers["x-forwarded-host"]) : undefined,
-      ],
+      hosts: [first(req.headers.host), forwardedHost],
       ownOrigins,
     });
   }

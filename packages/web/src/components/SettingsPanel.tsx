@@ -1085,13 +1085,16 @@ export function SettingsPanel({
           <h3 className="settings__title">Cross-site protection</h3>
           <p className="empty" style={{ marginTop: 0 }}>
             Refuses changes that come from another website open in a browser on this network.
-            Companion, this dashboard and the fill page are not affected.
+            Companion, this dashboard and the fill page pass; anything that sends a body must
+            send it as JSON.
           </p>
           <div className="grace">
             <p className="grace__lede">
-              {crossSite.enforcing
-                ? "On. Requests from other websites are refused."
-                : "Off. Requests from other websites are let through."}
+              {crossSite.disabledByOperator
+                ? "Off. The server was started with CROSS_SITE_GUARD=off, so requests from other websites are let through and this switch does nothing until that setting is removed."
+                : crossSite.enforcing
+                  ? "On. Requests from other websites are refused."
+                  : "Off. Requests from other websites are let through."}
             </p>
             <p className="grace__last">
               {crossSite.lastRefused
@@ -1106,15 +1109,17 @@ export function SettingsPanel({
               <button
                 className={`btn btn--sm${crossSite.enforcing ? " btn--ghost" : ""}`}
                 type="button"
-                disabled={flippingCrossSite}
+                disabled={flippingCrossSite || crossSite.disabledByOperator}
                 onClick={() => void setCrossSiteEnforcing(!crossSite.enforcing)}
               >
                 {crossSite.enforcing ? "Turn protection off" : "Turn protection on"}
               </button>
               <span className="grace__switch-note">
-                {crossSite.enforcing
-                  ? "Turn it off only if it refused something that should have worked."
-                  : "Takes effect at once. No restart."}
+                {crossSite.disabledByOperator
+                  ? "Set on the server, not here. Remove CROSS_SITE_GUARD=off and restart it."
+                  : crossSite.enforcing
+                    ? "Turn it off only if it refused something that should have worked."
+                    : "Takes effect at once. No restart."}
               </span>
             </div>
           </div>

@@ -41,6 +41,22 @@ export function crossSiteRouter(auth: Auth): Router {
         );
       return;
     }
+    // The environment outranks the switch. Saving it anyway would answer 200 and change nothing,
+    // which is the one thing a control whose state must be believed cannot do.
+    if (auth.crossSite.overridden) {
+      res
+        .status(409)
+        .json(
+          toErrorBody(
+            new AppError(
+              "INVALID_REQUEST",
+              "Cross-site protection is switched off by CROSS_SITE_GUARD=off in the server's " +
+                "environment. Remove that variable and restart the server to use this switch.",
+            ),
+          ),
+        );
+      return;
+    }
     try {
       await auth.crossSite.setEnforcing(parsed.data.enforcing);
     } catch (err) {

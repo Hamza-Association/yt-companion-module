@@ -50,6 +50,7 @@ const authorize =
 
 type CrossSite = {
   enforcing: boolean;
+  disabledByOperator: boolean;
   refusedCount: number;
   lastRefused: { at: string; origin: string | null; route: string; reason: "cross-site" | "content-type" } | null;
 };
@@ -189,7 +190,12 @@ beforeEach(() => {
   listAudit.mockResolvedValue({ entries: [] });
   crossSiteOf.mockReset();
   setCrossSite.mockReset();
-  crossSiteOf.mockResolvedValue({ enforcing: true, refusedCount: 0, lastRefused: null });
+  crossSiteOf.mockResolvedValue({
+    enforcing: true,
+    disabledByOperator: false,
+    refusedCount: 0,
+    lastRefused: null,
+  });
 });
 afterEach(cleanup);
 
@@ -223,6 +229,7 @@ describe("cross-site protection", () => {
   it("turns it back on in one click, and says what was refused while it was off", async () => {
     crossSiteOf.mockResolvedValue({
       enforcing: false,
+      disabledByOperator: false,
       refusedCount: 3,
       lastRefused: {
         at: "2026-12-06T20:00:00.000Z",
@@ -231,7 +238,12 @@ describe("cross-site protection", () => {
         reason: "cross-site",
       },
     });
-    setCrossSite.mockResolvedValue({ enforcing: true, refusedCount: 3, lastRefused: null });
+    setCrossSite.mockResolvedValue({
+      enforcing: true,
+      disabledByOperator: false,
+      refusedCount: 3,
+      lastRefused: null,
+    });
     const confirm = vi.spyOn(window, "confirm");
     panel(true);
     expect(await screen.findByText(/3 would have been refused/i)).toBeTruthy();
@@ -241,6 +253,22 @@ describe("cross-site protection", () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(await screen.findByRole("button", { name: /turn protection off/i })).toBeTruthy();
     confirm.mockRestore();
+  });
+
+  // CROSS_SITE_GUARD=off on the server outranks the switch. The card has to say so: a switch
+  // that reads as pressable and changes nothing is the thing an operator stops trusting.
+  it("says the server's own setting turned it off, and does not offer a switch that cannot work", async () => {
+    crossSiteOf.mockResolvedValue({
+      enforcing: false,
+      disabledByOperator: true,
+      refusedCount: 0,
+      lastRefused: null,
+    });
+    panel(true);
+    expect(await screen.findByText(/started with CROSS_SITE_GUARD=off/)).toBeTruthy();
+    const button = screen.getByRole("button", { name: /turn protection on/i }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText(/set on the server, not here/i)).toBeTruthy();
   });
 
   it("shows no section when the server has no such route", async () => {

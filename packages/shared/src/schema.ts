@@ -419,7 +419,12 @@ export type Grace = z.infer<typeof graceSchema>;
  * browser marks as coming from another site.
  *
  * On by default, and on a switch for the same reason the key requirement is (issue 049): if it
- * ever refuses a client that should have got through, the rollback is one press, not a redeploy.
+ * refuses a client that should have got through, turning it off is one press in Settings.
+ *
+ * One press, as long as the dashboard itself still gets through. The switch is a request like
+ * any other, so if the guard misjudges the dashboard (a proxy that rewrites Host with no
+ * PUBLIC_ORIGIN, and a browser that sends no Sec-Fetch-Site) the press is refused too. The way
+ * out then is on the server: CROSS_SITE_GUARD=off and a restart, which outranks this field.
  */
 export const crossSiteSchema = z.object({
   /** True means cross-site state-changing requests are refused; false means only counted. */
