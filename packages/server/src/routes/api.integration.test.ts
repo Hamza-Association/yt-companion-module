@@ -221,7 +221,10 @@ async function boot(): Promise<Harness> {
       // still in flight when the request returns. Without this the rm below races it and fails
       // with ENOTEMPTY — the audit write recreates the file under the directory being removed.
       await audit.settled();
-      await fs.rm(dir, { recursive: true, force: true });
+      // maxRetries: a store write started by the last request (the cache refresh after a prepare,
+      // a grace-mode stamp) can still be landing its temp file here, and rm then fails ENOTEMPTY —
+      // seen once in CI on 2026-12-06. Node retries exactly that error when asked to.
+      await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     },
   };
 }
