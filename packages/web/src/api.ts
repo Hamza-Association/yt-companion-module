@@ -47,9 +47,11 @@ export type {
   LiveEligibility,
   PreparedBroadcast,
   PrepareInput,
+  BaseUrlInfo,
 } from "@app/shared";
 
 import type {
+  BaseUrlInfo,
   PreparedBroadcast,
   PrepareInput,
   Preset,
@@ -113,11 +115,37 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Told whenever a request never reached the app at all — the network refused it, or nothing was
+ * listening (spec 2.3). The dashboard uses it to say it has lost contact with the app, rather than
+ * go on showing the last state it received as if it were current.
+ *
+ * A refusal *from* the app (any HTTP status) is an answer, so it never fires this.
+ */
+const networkFailureHandlers = new Set<() => void>();
+
+export function onNetworkFailure(handler: () => void): () => void {
+  networkFailureHandlers.add(handler);
+  return () => networkFailureHandlers.delete(handler);
+}
+
+/** The sentence a request that never reached the app fails with, in place of "Failed to fetch". */
+export const UNREACHABLE_MESSAGE =
+  "Could not reach the app. Check that it is still running and this device is on its network, then try again.";
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: { "Content-Type": "application/json" },
-    ...init,
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      headers: { "Content-Type": "application/json" },
+      ...init,
+    });
+  } catch (err) {
+    // An aborted request was cancelled on purpose; it says nothing about the app.
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    for (const handler of networkFailureHandlers) handler();
+    throw new ApiError(UNREACHABLE_MESSAGE, "NETWORK_UNREACHABLE");
+  }
   const text = await res.text();
   // Parsed defensively, because not every reply on this URL comes from our server: a reverse
   // proxy's 502 page, a captive portal, a stale dev server serving index.html for an unknown
@@ -404,6 +432,11 @@ export const api = {
       }),
   },
   state: () => req<DashboardState>("/api/dashboard/state"),
+  /**
+   * The address other machines reach this app on, and where it came from (spec 7.1). What fill
+   * links are built from, never `location.origin`: in the desktop window that is localhost.
+   */
+  baseUrl: () => req<BaseUrlInfo>("/api/dashboard/base-url"),
   /** The activity ring buffer (newest-first) for the dashboard Activity panel (PRD-06 §3). */
   logs: () => req<LogEntry[]>("/api/dashboard/logs"),
   notify: {

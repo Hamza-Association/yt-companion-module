@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api } from "./api.js";
+import { ApiError, UNREACHABLE_MESSAGE, api, onNetworkFailure } from "./api.js";
 
 /** A reply from something other than this API: the HTML a proxy or a stale dev server serves. */
 function reply(body: string, init: { status?: number } = {}) {
@@ -44,5 +44,35 @@ describe("the API client on a reply that is not JSON", () => {
       entries: [],
       checkedAt: "2026-09-05T00:00:00.000Z",
     });
+  });
+});
+
+// Spec 2.3: a request that never reached the app is the dashboard losing contact with it, and the
+// operator is told so in words, never "Failed to fetch".
+describe("the API client when the app cannot be reached", () => {
+  it("says the app could not be reached, and tells whoever is listening", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    const told = vi.fn();
+    const stop = onNetworkFailure(told);
+    const err = await api.state().catch((e: unknown) => e);
+    stop();
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).message).toBe(UNREACHABLE_MESSAGE);
+    expect((err as ApiError).code).toBe("NETWORK_UNREACHABLE");
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not count a refusal from the app as losing it", async () => {
+    reply(JSON.stringify({ error: { message: "No.", code: "FORBIDDEN" } }), { status: 403 });
+    const told = vi.fn();
+    const stop = onNetworkFailure(told);
+    await api.state().catch(() => {});
+    stop();
+    expect(told).not.toHaveBeenCalled();
   });
 });
