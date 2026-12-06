@@ -279,7 +279,8 @@ describe("listWhatWillAir against the recorded sessions", () => {
       "3u1qu4bOxxM",
     ]);
     expect(listing.contested).toBe(false);
-    expect(listing.verdict).toContain("On air now");
+    // Present tense, and not the row's reason again: the row already says what airing means.
+    expect(listing.verdict).toBe("On air now: “⁨YouTube's own mint⁩”, which viewers are watching.");
   });
 
   it("orders the list live first, then the one that will air, then by how soon it starts", () => {
@@ -342,7 +343,7 @@ describe("listWhatWillAir against the recorded sessions", () => {
     });
 
     expect(listing.encoderSource).toBe("unknown");
-    expect(listing.verdict).toContain("“\u2068tonight's show\u2069” will air");
+    expect(listing.verdict).toBe("On air now: “\u2068tonight's show\u2069”, which viewers are watching.");
   });
 });
 

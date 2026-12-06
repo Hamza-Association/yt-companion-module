@@ -247,7 +247,9 @@ function verdictFor(v: {
     // A live broadcast and an upcoming one both marked means they sit on different ingestion
     // keys — the upcoming one is not waiting on the live one, and saying only "X is on air"
     // would hide the broadcast that starts the moment the operator opens OBS.
-    if (v.upcoming.length === 0) return airing(live);
+    // Present tense: it is airing, not about to. The row's own reason says what that means for
+    // edits, so the verdict does not repeat it.
+    if (v.upcoming.length === 0) return `On air now: “${isolate(live.title)}”, which viewers are watching.`;
     if (v.upcoming.length === 1)
       return `“${isolate(live.title)}” is on air now, on a different ingestion key. Starting the encoder also airs “${isolate(v.upcoming[0].title)}”, which is attached to “${isolate(v.encoderLabel)}” with auto-start on.`;
     return `“${isolate(live.title)}” is on air now, on a different ingestion key, and ${v.upcoming.length} upcoming broadcasts are attached to “${isolate(v.encoderLabel)}” with auto-start on. The encoder can only feed one of those, and YouTube — not this app — decides which.`;
