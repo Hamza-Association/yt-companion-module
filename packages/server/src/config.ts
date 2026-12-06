@@ -22,15 +22,29 @@ function optionalInt(name: string, fallback: number): number {
  * number, which a timer treats the same way) made the poll loop reschedule itself with no delay
  * and spend the day's YouTube quota in minutes, and a threshold or budget of zero is never what
  * the person who typed it meant.
+ *
+ * Digits only: `parseInt` read `1.5`, `15s` and `1e5` as 1, 15 and 1, a value nobody typed. And
+ * `max` caps what a timer can actually wait — see {@link MAX_TIMER_SECONDS}.
  */
-function positiveInt(name: string, fallback: number): number {
+function positiveInt(name: string, fallback: number, max = Number.MAX_SAFE_INTEGER): number {
   const raw = process.env[name]?.trim();
   if (!raw) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  const parsed = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (parsed > max) {
+    console.warn(`[config] ${name}=${raw} is more than the largest allowed (${max}) — using the default (${fallback})`);
+    return fallback;
+  }
+  if (parsed > 0) return parsed;
   console.warn(`[config] ${name}=${raw} is not a positive whole number — using the default (${fallback})`);
   return fallback;
 }
+
+/**
+ * The longest interval, in whole seconds, a timer can wait. `setTimeout` holds a signed 32-bit
+ * millisecond count, and anything past 2^31-1 ms fires after 1 ms instead — so a very long poll
+ * interval became a loop with no pause that spent the day's quota.
+ */
+const MAX_TIMER_SECONDS = Math.floor(2 ** 31 / 1000);
 
 export interface AppConfig {
   youtube: {
@@ -87,7 +101,7 @@ export function loadConfig(): AppConfig {
     port: optionalInt("PORT", 8080),
     dataDir,
     storePath: path.join(dataDir, "store.json"),
-    refreshIntervalMs: positiveInt("REFRESH_INTERVAL_SECONDS", 60) * 1000,
+    refreshIntervalMs: positiveInt("REFRESH_INTERVAL_SECONDS", 60, MAX_TIMER_SECONDS) * 1000,
     healthFailureThreshold: positiveInt("HEALTH_FAILURE_THRESHOLD", 3),
     regionCode: (process.env.YT_REGION_CODE?.trim() || "US").toUpperCase(),
     quotaLimit: positiveInt("YT_QUOTA_LIMIT", 10000),
