@@ -1,4 +1,5 @@
 import { describeBroadcastState, ACTION_GLOSSARY, HEALTH_GLOSSARY } from "@app/shared";
+import type { AirReadout, AirState } from "@app/shared";
 import type { DashboardState, QuotaSnapshot, HealthStatus } from "../api.js";
 import { HealthExplainer } from "./HealthExplainer.js";
 import { LAMP_FOR_KEY_COLOR } from "../lib/lamps.js";
@@ -136,6 +137,7 @@ export function StatusRail({
             {state?.status.privacyStatus ?? "—"}
           </span>
         </div>
+        {state?.air ? <AirReadoutRow air={state.air} /> : null}
         <div className="readout readout--health">
           <span className="readout__label">Health</span>
           <span className="readout__value">
@@ -204,5 +206,32 @@ export function StatusRail({
         ) : null}
       </div>
     </aside>
+  );
+}
+
+const AIR_LAMP: Record<AirState, string> = {
+  "on-air": "lamp--live",
+  "will-air": "lamp--ready",
+  contested: "lamp--warn",
+  nothing: "lamp--err",
+  unknown: "lamp--idle",
+};
+
+/**
+ * "If OBS starts now, what airs?" (PRD-18). Only a broadcast on the encoder's key with auto-start
+ * on airs. Test 4 round 0 was the encoder going active with none, and nothing on the dashboard
+ * saying so. The words come from the shared glossary; the full sentence is on hover.
+ */
+function AirReadoutRow({ air }: { air: AirReadout }) {
+  const leftovers = air.leftovers?.length ?? 0;
+  return (
+    <div className="readout">
+      <span className="readout__label">If OBS starts</span>
+      <span className="readout__value" title={air.meaning}>
+        <span className={`lamp ${AIR_LAMP[air.state]}`} />
+        {air.label}
+        {leftovers > 0 ? ` · ${leftovers} not made here` : null}
+      </span>
+    </div>
   );
 }

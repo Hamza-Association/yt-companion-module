@@ -45,7 +45,10 @@ export interface ResolvedPlan {
    * (thumbnail, game id, etc.) are preserved from the GET.
    */
   broadcast: BroadcastResource;
-  /** The categoryId to set (videos.update snippet.categoryId), or null to leave untouched. */
+  /**
+   * The categoryId to set — on the broadcast's `snippet.categoryId`, with `videos.update` as the
+   * fallback (PRD-18, `youtube/category.ts`) — or null to leave untouched.
+   */
   categoryId: string | null;
   /** The stream to bind (liveBroadcasts.bind streamId), or null to leave untouched. */
   streamBoundId: string | null;

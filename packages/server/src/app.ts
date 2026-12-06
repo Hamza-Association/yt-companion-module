@@ -11,6 +11,7 @@ import { categoriesRouter } from "./routes/categories.js";
 import { streamsRouter } from "./routes/streams.js";
 import { targetRouter } from "./routes/target.js";
 import { broadcastsRouter } from "./routes/broadcasts.js";
+import { prepareAndGoRouter } from "./routes/prepareAndGo.js";
 import { ingestionRouter } from "./routes/ingestion.js";
 import { webhookRouter } from "./routes/webhook.js";
 import { serviceRouter } from "./routes/service.js";
@@ -323,6 +324,8 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
   app.use("/api/dashboard/categories", categoriesRouter(ctx));
   app.use("/api/dashboard/streams", streamsRouter(ctx));
   app.use("/api/dashboard/target", targetRouter(ctx));
+  // Ahead of the broadcasts router, so its `/:id` routes can never read "prepare-and-go" as an id.
+  app.use("/api/dashboard/broadcasts/prepare-and-go", prepareAndGoRouter(ctx));
   app.use("/api/dashboard/broadcasts", broadcastsRouter(ctx));
   app.use("/api/dashboard/ingestion", ingestionRouter(ctx));
   app.use("/api/dashboard/webhook", webhookRouter(ctx));

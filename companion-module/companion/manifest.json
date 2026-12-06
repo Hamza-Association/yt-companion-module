@@ -4,10 +4,10 @@
 	"name": "yt-companion-middleware",
 	"shortname": "ytmeta",
 	"description": "YouTube Live metadata control middleware — presets, on-air state, and Arabic-safe title/label images.",
-	"version": "2.5.0",
+	"version": "2.6.0",
 	"license": "MIT",
-	"repository": "git+https://github.com/H7ioo/yt-companion-middleware.git",
-	"bugs": "https://github.com/H7ioo/yt-companion-middleware/issues",
+	"repository": "git+https://github.com/Hamza-Association/yt-companion-module.git",
+	"bugs": "https://github.com/Hamza-Association/yt-companion-module/issues",
 	"maintainers": [
 		{
 			"name": "Omar",

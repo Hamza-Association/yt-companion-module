@@ -63,7 +63,7 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
           );
           return { data: { items: byId } };
         }
-        // `active` resolves; `persistent` comes back empty, so an absent broadcast walks the full
+        // `active` resolves; anything else comes back empty, so an absent broadcast walks the full
         // resolveTarget fallback chain and ends in NO_TARGET_FOUND.
         const matches = params.broadcastStatus === "active";
         return { data: { items: matches ? items() : [] } };
@@ -1169,5 +1169,26 @@ describe("preparing a broadcast is a deliberate press, never a side effect", () 
 
     const listed = await call("GET", "/api/dashboard/broadcasts/prepared");
     expect(listed.body.map((p: { id: string }) => p.id)).toEqual(["made-1"]);
+  });
+});
+
+/**
+ * PRD-18. Mounted beside the broadcasts router, so what only shows up here is that the path
+ * reaches its own handler rather than a broadcasts `/:id` route. The fake's list never shows the
+ * bind, as YouTube's can lag it, so the second press also proves a sequential press reuses.
+ */
+describe("prepare and go through the real route table (PRD-18)", () => {
+  it("makes one broadcast on the first press and reuses it on the second", async () => {
+    h.state.broadcast = null; // idle: nothing on air, so the press has something to prepare
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s1" });
+    const id = await createPreset({ title: "Tonight", privacyStatus: "unlisted" });
+
+    const first = await call("POST", "/api/dashboard/broadcasts/prepare-and-go", { presetId: id });
+    expect(first.status).toBe(200);
+    expect(first.body.go).toMatchObject({ state: "ready", reused: false, broadcast: { id: "made-1" } });
+
+    const second = await call("POST", "/api/dashboard/broadcasts/prepare-and-go", { presetId: id });
+    expect(second.body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "made-1" } });
+    expect(h.state.inserts).toHaveLength(1);
   });
 });

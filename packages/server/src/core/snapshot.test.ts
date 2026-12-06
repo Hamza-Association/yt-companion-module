@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { changeSignature, resolveDisplayLabel, type DashboardState } from "./snapshot.js";
 import type { JsonStore } from "../storage/jsonStore.js";
 import type { Preset, PreparedBroadcast, Store } from "../storage/schema.js";
-import { describeTargetState, summarizePrepared } from "@app/shared";
+import { describeAir, describeTargetState, summarizePrepared, type AirSnapshot } from "@app/shared";
 
 /** Minimal JsonStore stand-in exposing just the presets `resolveDisplayLabel` reads. */
 function storeWith(presets: Preset[]): JsonStore {
@@ -47,6 +47,7 @@ function state(over: Partial<DashboardState> = {}): DashboardState {
     apiEnabled: true,
     fillRequest: null,
     targetConflict: null,
+    air: null,
     ...over,
   };
 }
@@ -237,5 +238,25 @@ describe("changeSignature and the prepared readout (issue 063)", () => {
       state({ prepared: summarizePrepared([record({ id: "b2" })], NOW) }),
     );
     expect(second).not.toBe(first);
+  });
+});
+
+// PRD-18: a key showing "Nothing will air" has to turn the moment that stops being true, and a
+// Studio leftover appearing on the key has to reach the deck without waiting for another field.
+describe("changeSignature and the air readout (PRD-18)", () => {
+  const air = (over: Partial<AirSnapshot> = {}) =>
+    describeAir({ state: "nothing", id: null, title: null, leftovers: [], ...over });
+
+  it("changes when the air state moves", () => {
+    expect(changeSignature(state({ air: air() }))).not.toBe(
+      changeSignature(state({ air: air({ state: "will-air", id: "b1", title: "Tonight" }) })),
+    );
+  });
+
+  it("changes when a leftover appears on the key, with the state unchanged", () => {
+    const leftover = { id: "studio", title: "Last week", privacyStatus: "public", autoStart: true };
+    expect(changeSignature(state({ air: air({ state: "contested" }) }))).not.toBe(
+      changeSignature(state({ air: air({ state: "contested", leftovers: [leftover] }) })),
+    );
   });
 });

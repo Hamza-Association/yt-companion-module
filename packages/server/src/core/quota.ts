@@ -9,15 +9,40 @@ const QUOTA_WARN_PERCENT = 90;
 /**
  * Cost-weighted YouTube Data API quota tracking.
  *
- * YouTube bills per method, not per call: reads (`list`) cost 1 unit, writes
- * (`update`/`bind`/`insert`) cost 50. The default daily budget is 10,000 units and it
- * resets at midnight US-Pacific. This tracker records the *attempted* cost of every call
- * we make so the dashboard and Companion can warn before the budget runs out mid-stream.
+ * YouTube bills per method, not per kind of call. The default daily budget is 10,000 units and
+ * it resets at midnight US-Pacific. This tracker records the *attempted* cost of every call we
+ * make so the dashboard and Companion can warn before the budget runs out mid-stream.
  *
  * Recording on attempt (rather than only on success) is deliberately conservative — YouTube
- * charges for most rejected requests too, and over-counting is safer than a surprise 403.
+ * charges for most rejected requests too, and over-counting is safer than a surprise 403. The
+ * known cost of that choice: a call refused before it reaches YouTube at all (an OAuth failure
+ * such as `invalid_client` or `invalid_grant` while refreshing the token) is still counted,
+ * though YouTube never billed it. Left that way on purpose (PRD-18): the meter errs high, and the
+ * auth failure is already the louder signal.
  */
-export const QUOTA_COST = { read: 1, write: 50 } as const;
+
+/**
+ * What each method this app calls costs, from YouTube's quota table
+ * (developers.google.com/youtube/v3/determine_quota_cost, read 2026-12-06; PRD-18).
+ *
+ * Per method rather than "read 1, write 50": that split was the old table, and it charged a
+ * preset apply — one `liveBroadcasts.update` — fifty times what YouTube does. Every live-streaming
+ * method is now 1 unit; only the video write is still 50, which is what makes the category
+ * fallback (`videos.update`) the expensive part of any press that needs it.
+ */
+export const QUOTA_COST = {
+  "liveBroadcasts.list": 1,
+  "liveBroadcasts.insert": 1,
+  "liveBroadcasts.update": 1,
+  "liveBroadcasts.bind": 1,
+  "liveBroadcasts.delete": 1,
+  "liveStreams.list": 1,
+  "videos.list": 1,
+  "videos.update": 50,
+} as const;
+
+/** A YouTube method this app calls and meters. */
+export type QuotaMethod = keyof typeof QUOTA_COST;
 
 // QuotaSnapshot is part of the shared API contract (surfaced on the dashboard state).
 export type { QuotaSnapshot } from "@app/shared";
@@ -157,23 +182,20 @@ export function instrumentQuota(yt: youtube_v3.Youtube, tracker: QuotaTracker): 
     }) as T;
 
   const b = yt.liveBroadcasts;
-  b.list = meter(b.list.bind(b), QUOTA_COST.read);
-  b.update = meter(b.update.bind(b), QUOTA_COST.write);
-  b.bind = meter(b.bind.bind(b), QUOTA_COST.write);
-  // Creating a broadcast is a 50-unit write like the rest (issue 062). Uninstrumented, the two
-  // writes a preparation costs were invisible to the budget the dashboard prints — and a
-  // preparation is the most expensive thing an operator does in one press.
-  b.insert = meter(b.insert.bind(b), QUOTA_COST.write);
-  // Retiring a ghost is a write too (issue 064). A sweep that removed a dozen would otherwise
-  // spend 600 units the dashboard never printed — on the very day the channel was full, which is
-  // the day the budget is most worth reading.
-  b.delete = meter(b.delete.bind(b), QUOTA_COST.write);
+  b.list = meter(b.list.bind(b), QUOTA_COST["liveBroadcasts.list"]);
+  b.update = meter(b.update.bind(b), QUOTA_COST["liveBroadcasts.update"]);
+  b.bind = meter(b.bind.bind(b), QUOTA_COST["liveBroadcasts.bind"]);
+  // Instrumented so a preparation shows up in the budget the dashboard prints (issue 062).
+  b.insert = meter(b.insert.bind(b), QUOTA_COST["liveBroadcasts.insert"]);
+  // And a cleanup sweep (issue 064): it runs on the very day the channel was full, which is the
+  // day the budget is most worth reading.
+  b.delete = meter(b.delete.bind(b), QUOTA_COST["liveBroadcasts.delete"]);
   const v = yt.videos;
-  v.list = meter(v.list.bind(v), QUOTA_COST.read);
-  v.update = meter(v.update.bind(v), QUOTA_COST.write);
+  v.list = meter(v.list.bind(v), QUOTA_COST["videos.list"]);
+  v.update = meter(v.update.bind(v), QUOTA_COST["videos.update"]);
   if (yt.liveStreams) {
     const s = yt.liveStreams;
-    s.list = meter(s.list.bind(s), QUOTA_COST.read);
+    s.list = meter(s.list.bind(s), QUOTA_COST["liveStreams.list"]);
   }
 
   return yt;

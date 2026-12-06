@@ -350,7 +350,7 @@ export const api = {
     list: () => req<BroadcastListing>("/api/dashboard/broadcasts"),
     /** What this app created, newest first. Free — an ownership record, not a YouTube read. */
     prepared: () => req<PreparedBroadcast[]>("/api/dashboard/broadcasts/prepared"),
-    /** Creates tonight's broadcast and binds it to the existing key — 100 quota units (issue 062). */
+    /** Creates tonight's broadcast and binds it to the existing key — 2 quota units (issue 062, PRD-18). */
     prepare: (input: PrepareInput) =>
       req<{ prepared: PreparedBroadcast; quotaUnits: number; warning: string | null }>(
         "/api/dashboard/broadcasts/prepare",
