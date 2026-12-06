@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import http from "node:http";
 import os from "node:os";
 import { describe, expect, it, vi } from "vitest";
-import { runOAuthFlow, OAUTH_SCOPES } from "./oauthFlow.js";
+import { runOAuthFlow, OAUTH_SCOPES, OAUTH_TIMEOUT_MS } from "./oauthFlow.js";
 import { AppError } from "../core/errors.js";
 
 // A test port distinct from the real 53682 so the suite never fights a running app for the port.
@@ -246,6 +246,96 @@ describe("runOAuthFlow protections", () => {
       oauthFactory: factory,
     });
     expect(result).toEqual({ refreshToken: "rt-second" });
+  });
+
+  it("does not let the consent timer kill an exchange already under way", async () => {
+    // Consent at 4:59, then a slow token exchange. The timer must not reset the tab and throw
+    // away the refresh token Google has just issued. Only the flow's own timer is faked: the
+    // sockets keep real time.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { factory } = fakeOAuth("rt-late");
+      let exchangeStarted: () => void = () => {};
+      const started = new Promise<void>((r) => (exchangeStarted = r));
+      let finishExchange: () => void = () => {};
+      const answered = new Promise<void>((r) => (finishExchange = r));
+      const slow: typeof factory = (...args) => {
+        const client = factory(...args);
+        return {
+          ...client,
+          getToken: async (code: string, verifier?: string) => {
+            exchangeStarted();
+            await answered;
+            return client.getToken(code, verifier);
+          },
+        };
+      };
+      let browser: Promise<{ status: number }> = Promise.resolve({ status: 0 });
+      const flow = runOAuthFlow({
+        ...base,
+        oauthFactory: slow,
+        openBrowser: (url) => {
+          browser = callback({ code: "c", state: stateOf(url) }).catch(() => ({ status: -1 }));
+        },
+      });
+      await started;
+
+      vi.advanceTimersByTime(OAUTH_TIMEOUT_MS + 60_000);
+      finishExchange();
+
+      await expect(flow).resolves.toEqual({ refreshToken: "rt-late" });
+      expect(await browser).toEqual({ status: 200 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses to start when another program holds the port on ::1, instead of waiting on a catcher the browser may never reach", async () => {
+    // A browser that resolves localhost to ::1 would hand the code to that program, and the flow
+    // would sit out its whole timeout.
+    const squatter = http.createServer((_req, res) => res.end("not the app"));
+    const onV6 = await new Promise<boolean>((resolve) => {
+      squatter.once("error", () => resolve(false));
+      squatter.listen(TEST_PORT, "::1", () => resolve(true));
+    });
+    // No IPv6 loopback on this host: there is nothing to squat on.
+    if (!onV6) return;
+    try {
+      const opened = vi.fn();
+      const err = await runOAuthFlow({
+        ...base,
+        openBrowser: opened,
+        oauthFactory: fakeOAuth("rt").factory,
+        timeoutMs: 2000,
+      }).catch((e) => e);
+
+      expect(err.code).toBe("OAUTH_FAILED");
+      expect(err.message).toMatch(/in use by another program/);
+      expect(opened).not.toHaveBeenCalled();
+      // And the IPv4 half is let go, so the next press can start cleanly.
+      expect(await reachable("127.0.0.1", TEST_PORT)).toBe(false);
+    } finally {
+      await new Promise<void>((r) => squatter.close(() => r()));
+    }
+  });
+
+  it("says another program holds the port when no sign-in from this app is waiting", async () => {
+    // The CLI helper scripts/get-refresh-token.mjs listens on the same port, for one.
+    const squatter = http.createServer((_req, res) => res.end("not the app"));
+    await new Promise<void>((r) => squatter.listen(TEST_PORT, "127.0.0.1", () => r()));
+    try {
+      const err = await runOAuthFlow({
+        ...base,
+        openBrowser: () => {},
+        oauthFactory: fakeOAuth("rt").factory,
+      }).catch((e) => e);
+
+      expect(err.code).toBe("OAUTH_FAILED");
+      expect(err.message).toMatch(/in use by another program/);
+      expect(err.message).not.toMatch(/still waiting/);
+    } finally {
+      await new Promise<void>((r) => squatter.close(() => r()));
+    }
   });
 
   it("says a sign-in is already waiting when the port is taken, not a raw socket error", async () => {

@@ -41,7 +41,13 @@ const authUrl = oauth2.generateAuthUrl({
   state,
 });
 
-const server = http.createServer(async (req, res) => {
+/** Every listener the redirect may land on: 127.0.0.1, and ::1 where the host has it. */
+const servers = [];
+const closeAll = () => {
+  for (const s of servers) s.close();
+};
+
+const onRequest = async (req, res) => {
   if (!req.url?.startsWith("/oauth2callback")) {
     res.writeHead(404).end();
     return;
@@ -72,12 +78,41 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(500).end("Token exchange failed. Check the terminal.");
     console.error(err);
   } finally {
-    server.close();
+    closeAll();
   }
-});
+};
 
-// Loopback only: the redirect comes from a browser on this machine, never from the network.
-server.listen(PORT, "127.0.0.1", () => {
+const printUrl = () => {
   console.log("Open this URL in your browser (must be the channel's Google account):\n");
   console.log(authUrl + "\n");
+};
+
+const portBusy = (err) => {
+  console.error(
+    err.code === "EADDRINUSE"
+      ? `Port ${PORT} is in use (is the app's own Connect still waiting?). Close it and run this again.`
+      : `Could not listen on port ${PORT}: ${err.message}`,
+  );
+  closeAll();
+  process.exitCode = 1;
+};
+
+// Loopback only: the redirect comes from a browser on this machine, never from the network. Both
+// families, as in src/youtube/oauthFlow.ts: the redirect URI says `localhost`, which a browser may
+// resolve to ::1, and a code sent there with nothing listening is lost.
+const v4 = http.createServer(onRequest);
+v4.on("error", portBusy);
+v4.listen(PORT, "127.0.0.1", () => {
+  servers.push(v4);
+  const v6 = http.createServer(onRequest);
+  v6.on("error", (err) => {
+    // No IPv6 loopback on this host — the IPv4 listener is enough. Anything else, such as the
+    // port taken on ::1, would swallow the redirect, so stop.
+    if (err.code === "EADDRNOTAVAIL" || err.code === "EAFNOSUPPORT") printUrl();
+    else portBusy(err);
+  });
+  v6.listen(PORT, "::1", () => {
+    servers.push(v6);
+    printUrl();
+  });
 });

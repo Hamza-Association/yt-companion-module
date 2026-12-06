@@ -99,6 +99,28 @@ function sameState(given: string | null, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * Loopback ports a flow in this process is listening on right now. A port-in-use error is only
+ * "another sign-in is still waiting" when one of these holds it; anything else holding the port
+ * is another program — the CLI helper `scripts/get-refresh-token.mjs` uses the same one.
+ */
+const portsHeldHere = new Set<number>();
+
+/** What to tell the operator when the catcher cannot listen. */
+function listenFailure(err: NodeJS.ErrnoException, port: number): string {
+  if (err.code !== "EADDRINUSE") return `Could not start the loopback catcher: ${err.message}`;
+  if (portsHeldHere.has(port)) {
+    return (
+      "Another YouTube sign-in is still waiting in the browser — finish or close it, " +
+      "wait a few minutes, then press Connect again."
+    );
+  }
+  return (
+    `Port ${port} on this computer is in use by another program, so the YouTube sign-in has ` +
+    "nowhere to land. Close that program (a get-refresh-token script left running, for " +
+    "example) and press Connect again."
+  );
+}
 
 /**
  * Runs the consent → code → token exchange and resolves with the refresh token. Rejects with an
@@ -121,7 +143,9 @@ function sameState(given: string | null, expected: string): boolean {
  *   clients — and both loopback families are covered because a browser may resolve `localhost`
  *   to either.
  *
- * And it gives up after {@link OAUTH_TIMEOUT_MS}, so an abandoned consent tab frees the port.
+ * And it gives up after {@link OAUTH_TIMEOUT_MS}, so an abandoned consent tab frees the port. The
+ * limit is on the operator, not on Google: once the code is back the timer stops, and the token
+ * exchange runs to its own end.
  */
 export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshToken: string }> {
   const { clientId, clientSecret, openBrowser } = deps;
@@ -148,6 +172,7 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
   return await new Promise<{ refreshToken: string }>((resolve, reject) => {
     let done = false;
     let exchanging = false;
+    let holdingPort = false;
     const servers: http.Server[] = [];
     let timer: NodeJS.Timeout | null = null;
 
@@ -155,10 +180,17 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
       if (done) return;
       done = true;
       if (timer) clearTimeout(timer);
+      if (holdingPort) portsHeldHere.delete(port);
       for (const server of servers) {
         server.closeAllConnections?.();
         server.close();
       }
+    };
+
+    /** The catcher could not listen: let go of whatever did bind, and say why. */
+    const failToListen = (err: NodeJS.ErrnoException) => {
+      close();
+      reject(new AppError("OAUTH_FAILED", listenFailure(err, port)));
     };
 
     const onRequest: http.RequestListener = (req, res) => {
@@ -196,6 +228,11 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
         return;
       }
       exchanging = true;
+      // Consent is in. The timer was for an operator who never came back, and they have: left
+      // armed, it fired on a consent at 4:59 with a slow exchange, reset the tab and threw away
+      // the refresh token Google had just issued.
+      if (timer) clearTimeout(timer);
+      timer = null;
       void (async () => {
         try {
           const { tokens } = await oauth.getToken(code, pkce.verifier);
@@ -223,6 +260,7 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
     };
 
     const start = () => {
+      if (exchanging) return;
       timer = setTimeout(() => {
         close();
         reject(
@@ -244,26 +282,23 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
     };
 
     // IPv4 loopback is the one that must work. IPv6 loopback is added beside it when the host
-    // has one, and its absence (IPv6 disabled, or the port taken on ::1 only) is not a failure.
+    // has one, and only its absence is not a failure. The port taken on ::1 is: a browser that
+    // resolves localhost to ::1 would hand the code to whatever holds it, and the flow would sit
+    // out its whole timeout waiting for a redirect that went elsewhere.
     const v4 = http.createServer(onRequest);
     servers.push(v4);
-    v4.on("error", (err: NodeJS.ErrnoException) => {
-      close();
-      reject(
-        new AppError(
-          "OAUTH_FAILED",
-          err.code === "EADDRINUSE"
-            ? "Another YouTube sign-in is still waiting in the browser — finish or close it, " +
-              "wait a few minutes, then press Connect again."
-            : `Could not start the loopback catcher: ${err.message}`,
-        ),
-      );
-    });
+    v4.on("error", failToListen);
     v4.listen(port, "127.0.0.1", () => {
+      holdingPort = true;
+      portsHeldHere.add(port);
       const v6 = http.createServer(onRequest);
-      v6.on("error", () => {
-        /* no IPv6 loopback here — the IPv4 listener is enough */
-        start();
+      v6.on("error", (err: NodeJS.ErrnoException) => {
+        if (err.code === "EADDRNOTAVAIL" || err.code === "EAFNOSUPPORT") {
+          // No IPv6 loopback on this host — the IPv4 listener is enough.
+          start();
+          return;
+        }
+        failToListen(err);
       });
       v6.listen(port, "::1", () => {
         servers.push(v6);
