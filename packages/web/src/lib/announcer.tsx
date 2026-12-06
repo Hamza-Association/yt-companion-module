@@ -15,6 +15,9 @@ const text: Record<Politeness, string> = { polite: "", assertive: "" };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
+/** How long a sentence stays in its region after it is read, so old news is not found there later. */
+const HOLD_MS = 10_000;
+
 export function announce(message: string, politeness: Politeness = "polite"): void {
   // Cleared first, then set on the next tick, so the same sentence twice is read twice.
   text[politeness] = "";
@@ -22,6 +25,11 @@ export function announce(message: string, politeness: Politeness = "polite"): vo
   setTimeout(() => {
     text[politeness] = message;
     emit();
+    setTimeout(() => {
+      if (text[politeness] !== message) return;
+      text[politeness] = "";
+      emit();
+    }, HOLD_MS);
   }, 60);
 }
 

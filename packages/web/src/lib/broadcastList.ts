@@ -60,9 +60,13 @@ export function privacyWord(privacy: string | null): string {
 
 export type VerdictTone = "will-air" | "warning";
 
-/** Warning when the app cannot name one broadcast that airs: contested, key unknown, or none. */
+/**
+ * Warning when the app cannot name one broadcast that airs: contested, key unknown, or none. A
+ * broadcast on air settles it whatever the key setting says: what airs is what is airing.
+ */
 export function verdictTone(listing: BroadcastListing): VerdictTone {
   if (listing.contested) return "warning";
+  if (listing.entries.some((e) => e.isLive)) return "will-air";
   if (listing.encoderSource === "unknown" || listing.encoderSource === "dangling") return "warning";
   if (!listing.entries.some((e) => e.willAir)) return "warning";
   return "will-air";

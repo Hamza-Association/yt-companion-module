@@ -102,22 +102,27 @@ export function BroadcastList({ manage = false }: { manage?: boolean }) {
             {title}
           </h2>
         </CardTitle>
-        <CardDescription>{description}</CardDescription>
+        <CardDescription className="grid gap-1">
+          <span>{description}</span>
+          {apiKnown && apiOn && (
+            // Stated so nobody puts the list on a timer unknowingly (issue 057).
+            <span className="text-xs">
+              {listing ? (
+                <>
+                  Read on demand, never on a timer. The last read cost <span>{listing.quotaUnits} quota units</span>.
+                </>
+              ) : (
+                "Read on demand, never on a timer. Each read costs about 3 quota units."
+              )}
+            </span>
+          )}
+        </CardDescription>
         {apiKnown && apiOn && (
-          <CardAction className="flex flex-col items-end gap-1">
+          <CardAction>
             <Button size="sm" variant="outline" onClick={() => void readBroadcasts()} disabled={store.reading}>
               {store.reading ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" aria-hidden />}
               {store.reading ? "Reading…" : "Refresh list"}
             </Button>
-            <span className="text-xs text-muted-foreground">
-              {listing ? (
-                <>
-                  Last read: <span>{listing.quotaUnits} quota units</span>
-                </>
-              ) : (
-                "Each read costs about 3 quota units"
-              )}
-            </span>
           </CardAction>
         )}
       </CardHeader>
@@ -300,9 +305,10 @@ function BroadcastRow({
           </span>
           <span id={`${id}-facts`} className="flex flex-wrap gap-x-1.5 text-muted-foreground">
             {facts.map((f, i) => (
+              // The dot trails its fact, so a wrapped line never starts with one.
               <span key={i} className="whitespace-nowrap">
-                {i > 0 && <span aria-hidden className="pr-1.5">·</span>}
                 {i === 1 ? <Bidi>{f}</Bidi> : f}
+                {i < facts.length - 1 && <span aria-hidden className="pl-1.5">·</span>}
               </span>
             ))}
           </span>

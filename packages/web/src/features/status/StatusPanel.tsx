@@ -60,7 +60,7 @@ function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
           {state.status.noTarget ? (
             "No broadcast — create or go live on YouTube"
           ) : state.status.title ? (
-            <Bidi className="text-foreground">{state.status.title}</Bidi>
+            <Bidi className="block text-foreground">{state.status.title}</Bidi>
           ) : (
             "No metadata cached yet"
           )}
@@ -80,7 +80,7 @@ function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
           </p>
           {air.title && (air.state === "on-air" || air.state === "will-air") && (
             <p className="mt-1">
-              <Bidi>{air.title}</Bidi>
+              <Bidi className="block">{air.title}</Bidi>
             </p>
           )}
           {suffix && <p className="mt-1 text-warning">{suffix}</p>}
@@ -94,7 +94,7 @@ function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
         </p>
         {state.target.title && (
           <p className="mt-1">
-            <Bidi>{state.target.title}</Bidi>
+            <Bidi className="block">{state.target.title}</Bidi>
           </p>
         )}
         {/* "Not known yet" carries its advice in plain sight: wait before pressing anything that writes. */}
@@ -105,7 +105,7 @@ function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
         <p className="font-medium">{state.prepared.label}</p>
         {state.prepared.title && (
           <p className="mt-1">
-            <Bidi>{state.prepared.title}</Bidi>
+            <Bidi className="block">{state.prepared.title}</Bidi>
           </p>
         )}
         {state.prepared.scheduledStartTime && (

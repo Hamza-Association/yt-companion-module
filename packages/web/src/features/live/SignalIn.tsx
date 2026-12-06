@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Bidi } from "@/components/bidi";
 import { cn } from "@/lib/utils";
 import { api, type IngestionReadout } from "../../api.js";
@@ -58,16 +59,27 @@ export function SignalIn() {
         </CardTitle>
         <CardDescription>Is the encoder's video reaching YouTube on the key?</CardDescription>
         <CardAction>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void check()}
-            disabled={!d.apiKnown || paused || checking}
-            aria-describedby="signal-check-hint"
-          >
-            {checking ? <Spinner data-icon="inline-start" /> : <Activity data-icon="inline-start" aria-hidden />}
-            {checking ? "Checking…" : "Check now"}
-          </Button>
+          {/* The hint is the button's description and its tooltip; the footer states the cost to everyone. */}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void check()}
+                disabled={!d.apiKnown || paused || checking}
+                aria-describedby="signal-check-hint"
+              >
+                {checking ? <Spinner data-icon="inline-start" /> : <Activity data-icon="inline-start" aria-hidden />}
+                {checking ? "Checking…" : "Check now"}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className="max-w-64">
+              {CHECK_HINT}
+            </TooltipContent>
+          </Tooltip>
+          <span id="signal-check-hint" className="sr-only">
+            {CHECK_HINT}
+          </span>
         </CardAction>
       </CardHeader>
       <CardContent className="grid gap-3 text-sm">
@@ -96,8 +108,7 @@ export function SignalIn() {
           </p>
         )}
       </CardContent>
-      <CardFooter className="flex-col items-start gap-1 text-xs text-muted-foreground">
-        <p id="signal-check-hint">{CHECK_HINT}</p>
+      <CardFooter className="text-xs text-muted-foreground">
         <p>{SIGNAL_COST_NOTE}</p>
       </CardFooter>
     </Card>

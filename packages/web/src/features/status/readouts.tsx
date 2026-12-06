@@ -58,11 +58,7 @@ export function AirGlance({ state, now, className }: { state: DashboardState; no
       <span className={cn("shrink-0 font-medium", urgent ? "text-urgent-foreground" : TONE_TEXT[look.tone === "muted" ? "neutral" : look.tone])}>
         {air.label}
       </span>
-      {air.title && (air.state === "on-air" || air.state === "will-air") && (
-        <span className="min-w-0 truncate text-muted-foreground">
-          · <Bidi>{air.title}</Bidi>
-        </span>
-      )}
+      {air.title && (air.state === "on-air" || air.state === "will-air") && <GlanceTitle title={air.title} />}
       {suffix && <span className={cn("shrink-0", urgent ? "text-urgent-foreground/85" : "text-warning")}>· {suffix}</span>}
     </div>
   );
@@ -77,11 +73,22 @@ export function TargetGlance({ state, className }: { state: DashboardState; clas
       <span className="shrink-0 text-muted-foreground">Target</span>
       <ToneIcon icon={look.icon} tone={look.tone} />
       <span className="shrink-0 font-medium">{t.label}</span>
-      {t.title && (
-        <span className="min-w-0 truncate text-muted-foreground">
-          · <Bidi>{t.title}</Bidi>
-        </span>
-      )}
+      {t.title && <GlanceTitle title={t.title} />}
     </div>
+  );
+}
+
+/**
+ * A title cut to fit, cut at its own end: the isolate truncates itself, so an Arabic title keeps
+ * its first words and loses its last, with the ellipsis on its left.
+ */
+function GlanceTitle({ title }: { title: string }) {
+  return (
+    <>
+      <span aria-hidden className="shrink-0 text-muted-foreground">
+        ·
+      </span>
+      <Bidi className="min-w-0 truncate text-muted-foreground">{title}</Bidi>
+    </>
   );
 }

@@ -32,16 +32,18 @@ export function SiteHeader() {
   const page = NAV_PAGES.find((p) => (p.path === "/" ? pathname === "/" : pathname.startsWith(p.path)));
   const stale = isOutOfDate(d.liveness);
 
-  const glance = d.state && (
-    <div
-      className={cn("flex min-w-0 flex-wrap items-center gap-2", stale && "opacity-70")}
-      aria-label={stale ? "At a glance — last known, may be out of date" : "At a glance"}
-      role="group"
-    >
-      <AirGlance state={d.state} now={now} className="max-w-full" />
-      <TargetGlance state={d.state} className="max-w-full" />
-    </div>
-  );
+  // In the bar the two share one line and the titles give way; in their own row they may wrap.
+  const glance = (inBar: boolean) =>
+    d.state && (
+      <div
+        className={cn("flex min-w-0 items-center gap-2", inBar ? "flex-nowrap" : "flex-wrap", stale && "opacity-70")}
+        aria-label={stale ? "At a glance — last known, may be out of date" : "At a glance"}
+        role="group"
+      >
+        <AirGlance state={d.state} now={now} className={inBar ? "max-w-1/2 shrink-0" : "max-w-full"} />
+        <TargetGlance state={d.state} className={inBar ? "shrink" : "max-w-full"} />
+      </div>
+    );
 
   return (
     <header className="sticky top-0 z-20 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
@@ -51,7 +53,7 @@ export function SiteHeader() {
         <h1 className="shrink-0 text-base font-medium">{page?.label ?? "Live"}</h1>
         <OnAirTally state={d.state} className="ml-1" />
         {/* Mid-size screens: the glance fits in the bar. */}
-        <div className="ml-2 hidden min-w-0 flex-1 lg:flex xl:hidden">{glance}</div>
+        <div className="ml-2 hidden min-w-0 flex-1 lg:flex xl:hidden">{glance(true)}</div>
         <div className="ml-auto flex items-center gap-1">
           <Sheet>
             <SheetTrigger asChild>
@@ -72,7 +74,7 @@ export function SiteHeader() {
         </div>
       </div>
       {/* Narrow screens: the glance gets its own row, so it is never behind a press. */}
-      {glance && <div className="border-t px-4 py-2 lg:hidden">{glance}</div>}
+      {d.state && <div className="border-t px-4 py-2 lg:hidden">{glance(false)}</div>}
     </header>
   );
 }
