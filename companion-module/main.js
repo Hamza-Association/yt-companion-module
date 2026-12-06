@@ -11,12 +11,17 @@ import {
 	categoryChoices,
 	COMPANION_COLORS,
 	formatLastError,
+	GO_WORKING,
+	goBody,
+	goVariables,
+	hasStudioLeftover,
 	healthColor,
 	isLinkDown,
 	joinUrl,
 	linkVariables,
 	mapVariables,
 	nextApiEnabled,
+	nothingWillAir,
 	offAirRefusal,
 	prepareBody,
 	presetButtons,
@@ -42,6 +47,8 @@ const FEEDBACK_IDS = [
 	'active_preset',
 	'link_down',
 	'prepared_state',
+	'nothing_will_air',
+	'studio_leftover',
 ]
 
 /**
@@ -134,6 +141,8 @@ class YtMiddlewareInstance extends InstanceBase {
 	link = 'disconnected'
 	/** @type {string | undefined} set while the server is refusing this module's credential */
 	authError = undefined
+	/** @type {string} the last prepare-and-go answer (PRD-18): ''/working/ready/refused/failed */
+	goState = ''
 
 	/** @param {ModuleConfig} config */
 	async init(config) {
@@ -323,6 +332,49 @@ class YtMiddlewareInstance extends InstanceBase {
 			this.log('error', `${path} failed: ${message}`)
 			this.setVariableValues({ last_error: formatLastError({ message: `${path} failed: ${message}` }) })
 		}
+	}
+
+	/**
+	 * Asks the middleware to make sure the show will air (PRD-18), and records its answer on
+	 * `$(ytmeta:go_state)`.
+	 *
+	 * The answer is what a button's next step, OBS Start Streaming, is gated on. That is why it is
+	 * awaited (a sequential Action Group waits for this callback before the next step), and why
+	 * anything short of the server saying `ready` in words, a dropped connection included, reads
+	 * `failed`.
+	 * @param {Record<string, any>} body
+	 */
+	async prepareAndGo(body) {
+		const path = '/api/dashboard/broadcasts/prepare-and-go'
+		try {
+			const res = await fetch(joinUrl(this.config.url, path), {
+				method: 'POST',
+				headers: this.headers(),
+				body: JSON.stringify(body),
+			})
+			const json = /** @type {any} */ (await res.json().catch(() => ({})))
+			if (!res.ok) this.noteAuthFailure(res.status)
+			const go = goVariables(res.status, json)
+			this.log(go.go_state === 'ready' ? 'info' : 'warn', `prepare_and_go: ${go.go_state} — ${go.go_message}`)
+			this.setGo(go)
+			if (go.go_state !== 'ready') {
+				this.setVariableValues({
+					last_error: formatLastError(json?.error ?? { code: 'GO_REFUSED', message: go.go_message }),
+				})
+			}
+		} catch (err) {
+			const message = errText(err)
+			this.log('error', `${path} failed: ${message}`)
+			this.setGo({ go_state: 'failed', go_message: `Not going live: the app could not be reached (${message}).` })
+			this.setVariableValues({ last_error: formatLastError({ message: `${path} failed: ${message}` }) })
+		}
+	}
+
+	/** @param {{ go_state: string, go_message: string }} go */
+	setGo(go) {
+		this.goState = go.go_state
+		this.setVariableValues(go)
+		this.checkFeedbacks('go_state')
 	}
 
 	/**
@@ -528,7 +580,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'target_conflict_message', name: 'Target conflict explanation' },
 			{
 				variableId: 'target_state',
-				name: 'Where the next press lands (live/pinned/guessed/legacy/unknown/none)',
+				name: 'Where the next press lands (live/pinned/guessed/unknown/none)',
 			},
 			{ variableId: 'target_title', name: 'Title of the broadcast the next press would hit' },
 			{ variableId: 'target_label', name: 'Where the next press lands, in words ("Best guess")' },
@@ -542,6 +594,13 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'prepared_url', name: 'Prepared broadcast share link' },
 			{ variableId: 'prepared_start', name: 'Prepared broadcast scheduled start (ISO)' },
 			{ variableId: 'prepared_id', name: 'Prepared broadcast id' },
+			{ variableId: 'air_state', name: 'If OBS starts now (on-air/will-air/contested/nothing/unknown)' },
+			{ variableId: 'air_label', name: 'If OBS starts now, in words ("Nothing will air")' },
+			{ variableId: 'air_title', name: 'Title of the broadcast that would air' },
+			{ variableId: 'studio_leftovers', name: 'Broadcasts on the OBS key that this app did not make (count)' },
+			{ variableId: 'studio_leftover_title', name: 'Title of the first one (auto-start first)' },
+			{ variableId: 'go_state', name: 'Last prepare-and-go answer (working/ready/refused/failed)' },
+			{ variableId: 'go_message', name: 'Last prepare-and-go answer, in words' },
 			{ variableId: 'last_error', name: 'Last action error (code + message)' },
 			{ variableId: 'dashboard_url', name: 'Dashboard base URL' },
 			{ variableId: 'link', name: 'Server link (connected/connecting/disconnected)' },
@@ -699,6 +758,46 @@ class YtMiddlewareInstance extends InstanceBase {
 				],
 				callback: (fb) => this.latest?.prepared?.state === fb.options.which,
 			},
+			nothing_will_air: {
+				type: 'boolean',
+				name: 'Nothing will air (PRD-18)',
+				description:
+					'True when no upcoming broadcast is both on the key OBS pushes to and set to start on its own, so starting OBS sends video that YouTube puts on nothing. That is what happened in Test 4 with Studio closed. False while the app has not read the channel yet: not known is not nothing. Red, because a show that thinks it is live and is not is the failure this key exists for.',
+				defaultStyle: { bgcolor: COMPANION_COLORS.onAir, color: combineRgb(255, 255, 255) },
+				options: [],
+				callback: () => nothingWillAir(this.latest),
+			},
+			studio_leftover: {
+				type: 'boolean',
+				name: 'Studio leftover on the OBS key (PRD-18)',
+				description:
+					'True when a broadcast this app did not make is attached to the key OBS pushes to. Usually Studio made it when its Stream tab was opened, with the previous show’s title, and often public. YouTube, not this app, decides which of two such broadcasts airs. $(ytmeta:studio_leftover_title) names it. Delete it on the Broadcasts page; the app never deletes it for you.',
+				defaultStyle: { bgcolor: COMPANION_COLORS.apiOff, color: combineRgb(0, 0, 0) },
+				options: [],
+				callback: () => hasStudioLeftover(this.latest),
+			},
+			go_state: {
+				type: 'boolean',
+				name: 'Prepare-and-go answer is… (PRD-18)',
+				description:
+					'True when the last prepare-and-go press ended in the selected state. "Ready" means a broadcast of this app’s is on the OBS key and starting OBS airs it; anything else means OBS must not start. $(ytmeta:go_message) says why.',
+				defaultStyle: { bgcolor: COMPANION_COLORS.onAir, color: combineRgb(255, 255, 255) },
+				options: [
+					{
+						type: 'dropdown',
+						id: 'which',
+						label: 'Answer',
+						default: 'refused',
+						choices: [
+							{ id: 'working', label: 'Working' },
+							{ id: 'ready', label: 'Ready (OBS may start)' },
+							{ id: 'refused', label: 'Refused' },
+							{ id: 'failed', label: 'Failed' },
+						],
+					},
+				],
+				callback: (fb) => this.goState === fb.options.which,
+			},
 			active_preset: {
 				type: 'boolean',
 				name: 'Active preset is…',
@@ -846,6 +945,59 @@ class YtMiddlewareInstance extends InstanceBase {
 						return
 					}
 					return this.prepareBroadcast(body)
+				},
+			},
+			prepare_and_go: {
+				name: 'Prepare and go (make sure the show will air)',
+				description:
+					'Makes sure a broadcast of this app’s is on the OBS key with auto-start on: reuses one already prepared, otherwise creates one from the preset. It never starts OBS. It sets $(ytmeta:go_state) to "ready" only when starting OBS will air that broadcast; it refuses when something public that nothing asked for could air. To start OBS from the same key, put this in an Action Group (Sequential) followed by Logic: If $(ytmeta:go_state) = ready → OBS: Start Streaming. See the help.',
+				options: [
+					{
+						type: 'dropdown',
+						id: 'presetId',
+						label: 'Preset (used only when nothing is prepared yet)',
+						default: '',
+						choices: [{ id: '', label: '— none (reuse only) —' }, ...presetChoices(this.presets)],
+					},
+					{
+						type: 'textinput',
+						id: 'start',
+						label: 'Start time if one is made (now, 19:30, +45m, or a full date and time)',
+						default: 'now',
+						useVariables: true,
+					},
+					{
+						type: 'dropdown',
+						id: 'privacyStatus',
+						label: 'Privacy if one is made',
+						default: '',
+						choices: [
+							{ id: '', label: '— inherit preset —' },
+							{ id: 'public', label: 'public' },
+							{ id: 'unlisted', label: 'unlisted' },
+							{ id: 'private', label: 'private' },
+						],
+					},
+					{ type: 'dropdown', id: 'streamId', label: 'Ingestion key OBS pushes to', default: '', choices: streamChoices(this.streams) },
+				],
+				callback: async (a) => {
+					// First, before anything can fail: a `ready` left over from the last press must never
+					// be what the next step of the group reads.
+					this.setGo(GO_WORKING)
+					const { body, error } = goBody(
+						{
+							presetId: a.options.presetId,
+							privacyStatus: a.options.privacyStatus,
+							streamId: a.options.streamId,
+							start: await this.parseVariablesInString(String(a.options.start ?? '')),
+						},
+						Date.now(),
+					)
+					if (error || !body) {
+						this.setGo({ go_state: 'refused', go_message: error ?? 'Nothing to send.' })
+						return
+					}
+					await this.prepareAndGo(body)
 				},
 			},
 			update: {
@@ -1088,6 +1240,36 @@ class YtMiddlewareInstance extends InstanceBase {
 						options: { which: 'unbound' },
 						style: { bgcolor: COMPANION_COLORS.apiOff, color: black },
 					},
+					linkDownOverlay,
+				],
+			},
+			air_indicator: {
+				type: 'button',
+				category: 'State & controls',
+				name: 'Will anything air? (PRD-18)',
+				style: { text: '$(ytmeta:air_label)', size: 'auto', color: white, bgcolor: COMPANION_COLORS.indicator },
+				steps: [{ down: [], up: [] }],
+				feedbacks: [
+					// Amber for a leftover first, so the red for "nothing" (listed after it) wins when both hold.
+					{ feedbackId: 'studio_leftover', options: {}, style: { bgcolor: COMPANION_COLORS.apiOff, color: black } },
+					{ feedbackId: 'nothing_will_air', options: {}, style: { bgcolor: COMPANION_COLORS.onAir, color: white } },
+					linkDownOverlay,
+				],
+			},
+			go_btn: {
+				type: 'button',
+				category: 'State & controls',
+				name: 'Prepare and go (does not start OBS)',
+				style: { text: 'GO\\n$(ytmeta:go_state)', size: '14', color: white, bgcolor: COMPANION_COLORS.privacy },
+				// Options left at their defaults, as on the prepare key: which preset a new broadcast is
+				// made from, and its privacy, are the operator's to choose. Starting OBS is not in here:
+				// a module preset cannot carry another connection's action. The help shows how to add it.
+				steps: [{ down: [{ actionId: 'prepare_and_go', options: {} }], up: [] }],
+				feedbacks: [
+					{ feedbackId: 'go_state', options: { which: 'working' }, style: { bgcolor: COMPANION_COLORS.busy, color: white } },
+					{ feedbackId: 'go_state', options: { which: 'ready' }, style: { bgcolor: healthColor('ok'), color: white } },
+					{ feedbackId: 'go_state', options: { which: 'refused' }, style: { bgcolor: COMPANION_COLORS.onAir, color: white } },
+					{ feedbackId: 'go_state', options: { which: 'failed' }, style: { bgcolor: COMPANION_COLORS.onAir, color: white } },
 					linkDownOverlay,
 				],
 			},

@@ -3,24 +3,27 @@
  *
  * The operator's actual ask: make tonight's broadcast now, get its link out to the audience, and
  * have the title right on the *first* frame instead of corrected a few seconds after air. That is
- * three YouTube calls in a fixed order, and every one of them is a decision:
+ * two YouTube calls in a fixed order, and every one of them is a decision:
  *
- *   1. `liveBroadcasts.insert` — with the metadata in the insert body. Not inserted blank and
- *      patched afterwards: a patch is a second write that can fail on its own, and the window
- *      between the two is exactly the window where a placeholder title is what the audience sees.
+ *   1. `liveBroadcasts.insert` — with the metadata in the insert body, category included (PRD-18).
+ *      Not inserted blank and patched afterwards: a patch is a second write that can fail on its
+ *      own, and the window between the two is exactly the window where a placeholder title is
+ *      what the audience sees.
  *   2. `liveBroadcasts.bind` — to the **existing** reusable key, the one OBS already holds.
  *      Creating a stream here would mean re-pasting a key into OBS before every show, which is
  *      the chore this whole feature exists to remove. Nothing in this module creates a stream.
- *   3. `videos.update` — category only, and only when one was resolved. Category is not a field
- *      on the broadcast resource, so it cannot ride along in step 1.
  *
- * Cost: 50 units for the insert and 50 for the bind — ~100 per preparation against the 10,000/day
- * budget, plus 50 more when a category is set.
+ * A third call, `videos.update`, happens only when YouTube's answer to the insert does not carry
+ * the category asked for — the fallback `category.ts` explains.
+ *
+ * Cost: 1 unit for the insert and 1 for the bind; 51 more only when the category falls back.
  */
 import type { youtube_v3 } from "googleapis";
 import type { PreparedBroadcast, PrivacyStatus } from "../storage/schema.js";
 import { AppError } from "../core/errors.js";
+import { QUOTA_COST } from "../core/quota.js";
 import { mapYouTubeError } from "./client.js";
+import { categoryOf, isCategoryRefusal, setVideoCategory, type SnippetWithCategory } from "./category.js";
 
 /** Everything the insert needs, already resolved — presets, defaults and templates are the caller's job. */
 export interface PrepareInput {
@@ -66,6 +69,8 @@ export interface PrepareResult {
   broadcast: PreparedBroadcast;
   /** What still needs doing by hand, or null when the whole preparation landed. */
   warning: string | null;
+  /** What the calls this preparation made cost, from YouTube's per-method quota table. */
+  quotaUnits: number;
 }
 
 /** The public link, ready to copy the moment the broadcast exists. */
@@ -78,12 +83,16 @@ export function watchUrlFor(id: string): string {
  * operator's own metadata is *in* the creating request — is assertable without a fake client.
  */
 export function buildInsertBody(input: PrepareInput): youtube_v3.Schema$LiveBroadcast {
+  const snippet: SnippetWithCategory = {
+    title: input.title,
+    description: input.description,
+    scheduledStartTime: input.scheduledStartTime,
+  };
+  // Left out entirely when none was resolved, so YouTube's own default applies — sending null
+  // would be a value, and not one anybody chose.
+  if (input.categoryId !== null) snippet.categoryId = input.categoryId;
   return {
-    snippet: {
-      title: input.title,
-      description: input.description,
-      scheduledStartTime: input.scheduledStartTime,
-    },
+    snippet,
     status: {
       privacyStatus: input.privacyStatus,
       // YouTube rejects an insert that does not declare this. False is the honest answer for a
@@ -97,8 +106,39 @@ export function buildInsertBody(input: PrepareInput): youtube_v3.Schema$LiveBroa
       // in Studio, which is the trip this feature removes.
       enableAutoStart: true,
       enableAutoStop: true,
+      // Off, as OBS's own YouTube integration inserts, and as Test 4's airing broadcasts were
+      // (PRD-18). With it on, YouTube documents a `testing` stage before `live`; auto-start
+      // happened to cope with that in Test 3, but nothing promises it always will.
+      monitorStream: { enableMonitorStream: false },
     },
   };
+}
+
+/**
+ * The insert, with the category retried away if YouTube refuses that one field. A refused insert
+ * created nothing, so the retry cannot put a second broadcast on the channel; any other refusal is
+ * thrown as it came, mapped.
+ */
+async function insertBroadcast(
+  yt: youtube_v3.Youtube,
+  input: PrepareInput,
+  spend: (units: number) => void,
+): Promise<youtube_v3.Schema$LiveBroadcast> {
+  const insert = async (body: youtube_v3.Schema$LiveBroadcast) => {
+    spend(QUOTA_COST["liveBroadcasts.insert"]);
+    return (
+      await yt.liveBroadcasts.insert({
+        part: ["snippet", "status", "contentDetails"],
+        requestBody: body,
+      })
+    ).data;
+  };
+  try {
+    return await insert(buildInsertBody(input));
+  } catch (err) {
+    if (input.categoryId === null || !isCategoryRefusal(err)) throw err;
+    return insert(buildInsertBody({ ...input, categoryId: null }));
+  }
 }
 
 /** Inserts the broadcast, binds it to the existing key, and sets the category if there is one. */
@@ -107,13 +147,15 @@ export async function prepareBroadcast(
   input: PrepareInput,
   opts: PrepareOptions,
 ): Promise<PrepareResult> {
+  // Counted call by call, the way the quota tracker counts them, so the cost the reply states is
+  // what this press spent — including a category fallback, which is the 51 units of it.
+  let quotaUnits = 0;
+  const spend = (units: number) => {
+    quotaUnits += units;
+  };
   let created: youtube_v3.Schema$LiveBroadcast;
   try {
-    const res = await yt.liveBroadcasts.insert({
-      part: ["snippet", "status", "contentDetails"],
-      requestBody: buildInsertBody(input),
-    });
-    created = res.data;
+    created = await insertBroadcast(yt, input, spend);
   } catch (err) {
     // mapYouTubeError names the eligibility refusals before the 403 family, so an ineligible
     // channel arrives at the caller as LIVE_NOT_ELIGIBLE — riding mode — and not as a login
@@ -149,6 +191,7 @@ export async function prepareBroadcast(
   await opts.onRecord?.(record);
 
   try {
+    spend(QUOTA_COST["liveBroadcasts.bind"]);
     await yt.liveBroadcasts.bind({
       part: ["id", "contentDetails", "status"],
       id,
@@ -161,14 +204,17 @@ export async function prepareBroadcast(
         `The broadcast exists, but the ingestion key could not be bound to it ` +
         `(${mapYouTubeError(err).message}). Bind it in YouTube Studio, or delete it and try ` +
         `again — do not press create a second time, that makes a duplicate.`,
+      quotaUnits,
     };
   }
 
   const bound: PreparedBroadcast = { ...record, streamId: input.streamId };
   await opts.onRecord?.(bound);
 
-  if (input.categoryId !== null) {
+  // Landed at insert when YouTube's answer carries it; otherwise the video write sets it.
+  if (input.categoryId !== null && categoryOf(created) !== input.categoryId) {
     try {
+      spend(QUOTA_COST["videos.list"] + QUOTA_COST["videos.update"]);
       await setVideoCategory(yt, id, input.categoryId);
     } catch (err) {
       return {
@@ -176,30 +222,10 @@ export async function prepareBroadcast(
         warning:
           `The broadcast is created and bound, but its category could not be set ` +
           `(${mapYouTubeError(err).message}). Set it in YouTube Studio — everything else is ready.`,
+        quotaUnits,
       };
     }
   }
 
-  return { broadcast: bound, warning: null };
-}
-
-/**
- * Category lives on the video resource. Read-modify-write on the snippet, the same shape the
- * apply path uses: `videos.update` deletes any snippet field the body omits, and the title we
- * just set is one of them.
- */
-async function setVideoCategory(
-  yt: youtube_v3.Youtube,
-  videoId: string,
-  categoryId: string,
-): Promise<void> {
-  try {
-    const res = await yt.videos.list({ part: ["snippet"], id: [videoId] });
-    const snippet = res.data.items?.[0]?.snippet;
-    if (!snippet) throw new AppError("NO_TARGET_FOUND", `Video ${videoId} not found`);
-    snippet.categoryId = categoryId;
-    await yt.videos.update({ part: ["snippet"], requestBody: { id: videoId, snippet } });
-  } catch (err) {
-    throw mapYouTubeError(err);
-  }
+  return { broadcast: bound, warning: null, quotaUnits };
 }

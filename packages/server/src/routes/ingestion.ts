@@ -43,7 +43,7 @@ export function ingestionRouter(ctx: AppContext): Router {
     }
     try {
       const snapshot = await readIngestion(ctx.yt, streamId, new Date().toISOString());
-      const quotaUnits = QUOTA_COST.read;
+      const quotaUnits = QUOTA_COST["liveStreams.list"];
       if (!snapshot) {
         // The setting names a key the channel does not have — deleted, or belonging to another
         // channel. The same fact the broadcast list calls a dangling default, said the same way.

@@ -1,0 +1,245 @@
+import { Router } from "express";
+import { z } from "zod";
+import { isolate, type AirLeftover } from "@app/shared";
+import type { AppContext } from "./context.js";
+import { AppError, toErrorBody } from "../core/errors.js";
+import { mapYouTubeError } from "../youtube/client.js";
+import { listBroadcasts } from "../youtube/broadcasts.js";
+import { prepareBroadcast, watchUrlFor, type PrepareInput } from "../youtube/prepare.js";
+import { decideGo, type GoBroadcast } from "../youtube/goLive.js";
+import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
+import { prepareBody, resolvePrepareInput, sweepQuietly } from "./broadcasts.js";
+
+/**
+ * One press that makes sure the show will air, then says whether OBS may start (PRD-18).
+ *
+ * `POST /api/dashboard/broadcasts/prepare-and-go`. It makes sure a broadcast is bound to the
+ * key with auto-start on: one this app already made, else a new one from the preset. It never
+ * starts OBS. Its answer is what lets something else start OBS safely. That is a Companion
+ * button's next step, gated on `$(ytmeta:go_state)` being `ready`.
+ *
+ * - `ready` (200): something of ours is bound, or already on air. Starting OBS airs it.
+ * - `refused` (409, or 400 for a request that could never work): OBS must not start. Something
+ *   public could air that nothing asked for, or the last press left a broadcast unbound.
+ * - `failed` (502, or 409 for a channel-side refusal): YouTube did not do its part. OBS must not
+ *   start.
+ *
+ * Every answer carries `go`, so the module never has to guess what an error body meant for OBS.
+ */
+export type GoState = "ready" | "refused" | "failed";
+
+export interface GoReply {
+  state: GoState;
+  /** What happened and what to do, in words for the operator. */
+  message: string;
+  /** True when an existing broadcast was used rather than a new one made. */
+  reused: boolean;
+  broadcast: GoBroadcast | null;
+  /** Broadcasts on the same key, not made here, that also start on their own. */
+  leftovers: AirLeftover[];
+}
+
+interface Outcome {
+  status: number;
+  go: GoReply;
+  error?: AppError;
+}
+
+/** The prepare request, with the start time optional: a press with none means "now". */
+const goBody = prepareBody.extend({ scheduledStartTime: z.string().min(1).optional() });
+type GoBody = z.infer<typeof goBody>;
+
+export function prepareAndGoRouter(ctx: AppContext): Router {
+  const router = Router();
+  // One go at a time. A second press while the first is still working joins it and gets the same
+  // answer. That is what makes a double press safe: it can never reach a second insert.
+  let inflight: Promise<Outcome> | null = null;
+
+  router.post("/", async (req, res) => {
+    if (!ctx.store.get().service.apiEnabled) {
+      send(res, refused(409, new AppError("SERVICE_DISABLED")));
+      return;
+    }
+    let body: GoBody;
+    try {
+      body = goBody.parse(req.body ?? {});
+    } catch (err) {
+      send(res, refused(400, asAppError(err)));
+      return;
+    }
+    if (!inflight) {
+      inflight = goLive(ctx, body).finally(() => {
+        inflight = null;
+      });
+    }
+    const outcome = await inflight;
+    send(res, outcome);
+  });
+
+  return router;
+}
+
+async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
+  const state = ctx.store.get();
+  const preset = body.presetId ? state.presets.find((p) => p.id === body.presetId) : null;
+  if (body.presetId && !preset) {
+    return refused(400, new AppError("INVALID_PRESET", `Preset '${body.presetId}' not found`));
+  }
+  const streamId = body.streamId ?? preset?.streamBoundId ?? state.defaults.defaultStreamBoundId;
+  if (!streamId) {
+    return refused(
+      400,
+      new AppError(
+        "INVALID_REQUEST",
+        "No ingestion key to go live on — set one on the preset or as the app default.",
+      ),
+    );
+  }
+  // Public counts as asked only when the button or its preset chose it. The app-wide fallback
+  // (issue 074) is a default for a deliberate Prepare on the dashboard, not a choice made here.
+  const askedPublic =
+    body.privacyStatus !== undefined ? body.privacyStatus === "public" : preset?.privacyStatus === "public";
+
+  let decision;
+  try {
+    const [active, upcoming] = await Promise.all([
+      listBroadcasts(ctx.yt, { broadcastStatus: "active" }),
+      listBroadcasts(ctx.yt, { broadcastStatus: "upcoming" }),
+    ]);
+    decision = decideGo({
+      active,
+      upcoming,
+      streamId,
+      // Read after the lists, so a press that just finished is already on the books.
+      records: ctx.store.get().preparedBroadcasts,
+      askedPublic,
+      nowMs: Date.now(),
+    });
+  } catch (err) {
+    return failed(ctx, mapYouTubeError(err));
+  }
+
+  switch (decision.kind) {
+    case "refuse":
+      return refused(409, new AppError("GO_REFUSED", decision.message), ctx);
+    case "on-air":
+      return ready(ctx, decision.broadcast, false, [], `“${isolate(decision.broadcast.title)}” is already on air.`);
+    case "reuse":
+      return ready(
+        ctx,
+        decision.broadcast,
+        true,
+        decision.leftovers,
+        `Going live on “${isolate(decision.broadcast.title)}”, prepared earlier. Starting OBS airs it.`,
+      );
+    case "insert":
+      return insertAndBind(ctx, body, streamId, askedPublic, decision.leftovers);
+  }
+}
+
+async function insertAndBind(
+  ctx: AppContext,
+  body: GoBody,
+  streamId: string,
+  askedPublic: boolean,
+  leftovers: AirLeftover[],
+): Promise<Outcome> {
+  let input: PrepareInput;
+  try {
+    input = resolvePrepareInput(
+      ctx,
+      prepareBody.parse({ ...body, streamId, scheduledStartTime: body.scheduledStartTime ?? new Date().toISOString() }),
+    );
+  } catch (err) {
+    return refused(400, asAppError(err), ctx);
+  }
+  if (input.privacyStatus === "public" && !askedPublic) {
+    return refused(
+      409,
+      new AppError(
+        "GO_REFUSED",
+        "Not going live: this press would create a public broadcast, and neither the button nor its preset chose public. Choose a privacy on the button, then press again.",
+      ),
+      ctx,
+    );
+  }
+
+  // The same courtesy sweep the prepare route runs, for the same reason: a full channel must not
+  // be what stops tonight's broadcast being made. It only ever retires broadcasts this app made.
+  await sweepQuietly(ctx);
+
+  try {
+    const { broadcast: prepared, warning } = await prepareBroadcast(ctx.yt, input, {
+      now: new Date().toISOString(),
+      // Ours from the moment the insert returns, exactly as the prepare route records it, so the
+      // sweep can clean up a half-finished one and the next press can find it.
+      onRecord: async (record) => {
+        await ctx.store.update((s) => {
+          const rest = s.preparedBroadcasts.filter((p) => p.id !== record.id);
+          s.preparedBroadcasts = [...rest, record];
+        });
+      },
+    });
+    await noteDriving(ctx.store, prepared.createdAt);
+    void ctx.cache.refresh({ force: true });
+    const made: GoBroadcast = {
+      id: prepared.id,
+      title: prepared.title,
+      privacyStatus: prepared.privacyStatus,
+      watchUrl: prepared.watchUrl ?? watchUrlFor(prepared.id),
+    };
+    if (prepared.streamId === null) {
+      // Created, not bound: OBS starting now airs nothing of ours.
+      return failed(ctx, new AppError("YOUTUBE_ERROR", `Not going live: ${warning ?? "the key could not be bound."}`), made, 502);
+    }
+    // Bound, with something smaller left undone (the category): still ready, and said so.
+    const note = warning ? ` ${warning}` : "";
+    return ready(ctx, made, false, leftovers, `Prepared “${isolate(made.title)}” and attached it to the key. Starting OBS airs it.${note}`);
+  } catch (err) {
+    const mapped = mapYouTubeError(err);
+    if (isEligibilityError(mapped) && mapped.reason) {
+      await noteRidingMode(ctx.store, { reason: mapped.reason, message: mapped.message, now: new Date().toISOString() });
+    }
+    const channelSide = isEligibilityError(mapped) || mapped.code === "BROADCAST_LIMIT_REACHED";
+    return failed(ctx, mapped, null, channelSide ? 409 : 502);
+  }
+}
+
+function ready(
+  ctx: AppContext,
+  broadcast: GoBroadcast,
+  reused: boolean,
+  leftovers: AirLeftover[],
+  message: string,
+): Outcome {
+  // Not a refusal: a private or unlisted broadcast not made here can still win the key, which
+  // would air the wrong title but nothing public by accident. Said, so the operator can decide.
+  const others =
+    leftovers.length > 0
+      ? ` Also on this key, starting on its own: ${leftovers.map((l) => `“${isolate(l.title)}” (${l.privacyStatus ?? "unknown"})`).join(", ")}. YouTube decides which one airs. Delete it on the Broadcasts page to be sure.`
+      : "";
+  const go: GoReply = { state: "ready", message: message + others, reused, broadcast, leftovers };
+  ctx.logger.push({ level: others ? "warn" : "info", category: "action", code: null, message: `Prepare and go: ${go.message}` });
+  return { status: 200, go };
+}
+
+function refused(status: number, error: AppError, ctx?: AppContext): Outcome {
+  ctx?.logger.push({ level: "warn", category: "action", code: error.code, message: `Prepare and go refused: ${error.message}` });
+  return { status, error, go: { state: "refused", message: error.message, reused: false, broadcast: null, leftovers: [] } };
+}
+
+function failed(ctx: AppContext, error: AppError, broadcast: GoBroadcast | null = null, status = 502): Outcome {
+  const message = error.message.startsWith("Not going live") ? error.message : `Not going live: ${error.message}`;
+  ctx.logger.push({ level: "warn", category: "action", code: error.code, message: `Prepare and go failed: ${message}` });
+  return { status, error, go: { state: "failed", message, reused: false, broadcast, leftovers: [] } };
+}
+
+function send(res: import("express").Response, outcome: Outcome): void {
+  res.status(outcome.status).json({ ...(outcome.error ? toErrorBody(outcome.error) : {}), go: outcome.go });
+}
+
+function asAppError(err: unknown): AppError {
+  if (err instanceof AppError) return err;
+  if (err instanceof z.ZodError) return new AppError("INVALID_REQUEST", err.issues[0]?.message);
+  return new AppError("INVALID_REQUEST");
+}
