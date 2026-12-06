@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import http from "node:http";
+import os from "node:os";
 import { describe, expect, it, vi } from "vitest";
 import { runOAuthFlow, OAUTH_SCOPES } from "./oauthFlow.js";
 import { AppError } from "../core/errors.js";
@@ -5,34 +8,93 @@ import { AppError } from "../core/errors.js";
 // A test port distinct from the real 53682 so the suite never fights a running app for the port.
 const TEST_PORT = 53999;
 
+interface AuthOpts {
+  access_type: string;
+  prompt: string;
+  scope: string[];
+  state?: string;
+  code_challenge?: string;
+  code_challenge_method?: string;
+}
+
 /**
  * A fake googleapis OAuth2 client. Records the auth-url options it was asked for and returns a
  * canned token from getToken — no network, no real Google. `refreshToken` controls what the
- * exchange yields (undefined models Google's "already granted, no refresh token" case).
+ * exchange yields (undefined models Google's "already granted, no refresh token" case). The
+ * consent URL carries `state` the way Google's does, so the fake browser can send it back.
  */
 function fakeOAuth(refreshToken: string | undefined) {
-  const calls = { authOpts: null as unknown, code: null as string | null };
+  const calls = {
+    authOpts: null as AuthOpts | null,
+    code: null as string | null,
+    verifier: null as string | null | undefined,
+    exchanges: 0,
+  };
   const factory = (clientId: string, clientSecret: string, redirect: string) => ({
     clientId,
     clientSecret,
     redirect,
-    generateAuthUrl(opts: { access_type: string; prompt: string; scope: string[] }) {
+    generateAuthUrl(opts: AuthOpts) {
       calls.authOpts = opts;
-      return `https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=${encodeURIComponent(redirect)}`;
+      const q = new URLSearchParams({ redirect_uri: redirect, state: opts.state ?? "" });
+      return `https://accounts.google.com/o/oauth2/v2/auth?${q.toString()}`;
     },
-    async getToken(code: string) {
+    async getToken(code: string, codeVerifier?: string) {
       calls.code = code;
+      calls.verifier = codeVerifier;
+      calls.exchanges += 1;
       return { tokens: { refresh_token: refreshToken } };
     },
   });
   return { factory, calls };
 }
 
+/** The `state` Google would send back, read off the consent URL the app opened. */
+function stateOf(consentUrl: string): string {
+  return new URL(consentUrl).searchParams.get("state") ?? "";
+}
+
+/**
+ * One request to the loopback redirect, on its own connection. Not `fetch`: its keep-alive pool
+ * would hand a second flow in the same test a socket the first flow's shutdown already closed.
+ */
+function callback(
+  query: Record<string, string>,
+  host = "127.0.0.1",
+  port = TEST_PORT,
+): Promise<{ status: number }> {
+  const path = `/oauth2callback?${new URLSearchParams(query).toString()}`;
+  return new Promise((resolve, reject) => {
+    const req = http.get({ host, port, path, agent: false }, (res) => {
+      res.resume();
+      res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
+    });
+    req.on("error", reject);
+  });
+}
+
 /** Simulates the user completing consent: the system browser lands on the loopback redirect. */
-function completeConsent(code = "auth-code-xyz", port = TEST_PORT) {
-  return () => {
-    void fetch(`http://localhost:${port}/oauth2callback?code=${code}`).catch(() => {});
+function completeConsent(code = "auth-code-xyz") {
+  return (url: string) => {
+    void callback({ code, state: stateOf(url) }).catch(() => {});
   };
+}
+
+const base = { clientId: "id", clientSecret: "secret", port: TEST_PORT };
+
+/** True when something is accepting connections on host:port. */
+function reachable(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = http.get({ host, port, path: "/", timeout: 500, agent: false }, (res) => {
+      res.resume();
+      resolve(true);
+    });
+    req.on("error", () => resolve(false));
+    req.on("timeout", () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
 }
 
 describe("runOAuthFlow", () => {
@@ -40,13 +102,7 @@ describe("runOAuthFlow", () => {
     const { factory, calls } = fakeOAuth("rt-happy");
     const openBrowser = vi.fn(completeConsent());
 
-    const result = await runOAuthFlow({
-      clientId: "id",
-      clientSecret: "secret",
-      openBrowser,
-      port: TEST_PORT,
-      oauthFactory: factory,
-    });
+    const result = await runOAuthFlow({ ...base, openBrowser, oauthFactory: factory });
 
     expect(result).toEqual({ refreshToken: "rt-happy" });
     // Consent opened in the (system) browser, offline + forced consent, single youtube scope.
@@ -63,13 +119,7 @@ describe("runOAuthFlow", () => {
     const { factory } = fakeOAuth(undefined); // already-granted: no refresh_token
     const openBrowser = vi.fn(completeConsent());
 
-    const err = await runOAuthFlow({
-      clientId: "id",
-      clientSecret: "secret",
-      openBrowser,
-      port: TEST_PORT,
-      oauthFactory: factory,
-    }).catch((e) => e);
+    const err = await runOAuthFlow({ ...base, openBrowser, oauthFactory: factory }).catch((e) => e);
 
     expect(err).toBeInstanceOf(AppError);
     expect(err.code).toBe("OAUTH_NO_REFRESH_TOKEN");
@@ -78,12 +128,7 @@ describe("runOAuthFlow", () => {
 
   it("rejects before opening the browser when credentials are missing", async () => {
     const openBrowser = vi.fn();
-    const err = await runOAuthFlow({
-      clientId: "",
-      clientSecret: "secret",
-      openBrowser,
-      port: TEST_PORT,
-    }).catch((e) => e);
+    const err = await runOAuthFlow({ ...base, clientId: "", openBrowser }).catch((e) => e);
 
     expect(err).toBeInstanceOf(AppError);
     expect(err.code).toBe("OAUTH_FAILED");
@@ -92,16 +137,15 @@ describe("runOAuthFlow", () => {
 
   it("wraps a token-exchange failure as OAUTH_FAILED", async () => {
     const factory = () => ({
-      generateAuthUrl: () => "https://accounts.google.com/consent",
+      generateAuthUrl: (opts: AuthOpts) =>
+        `https://accounts.google.com/consent?state=${opts.state ?? ""}`,
       getToken: async () => {
         throw new Error("invalid_grant");
       },
     });
     const err = await runOAuthFlow({
-      clientId: "id",
-      clientSecret: "secret",
+      ...base,
       openBrowser: completeConsent(),
-      port: TEST_PORT,
       oauthFactory: factory,
     }).catch((e) => e);
 
@@ -113,20 +157,134 @@ describe("runOAuthFlow", () => {
   it("ignores a callback with no code and still resolves on the real redirect", async () => {
     const { factory } = fakeOAuth("rt-late");
     // First hit the loopback with no code (a stray/favicon-style request), then the real code.
-    const openBrowser = vi.fn(() => {
-      void fetch(`http://localhost:${TEST_PORT}/oauth2callback`).then(() => {
-        void fetch(`http://localhost:${TEST_PORT}/oauth2callback?code=real`).catch(() => {});
+    const openBrowser = vi.fn((url: string) => {
+      const state = stateOf(url);
+      void callback({ state }).then(() => {
+        void callback({ code: "real", state }).catch(() => {});
       });
     });
 
-    const result = await runOAuthFlow({
-      clientId: "id",
-      clientSecret: "secret",
-      openBrowser,
-      port: TEST_PORT,
-      oauthFactory: factory,
-    });
+    const result = await runOAuthFlow({ ...base, openBrowser, oauthFactory: factory });
 
     expect(result).toEqual({ refreshToken: "rt-late" });
+  });
+});
+
+/**
+ * The three protections Google's installed-app guidance asks for, and the timeout. Each of these
+ * was absent before: the catcher took any code from anyone who could reach the port, on every
+ * interface, for as long as the app stayed open.
+ */
+describe("runOAuthFlow protections", () => {
+  it("sends a fresh state and a PKCE challenge, and redeems the code with the matching verifier", async () => {
+    const first = fakeOAuth("rt");
+    await runOAuthFlow({ ...base, openBrowser: completeConsent(), oauthFactory: first.factory });
+    const second = fakeOAuth("rt");
+    await runOAuthFlow({ ...base, openBrowser: completeConsent(), oauthFactory: second.factory });
+
+    const opts = first.calls.authOpts!;
+    expect(opts.state).toMatch(/^[0-9a-f]{48}$/);
+    expect(second.calls.authOpts!.state).not.toBe(opts.state);
+    expect(opts.code_challenge_method).toBe("S256");
+    // RFC 7636: the challenge is the base64url SHA-256 of the verifier sent at redemption.
+    const verifier = first.calls.verifier!;
+    expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(opts.code_challenge).toBe(createHash("sha256").update(verifier).digest("base64url"));
+  });
+
+  it("refuses a code that arrives with the wrong state or none, and keeps waiting", async () => {
+    const { factory, calls } = fakeOAuth("rt-real");
+    const refusals: number[] = [];
+    const openBrowser = vi.fn(async (url: string) => {
+      // Someone else's authorization code, injected while the operator is still at Google.
+      refusals.push((await callback({ code: "attacker-code", state: "not-the-state" })).status);
+      refusals.push((await callback({ code: "attacker-code" })).status);
+      expect(calls.exchanges).toBe(0);
+      void callback({ code: "real-code", state: stateOf(url) }).catch(() => {});
+    });
+
+    const result = await runOAuthFlow({ ...base, openBrowser, oauthFactory: factory });
+
+    expect(refusals).toEqual([400, 400]);
+    expect(result).toEqual({ refreshToken: "rt-real" });
+    expect(calls.code).toBe("real-code");
+    expect(calls.exchanges).toBe(1);
+  });
+
+  it("ends the flow when Google reports the operator declined", async () => {
+    const { factory, calls } = fakeOAuth("rt");
+    const openBrowser = (url: string) => {
+      void callback({ error: "access_denied", state: stateOf(url) }).catch(() => {});
+    };
+
+    const err = await runOAuthFlow({ ...base, openBrowser, oauthFactory: factory }).catch((e) => e);
+
+    expect(err).toBeInstanceOf(AppError);
+    expect(err.code).toBe("OAUTH_FAILED");
+    expect(err.message).toMatch(/access_denied/);
+    expect(calls.exchanges).toBe(0);
+    expect(await reachable("127.0.0.1", TEST_PORT)).toBe(false);
+  });
+
+  it("gives up after the timeout and frees the port for the next attempt", async () => {
+    const { factory } = fakeOAuth("rt-second");
+    const err = await runOAuthFlow({
+      ...base,
+      openBrowser: () => {}, // the operator closed the tab
+      oauthFactory: factory,
+      timeoutMs: 50,
+    }).catch((e) => e);
+
+    expect(err).toBeInstanceOf(AppError);
+    expect(err.code).toBe("OAUTH_FAILED");
+    expect(err.message).toMatch(/not finished in time/);
+
+    // The whole point: the second press works without restarting the app.
+    const result = await runOAuthFlow({
+      ...base,
+      openBrowser: completeConsent(),
+      oauthFactory: factory,
+    });
+    expect(result).toEqual({ refreshToken: "rt-second" });
+  });
+
+  it("says a sign-in is already waiting when the port is taken, not a raw socket error", async () => {
+    const { factory } = fakeOAuth("rt");
+    let finishFirst: () => void = () => {};
+    const first = runOAuthFlow({
+      ...base,
+      openBrowser: (url) => {
+        finishFirst = () => void callback({ code: "c", state: stateOf(url) }).catch(() => {});
+      },
+      oauthFactory: factory,
+    });
+    await vi.waitFor(async () => expect(await reachable("127.0.0.1", TEST_PORT)).toBe(true));
+
+    const err = await runOAuthFlow({ ...base, openBrowser: () => {}, oauthFactory: factory }).catch(
+      (e) => e,
+    );
+    expect(err.code).toBe("OAUTH_FAILED");
+    expect(err.message).toMatch(/still waiting in the browser/);
+
+    finishFirst();
+    await expect(first).resolves.toEqual({ refreshToken: "rt" });
+  });
+
+  it("listens on loopback only — the LAN address does not answer", async () => {
+    const lan = Object.values(os.networkInterfaces())
+      .flat()
+      .find((ni) => ni && ni.family === "IPv4" && !ni.internal)?.address;
+    const { factory } = fakeOAuth("rt");
+    let lanAnswered: boolean | null = null;
+    const openBrowser = async (url: string) => {
+      expect(await reachable("127.0.0.1", TEST_PORT)).toBe(true);
+      // A host with no LAN interface (some CI sandboxes) has nothing to probe.
+      if (lan) lanAnswered = await reachable(lan, TEST_PORT);
+      void callback({ code: "c", state: stateOf(url) }).catch(() => {});
+    };
+
+    await runOAuthFlow({ ...base, openBrowser, oauthFactory: factory });
+
+    if (lan) expect(lanAnswered).toBe(false);
   });
 });
