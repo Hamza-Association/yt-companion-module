@@ -42,19 +42,18 @@ export function categoryOf(resource: { snippet?: unknown } | null | undefined): 
  *
  * YouTube's documented reason comes first: `invalidCategoryId` (a 400 on both
  * `liveBroadcasts.insert` and `.update`), or any error located at `snippet.categoryId`. Read off
- * the raw error, before mapping, so the reason decides even if it ever arrives on a 403, which
- * the mapper would otherwise read as a sign-in failure. The message text is the backup, for a
- * field YouTube does not know yet ("Unknown name categoryId"), which carries no such reason; it is
- * trusted only on a refusal that maps to YOUTUBE_ERROR, never on an auth or quota one. Anything
- * else (a past start time, an auth failure, a full channel) is not a reason to retry.
+ * the details `mapYouTubeError` carries on the AppError, so it works the same on a raw error and
+ * on one `writeBroadcast` already mapped, and decides even if the refusal ever arrives on a 403,
+ * which maps to a sign-in failure. The message text is the backup, for a field YouTube does not
+ * know yet ("Unknown name categoryId"), which carries no such reason; it is trusted only on a
+ * refusal that maps to YOUTUBE_ERROR, never on an auth or quota one. Anything else (a past start
+ * time, an auth failure, a full channel) is not a reason to retry.
  */
 export function isCategoryRefusal(err: unknown): boolean {
-  const raw = err as {
-    response?: { data?: { error?: { errors?: Array<{ reason?: string; location?: string }> } } };
-  } | null;
-  const errors = raw?.response?.data?.error?.errors ?? [];
-  if (errors.some((e) => e.reason === "invalidCategoryId" || /categoryId/i.test(e.location ?? ""))) return true;
   const mapped = mapYouTubeError(err);
+  if (mapped.youtubeErrors.some((e) => e.reason === "invalidCategoryId" || /categoryId/i.test(e.location ?? ""))) {
+    return true;
+  }
   return mapped.code === "YOUTUBE_ERROR" && /categor/i.test(mapped.message);
 }
 
@@ -95,7 +94,12 @@ export async function writeBroadcastWithCategory(
   const spend = hooks.spend ?? (() => {});
   const update = () => spend("liveBroadcasts.update");
   if (categoryId === null) {
-    await writeBroadcast(yt, current, next, update);
+    // No category asked for, so none is sent. The GET's value is not trusted yet: a broadcast
+    // made before PRD-18 may report YouTube's default while the video holds the real category,
+    // and echoing it back could overwrite that. An omitted `snippet.categoryId` keeps its existing
+    // value (liveBroadcasts.update reference); the guard compares against `current`, so the field
+    // leaves both sides of the check, exactly as the retry below does.
+    await writeBroadcast(yt, withoutCategory(current), withoutCategory(next), update);
     hooks.onBroadcastWritten?.();
     return null;
   }

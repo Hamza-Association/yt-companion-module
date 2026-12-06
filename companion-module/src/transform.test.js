@@ -728,12 +728,27 @@ describe('goBody (PRD-18)', () => {
   it('needs neither preset nor title: an existing prepared broadcast is reused without one', () => {
     const { body, error } = goBody({ start: 'now' }, NOW);
     expect(error).toBeUndefined();
-    expect(body).toEqual({ scheduledStartTime: new Date(NOW).toISOString() });
+    expect(body).toEqual({});
   });
 
   it('builds the same body as prepare when a preset is chosen', () => {
     const { body } = goBody({ presetId: 'friday', start: 'now', privacyStatus: 'unlisted' }, NOW);
     expect(body).toMatchObject({ presetId: 'friday', privacyStatus: 'unlisted' });
+  });
+
+  it('sends no start time for "now", so the app uses its own now and a double press is one press', () => {
+    // Resolved here, "now" differs by milliseconds between two presses, and the app could not
+    // tell a double press from two different requests.
+    for (const start of ['now', ' NOW ']) {
+      expect(goBody({ presetId: 'friday', start }, NOW).body).not.toHaveProperty('scheduledStartTime');
+      expect(goBody({ start }, NOW).body).not.toHaveProperty('scheduledStartTime');
+    }
+  });
+
+  it('keeps an explicit start time, which is part of what the press asks for', () => {
+    expect(goBody({ presetId: 'friday', start: '+45m' }, NOW).body?.scheduledStartTime).toBe(
+      new Date(NOW + 45 * 60_000).toISOString(),
+    );
   });
 
   it('refuses an unreadable start time before anything is sent', () => {

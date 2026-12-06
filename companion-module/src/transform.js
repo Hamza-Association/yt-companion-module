@@ -367,22 +367,34 @@ export function prepareBody(options, nowMs) {
  * The prepare-and-go request (PRD-18). The same fields as `prepareBody`, except that neither a
  * preset nor a title is required: a broadcast already prepared and bound is reused without one,
  * and the server refuses, saying why, when there is nothing to reuse and nothing to make one from.
+ *
+ * A start of `now` is sent as no start time at all: the app then uses its own now. Resolved here,
+ * two presses of one key would differ by milliseconds, and the app could not tell a double press
+ * (which joins the press already running) from two different requests. An explicit time is sent.
  * @param {Record<string, any>} options
  * @param {number} nowMs
  * @returns {{ body?: Record<string, any>, error?: string, warning?: string }}
  */
 export function goBody(options, nowMs) {
   const text = (/** @type {unknown} */ v) => (typeof v === 'string' ? v.trim() : '');
-  if (text(options?.presetId) || text(options?.title)) return prepareBody(options, nowMs);
-  const { iso, error } = resolveScheduledStart(options?.start, nowMs);
-  if (error) return { error };
-  /** @type {Record<string, any>} */
-  const body = { scheduledStartTime: iso };
-  for (const key of ['privacyStatus', 'category', 'streamId']) {
-    const value = text(options?.[key]);
-    if (value) body[key] = value;
+  const isNow = text(options?.start).toLowerCase() === 'now';
+  /** @type {{ body?: Record<string, any>, error?: string, warning?: string }} */
+  let result;
+  if (text(options?.presetId) || text(options?.title)) {
+    result = prepareBody(options, nowMs);
+  } else {
+    const { iso, error } = resolveScheduledStart(options?.start, nowMs);
+    if (error) return { error };
+    /** @type {Record<string, any>} */
+    const body = { scheduledStartTime: iso };
+    for (const key of ['privacyStatus', 'category', 'streamId']) {
+      const value = text(options?.[key]);
+      if (value) body[key] = value;
+    }
+    result = { body };
   }
-  return { body };
+  if (isNow && result.body) delete result.body.scheduledStartTime;
+  return result;
 }
 
 /**

@@ -218,6 +218,31 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
     expect(ch.inserts).toHaveLength(1);
   });
 
+  it.each([
+    ["template vars", { presetId: "friday", vars: { imam: "Sh. Saad" } }, { presetId: "friday", vars: { imam: "Sh. Omar" } }],
+    [
+      "explicit start times",
+      { presetId: "friday", scheduledStartTime: "2026-12-07T19:00:00.000Z" },
+      { presetId: "friday", scheduledStartTime: "2026-12-08T19:00:00.000Z" },
+    ],
+  ])("does not join presses whose %s differ: the second decides for itself", async (_what, first, second) => {
+    let release!: () => void;
+    const ch = channel({ holdInsert: new Promise<void>((r) => (release = r)) });
+    const url = await mount(ch);
+
+    const a = press(url, first);
+    await vi.waitFor(() => expect(ch.inserts).toHaveLength(1));
+    const b = press(url, second);
+    release();
+    const [ra, rb] = await Promise.all([a, b]);
+
+    expect(ra.body.go).toMatchObject({ state: "ready", reused: false });
+    // Its own decision, made once the first had finished: it finds that broadcast and says so,
+    // rather than repeating the first press's "made it".
+    expect(rb.body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "new-1" } });
+    expect(ch.inserts).toHaveLength(1);
+  });
+
   it("answers failed, rather than leaving the press hanging, when something past YouTube throws", async () => {
     // An ineligible channel makes the route note riding mode in the store; a store that cannot be
     // written then throws out of the handler. Unanswered, the Companion group would wait on

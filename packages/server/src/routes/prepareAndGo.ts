@@ -94,13 +94,26 @@ export function prepareAndGoRouter(ctx: AppContext): Router {
 }
 
 /**
- * What a press asked for, minus the start time. The Companion action resolves `now` to the
- * millisecond, so two presses of one key never agree on it, and it decides nothing about safety:
- * which key, which preset, which privacy and which words do.
+ * Everything a press asked for, template vars and an explicit start time included, in a form
+ * where key order does not matter. A press for "now" sends no start time at all (the Companion
+ * action leaves it out, and the route fills in its own now), so two presses of one key still
+ * match; an explicit time stays in, because a different time is a different broadcast.
  */
 function joinKey(body: GoBody): string {
-  const { scheduledStartTime: _ignored, ...rest } = body;
-  return JSON.stringify(rest, Object.keys(rest).sort());
+  return JSON.stringify(sortedCopy(body));
+}
+
+/** A copy with every object's keys sorted, all the way down. */
+function sortedCopy(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortedCopy);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((k) => [k, sortedCopy((value as Record<string, unknown>)[k])]),
+    );
+  }
+  return value;
 }
 
 /** `goLive`, guaranteed to settle with an answer: a throw it did not handle becomes `failed`. */
@@ -167,7 +180,7 @@ async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
         decision.broadcast,
         true,
         decision.leftovers,
-        `Going live on “${isolate(decision.broadcast.title)}”, prepared earlier. Starting OBS airs it.`,
+        `Going live on “${isolate(decision.broadcast.title)}”, prepared earlier. Starting OBS airs it.${decision.warning ? ` ${decision.warning}` : ""}`,
       );
     case "insert":
       return insertAndBind(ctx, body, streamId, askedPublic, decision.leftovers);

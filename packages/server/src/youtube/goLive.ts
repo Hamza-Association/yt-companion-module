@@ -6,7 +6,11 @@
  *
  * - **On air already**: nothing to prepare.
  * - **Reuse before create**: a broadcast this app made, still standing, bound to the key with
- *   auto-start on, is used as it is. That covers one prepared days ahead for a share link.
+ *   auto-start on, is used as it is, when it is the only one of ours there. Prepared earlier the
+ *   same day, or days ahead for a share link, it is the one that airs.
+ * - **Two of ours on the key are a contest**: both start when OBS does, and YouTube picks which.
+ *   Tonight's broadcast and next week's, prepared ahead for its link, is the usual way to get
+ *   there. What a press does then is `judgeContest`'s call (for now: refuse, naming both).
  * - **Otherwise insert** one from the preset (the route does that; this only says so).
  * - **Never public by accident.** If what could air is public and nothing asked for public, the
  *   answer is a refusal, and OBS is not started. Test 4's round 2 is the case: opening Studio
@@ -49,7 +53,8 @@ export interface GoBroadcast {
 
 export type GoDecision =
   | { kind: "on-air"; broadcast: GoBroadcast }
-  | { kind: "reuse"; broadcast: GoBroadcast; leftovers: AirLeftover[] }
+  /** `warning`: something the operator should hear while going ahead (`judgeContest`), or null. */
+  | { kind: "reuse"; broadcast: GoBroadcast; leftovers: AirLeftover[]; warning?: string | null }
   | { kind: "insert"; leftovers: AirLeftover[] }
   | { kind: "refuse"; reason: "public-leftover" | "public-unasked" | "contested" | "unbound-recent"; message: string };
 
@@ -66,10 +71,19 @@ export function decideGo(input: GoInput): GoDecision {
   const standing = new Map(
     input.records.filter((r) => r.airedAt === null && r.retiredAt === null).map((r) => [r.id, r]),
   );
+  // Retiring stamps a record only once YouTube confirmed the delete, or found it already gone
+  // (`retire.ts`). One the list still shows a minute later is the list lagging, the mirror of a new
+  // broadcast it does not show yet (FRESH_RECORD_MS). Past that window, still listed means still
+  // there, and it is checked like any other.
+  const justRetired = new Set(
+    input.records
+      .filter((r) => r.retiredAt !== null && input.nowMs - Date.parse(r.retiredAt) < FRESH_RECORD_MS)
+      .map((r) => r.id),
+  );
 
   // Not standing ours, on the key, and starting on its own when OBS does: these compete with ours.
   const leftovers: AirLeftover[] = input.upcoming
-    .filter((b) => onKey(b) && autoStart(b) && !standing.has(b.id ?? ""))
+    .filter((b) => onKey(b) && autoStart(b) && !standing.has(b.id ?? "") && !justRetired.has(b.id ?? ""))
     .map((b) => ({
       id: b.id ?? "",
       title: b.snippet?.title ?? b.id ?? "",
@@ -101,19 +115,16 @@ export function decideGo(input: GoInput): GoDecision {
       };
     }
   }
-  // Two of ours both start when OBS does, and YouTube, not this app, picks which. Going ahead
-  // would be a guess about which title airs, so the press says so instead.
+  let warning: string | null = null;
   if (listed.length > 1) {
-    return {
-      kind: "refuse",
-      reason: "contested",
-      message: `Not going live: ${listed.length} broadcasts this app prepared are attached to the same key and start on their own: ${listed.map((b) => `“${isolate(b.snippet?.title ?? b.id)}”`).join(", ")}. YouTube decides which one airs. Delete the ones you are not using on the Broadcasts page, then press again.`,
-    };
+    const verdict = judgeContest(listed, input.nowMs);
+    if (verdict.kind === "refuse") return { kind: "refuse", reason: "contested", message: verdict.message };
+    warning = verdict.warning;
   }
   const candidate = listed[0];
   if (candidate) {
     const record = standing.get(candidate.id!)!;
-    return { kind: "reuse", broadcast: { ...fromResource(candidate), watchUrl: record.watchUrl }, leftovers };
+    return { kind: "reuse", broadcast: { ...fromResource(candidate), watchUrl: record.watchUrl }, leftovers, warning };
   }
 
   // The list may not show a broadcast made seconds ago, or may show it before it shows the bind.
@@ -151,6 +162,35 @@ export function decideGo(input: GoInput): GoDecision {
   }
 
   return { kind: "insert", leftovers };
+}
+
+export type ContestVerdict = { kind: "refuse"; message: string } | { kind: "go"; warning: string | null };
+
+/**
+ * What a press does when more than one broadcast this app made is on the key with auto-start on:
+ * the one place that policy lives. `listed` is soonest first; going ahead reuses `listed[0]`.
+ *
+ * Both start when OBS does, and YouTube, not this app, picks which one airs. The policy for now
+ * is to refuse, always, naming each with its start, because going ahead would be a guess about
+ * which title airs. Neither is called the wrong one: either may already have its link out.
+ *
+ * To change it, change only this function. To warn instead, return `{ kind: "go", warning }`;
+ * the press reuses the soonest and the warning is added to its answer. To refuse only when the
+ * next one starts soon, compare `listed[1]`'s start with `nowMs` and go when it is far enough off.
+ */
+export function judgeContest(listed: youtube_v3.Schema$LiveBroadcast[], _nowMs: number): ContestVerdict {
+  const named = listed.map((b) => `“${isolate(b.snippet?.title ?? b.id)}” (${startsAt(b)})`).join(", ");
+  return {
+    kind: "refuse",
+    message: `Not going live: ${listed.length} broadcasts this app prepared are attached to the same key, and each starts on its own when OBS does: ${named}. YouTube may air either, so this press will not guess. Choose the one to air now. On the Broadcasts page, edit the other and untick Start when the encoder starts (its link stays the same; tick it again before its own show), then press again.`,
+  };
+}
+
+/** When a broadcast is scheduled to start, in UTC, which reads the same on every machine. */
+function startsAt(b: youtube_v3.Schema$LiveBroadcast): string {
+  const at = Date.parse(b.snippet?.scheduledStartTime ?? "");
+  if (Number.isNaN(at)) return "no start time set";
+  return `starts ${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
 function fromResource(b: youtube_v3.Schema$LiveBroadcast): GoBroadcast {

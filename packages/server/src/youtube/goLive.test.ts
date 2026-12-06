@@ -109,26 +109,41 @@ describe("decideGo", () => {
     expect(decision.kind).toBe("insert");
   });
 
+  // Retired long enough ago that a list still showing it is not lag.
+  const LONG_RETIRED = new Date(NOW - FRESH_RECORD_MS - 60_000).toISOString();
+
   it("does not reuse a record this app already retired, or one that has aired", () => {
     const decision = decideGo({
       ...base,
       upcoming: [r1],
-      records: [record(r1.id!, { retiredAt: "2026-12-06T19:07:00Z" })],
+      records: [record(r1.id!, { retiredAt: LONG_RETIRED })],
     });
     // Still on the key and not on our books any more: it is a leftover, not ours to reuse.
     expect(decision).toMatchObject({ kind: "insert", leftovers: [{ id: r1.id }] });
   });
 
   it("refuses when a broadcast this app retired is still on the key, public, and nobody asked for public", () => {
-    // Retired on our books is not gone from YouTube. Left out of both "ours" and "leftovers", a
-    // public one would slip past the one check that keeps public broadcasts off air by accident.
+    // Retired on our books, yet still listed well past the lag window. Left out of both "ours"
+    // and "leftovers", a public one would slip past the check that keeps public off air.
     const stillThere = broadcast(r1.id!, "Last week", { privacy: "public" });
     const decision = decideGo({
       ...base,
       upcoming: [stillThere],
-      records: [record(r1.id!, { retiredAt: "2026-12-06T19:07:00Z", privacyStatus: "public" })],
+      records: [record(r1.id!, { retiredAt: LONG_RETIRED, privacyStatus: "public" })],
     });
     expect(decision).toMatchObject({ kind: "refuse", reason: "public-leftover" });
+  });
+
+  it("does not refuse over a public broadcast this app deleted moments ago that the list still shows", () => {
+    // Retiring deletes the broadcast (or finds it already gone). A list that still shows it a
+    // minute later is lagging, the mirror of a new broadcast not shown yet (FRESH_RECORD_MS).
+    const lagging = broadcast(r1.id!, "Last week", { privacy: "public" });
+    const decision = decideGo({
+      ...base,
+      upcoming: [lagging],
+      records: [record(r1.id!, { retiredAt: new Date(NOW - 60_000).toISOString(), privacyStatus: "public" })],
+    });
+    expect(decision).toMatchObject({ kind: "insert", leftovers: [] });
   });
 
   it("checks every broadcast of ours on the key for public, not just the soonest", () => {
@@ -149,7 +164,14 @@ describe("decideGo", () => {
     const decision = decideGo({ ...base, upcoming: [tonight, nextWeek], records: [record("ours-1"), record("ours-2")] });
     expect(decision).toMatchObject({ kind: "refuse", reason: "contested" });
     if (decision.kind !== "refuse") throw new Error("unreachable");
+    // Both named, each with when it starts, so the operator can tell tonight's from next week's.
+    expect(decision.message).toContain("⁨Tonight⁩");
     expect(decision.message).toContain("⁨Next week⁩");
+    expect(decision.message).toContain("2026-12-06 19:05 UTC");
+    expect(decision.message).toContain("2026-12-13 19:05 UTC");
+    expect(decision.message).toMatch(/YouTube may air either/);
+    // One of them may already have its link out; deleting it is not the advice.
+    expect(decision.message).not.toMatch(/delete/i);
   });
 
   it("reuses a just-made broadcast YouTube's list does not show yet, so a quick second press never makes two", () => {

@@ -195,8 +195,11 @@ then gets its own answer. It **refuses**, and `go_state` reads `refused`, when s
 that neither the button nor its preset chose could air: a public broadcast on the key that this
 app is not using (a Studio leftover, or one the app retired), or a broadcast that would be
 created public with no privacy chosen. It also refuses when two broadcasts this app prepared are
-both on the key with auto-start on, because YouTube, not this app, picks which one airs. It
-**never starts OBS** itself.
+both on the key with auto-start on (tonight's and next week's, made early for its link, say),
+because YouTube, not this app, picks which one airs. The refusal names both with their start
+times; choose the one to air, and on the Broadcasts page untick *Start when the encoder starts* on
+the other (its link stays the same; tick it again before its own show). It **never starts OBS**
+itself.
 
 ### Going live from one key
 
