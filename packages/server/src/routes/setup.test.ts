@@ -112,7 +112,152 @@ describe("setup route", () => {
       await close();
     }
   });
+
+  it("disconnect is one write, so a wipe that lands is always followed by the restart", async () => {
+    // As two writes, the wipe could land and the eligibility reset fail: a 500, no restart, and
+    // the next relaunch silently booting into setup mode while this run kept the old client.
+    await store.update((s) => {
+      s.credentials = { clientId: "mine.apps", clientSecret: "sec", refreshToken: "1//x" };
+      s.liveEligibility = { mode: "riding", reason: "livePermissionBlocked", message: "no", checkedAt: "2026-09-01T00:00:00.000Z" };
+    });
+    const writes = onlyFirstWriteLands(store);
+    let restarted = false;
+    const { url, close } = await mount({
+      store,
+      configured: true,
+      requestRestart: () => {
+        restarted = true;
+      },
+    });
+    try {
+      const res = await fetch(`${url}/api/setup/disconnect`, { method: "POST" });
+      expect(res.status).toBe(200);
+      expect(restarted).toBe(true);
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(store.get().credentials).toEqual({ clientId: "", clientSecret: "", refreshToken: "" });
+      expect(store.get().liveEligibility.mode).toBe("unknown");
+    } finally {
+      await close();
+    }
+  });
+
+  it("saving credentials is one write, so they never land beside the previous channel's refusal", async () => {
+    await store.update((s) => {
+      s.liveEligibility = { mode: "riding", reason: "livePermissionBlocked", message: "no", checkedAt: "2026-09-01T00:00:00.000Z" };
+    });
+    const writes = onlyFirstWriteLands(store);
+    let restarted = false;
+    const { url, close } = await mount({
+      store,
+      configured: false,
+      requestRestart: () => {
+        restarted = true;
+      },
+    });
+    try {
+      const res = await postJson(`${url}/api/setup`, { clientId: "b.apps", clientSecret: "sec", refreshToken: "1//b" });
+      expect(res.status).toBe(200);
+      expect(restarted).toBe(true);
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(store.get().credentials.refreshToken).toBe("1//b");
+      expect(store.get().liveEligibility.mode).toBe("unknown");
+    } finally {
+      await close();
+    }
+  });
+
+  it("answers a failed credential save as a logged 500 that does not quote the data path", async () => {
+    // It used to be a 400 YOUTUBE_ERROR carrying Node's own message — the store's absolute path.
+    await fs.mkdir(path.join(dir, "store.json.tmp"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    let restarted = false;
+    const { url, close } = await mount({
+      store,
+      configured: false,
+      requestRestart: () => {
+        restarted = true;
+      },
+    });
+    try {
+      const res = await postJson(`${url}/api/setup`, { clientId: "b.apps", clientSecret: "sec", refreshToken: "1//b" });
+      expect(res.status).toBe(500);
+      const text = await res.text();
+      expect(JSON.parse(text)).toMatchObject({ success: false, error: { code: "SERVER_ERROR" } });
+      expect(text).not.toContain(dir);
+      expect(restarted).toBe(false);
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+      await close();
+    }
+  });
+
+  it("still answers a credential body that does not validate as a 400 saying what is missing", async () => {
+    const { url, close } = await mount({ store, configured: false, requestRestart: () => {} });
+    try {
+      const res = await postJson(`${url}/api/setup`, { clientId: "b.apps", clientSecret: "sec" });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ success: false, error: { code: "INVALID_REQUEST" } });
+    } finally {
+      await close();
+    }
+  });
+
+  it("answers an in-app connect that failed to save as a logged 500, and a refused one as a 400", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    let failure: unknown = new Error(`EROFS: read-only file system, open '${dir}/store.json.tmp'`);
+    const { url, close } = await mount({
+      store,
+      configured: true,
+      requestRestart: () => {},
+      oauth: {
+        hasBundledClient: true,
+        run: async () => {
+          throw failure;
+        },
+      },
+    });
+    try {
+      const saved = await postJson(`${url}/api/setup/oauth/start`, {});
+      expect(saved.status).toBe(500);
+      const text = await saved.text();
+      expect(JSON.parse(text)).toMatchObject({ error: { code: "SERVER_ERROR" } });
+      expect(text).not.toContain(dir);
+      expect(logged).toHaveBeenCalled();
+
+      failure = new AppError("OAUTH_FAILED", "Google refused the sign-in: access_denied");
+      const refused = await postJson(`${url}/api/setup/oauth/start`, {});
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ error: { code: "OAUTH_FAILED" } });
+    } finally {
+      logged.mockRestore();
+      await close();
+    }
+  });
 });
+
+/** POSTs a JSON body. */
+function postJson(url: string, body: unknown) {
+  return fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+/**
+ * Lets the first store write through and fails every later one, the way a disk that fills up or
+ * goes read-only mid-request would. A route that splits one change across two writes is caught
+ * half-done.
+ */
+function onlyFirstWriteLands(store: JsonStore) {
+  const real = store.update.bind(store);
+  let calls = 0;
+  return vi.spyOn(store, "update").mockImplementation((mutator) => {
+    calls += 1;
+    return calls === 1 ? real(mutator) : Promise.reject(new Error("ENOSPC: no space left on device"));
+  });
+}
 
 describe("setup status and channel eligibility (issue 061)", () => {
   let store: JsonStore;

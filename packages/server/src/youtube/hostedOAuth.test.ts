@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -162,12 +162,17 @@ describe("the hosted connect flow", () => {
     const { factory } = fakeFactory({ refreshToken: "1//fresh" });
     const oauth = build(factory);
     const state = new URL(oauth.authorize().url).searchParams.get("state")!;
+    const writes = vi.spyOn(store, "update");
 
     await oauth.complete({ code: "auth-code", state });
 
     // The reconnect may well be to a different channel, and carrying the refusal over would
     // disable broadcast creation on a channel that has never refused anything (issue 061).
     expect(store.get().liveEligibility.mode).toBe("unknown");
+    // One write, so the two cannot part: never the new channel's credentials beside the old
+    // channel's refusal.
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(store.get().credentials.refreshToken).toBe("1//fresh");
   });
 
   describe("guarding the callback", () => {

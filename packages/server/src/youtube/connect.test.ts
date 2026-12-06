@@ -128,4 +128,20 @@ describe("connectYouTube and channel eligibility (issue 061)", () => {
       checkedAt: null,
     });
   });
+
+  it("writes the new credentials and the forgotten eligibility as one store write", async () => {
+    // Two writes could part halfway: the new channel's credentials on disk beside the old
+    // channel's refusal, which disables broadcast creation on a channel that refused nothing.
+    const store = fakeStore(EMPTY);
+    await connectYouTube({
+      store,
+      bundledClient: { clientId: "bundled-id", clientSecret: "bundled-secret" },
+      openBrowser: vi.fn(),
+      applyCredentials: vi.fn(),
+      runFlow: vi.fn(async () => ({ refreshToken: "rt" })),
+    });
+    expect(store.update).toHaveBeenCalledTimes(1);
+    expect(store.get().credentials.refreshToken).toBe("rt");
+    expect(store.get().liveEligibility.mode).toBe("unknown");
+  });
 });

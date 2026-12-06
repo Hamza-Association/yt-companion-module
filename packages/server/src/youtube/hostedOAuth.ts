@@ -4,7 +4,7 @@ import type { CredentialsState } from "../storage/schema.js";
 import { AppError } from "../core/errors.js";
 import { NO_REFRESH_TOKEN_GUIDANCE, OAUTH_SCOPES, defaultOAuthFactory } from "./oauthFlow.js";
 import type { OAuthClientFactory } from "./oauthFlow.js";
-import { resetEligibility } from "./eligibility.js";
+import { forgetEligibility } from "./eligibility.js";
 
 /**
  * The hosted "Connect YouTube" flow (issue 052, PRD-15 §5).
@@ -179,10 +179,10 @@ export class HostedOAuth {
     };
     await this.deps.store.update((s) => {
       s.credentials = creds;
+      // What YouTube allowed was learned about the previous channel, and this may be another one
+      // entirely (issue 061). Same reasoning, and the same single write, as connect.ts.
+      forgetEligibility(s);
     });
-    // What YouTube allowed was learned about the previous channel, and this may be another one
-    // entirely (issue 061). Same reasoning as the loopback flow's reset in connect.ts.
-    await resetEligibility(this.deps.store);
     await this.deps.applyCredentials(creds);
   }
 

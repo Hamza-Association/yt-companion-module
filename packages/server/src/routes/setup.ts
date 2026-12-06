@@ -5,7 +5,7 @@ import { AppError, toErrorBody } from "../core/errors.js";
 import { noteAudit } from "../audit/middleware.js";
 import { OAUTH_REDIRECT } from "../youtube/oauthFlow.js";
 import { deriveActiveFlow } from "../youtube/setupStatus.js";
-import { resetEligibility } from "../youtube/eligibility.js";
+import { forgetEligibility } from "../youtube/eligibility.js";
 
 const body = z.object({
   clientId: z.string().trim().min(1, "Client ID is required"),
@@ -156,12 +156,14 @@ export function setupRouter(deps: SetupDeps): Router {
   // so this route is only reached from the desktop connection settings.
   router.post("/disconnect", async (_req, res) => {
     try {
+      // One write. As two, the wipe could land and the second write fail: a 500 with no restart,
+      // this run still on the old client, and the next relaunch silently in setup mode.
       await store.update((s) => {
         s.credentials = { clientId: "", clientSecret: "", refreshToken: "" };
+        // What YouTube allows was learned about the channel we just disconnected from; the next
+        // connect may well be a different channel (issue 061).
+        forgetEligibility(s);
       });
-      // What YouTube allows was learned about the channel we just disconnected from; the next
-      // connect may well be a different channel (issue 061).
-      await resetEligibility(store);
     } catch (err) {
       // Express 4 does not catch a rejected handler: on a full or read-only data directory this
       // was an unhandled rejection, which ends the process — and with it the show — instead of
@@ -205,7 +207,16 @@ export function setupRouter(deps: SetupDeps): Router {
         res.status(400).json(toErrorBody(new AppError("INVALID_REQUEST", err.issues[0]?.message)));
         return;
       }
-      res.status(400).json(toErrorBody(err));
+      if (err instanceof AppError) {
+        // The flow's own answers — refused, not finished in time, no refresh token — which the
+        // connect screen shows as written.
+        res.status(400).json(toErrorBody(err));
+        return;
+      }
+      // Anything else is this server failing, most often the store write after a good consent;
+      // Node's message names the data directory, so it goes to the log only.
+      console.error("[setup] in-app connect failed:", err);
+      res.status(500).json(toErrorBody(new AppError("SERVER_ERROR")));
     }
   });
 
@@ -249,25 +260,31 @@ export function setupRouter(deps: SetupDeps): Router {
   router.get("/oauth/callback", setupCallbackHandler(deps));
 
   router.post("/", async (req, res) => {
-    try {
-      const creds = body.parse(req.body);
-      await store.update((s) => {
-        s.credentials = creds;
-      });
-      // Same reasoning as /disconnect: these credentials may belong to another channel, and on a
-      // headless host this route is the only way in — `connectYouTube`'s reset never runs there
-      // (issue 061).
-      await resetEligibility(store);
-      // Respond first, then restart — the restart is deferred so this response flushes.
-      res.json({ ok: true, restarting: true });
-      requestRestart();
-    } catch (err) {
-      if (err instanceof z.ZodError) {
-        res.status(400).json(toErrorBody(new AppError("INVALID_REQUEST", err.issues[0]?.message)));
-        return;
-      }
-      res.status(400).json(toErrorBody(err));
+    const parsed = body.safeParse(req.body);
+    if (!parsed.success) {
+      res
+        .status(400)
+        .json(toErrorBody(new AppError("INVALID_REQUEST", parsed.error.issues[0]?.message)));
+      return;
     }
+    try {
+      await store.update((s) => {
+        s.credentials = parsed.data;
+        // Same reasoning as /disconnect, in the same single write: these credentials may belong
+        // to another channel, and on a headless host this route is the only way in —
+        // `connectYouTube`'s reset never runs there (issue 061).
+        forgetEligibility(s);
+      });
+    } catch (err) {
+      // The body was fine; the disk was not. That is the server's failure, and Node's message
+      // names the data directory, so it goes to the log and not to the browser.
+      console.error("[setup] saving credentials failed:", err);
+      res.status(500).json(toErrorBody(new AppError("SERVER_ERROR")));
+      return;
+    }
+    // Respond first, then restart — the restart is deferred so this response flushes.
+    res.json({ ok: true, restarting: true });
+    requestRestart();
   });
 
   return router;
