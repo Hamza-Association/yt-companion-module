@@ -106,7 +106,7 @@ Full module reference — every action, feedback, variable, and the Arabic-safe 
 
 ### Prerequisites
 
-- **Node.js ≥ 22** (the Google API client requires it; the Companion module does too).
+- **Node.js ≥ 22.12** (the Google API client requires it; the Companion module does too).
 - **Docker** — optional, only to run the container locally.
 - **Windows or CI to build the desktop app.** `electron-builder --win` from Linux/macOS needs Wine;
   building on Windows (or letting the release workflow do it) is simpler. Everything else in this
