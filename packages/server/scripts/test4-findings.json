@@ -1,0 +1,496 @@
+{
+  "notes": [
+    {
+      "at": "2026-12-06",
+      "by": "operator",
+      "text": "YouTube Studio was open recently before this test. Nobody opens Studio during rounds 0 and 1; it is opened on purpose only in round 2."
+    },
+    {
+      "at": "2026-12-06",
+      "by": "operator",
+      "text": "Hard rule: no test stream may ever be public. Unlisted or private only."
+    },
+    {
+      "at": "2026-12-06T19:05:58.147Z",
+      "by": "operator",
+      "text": "The OBS laptop was uploading to Google Drive during the test, so the stream may lag. Round 0 shows one ~18 s noData dip at +138 s that recovered on its own."
+    }
+  ],
+  "check": {
+    "at": "2026-12-06T19:18:08.301Z",
+    "obsVersion": "33.0.3",
+    "obsServiceType": "rtmp_custom",
+    "obsServer": "rtmp://a.rtmp.youtube.com/live2",
+    "obsAlreadyStreaming": false,
+    "streamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+    "streamTitle": "OBS Laptop",
+    "streamIsDefault": false,
+    "streamStatus": "inactive",
+    "openBroadcasts": 2,
+    "boundToKey": [
+      {
+        "id": "aEFaAs2qXvM",
+        "title": "صلاة العشاء - الشيخ سعد الشهوبي",
+        "lifeCycleStatus": "ready",
+        "privacy": "private",
+        "boundToOurKey": true,
+        "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+        "enableAutoStart": true,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-12-06T19:09:28Z",
+        "actualStartTime": null
+      }
+    ]
+  },
+  "snapshot_before_round0": {
+    "at": "2026-12-06T19:02:08.561Z",
+    "streamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+    "all": [
+      {
+        "id": "H6KDxdNQEl8",
+        "title": "Hz. Hamza Cami | جامع حمزة is live",
+        "lifeCycleStatus": "created",
+        "privacy": "unlisted",
+        "boundToOurKey": false,
+        "boundStreamId": null,
+        "enableAutoStart": false,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-09-10T16:43:42Z",
+        "actualStartTime": null
+      }
+    ]
+  },
+  "round0": {
+    "at": "2026-12-06T19:05:44.095Z",
+    "streamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+    "minutes": 3,
+    "keyWentActive": true,
+    "newBroadcasts": [],
+    "somethingAired": null,
+    "cutShort": false,
+    "madePrivate": [],
+    "timeline": [
+      {
+        "at": "2026-12-06T19:02:45.718Z",
+        "t": 2,
+        "stream": {
+          "streamStatus": "inactive",
+          "health": "noData"
+        }
+      },
+      {
+        "at": "2026-12-06T19:02:45.718Z",
+        "t": 2,
+        "ours": false,
+        "id": "H6KDxdNQEl8",
+        "title": "Hz. Hamza Cami | جامع حمزة is live",
+        "lifeCycleStatus": "created",
+        "privacy": "unlisted",
+        "boundToOurKey": false,
+        "boundStreamId": null,
+        "enableAutoStart": false,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-09-10T16:43:42Z",
+        "actualStartTime": null
+      },
+      {
+        "at": "2026-12-06T19:02:51.502Z",
+        "t": 8,
+        "stream": {
+          "streamStatus": "active",
+          "health": "good"
+        }
+      },
+      {
+        "at": "2026-12-06T19:05:01.699Z",
+        "t": 138,
+        "stream": {
+          "streamStatus": "active",
+          "health": "noData"
+        }
+      },
+      {
+        "at": "2026-12-06T19:05:19.381Z",
+        "t": 156,
+        "stream": {
+          "streamStatus": "active",
+          "health": "good"
+        }
+      }
+    ]
+  },
+  "prepared": {
+    "r1": {
+      "at": "2026-12-06T19:06:02.581Z",
+      "broadcastId": "_VVxNWtm910",
+      "title": "TEST 4 r1 — app-prepared 2026-12-06T19:05",
+      "id": "_VVxNWtm910",
+      "lifeCycleStatus": "ready",
+      "privacy": "unlisted",
+      "boundToOurKey": true,
+      "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+      "enableAutoStart": true,
+      "isDefaultBroadcast": false,
+      "publishedAt": "2026-12-06T19:06:01Z",
+      "actualStartTime": null
+    },
+    "r2": {
+      "at": "2026-12-06T19:08:37.623Z",
+      "broadcastId": "K_qftPq8yZ0",
+      "title": "TEST 4 r2 — app-prepared 2026-12-06T19:08",
+      "id": "K_qftPq8yZ0",
+      "lifeCycleStatus": "ready",
+      "privacy": "unlisted",
+      "boundToOurKey": true,
+      "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+      "enableAutoStart": true,
+      "isDefaultBroadcast": false,
+      "publishedAt": "2026-12-06T19:08:35Z",
+      "actualStartTime": null
+    }
+  },
+  "golive_r1": {
+    "at": "2026-12-06T19:08:23.754Z",
+    "streamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+    "ours": "_VVxNWtm910",
+    "rivalsBefore": [],
+    "privacyGate": [],
+    "appearedDuringRound": [],
+    "oursLiveAfterS": 12,
+    "oursTitleOnAir": "TEST 4 r1 — app-prepared 2026-12-06T19:05",
+    "otherAired": null,
+    "oursCompletedAfterStopS": 86,
+    "timeline": [
+      {
+        "at": "2026-12-06T19:06:20.271Z",
+        "t": 5,
+        "stream": {
+          "streamStatus": "inactive",
+          "health": "noData"
+        }
+      },
+      {
+        "at": "2026-12-06T19:06:20.271Z",
+        "t": 5,
+        "ours": false,
+        "id": "H6KDxdNQEl8",
+        "title": "Hz. Hamza Cami | جامع حمزة is live",
+        "lifeCycleStatus": "created",
+        "privacy": "unlisted",
+        "boundToOurKey": false,
+        "boundStreamId": null,
+        "enableAutoStart": false,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-09-10T16:43:42Z",
+        "actualStartTime": null
+      },
+      {
+        "at": "2026-12-06T19:06:20.271Z",
+        "t": 5,
+        "ours": true,
+        "id": "_VVxNWtm910",
+        "title": "TEST 4 r1 — app-prepared 2026-12-06T19:05",
+        "lifeCycleStatus": "liveStarting",
+        "privacy": "unlisted",
+        "boundToOurKey": true,
+        "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+        "enableAutoStart": true,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-12-06T19:06:01Z",
+        "actualStartTime": "2026-12-06T19:06:20Z"
+      },
+      {
+        "at": "2026-12-06T19:06:26.363Z",
+        "t": 11,
+        "stream": {
+          "streamStatus": "active",
+          "health": "good"
+        }
+      },
+      {
+        "at": "2026-12-06T19:06:26.363Z",
+        "t": 11,
+        "ours": true,
+        "id": "_VVxNWtm910",
+        "title": "TEST 4 r1 — app-prepared 2026-12-06T19:05",
+        "lifeCycleStatus": "live",
+        "privacy": "unlisted",
+        "boundToOurKey": true,
+        "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+        "enableAutoStart": true,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-12-06T19:06:01Z",
+        "actualStartTime": "2026-12-06T19:06:23Z"
+      },
+      {
+        "at": "2026-12-06T19:07:09.137Z",
+        "t": 11,
+        "stream": {
+          "streamStatus": "inactive",
+          "health": "noData"
+        }
+      },
+      {
+        "at": "2026-12-06T19:08:22.396Z",
+        "t": 84,
+        "ours": true,
+        "id": "_VVxNWtm910",
+        "title": "TEST 4 r1 — app-prepared 2026-12-06T19:05",
+        "lifeCycleStatus": "complete",
+        "privacy": "unlisted",
+        "boundToOurKey": true,
+        "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+        "enableAutoStart": true,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-12-06T19:06:01Z",
+        "actualStartTime": "2026-12-06T19:06:23Z"
+      }
+    ]
+  },
+  "snapshot_studio_opened_r2": {
+    "at": "2026-12-06T19:10:56.025Z",
+    "streamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+    "all": [
+      {
+        "id": "aEFaAs2qXvM",
+        "title": "صلاة العشاء - الشيخ سعد الشهوبي",
+        "lifeCycleStatus": "ready",
+        "privacy": "public",
+        "boundToOurKey": true,
+        "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+        "enableAutoStart": true,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-12-06T19:09:28Z",
+        "actualStartTime": null
+      },
+      {
+        "id": "H6KDxdNQEl8",
+        "title": "Hz. Hamza Cami | جامع حمزة is live",
+        "lifeCycleStatus": "created",
+        "privacy": "unlisted",
+        "boundToOurKey": false,
+        "boundStreamId": null,
+        "enableAutoStart": false,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-09-10T16:43:42Z",
+        "actualStartTime": null
+      },
+      {
+        "id": "K_qftPq8yZ0",
+        "title": "TEST 4 r2 — app-prepared 2026-12-06T19:08",
+        "lifeCycleStatus": "ready",
+        "privacy": "unlisted",
+        "boundToOurKey": true,
+        "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+        "enableAutoStart": true,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-12-06T19:08:35Z",
+        "actualStartTime": null
+      }
+    ]
+  },
+  "madePrivate": [
+    {
+      "at": "2026-12-06T19:11:23.485Z",
+      "id": "aEFaAs2qXvM",
+      "ok": true,
+      "was": "public",
+      "now": "private",
+      "changed": true
+    }
+  ],
+  "golive_r2": {
+    "at": "2026-12-06T19:13:46.543Z",
+    "streamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+    "ours": "K_qftPq8yZ0",
+    "rivalsBefore": [
+      {
+        "id": "aEFaAs2qXvM",
+        "title": "صلاة العشاء - الشيخ سعد الشهوبي",
+        "lifeCycleStatus": "ready",
+        "privacy": "private",
+        "boundToOurKey": true,
+        "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+        "enableAutoStart": true,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-12-06T19:09:28Z",
+        "actualStartTime": null
+      }
+    ],
+    "privacyGate": [
+      {
+        "id": "aEFaAs2qXvM",
+        "ok": true,
+        "was": "private",
+        "changed": false
+      }
+    ],
+    "appearedDuringRound": [],
+    "oursLiveAfterS": 12,
+    "oursTitleOnAir": "TEST 4 r2 — app-prepared 2026-12-06T19:08",
+    "otherAired": null,
+    "oursCompletedAfterStopS": 87,
+    "timeline": [
+      {
+        "at": "2026-12-06T19:11:41.346Z",
+        "t": 5,
+        "stream": {
+          "streamStatus": "inactive",
+          "health": "noData"
+        }
+      },
+      {
+        "at": "2026-12-06T19:11:41.346Z",
+        "t": 5,
+        "ours": false,
+        "id": "aEFaAs2qXvM",
+        "title": "صلاة العشاء - الشيخ سعد الشهوبي",
+        "lifeCycleStatus": "ready",
+        "privacy": "private",
+        "boundToOurKey": true,
+        "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+        "enableAutoStart": true,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-12-06T19:09:28Z",
+        "actualStartTime": null
+      },
+      {
+        "at": "2026-12-06T19:11:41.346Z",
+        "t": 5,
+        "ours": false,
+        "id": "H6KDxdNQEl8",
+        "title": "Hz. Hamza Cami | جامع حمزة is live",
+        "lifeCycleStatus": "created",
+        "privacy": "unlisted",
+        "boundToOurKey": false,
+        "boundStreamId": null,
+        "enableAutoStart": false,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-09-10T16:43:42Z",
+        "actualStartTime": null
+      },
+      {
+        "at": "2026-12-06T19:11:41.346Z",
+        "t": 5,
+        "ours": true,
+        "id": "K_qftPq8yZ0",
+        "title": "TEST 4 r2 — app-prepared 2026-12-06T19:08",
+        "lifeCycleStatus": "liveStarting",
+        "privacy": "unlisted",
+        "boundToOurKey": true,
+        "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+        "enableAutoStart": true,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-12-06T19:08:35Z",
+        "actualStartTime": "2026-12-06T19:11:41Z"
+      },
+      {
+        "at": "2026-12-06T19:11:47.570Z",
+        "t": 11,
+        "stream": {
+          "streamStatus": "active",
+          "health": "good"
+        }
+      },
+      {
+        "at": "2026-12-06T19:11:47.570Z",
+        "t": 11,
+        "ours": true,
+        "id": "K_qftPq8yZ0",
+        "title": "TEST 4 r2 — app-prepared 2026-12-06T19:08",
+        "lifeCycleStatus": "live",
+        "privacy": "unlisted",
+        "boundToOurKey": true,
+        "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+        "enableAutoStart": true,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-12-06T19:08:35Z",
+        "actualStartTime": "2026-12-06T19:11:45Z"
+      },
+      {
+        "at": "2026-12-06T19:12:31.104Z",
+        "t": 11,
+        "stream": {
+          "streamStatus": "inactive",
+          "health": "noData"
+        }
+      },
+      {
+        "at": "2026-12-06T19:13:45.124Z",
+        "t": 85,
+        "ours": true,
+        "id": "K_qftPq8yZ0",
+        "title": "TEST 4 r2 — app-prepared 2026-12-06T19:08",
+        "lifeCycleStatus": "complete",
+        "privacy": "unlisted",
+        "boundToOurKey": true,
+        "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+        "enableAutoStart": true,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-12-06T19:08:35Z",
+        "actualStartTime": "2026-12-06T19:11:45Z"
+      }
+    ]
+  },
+  "snapshot_before_cleanup": {
+    "at": "2026-12-06T19:16:01.730Z",
+    "streamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+    "all": [
+      {
+        "id": "aEFaAs2qXvM",
+        "title": "صلاة العشاء - الشيخ سعد الشهوبي",
+        "lifeCycleStatus": "ready",
+        "privacy": "private",
+        "boundToOurKey": true,
+        "boundStreamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+        "enableAutoStart": true,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-12-06T19:09:28Z",
+        "actualStartTime": null
+      },
+      {
+        "id": "H6KDxdNQEl8",
+        "title": "Hz. Hamza Cami | جامع حمزة is live",
+        "lifeCycleStatus": "created",
+        "privacy": "unlisted",
+        "boundToOurKey": false,
+        "boundStreamId": null,
+        "enableAutoStart": false,
+        "isDefaultBroadcast": false,
+        "publishedAt": "2026-09-10T16:43:42Z",
+        "actualStartTime": null
+      }
+    ]
+  },
+  "deleted": [
+    {
+      "at": "2026-12-06T19:18:11.509Z",
+      "id": "aEFaAs2qXvM",
+      "title": "صلاة العشاء - الشيخ سعد الشهوبي",
+      "lifeCycleStatus": "ready"
+    },
+    {
+      "at": "2026-12-06T19:18:14.165Z",
+      "id": "_VVxNWtm910",
+      "title": "TEST 4 r1 — app-prepared 2026-12-06T19:05",
+      "lifeCycleStatus": "complete"
+    },
+    {
+      "at": "2026-12-06T19:18:17.424Z",
+      "id": "K_qftPq8yZ0",
+      "title": "TEST 4 r2 — app-prepared 2026-12-06T19:08",
+      "lifeCycleStatus": "complete"
+    },
+    {
+      "at": "2026-12-06T19:18:19.814Z",
+      "id": "H6KDxdNQEl8",
+      "title": "Hz. Hamza Cami | جامع حمزة is live",
+      "lifeCycleStatus": "created"
+    }
+  ],
+  "snapshot_after_cleanup": {
+    "at": "2026-12-06T19:18:28.880Z",
+    "streamId": "xKDnpZFu9fwK2pvWqfuWNQ1782235149591438",
+    "all": []
+  }
+}
