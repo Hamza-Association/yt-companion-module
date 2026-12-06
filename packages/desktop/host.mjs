@@ -173,3 +173,24 @@ export function createStartupGate() {
     },
   };
 }
+
+/**
+ * Calls `settled` once, when the window's first page load is over — finished or failed.
+ *
+ * This, not "the window object exists", is when startup counts as done: show()/focus() on a
+ * window whose page had not loaded crashed the packed app (SIGTRAP), and a second launch or a
+ * tray click can land in exactly that gap. Both outcomes settle it, because a load that fails
+ * (the server answered late, say) would otherwise leave every held request unanswered. Whichever
+ * event fires first removes the listener for the other.
+ * @param {Pick<import("node:events").EventEmitter, "once" | "off">} webContents
+ * @param {() => void} settled
+ */
+export function onFirstLoadSettled(webContents, settled) {
+  const done = () => {
+    webContents.off("did-finish-load", done);
+    webContents.off("did-fail-load", done);
+    settled();
+  };
+  webContents.once("did-finish-load", done);
+  webContents.once("did-fail-load", done);
+}

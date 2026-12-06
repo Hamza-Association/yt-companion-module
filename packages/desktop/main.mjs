@@ -21,6 +21,7 @@ import {
   windowOpenAction,
   trayTemplate,
   createStartupGate,
+  onFirstLoadSettled,
 } from "./host.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -121,8 +122,8 @@ function createTray() {
   tray = new Tray(image);
   tray.setToolTip("YT Companion");
   refreshTrayMenu();
-  tray.on("click", showWindow);
-  tray.on("double-click", showWindow);
+  tray.on("click", requestWindow);
+  tray.on("double-click", requestWindow);
 }
 
 // The tray is the update surface for now: a downloaded update shows up as a menu entry the
@@ -135,7 +136,7 @@ function refreshTrayMenu() {
       trayTemplate(updates?.getState(), {
         onInstall: () => void installUpdate(),
         onCheck: () => void updates?.check(),
-        onShow: showWindow,
+        onShow: requestWindow,
         onOpenInBrowser: () => void shell.openExternal(APP_URL),
         onQuit: () => {
           quitting = true;
@@ -242,11 +243,16 @@ async function loadBundledClient() {
   }
 }
 
-// A second launch asks this instance to come forward. While this instance is still starting its
-// server there is no window yet, and showing one would create a second (see createStartupGate) —
-// so until startup finishes the request is only remembered.
+// Everything that asks for the window — a second launch, a tray click, the tray's "Open
+// dashboard" — goes through this gate rather than straight to showWindow(). Until the first page
+// load has settled the request is only remembered (see createStartupGate): before the window
+// exists, showing it would create a second one; and between the window being created and its
+// page loading, show()/focus() is what crashed the packed app.
 const startup = createStartupGate();
-app.on("second-instance", () => startup.request(showWindow));
+function requestWindow() {
+  startup.request(showWindow);
+}
+app.on("second-instance", requestWindow);
 
 app.whenReady().then(async () => {
   // A second launch is already on its way out (see isPrimaryInstance): start nothing.
@@ -263,16 +269,19 @@ app.whenReady().then(async () => {
   }
   createTray();
   createWindow();
-  // The one window now exists. If someone launched the app again while it was starting, bring
-  // this window forward rather than leaving their double-click unanswered — once its page has
-  // loaded, not now: show()/focus() on a window created a moment ago crashed the process
-  // (SIGTRAP) when tried on Linux, and the window is already on screen from being created.
-  if (startup.finish()) mainWindow?.webContents.once("did-finish-load", showWindow);
+  // The one window now exists, but startup is not over until its first page load settles —
+  // finished or failed. Only then is the gate opened, and a launch or tray click that arrived in
+  // the meantime answered by bringing this window forward.
+  if (mainWindow) {
+    onFirstLoadSettled(mainWindow.webContents, () => {
+      if (startup.finish()) showWindow();
+    });
+  }
   startUpdates();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
-    else showWindow();
+    else requestWindow();
   });
 });
 
