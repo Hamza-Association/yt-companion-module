@@ -133,7 +133,9 @@ export const TARGET_CONFLICT_GLOSSARY: Record<TargetConflict["code"], TargetConf
   },
   MULTIPLE_UPCOMING: {
     label: "More than one broadcast is waiting",
-    remedy: "Delete the strays in YouTube Studio, then refresh.",
+    // Never "in YouTube Studio": PRD-18 measured that opening Studio's Stream tab mints a public
+    // broadcast on the key, which is the very stray this asks the operator to clear.
+    remedy: "Delete the ones you are not starting on the Broadcasts page, then refresh.",
   },
   TARGET_DRIFT: {
     label: "The broadcast being edited changed on its own",
