@@ -676,7 +676,7 @@ const prepareBody = z.object({
   /** Prepare from a preset, or null/absent for the ad-hoc fields below. */
   presetId: z.string().min(1).nullable().default(null),
   /** Values for the preset's `{name}` template variables, exactly as the apply path takes them. */
-  vars: z.record(z.string()).default({}),
+  vars: z.record(z.string(), z.string()).prefault({}),
   title: z.string().min(1).optional(),
   description: z.string().optional(),
   privacyStatus: privacyStatusSchema.optional(),
