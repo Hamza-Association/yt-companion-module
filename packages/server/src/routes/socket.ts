@@ -112,11 +112,16 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
             return;
           }
           tokenless = true;
-          await ctx.auth.grace.recordTokenless({
-            client: req.headers["user-agent"] ?? null,
-            from: req.socket.remoteAddress ?? null,
-            route: pathname,
-          });
+          // Reached by a cross-site page only while the guard is switched off. Admitted and
+          // dropped like any keyless socket, but not counted as a keyless Companion machine —
+          // see requireCompanion.
+          if (!ctx.auth.crossSite.fromAnotherSite(req)) {
+            await ctx.auth.grace.recordTokenless({
+              client: req.headers["user-agent"] ?? null,
+              from: req.socket.remoteAddress ?? null,
+              route: pathname,
+            });
+          }
         }
       }
       wss.handleUpgrade(req, socket, head, (ws) => {

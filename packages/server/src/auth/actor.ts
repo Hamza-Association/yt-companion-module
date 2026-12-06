@@ -319,6 +319,15 @@ export class Auth {
           return;
         }
         carrier[RECORDED] = true;
+        // A web page can reach these routes too — an EventSource on /api/feedback/stream needs
+        // no permission — and it carries no key either. It is admitted like any keyless caller
+        // (and dropped with them when the key requirement comes on), but it is not *counted*:
+        // the count is the evidence that a Companion machine still connects without a key, and
+        // a page is not a Companion machine.
+        if (this.crossSite.fromAnotherSite(req)) {
+          next();
+          return;
+        }
         await this.grace.recordTokenless({
           client: req.headers["user-agent"] ?? null,
           from: req.ip ?? req.socket.remoteAddress ?? null,
