@@ -134,7 +134,7 @@ describe("POST /api/dashboard/app/update/check", () => {
     const url = await boot();
     const { status, body } = await call(`${url}/api/dashboard/app/update/check`, "POST");
     expect(status).toBe(409);
-    expect(body.error).toMatch(/does not update itself/i);
+    expect(body.error.message).toMatch(/does not update itself/i);
   });
 });
 
@@ -185,13 +185,13 @@ describe("POST /api/dashboard/app/update/install", () => {
     const url = await boot({ updates });
     const { status, body } = await call(`${url}/api/dashboard/app/update/install`, "POST");
     expect(status).toBe(409);
-    expect(body.error).toMatch(/no update is staged/i);
+    expect(body.error.message).toMatch(/no update is staged/i);
   });
 
   it("refuses on a host with no updater at all", async () => {
     const url = await boot();
     const { status, body } = await call(`${url}/api/dashboard/app/update/install`, "POST");
     expect(status).toBe(409);
-    expect(body.error).toMatch(/does not update itself/i);
+    expect(body.error.message).toMatch(/does not update itself/i);
   });
 });
