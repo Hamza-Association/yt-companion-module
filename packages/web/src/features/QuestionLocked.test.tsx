@@ -149,7 +149,7 @@ describe("the dashboard sends the id it is given, and says the server's refusal"
 
   it.each([
     ["TARGET_CHANGED", "The target changed — check and press again."],
-    ["UNDO_TARGET_CHANGED", "The undo point belongs to another broadcast — nothing was reverted."],
+    ["UNDO_TARGET_CHANGED", "Undo was for a broadcast that is no longer the target — nothing changed"],
   ])("Undo sends the decided id and shows %s in the server's words", async (code, message) => {
     const undo = vi.spyOn(api.action, "undo").mockResolvedValue({ success: false, error: { code, message } });
     const ok = vi.spyOn(toast, "success");

@@ -295,6 +295,18 @@ describe("Undo that would make the target public asks first", () => {
     expect(d.undo).toHaveBeenCalledWith("b1");
   });
 
+  it("says there is nothing to undo on this broadcast when the server offers no undo", () => {
+    // The server offers none both before any change and once the last change was made to a
+    // broadcast that is no longer the target (#87): "yet" would be wrong for the second.
+    render(
+      <WithDashboard value={fakeDashboard({ state: fakeState({ undo: null }) })}>
+        <OnAirActions />
+      </WithDashboard>,
+    );
+    expect((undoButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(hintOf(undoButton())).toBe("Nothing to undo on this broadcast");
+  });
+
   it("undoes in one press when it leaves privacy as it is", () => {
     const d = show(null);
     fireEvent.click(undoButton());

@@ -34,7 +34,7 @@ export function OnAirActions() {
       : busy
         ? "Wait — a change is still being processed"
         : !s.undo
-          ? "Nothing to undo yet"
+          ? "Nothing to undo on this broadcast"
           : null;
   // Undo writes the privacy its undo point captured (the server says which). Writing public asks
   // by the same rule as every other way to go public — not by comparing with the cached privacy,
@@ -48,7 +48,7 @@ export function OnAirActions() {
         : undoPrivacy
           ? ` It also sets the privacy back to ${undoPrivacy}.`
           : "")
-    : "Nothing to undo yet";
+    : "Nothing to undo on this broadcast";
   const pressUndo = () => {
     const target = decidedTarget(s);
     if (undoGoesPublic) setUndoQuestion({ open: true, target });
