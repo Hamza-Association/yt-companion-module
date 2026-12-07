@@ -150,7 +150,15 @@ export interface DashboardState {
   lastRefreshedAt: string | null;
   busy: boolean;
   quota: QuotaSnapshot;
-  undo: { label: string | null; capturedAt: string } | null;
+  /**
+   * The undo point, or null when there is nothing to undo. `label` is the title it would put back.
+   *
+   * `restoresPrivacy` is the privacy undo would put back, so the dashboard can say before the
+   * press that undoing makes a private broadcast public (review item 4). Null when undo would
+   * leave privacy as it is, or the undo point captured none. Named when the current privacy is
+   * not known, since a change cannot be ruled out then.
+   */
+  undo: { label: string | null; capturedAt: string; restoresPrivacy: PrivacyStatus | null } | null;
   /** Master API switch — false means the middleware is making no YouTube calls (PRD kill-switch). */
   apiEnabled: boolean;
   /** Unclaimed fill request from a Companion key, or null. Rides the same push as everything else. */

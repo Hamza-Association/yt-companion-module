@@ -7,7 +7,7 @@ import { renderTextPng } from "./titleImage.js";
 // DashboardState is the shared API contract for the dashboard state / SSE / webhook payloads.
 export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
-import { summarizePrepared, type IngestionSnapshot } from "@app/shared";
+import { summarizePrepared, type IngestionSnapshot, type UndoSnapshot } from "@app/shared";
 import { describeAir } from "@app/shared";
 import { isFastWindow } from "./pollCadence.js";
 
@@ -33,9 +33,7 @@ export function buildDashboardState(
     lastRefreshedAt: c.lastRefreshedAt,
     busy: runner.isBusy(),
     quota: quota.snapshot(),
-    undo: c.undoSnapshot
-      ? { label: c.undoSnapshot.label, capturedAt: c.undoSnapshot.capturedAt }
-      : null,
+    undo: undoReadout(c.undoSnapshot, c.status.privacyStatus),
     apiEnabled: store.get().service.apiEnabled,
     fillRequest: fills.pending(),
     targetConflict: c.targetConflict,
@@ -60,6 +58,32 @@ export function buildDashboardState(
       normalIntervalMs: 0,
       now: Date.now(),
     }),
+  };
+}
+
+/**
+ * The undo affordance's readout: the stored undo point, and the privacy it would put back.
+ *
+ * Undo restores privacy with the rest of the owned fields (core/actionRunner.ts snapshotOf), so
+ * on a broadcast that is private now it can make it public. `restoresPrivacy` lets the dashboard
+ * say so before the press (review item 4). It is the point's captured privacy when that differs
+ * from `currentPrivacy`; null when they match, or when the point captured none (an out-of-enum
+ * value is dropped at capture). A current privacy of null — no target, not yet read — cannot rule
+ * a change out, so the captured value is named.
+ *
+ * No entry in changeSignature: it is a pure function of the undo point, which `capturedAt`
+ * identifies, and of `status.privacyStatus`, both already there.
+ */
+export function undoReadout(
+  point: UndoSnapshot | null,
+  currentPrivacy: string | null,
+): DashboardState["undo"] {
+  if (!point) return null;
+  const restored = point.payload.privacyStatus ?? null;
+  return {
+    label: point.label,
+    capturedAt: point.capturedAt,
+    restoresPrivacy: restored !== null && restored !== currentPrivacy ? restored : null,
   };
 }
 
