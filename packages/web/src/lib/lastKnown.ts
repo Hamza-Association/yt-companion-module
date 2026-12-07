@@ -15,14 +15,16 @@ export function stateAsOf(liveness: Liveness): number | null {
 
 /**
  * "If OBS starts": out of date with the state, and also while health is not ok, when it is as of
- * the channel's last read (`air.refreshedAt`, PR #80). With both, the older time is the true one.
+ * the channel's last read (`air.refreshedAt`, PR #80; before #80, the state's `lastRefreshedAt`,
+ * the last time the cache read YouTube). With both, the older time is the true one.
  */
 export function airAsOf(state: DashboardState, liveness: Liveness): number | null {
   const times: number[] = [];
   const contact = stateAsOf(liveness);
   if (contact != null) times.push(contact);
-  // Optional until PR #80 lands in the shared contract.
-  const refreshedAt = (state.air as { refreshedAt?: string | null } | null)?.refreshedAt;
+  // `air.refreshedAt` is optional until PR #80 lands in the shared contract.
+  const air = state.air as { refreshedAt?: string | null } | null;
+  const refreshedAt = air && "refreshedAt" in air ? air.refreshedAt : state.lastRefreshedAt;
   if (state.health !== "ok" && refreshedAt) {
     const at = Date.parse(refreshedAt);
     if (!Number.isNaN(at)) times.push(at);
