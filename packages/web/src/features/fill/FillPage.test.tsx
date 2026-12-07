@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { COMPANION_ADDRESS_HELP } from "@app/shared";
 import type { Preset, PresetActionResult } from "../../api.js";
 import { Announcer } from "../../lib/announcer.js";
@@ -82,6 +82,11 @@ function show(route: FillRoute | null, over: Partial<FillPageProps> = {}) {
     </>,
   );
 }
+
+// The announcer reads sentences at least 1.5 s apart (lib/announcer.tsx), so the phase after
+// "Opening fill…" reaches the polite region about 1.5 s in: past waitFor's 1 s default.
+beforeAll(() => configure({ asyncUtilTimeout: 4_000 }));
+afterAll(() => configure({ asyncUtilTimeout: 1_000 }));
 
 /** The polite live region: the phase is announced as status. */
 const status = () => screen.getByRole("status").textContent ?? "";

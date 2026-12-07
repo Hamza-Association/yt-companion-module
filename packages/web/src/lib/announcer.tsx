@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useId, useSyncExternalStore } from "react";
 
 /**
  * Screen-reader announcements from two regions that are present from the first render (spec 8).
@@ -17,35 +17,99 @@ const emit = () => listeners.forEach((l) => l());
 
 /** How long a sentence stays in its region after it is read, so old news is not found there later. */
 const HOLD_MS = 10_000;
+/** A region is cleared, then set this much later, so the same sentence twice is read twice. */
+const SET_AFTER_MS = 60;
+/**
+ * The least time between two sentences. Setting a region again sooner replaces what a screen
+ * reader may not have started reading, so the first sentence is lost (review of #85, item 12).
+ */
+const GAP_MS = 1_500;
 
-export function announce(message: string, politeness: Politeness = "polite"): void {
-  // Cleared first, then set on the next tick, so the same sentence twice is read twice.
-  text[politeness] = "";
-  emit();
-  setTimeout(() => {
-    text[politeness] = message;
-    emit();
-    setTimeout(() => {
-      if (text[politeness] !== message) return;
-      text[politeness] = "";
-      emit();
-    }, HOLD_MS);
-  }, 60);
+// One queue per region, served by one pump: urgent (assertive) sentences go first, and nothing is
+// set sooner than GAP_MS after the last.
+/** A sentence waiting; `key` marks a status that replaces its own earlier, unread wording. */
+interface Waiting {
+  message: string;
+  key?: string;
 }
+const queues: Record<Politeness, Waiting[]> = { polite: [], assertive: [] };
+let pumping: ReturnType<typeof setTimeout> | null = null;
+const holds: Record<Politeness, ReturnType<typeof setTimeout> | null> = { polite: null, assertive: null };
+
+function show(politeness: Politeness, message: string) {
+  text[politeness] = message;
+  emit();
+}
+
+function pump() {
+  const politeness: Politeness | null = queues.assertive.length > 0 ? "assertive" : queues.polite.length > 0 ? "polite" : null;
+  if (politeness === null) {
+    pumping = null;
+    return;
+  }
+  const { message } = queues[politeness].shift()!;
+  show(politeness, "");
+  pumping = setTimeout(() => {
+    show(politeness, message);
+    if (holds[politeness]) clearTimeout(holds[politeness]);
+    holds[politeness] = setTimeout(() => {
+      if (text[politeness] === message) show(politeness, "");
+    }, HOLD_MS);
+    pumping = setTimeout(pump, GAP_MS);
+  }, SET_AFTER_MS);
+}
+
+export function announce(message: string, politeness: Politeness = "polite", key?: string): void {
+  if (!message) return;
+  const queue = queues[politeness];
+  // A status that changed again before it was read is read as it now stands, in its place.
+  const own = key === undefined ? undefined : queue.find((w) => w.key === key);
+  if (own) own.message = message;
+  // A sentence already waiting is read once; one already read is read again.
+  else if (!queue.some((w) => w.message === message)) queue.push({ message, key });
+  if (pumping === null) pump();
+}
+
+/** Drops everything waiting and clears both regions: when the last Announcer goes (tests, unmount). */
+function reset() {
+  queues.polite = [];
+  queues.assertive = [];
+  if (pumping) clearTimeout(pumping);
+  pumping = null;
+  for (const politeness of ["polite", "assertive"] as const) {
+    if (holds[politeness]) clearTimeout(holds[politeness]);
+    holds[politeness] = null;
+    text[politeness] = "";
+  }
+  emit();
+}
+
+let mounted = 0;
 
 function subscribe(l: () => void) {
   listeners.add(l);
   return () => listeners.delete(l);
 }
 
-/** Announces `message` whenever it changes to a new non-empty value. */
+/**
+ * Announces `message` whenever it changes to a new non-empty value. It is one status, so wording
+ * it replaces before the first was read is dropped rather than read late.
+ */
 export function useAnnouncement(message: string | null | undefined, politeness: Politeness = "polite"): void {
+  const key = useId();
   useEffect(() => {
-    if (message) announce(message, politeness);
-  }, [message, politeness]);
+    if (message) announce(message, politeness, key);
+  }, [message, politeness, key]);
 }
 
 export function Announcer() {
+  useEffect(() => {
+    mounted += 1;
+    return () => {
+      mounted -= 1;
+      if (mounted === 0) reset();
+    };
+  }, []);
   const polite = useSyncExternalStore(subscribe, () => text.polite);
   const assertive = useSyncExternalStore(subscribe, () => text.assertive);
   return (
