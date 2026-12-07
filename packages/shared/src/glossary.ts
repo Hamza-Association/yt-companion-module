@@ -62,6 +62,17 @@ export function describeBroadcastState(status: BroadcastStatusFlags): BroadcastS
 }
 
 /**
+ * Said wherever copy sends an operator into YouTube Studio by a way that can pass through its
+ * Stream tab: opening that tab creates a public, auto-start broadcast on the encoder's key (PRD-18,
+ * Test 4 round 2). Creating a stream key, ending a broadcast, binding a key and scheduling all go
+ * through Live Control Room, which YouTube's help does not say avoids the tab. The cleanup it
+ * names works in riding mode too: Studio's Content page deletes a video without the Stream tab
+ * (YouTube Help, "Replace or delete your video").
+ */
+export const STREAM_TAB_WARNING =
+  "Opening Studio's Stream tab creates a public broadcast on the encoder's key; delete it afterwards, on the Broadcasts page or in YouTube Studio under Content.";
+
+/**
  * The action slice of the glossary: the operator actions PRD-07 §2 (#10) enumerates — apply a
  * preset, update metadata, toggle privacy, undo, and the two refreshes the guide is careful to
  * keep apart. `endpoint` is the POST route Companion and the dashboard fire; `refreshLists` is a
@@ -196,7 +207,7 @@ export const INGESTION_GLOSSARY: Record<IngestionState, IngestionTerm> = {
     label: "Not known",
     meaning: "YouTube has not said what it is seeing on this key — nothing has been read yet, or it answered with something this app does not recognise.",
     keyColor: "Grey",
-    remedy: "Re-check, and if it persists, check that OBS is sending. Opening Studio's Stream tab creates a public broadcast on that key; delete it on the Broadcasts page afterwards.",
+    remedy: "Re-check, and if it persists, check that OBS is sending.",
   },
 };
 
@@ -435,7 +446,10 @@ export const LIVE_ELIGIBILITY_GLOSSARY: Record<LiveEligibilityMode, LiveEligibil
     meaning:
       "YouTube is refusing to let this channel create broadcasts. That is YouTube's decision about the channel, not a fault in this app or in your sign-in.",
     remedy:
-      "Schedule the broadcast in YouTube Studio (Live Control Room, Manage tab, Schedule stream), with the privacy you want. Opening Studio's Stream tab creates a public broadcast on that key; delete it on the Broadcasts page afterwards. Everything else here still works — the list, the signal-in readout and the player all follow whatever Studio made.",
+      // Riding mode may also refuse this app's edits and deletes (YouTube lists two of the three
+      // riding reasons on liveBroadcasts.update and .delete too), so the cleanup here is Studio's
+      // Content page, not the Broadcasts page.
+      "Schedule the broadcast in YouTube Studio (Live Control Room, Manage tab, Schedule stream), with the privacy you want. Opening Studio's Stream tab creates a public broadcast on the encoder's key; if it is not the one you want, make it private or delete it in YouTube Studio under Content. Everything else here still works — the list, the signal-in readout and the player all follow whatever Studio made.",
   },
 };
 

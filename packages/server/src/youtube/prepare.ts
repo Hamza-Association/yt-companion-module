@@ -19,6 +19,7 @@
  * Cost: 1 unit for the insert and 1 for the bind; 51 more only when the category falls back.
  */
 import type { youtube_v3 } from "googleapis";
+import { STREAM_TAB_WARNING } from "@app/shared";
 import type { PreparedBroadcast, PrivacyStatus } from "../storage/schema.js";
 import { AppError } from "../core/errors.js";
 import { QUOTA_COST } from "../core/quota.js";
@@ -198,12 +199,16 @@ export async function prepareBroadcast(
       streamId: input.streamId,
     });
   } catch (err) {
+    const next = refusedAgainByEdit(err)
+      ? `Edit on the Broadcasts page makes the same request and would be refused the same way, so ` +
+        `attach the key in YouTube Studio instead (Live Control Room, Manage tab, then this broadcast). ` +
+        `${STREAM_TAB_WARNING} Or delete it on the Broadcasts page and try again`
+      : `Attach its key with Edit on the Broadcasts page, or delete it there and try again`;
     return {
       broadcast: record,
       warning:
         `The broadcast exists, but the ingestion key could not be bound to it ` +
-        `(${mapYouTubeError(err).message}). Attach its key with Edit on the Broadcasts page, or ` +
-        `delete it there and try again — do not press create a second time, that makes a duplicate.`,
+        `(${mapYouTubeError(err).message}). ${next} — do not press create a second time, that makes a duplicate.`,
       quotaUnits,
     };
   }
@@ -217,15 +222,42 @@ export async function prepareBroadcast(
       spend(QUOTA_COST["videos.list"] + QUOTA_COST["videos.update"]);
       await setVideoCategory(yt, id, input.categoryId);
     } catch (err) {
+      // Studio's Content page sets a video's category without the Stream tab (YouTube Help, "Edit
+      // video settings": Content, the video, SHOW MORE, Category), so no warning is owed there.
+      const next = refusedAgainByEdit(err)
+        ? `Edit on the Broadcasts page sets it the same way and would be refused the same way, so ` +
+          `set it in YouTube Studio under Content (open the video, then Show more, then Category)`
+        : `Set it with Edit on the Broadcasts page`;
       return {
         broadcast: bound,
         warning:
           `The broadcast is created and bound, but its category could not be set ` +
-          `(${mapYouTubeError(err).message}). Set it with Edit on the Broadcasts page — everything else is ready.`,
+          `(${mapYouTubeError(err).message}). ${next} — everything else is ready.`,
         quotaUnits,
       };
     }
   }
 
   return { broadcast: bound, warning: null, quotaUnits };
+}
+
+/**
+ * Whether Edit on the Broadcasts page, which makes the same YouTube call, would be refused the
+ * same way. A 4xx refusal is about the request or the channel (a key YouTube does not know, a bind
+ * it does not allow, a category it rejects, a channel it will not let stream) and repeats. A 5xx,
+ * a dropped connection, the day's quota running out or a lapsed sign-in can pass, so Edit is the
+ * right next step for those.
+ */
+function refusedAgainByEdit(err: unknown): boolean {
+  const mapped = mapYouTubeError(err);
+  if (mapped.code === "YOUTUBE_QUOTA_EXCEEDED") return false;
+  if (mapped.code === "LIVE_NOT_ELIGIBLE" || mapped.code === "BROADCAST_STATE_LOCKED") return true;
+  // Read by reason on a raw error, by its text once mapped: `setVideoCategory` maps its own.
+  if (isCategoryRefusal(err)) return true;
+  const raw = err as { response?: { status?: number }; status?: number; code?: number | string } | null;
+  const status = Number(raw?.response?.status ?? raw?.status ?? raw?.code);
+  // Already mapped, the status is gone. A sign-in refusal right after the insert and bind went
+  // through with the same token is a 403 on this video (forbidden), not a lapsed sign-in.
+  if (Number.isNaN(status)) return mapped.code === "YOUTUBE_AUTH_ERROR";
+  return status >= 400 && status < 500 && status !== 401;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { youtube_v3 } from "googleapis";
 import { AppError } from "../core/errors.js";
+import { STREAM_TAB_WARNING } from "@app/shared";
 import { buildInsertBody, prepareBroadcast, watchUrlFor, type PrepareInput } from "./prepare.js";
 
 const INPUT: PrepareInput = {
@@ -222,6 +223,43 @@ describe("prepareBroadcast", () => {
     expect(result.broadcast.id).toBe("new-1");
     expect(result.broadcast.watchUrl).toBe("https://www.youtube.com/watch?v=new-1");
     expect(result.warning).toContain("could not be bound");
+  });
+
+  // Edit on the Broadcasts page makes the same YouTube call. Sending the operator there is right
+  // for a failure that may pass, and wrong for a refusal YouTube will repeat.
+  const ytFailure = (status: number, reason: string) =>
+    Object.assign(new Error(reason), { response: { status, data: { error: { errors: [{ reason }] } } } });
+
+  it("points a passing bind failure at Edit, which can simply try again", async () => {
+    const { yt } = fakeYt({ bind: () => { throw ytFailure(503, "backendError"); } });
+    const result = await prepareBroadcast(yt, INPUT, { now: "2026-09-03T10:00:00.000Z" });
+    expect(result.warning).toContain("Attach its key with Edit on the Broadcasts page");
+    expect(result.warning).not.toContain("Studio");
+  });
+
+  it.each([
+    [403, "liveBroadcastBindingNotAllowed"],
+    [404, "liveStreamNotFound"],
+  ])("says Edit would be refused the same way when the bind refusal is a lasting one (%i %s)", async (status, reason) => {
+    const { yt } = fakeYt({ bind: () => { throw ytFailure(status, reason); } });
+    const result = await prepareBroadcast(yt, INPUT, { now: "2026-09-03T10:00:00.000Z" });
+    expect(result.warning).toMatch(/Edit .*refused the same way/);
+    expect(result.warning).toContain("YouTube Studio");
+    expect(result.warning).toContain(STREAM_TAB_WARNING);
+    expect(result.warning).toContain("do not press create a second time");
+  });
+
+  it("points a passing category failure at Edit, and a lasting one at Studio's Content page", async () => {
+    const run = async (err: unknown) => {
+      const { yt, spy } = fakeYt({ insert: () => ({ data: { id: "new-1" } }) });
+      (spy.videos.update as any).mockImplementation(async () => { throw err; });
+      return (await prepareBroadcast(yt, { ...INPUT, categoryId: "24" }, { now: "2026-09-03T10:00:00.000Z" })).warning;
+    };
+    expect(await run(ytFailure(503, "backendError"))).toContain("Set it with Edit on the Broadcasts page");
+    const lasting = await run(ytFailure(400, "invalidCategoryId"));
+    expect(lasting).toMatch(/Edit .*refused the same way/);
+    // Content is not the Stream tab, so no warning is owed (YouTube Help, "Edit video settings").
+    expect(lasting).toContain("YouTube Studio under Content");
   });
 
   it("records the bound key once the bind has actually landed", async () => {

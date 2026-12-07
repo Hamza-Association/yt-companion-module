@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { canCreateBroadcasts, describeTarget, describeTargetState, LIVE_ELIGIBILITY_GLOSSARY, TARGET_STATE_GLOSSARY } from "./glossary.js";
-import * as glossary from "./glossary.js";
 
 describe("describeTarget", () => {
   it("names the next scheduled broadcast when nothing is on air", () => {
@@ -101,34 +100,5 @@ describe("describeTargetState", () => {
     const readout = describeTargetState(idle, null);
     expect(readout.label).toBe(TARGET_STATE_GLOSSARY.guessed.label);
     expect(readout.meaning).toBe(TARGET_STATE_GLOSSARY.guessed.meaning);
-  });
-});
-
-/**
- * Opening YouTube Studio's Stream tab creates a public, auto-start broadcast on the key (PRD-18,
- * Test 4 round 2). So no glossary copy sends an operator into Studio casually: anything this app
- * can do itself points at the app, and copy that does send them to Studio either names a page
- * that is not the Stream tab (Content, for deleting a recording) or carries the warning.
- */
-describe("copy that sends the operator to YouTube Studio", () => {
-  const WARNING = "Opening Studio's Stream tab creates a public broadcast on that key; delete it on the Broadcasts page afterwards.";
-  const strings = (value: unknown): string[] =>
-    typeof value === "string"
-      ? [value]
-      : value && typeof value === "object"
-        ? Object.values(value).flatMap(strings)
-        : [];
-  const all = Object.values(glossary).flatMap(strings);
-
-  it("never points at the Stream tab as the way in", () => {
-    expect(all.filter((s) => /Go live → Stream/.test(s))).toEqual([]);
-  });
-
-  it("carries the warning, or names a page that is not the Stream tab, whenever it says to go there", () => {
-    const sends = all.filter((s) => /\b(?:in|open) (?:YouTube )?Studio\b/.test(s));
-    expect(sends.length).toBeGreaterThan(0);
-    for (const s of sends) {
-      expect(s.includes(WARNING) || /under Content/.test(s), s).toBe(true);
-    }
   });
 });

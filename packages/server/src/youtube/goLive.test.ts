@@ -73,6 +73,18 @@ describe("decideGo", () => {
     if (decision.kind !== "refuse") throw new Error("unreachable");
     // Isolated, so the Arabic title does not drag the quotes and the sentence's punctuation across.
     expect(decision.message).toContain("“⁨صلاة العشاء - الشيخ سعد الشهوبي⁩”");
+    // The app's own Edit and Delete are the remedy while YouTube lets this channel use them.
+    expect(decision.message).toContain("Delete it on the Broadcasts page, or make it private there with Edit");
+  });
+
+  it("gives Studio's Content page as the remedy in riding mode, where this app's Edit is off", () => {
+    // The dashboard disables Edit while riding, and YouTube lists two of the three riding reasons
+    // on liveBroadcasts.update and .delete as well. Content is not the Stream tab.
+    const decision = decideGo({ ...base, riding: true, upcoming: [studioPublic, r1], records: [record(r1.id!)] });
+    if (decision.kind !== "refuse") throw new Error("expected a refusal");
+    expect(decision.message).toContain("in YouTube Studio under Content");
+    expect(decision.message).not.toContain("Broadcasts page");
+    expect(decision.message).not.toContain("Edit");
   });
 
   it("goes ahead past a private Studio leftover, and says it is there", () => {

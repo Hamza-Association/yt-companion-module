@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { STREAM_TAB_WARNING } from "@app/shared";
 import { listWhatWillAir } from "./willAir.js";
 
 describe("listWhatWillAir", () => {
@@ -420,7 +421,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
 
     expect(listing.contested).toBe(true);
     expect(listing.verdict).toBe(
-      "2 broadcasts are on air at once — “\u2068first\u2069”, “\u2068second\u2069”. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others in YouTube Studio (End stream in Live Control Room), which this app cannot do. Opening Studio's Stream tab creates a public broadcast on that key; delete it on the Broadcasts page afterwards.",
+      "2 broadcasts are on air at once — “\u2068first\u2069”, “\u2068second\u2069”. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others, which this app cannot do: stop the encoder feeding each one (with auto-stop on, that ends it), or press End stream on it in YouTube Studio's Live Control Room. Go live opens Live Control Room on its Stream tab. " + STREAM_TAB_WARNING,
     );
   });
 
@@ -455,7 +456,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
     });
 
     expect(listing.verdict).toBe(
-      "This channel has no ingestion keys, so there is nothing for an encoder to push to. Create a stream key in YouTube Studio, which this app cannot do, then set it as the default in Settings. Opening Studio's Stream tab creates a public broadcast on that key; delete it on the Broadcasts page afterwards.",
+      "This channel has no ingestion keys, so there is nothing for an encoder to push to. Create one in YouTube Studio, which this app cannot do: Create, then Go live, opens Live Control Room, and keys are made in its Stream tab. " + STREAM_TAB_WARNING + " Then set the key as the default in Settings.",
     );
   });
 });
