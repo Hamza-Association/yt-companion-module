@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { fakeDashboard, fakeState, WithDashboard } from "../../app/dashboard-fixture.js";
 import type { Dashboard } from "../../app/dashboard.js";
 import { ApiError, api, type PreparedBroadcast, type Preset } from "../../api.js";
-import { NOTHING_OLD_ENOUGH, OPENING } from "../../lib/prepareForm.js";
+import { NOTHING_OLD_ENOUGH, OPENING, RIDING_REASON } from "../../lib/prepareForm.js";
 import { PrepareForm } from "./PrepareForm.js";
 
 /**
@@ -98,13 +98,15 @@ function chooseStart() {
 describe("what may be created, and why not", () => {
   it("shows every control in riding mode, unavailable, each read with the reason", () => {
     show({ state: fakeState({ liveEligibility: { mode: "riding", reason: null, message: null, checkedAt: null } }) });
-    expect(screen.getAllByText(OPENING.riding).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(RIDING_REASON).length).toBeGreaterThan(0);
+    // What to do instead is said once, in the opening: the Manage tab, and the Stream tab warning.
+    expect(screen.getByText(/Live Control Room, Manage tab, Schedule stream/)).toBeTruthy();
     for (const control of [presetSelect(), titleInput(), privacySelect(), screen.getByRole("button", { name: /^Starts / })]) {
       expect((control as HTMLInputElement).disabled).toBe(true);
-      expect(reasonOf(control)).toContain(OPENING.riding);
+      expect(reasonOf(control)).toContain(RIDING_REASON);
     }
     expect(createButton().disabled).toBe(true);
-    expect(reasonOf(createButton())).toContain(OPENING.riding);
+    expect(reasonOf(createButton())).toContain(RIDING_REASON);
   });
 
   it("will not create while the API is paused, and says so beside the button", () => {

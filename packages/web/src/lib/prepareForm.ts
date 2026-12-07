@@ -8,6 +8,7 @@ import { isolate } from "@app/shared";
 import type { DefaultSettings, PrepareInput, PreparedBroadcast, Preset, PrivacyStatus } from "../api.js";
 import type { FieldStatus } from "./dateTimeField.js";
 import { resolvePresetText, type VarField } from "./template.js";
+import { SCHEDULE_IN_STUDIO } from "./studioCopy.js";
 
 /**
  * A `datetime-local` value as an instant.
@@ -50,9 +51,14 @@ export function describePrepareCost(withCategory: boolean): string {
 export const PREPARE_TERMS = "It starts when OBS starts, and ends when OBS stops. Nothing else has to be pressed.";
 
 /** The page's opening sentence, by state (spec 4.6). */
+/** Why nothing can be prepared while riding: the opening's first sentence, and each control's reason. */
+export const RIDING_REASON = "YouTube will not let this channel create broadcasts, so there is nothing to prepare here.";
+
+/** What to do instead, after the reason (PR #83's rule: the Manage tab, and the warning). */
+export const RIDING_INSTEAD = SCHEDULE_IN_STUDIO;
+
 export const OPENING = {
-  riding:
-    "YouTube will not let this channel create broadcasts, so there is nothing to prepare here. Make the broadcast in YouTube Studio and this app will follow it.",
+  riding: `${RIDING_REASON} ${RIDING_INSTEAD}`,
   paused: "The YouTube API is paused. Resume it to create a broadcast.",
   ready:
     "Creates the broadcast now, with tonight's title already on it, bound to the key OBS already holds. The link is shareable the moment it exists.",
@@ -163,7 +169,7 @@ export function createBlocker(s: {
 }): string | null {
   if (!s.apiKnown) return "Waiting for the connection…";
   if (!s.apiEnabled) return OPENING.paused;
-  if (s.riding) return OPENING.riding;
+  if (s.riding) return RIDING_REASON;
   if (s.creating) return "Creating the broadcast…";
   const { title, missing } = createdTitle(s.draft, s.preset);
   if (missing.length > 0) return `Fill in ${names(missing)} — the preset needs ${missing.length > 1 ? "them" : "it"}.`;

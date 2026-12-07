@@ -4,6 +4,7 @@ import {
   EMPTY_DRAFT,
   NOTHING_OLD_ENOUGH,
   OPENING,
+  RIDING_REASON,
   createBlocker,
   createdTitle,
   describePrepareCost,
@@ -156,7 +157,7 @@ describe("openingText", () => {
     expect(openingText({ apiKnown: true, apiEnabled: false, riding: false })).toBe(OPENING.paused);
     expect(openingText({ apiKnown: true, apiEnabled: true, riding: false })).toBe(OPENING.ready);
     expect(OPENING.riding).toBe(
-      "YouTube will not let this channel create broadcasts, so there is nothing to prepare here. Make the broadcast in YouTube Studio and this app will follow it.",
+      "YouTube will not let this channel create broadcasts, so there is nothing to prepare here. Schedule it in YouTube Studio (Live Control Room, Manage tab, Schedule stream), with the privacy you want, and this app will follow it. Opening Studio's Stream tab creates a public broadcast on that key; delete it on the Broadcasts page afterwards.",
     );
     expect(OPENING.paused).toBe("The YouTube API is paused. Resume it to create a broadcast.");
   });
@@ -179,7 +180,7 @@ describe("createBlocker: Create is available only when every condition holds", (
   it("names the first thing in the way", () => {
     expect(createBlocker({ ...ready, apiKnown: false, draft: oneOff, preset: null })).toBe("Waiting for the connection…");
     expect(createBlocker({ ...ready, apiEnabled: false, draft: oneOff, preset: null })).toBe(OPENING.paused);
-    expect(createBlocker({ ...ready, riding: true, draft: oneOff, preset: null })).toBe(OPENING.riding);
+    expect(createBlocker({ ...ready, riding: true, draft: oneOff, preset: null })).toBe(RIDING_REASON);
     expect(createBlocker({ ...ready, creating: true, draft: oneOff, preset: null })).toBe("Creating the broadcast…");
     expect(createBlocker({ ...ready, draft: { ...oneOff, title: "  " }, preset: null })).toBe(
       "Add a title, or choose a preset.",

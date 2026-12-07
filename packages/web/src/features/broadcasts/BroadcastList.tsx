@@ -31,12 +31,10 @@ import { ensureBroadcasts, readBroadcasts, useBroadcasts } from "../../lib/broad
 import { messageOf } from "../../lib/flash.js";
 import { isOutOfDate } from "../../lib/liveness.js";
 import { asOfLabel, verdictAsOf } from "../../lib/lastKnown.js";
+import { LEFTOVER_EXPLANATION, RIDING_EMPTY, RIDING_NO_EDIT } from "../../lib/studioCopy.js";
 import { LastKnownIcon } from "../status/tone.js";
 import { RowActions } from "./RowActions.js";
 
-/** Spec 4.2, exact. */
-export const LEFTOVER_EXPLANATION =
-  "On the key OBS pushes to, and this app did not make it. Usually YouTube Studio made it when its Stream tab was opened. If it starts on its own it can air instead of yours. Delete it here if it is not tonight's show.";
 
 const AUTO = "__auto__";
 
@@ -175,10 +173,7 @@ export function BroadcastList() {
           <>
             <Verdict m={m} />
             {m.riding && (
-              <p className="text-sm text-muted-foreground">
-                YouTube will not let this channel change broadcasts, so editing is off. Make the change in YouTube Studio
-                and this app will follow it.
-              </p>
+              <p className="text-sm text-muted-foreground">{RIDING_NO_EDIT}</p>
             )}
             <Rows m={m} manage />
           </>
@@ -471,9 +466,7 @@ function EmptyList({ riding }: { riding: boolean }) {
       <p className="font-medium">No upcoming or live broadcasts on the channel.</p>
       {riding ? (
         <>
-          <p className="text-muted-foreground">
-            YouTube will not let this app create broadcasts for this channel, so make one in YouTube Studio.
-          </p>
+          <p className="text-muted-foreground">{RIDING_EMPTY}</p>
           <Button size="sm" variant="outline" asChild>
             <a href="https://studio.youtube.com/" target="_blank" rel="noreferrer">
               Open YouTube Studio <ExternalLink data-icon="inline-end" aria-hidden />

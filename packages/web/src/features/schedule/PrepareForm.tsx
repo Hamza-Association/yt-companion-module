@@ -19,6 +19,8 @@ import { messageOf } from "../../lib/flash.js";
 import {
   EMPTY_DRAFT,
   OPENING,
+  RIDING_INSTEAD,
+  RIDING_REASON,
   PREPARE_TERMS,
   createBlocker,
   createdTitle,
@@ -95,7 +97,8 @@ export function PrepareForm({
 
   // Riding: everything shown, nothing usable, and the reason read with every control. Busy: locked.
   const locked = riding || creating;
-  const lockReason = riding ? `${id}-opening` : undefined;
+  // The controls are described by the reason alone, not by what to do in Studio instead.
+  const lockReason = riding ? `${id}-riding-reason` : undefined;
   const set = (patch: Partial<PrepareDraft>) => setDraft((prev) => ({ ...prev, ...patch }));
 
   const submit = (e: React.FormEvent) => {
@@ -171,7 +174,13 @@ export function PrepareForm({
         >
           {riding && <Ban aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />}
           {!riding && d.apiKnown && !d.apiEnabled && <CirclePause aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />}
-          <span>{opening}</span>
+          {riding ? (
+            <span>
+              <span id={`${id}-riding-reason`}>{RIDING_REASON}</span> {RIDING_INSTEAD}
+            </span>
+          ) : (
+            <span>{opening}</span>
+          )}
         </CardDescription>
       </CardHeader>
       <form onSubmit={submit} noValidate className="contents">
