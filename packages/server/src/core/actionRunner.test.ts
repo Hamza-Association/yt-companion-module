@@ -254,6 +254,146 @@ describe("ActionRunner cache writes", () => {
 });
 
 /**
+ * The target precondition (review item 2). The dashboard sends the broadcast it shows as
+ * `expectTargetId`; the runner compares it with the target it resolves fresh before writing, and
+ * refuses without writing when they differ. A press is then never applied to a broadcast the
+ * operator was not looking at — an auto-start mint, a stray event, a pin removed elsewhere.
+ * Absent, nothing changes: Companion never sends it.
+ */
+describe("ActionRunner target precondition (expectTargetId)", () => {
+  let store: JsonStore;
+  let dir: string;
+
+  const live = (id: string) => ({
+    id,
+    snippet: { title: `Title of ${id}`, description: "" },
+    status: { lifeCycleStatus: "live", privacyStatus: "private" },
+    contentDetails: {},
+  });
+
+  /** A channel with one live broadcast, `current.id`, that counts every write. */
+  function channel() {
+    const current = { id: "bc2" };
+    const writes: string[] = [];
+    const yt = {
+      liveBroadcasts: {
+        list: async (p: youtube_v3.Params$Resource$Livebroadcasts$List) => ({
+          data: { items: p.broadcastStatus === "upcoming" ? [] : [live(current.id)] },
+        }),
+        update: async (p: { requestBody?: any }) => {
+          writes.push(p.requestBody.id);
+          return { data: p.requestBody };
+        },
+        bind: async () => {
+          writes.push("bind");
+          return { data: {} };
+        },
+      },
+      videos: {
+        list: async () => ({ data: { items: [] } }),
+        update: async () => {
+          writes.push("videos.update");
+          return { data: {} };
+        },
+      },
+    } as unknown as youtube_v3.Youtube;
+    const cache = new StateCache(yt, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    const logger = new Logger();
+    const runner = new ActionRunner(yt, store, cache, undefined, logger);
+    return { current, writes, runner, logger };
+  }
+
+  const preset: Preset = {
+    id: "jumuah",
+    title: "Jumu'ah",
+    slug: "",
+    description: "",
+    privacyStatus: "unlisted",
+    category: null,
+    streamBoundId: null,
+    titleFallback: null,
+    descriptionFallback: null,
+  };
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "runner-target-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    await store.update((s) => {
+      s.presets = [preset];
+    });
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+
+  const refused = {
+    code: "TARGET_CHANGED",
+    message: "The target changed \u2014 check and press again.",
+  };
+
+  it("refuses an update aimed at another broadcast, and writes nothing", async () => {
+    const c = channel();
+    await expect(c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc1" })).rejects.toMatchObject(
+      refused,
+    );
+    expect(c.writes).toEqual([]);
+    expect(store.get().cache.undoSnapshot).toBeNull();
+    expect(store.get().cache.pendingMetadata).toBeNull();
+  });
+
+  it("refuses a preset and a privacy change the same way", async () => {
+    const c = channel();
+    await expect(c.runner.runPreset("jumuah", {}, { expectTargetId: "bc1" })).rejects.toMatchObject(
+      refused,
+    );
+    await expect(
+      c.runner.runPrivacy({ status: "private", expectTargetId: "bc1" }),
+    ).rejects.toMatchObject(refused);
+    expect(c.writes).toEqual([]);
+    expect(store.get().cache.activePresetId).toBeNull();
+  });
+
+  it("goes ahead when the broadcast it expected is still the target", async () => {
+    const c = channel();
+    const result = await c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc2" });
+    expect(result.target.id).toBe("bc2");
+    expect(c.writes).toEqual(["bc2"]);
+
+    await c.runner.runPreset("jumuah", {}, { expectTargetId: "bc2" });
+    await c.runner.runPrivacy({ status: "private", expectTargetId: "bc2" });
+    expect(c.writes).toEqual(["bc2", "bc2", "bc2"]);
+  });
+
+  it("goes ahead as it always has when nothing is expected", async () => {
+    const c = channel();
+    await c.runner.runUpdate({ title: "New" });
+    await c.runner.runPreset("jumuah");
+    await c.runner.runPrivacy({ status: "private" });
+    expect(c.writes).toEqual(["bc2", "bc2", "bc2"]);
+  });
+
+  it("refreshes after a refusal, so the next push names the broadcast a press would hit", async () => {
+    // Without it the dashboard keeps showing the old target, sends it again, and is refused
+    // again until the background poll happens to catch up.
+    const c = channel();
+    await expect(c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc1" })).rejects.toMatchObject(
+      refused,
+    );
+    await vi.waitFor(() => expect(store.get().cache.status.broadcastId).toBe("bc2"));
+    expect(c.writes).toEqual([]);
+  });
+
+  it("says on the activity feed that the press was refused, as a warning", async () => {
+    const c = channel();
+    await expect(c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc1" })).rejects.toThrow();
+    const entry = c.logger.list().find((e) => e.code === "TARGET_CHANGED");
+    expect(entry).toMatchObject({ level: "warn", category: "action" });
+  });
+});
+
+/**
  * Undo puts the category back (owner's decision, 2026-12-07), through the same write as every
  * other category change: on the broadcast's `snippet.categoryId` inside the guarded
  * `liveBroadcasts.update`, with `videos.update` as the fallback when YouTube does not take the

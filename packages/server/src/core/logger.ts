@@ -64,6 +64,10 @@ export function categoryForCode(code: string | null): LogCategory {
       return "network";
     case "YOUTUBE_QUOTA_EXCEEDED":
       return "quota";
+    // A press the runner refused before writing, because it was aimed at another broadcast: it
+    // belongs beside the presses that landed, not among server events.
+    case "TARGET_CHANGED":
+      return "action";
     default:
       return "system";
   }
@@ -73,6 +77,11 @@ export function categoryForCode(code: string | null): LogCategory {
 export function levelForCode(code: string | null): LogLevel {
   // Riding mode is a standing fact about the channel, not a fault: logging it as an error would
   // put a red line in the panel every time preparation is attempted on a channel YouTube will
-  // never let create one (issue 061).
-  return code === "YOUTUBE_QUOTA_EXCEEDED" || code === "LIVE_NOT_ELIGIBLE" ? "warn" : "error";
+  // never let create one (issue 061). A press refused on a changed target is the guard doing its
+  // job, with nothing written, so it is not a fault either.
+  return code === "YOUTUBE_QUOTA_EXCEEDED" ||
+    code === "LIVE_NOT_ELIGIBLE" ||
+    code === "TARGET_CHANGED"
+    ? "warn"
+    : "error";
 }

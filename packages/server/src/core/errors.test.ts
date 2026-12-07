@@ -19,6 +19,12 @@ describe("AppError", () => {
   it("has a default message for MISSING_TEMPLATE_VARS", () => {
     expect(new AppError("MISSING_TEMPLATE_VARS").message).toMatch(/unresolved/i);
   });
+
+  it("words TARGET_CHANGED as the dashboard shows it", () => {
+    expect(new AppError("TARGET_CHANGED").message).toBe(
+      "The target changed \u2014 check and press again.",
+    );
+  });
 });
 
 describe("toErrorBody", () => {

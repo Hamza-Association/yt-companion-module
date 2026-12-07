@@ -464,6 +464,80 @@ describe("dual-alias guarantee: /api/action/* and /api/dashboard/action/* are th
   });
 });
 
+/**
+ * The target precondition (review item 2) through the real route table. Kept to the envelope
+ * every action uses — HTTP 200, `success:false`, the code in the body (PRD §7) — rather than a
+ * 409, because the same router answers Companion, whose contract is that it never branches on
+ * status codes.
+ */
+describe("action routes: the target precondition (expectTargetId)", () => {
+  const refusal = {
+    success: false,
+    error: { code: "TARGET_CHANGED", message: "The target changed \u2014 check and press again." },
+  };
+
+  it("refuses preset, update and privacy aimed at another broadcast, on both bases, writing nothing", async () => {
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "unlisted" });
+    const bodies: Record<string, Record<string, unknown>> = {
+      "/preset": { presetId: id },
+      "/update": { title: "Should not land" },
+      "/privacy": { status: "unlisted" },
+    };
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      for (const [route, body] of Object.entries(bodies)) {
+        const res = await call("POST", `${base}${route}`, { ...body, expectTargetId: "not-bc1" });
+        expect(res.status, `${base}${route}`).toBe(200);
+        expect(res.body, `${base}${route}`).toEqual(refusal);
+      }
+    }
+    expect(h.state.broadcast).toEqual(liveBroadcast());
+    expect((await call("POST", "/api/action/undo")).body.error.code).toBe("NO_UNDO_AVAILABLE");
+  });
+
+  it("goes ahead when the expected broadcast is still the target", async () => {
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "unlisted" });
+    const preset = await call("POST", "/api/dashboard/action/preset", { presetId: id, expectTargetId: "bc1" });
+    expect(preset.body).toMatchObject({ success: true, target: { id: "bc1" } });
+    const update = await call("POST", "/api/dashboard/action/update", { title: "Landed", expectTargetId: "bc1" });
+    expect(update.body).toMatchObject({ success: true, status: { title: "Landed" } });
+    const privacy = await call("POST", "/api/dashboard/action/privacy", { status: "private", expectTargetId: "bc1" });
+    expect(privacy.body).toMatchObject({ success: true, status: { privacyStatus: "private" } });
+    expect(h.state.broadcast?.snippet?.title).toBe("Landed");
+  });
+
+  it("never passes the expectation on as metadata", async () => {
+    // The update body is otherwise handed to the runner as the payload; the precondition is not a
+    // field of the broadcast and must not reach the write.
+    await call("POST", "/api/dashboard/action/update", { title: "Landed", expectTargetId: "bc1" });
+    expect(JSON.stringify(h.state.broadcast)).not.toContain("expectTargetId");
+  });
+
+  it("goes ahead as before when no expectation is sent", async () => {
+    const res = await call("POST", "/api/dashboard/action/update", { title: "Plain" });
+    expect(res.body).toMatchObject({ success: true, status: { title: "Plain" } });
+  });
+
+  it("rejects an empty expectation as a malformed body", async () => {
+    const res = await call("POST", "/api/dashboard/action/update", { title: "x", expectTargetId: "" });
+    expect(res.status).toBe(200);
+    expect(res.body.error.code).toBe("INVALID_REQUEST");
+  });
+
+  it("brings the dashboard state onto the new target after a refusal", async () => {
+    await call("POST", "/api/action/refresh");
+    expect((await call("GET", "/api/dashboard/state")).body.status.broadcastId).toBe("bc1");
+    // YouTube now airs another broadcast; the dashboard still shows bc1 and says so.
+    h.state.broadcast = { ...liveBroadcast(), id: "bc2", snippet: { title: "Minted", description: "" } };
+
+    const res = await call("POST", "/api/dashboard/action/update", { title: "x", expectTargetId: "bc1" });
+    expect(res.body.error.code).toBe("TARGET_CHANGED");
+    await expect
+      .poll(async () => (await call("GET", "/api/dashboard/state")).body.status.broadcastId)
+      .toBe("bc2");
+    expect(h.state.broadcast?.snippet?.title).toBe("Minted");
+  });
+});
+
 describe("feedback routes (cache-served, zero quota)", () => {
   it("serves the health probe with the quota budget", async () => {
     const res = await call("GET", "/api/feedback/health");

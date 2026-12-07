@@ -6,10 +6,17 @@ import { buildDashboardState } from "../core/snapshot.js";
 import { privacyStatusSchema } from "../storage/schema.js";
 import type { MetadataPayload } from "../core/resolve.js";
 
+// The broadcast the caller believes the press will land on (review item 2). The dashboard sends
+// the one it is showing; when the fresh resolution before the write names another, the runner
+// refuses with TARGET_CHANGED and writes nothing. Optional, and absent behaves as it always did:
+// Companion never sends it.
+const expectTargetId = z.string().min(1).optional();
+
 const presetBody = z.object({
   presetId: z.string().min(1),
   // Optional fill-in values for `{name}` template variables (PRD §4).
   vars: z.record(z.string(), z.string()).optional(),
+  expectTargetId,
 });
 
 const updateBody = z.object({
@@ -18,25 +25,29 @@ const updateBody = z.object({
   privacyStatus: privacyStatusSchema.optional(),
   category: z.string().min(1).nullable().optional(),
   streamBoundId: z.string().min(1).nullable().optional(),
+  expectTargetId,
 });
 
 // `status` sets an explicit privacy; omit it (or pass mode:"toggle") to flip private<->public.
 const privacyBody = z.object({
   status: privacyStatusSchema.optional(),
   mode: z.literal("toggle").optional(),
+  expectTargetId,
 });
 
 /**
  * Action endpoints (PRD §5.3). All ALWAYS return HTTP 200 with success/error in the body
- * (PRD §7), so Companion's HTTP module never has to branch on status codes.
+ * (PRD §7), so Companion's HTTP module never has to branch on status codes. That includes
+ * TARGET_CHANGED: a refused precondition is a 409 by HTTP's lights, but this router also answers
+ * Companion, and the envelope is the contract with it.
  */
 export function actionRouter(ctx: AppContext): Router {
   const router = Router();
 
   router.post("/preset", async (req, res) => {
     try {
-      const { presetId, vars } = presetBody.parse(req.body);
-      const result = await ctx.runner.runPreset(presetId, vars);
+      const { presetId, vars, expectTargetId } = presetBody.parse(req.body);
+      const result = await ctx.runner.runPreset(presetId, vars, { expectTargetId });
       res.json({ success: true, ...result });
     } catch (err) {
       res.json(handle(err));
@@ -45,9 +56,11 @@ export function actionRouter(ctx: AppContext): Router {
 
   router.post("/update", async (req, res) => {
     try {
-      const parsed = updateBody.parse(req.body);
-      const payload: MetadataPayload = parsed;
-      const result = await ctx.runner.runUpdate(payload);
+      // The precondition is not a field of the broadcast: kept out of the payload that is written.
+      const { expectTargetId, ...payload } = updateBody.parse(req.body);
+      const result = await ctx.runner.runUpdate(payload satisfies MetadataPayload, {
+        expectTargetId,
+      });
       res.json({ success: true, ...result });
     } catch (err) {
       res.json(handle(err));
@@ -56,8 +69,8 @@ export function actionRouter(ctx: AppContext): Router {
 
   router.post("/privacy", async (req, res) => {
     try {
-      const { status } = privacyBody.parse(req.body);
-      const result = await ctx.runner.runPrivacy({ status });
+      const { status, expectTargetId } = privacyBody.parse(req.body);
+      const result = await ctx.runner.runPrivacy({ status, expectTargetId });
       res.json({ success: true, ...result });
     } catch (err) {
       res.json(handle(err));

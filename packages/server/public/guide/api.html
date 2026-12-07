@@ -44,6 +44,15 @@
               <code>error.message</code> — bind the message to a variable to
               flash it on a key.
             </p>
+            <p>
+              <strong>Optional target check.</strong> <code>preset</code>,
+              <code>update</code> and <code>privacy</code> also take
+              <code>expectTargetId</code>: the broadcast id you expect the
+              press to land on. If the target resolved just before the write is
+              a different broadcast, nothing is written and the answer is
+              <code>TARGET_CHANGED</code>. Leave it out and the action runs as
+              before.
+            </p>
           </div>
 
           <div class="ep">
@@ -588,6 +597,14 @@
                 <tr>
                   <td><code>NO_UNDO_AVAILABLE</code></td>
                   <td>Nothing to undo.</td>
+                </tr>
+                <tr>
+                  <td><code>TARGET_CHANGED</code></td>
+                  <td>
+                    <code>expectTargetId</code> named a broadcast that is no
+                    longer the target. Nothing was written; check the target
+                    and press again.
+                  </td>
                 </tr>
                 <tr>
                   <td><code>YOUTUBE_AUTH_ERROR</code></td>

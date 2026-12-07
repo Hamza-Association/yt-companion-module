@@ -11,6 +11,7 @@ export type ErrorCode =
   | "MISSING_TEMPLATE_VARS"
   | "BUSY_TRY_AGAIN"
   | "NO_UNDO_AVAILABLE"
+  | "TARGET_CHANGED"
   | "SERVICE_DISABLED"
   | "YOUTUBE_ERROR"
   | "NETWORK_ERROR"
@@ -44,6 +45,11 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   MISSING_TEMPLATE_VARS: "One or more template variables are unresolved and have no fallback",
   BUSY_TRY_AGAIN: "A request is already in flight and the queue slot is full",
   NO_UNDO_AVAILABLE: "No previous state to undo — no change has been made yet",
+  // The caller said which broadcast it meant (`expectTargetId`) and the fresh resolution before
+  // the write named another, so nothing was written (review item 2). Worded for the dashboard,
+  // which shows it as it is: the operator looks at the new target and presses again if it is
+  // right.
+  TARGET_CHANGED: "The target changed — check and press again.",
   SERVICE_DISABLED: "The YouTube API is switched off from the dashboard — re-enable it to run actions",
   YOUTUBE_ERROR: "YouTube API request failed",
   NETWORK_ERROR:

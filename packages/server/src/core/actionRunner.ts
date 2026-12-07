@@ -114,6 +114,18 @@ export function mergePending(
   };
 }
 
+/**
+ * What a caller can ask of an operator action beyond its payload.
+ *
+ * `expectTargetId` is the broadcast the caller believes the press will land on — the dashboard
+ * sends the one it is showing. The runner compares it with the target it resolves fresh before
+ * writing and refuses with TARGET_CHANGED, writing nothing, when they differ (review item 2).
+ * Absent, the action runs exactly as it always has: Companion never sends it.
+ */
+export interface ActionOptions {
+  expectTargetId?: string;
+}
+
 export interface ActionResult {
   status: { title: string | null; privacyStatus: string | null; isLive: boolean };
   target: { id: string; isLive: boolean };
@@ -170,7 +182,11 @@ export class ActionRunner {
    * MISSING_TEMPLATE_VARS — before any YouTube call — when a field has an unresolved
    * variable and no fallback text.
    */
-  async runPreset(presetId: string, vars: Record<string, string> = {}): Promise<ActionResult> {
+  async runPreset(
+    presetId: string,
+    vars: Record<string, string> = {},
+    opts: ActionOptions = {},
+  ): Promise<ActionResult> {
     this.assertEnabled();
     const preset = this.store.get().presets.find((p) => p.id === presetId);
     if (!preset) throw new AppError("INVALID_PRESET", `Preset '${presetId}' not found`);
@@ -185,7 +201,7 @@ export class ActionRunner {
       const payload = presetToPayload(preset);
       payload.title = resolved.title;
       payload.description = resolved.description;
-      const result = await this.applyPayload(payload);
+      const result = await this.applyPayload(payload, { expectTargetId: opts.expectTargetId });
       // The title this action actually put on the broadcast, templates resolved — taken from the
       // merged plan (what we sent), since the PUT response is not read back. A refresh compares
       // against it to notice the metadata being changed outside this app; the comparison trims,
@@ -203,10 +219,10 @@ export class ActionRunner {
   }
 
   /** Applies an ad-hoc payload (PRD §5.3 /action/update). Clears active preset. */
-  async runUpdate(payload: MetadataPayload): Promise<ActionResult> {
+  async runUpdate(payload: MetadataPayload, opts: ActionOptions = {}): Promise<ActionResult> {
     this.assertEnabled();
     return this.enqueue(async () => {
-      const result = await this.applyPayload(payload);
+      const result = await this.applyPayload(payload, { expectTargetId: opts.expectTargetId });
       await this.cache.setActivePreset(null);
       return result;
     });
@@ -218,7 +234,7 @@ export class ActionRunner {
    * privacy is flipped private <-> public. Clears the active preset because the state now
    * diverges from whatever preset was applied.
    */
-  async runPrivacy(arg: { status?: PrivacyStatus }): Promise<ActionResult> {
+  async runPrivacy(arg: { status?: PrivacyStatus } & ActionOptions): Promise<ActionResult> {
     this.assertEnabled();
     return this.enqueue(async () => {
       const result = await this.applyPayload(
@@ -227,7 +243,7 @@ export class ActionRunner {
         }),
         // A privacy flip must not silently re-apply the default category or re-bind the
         // default stream mid-broadcast — touch privacy only.
-        { skipDefaults: true },
+        { skipDefaults: true, expectTargetId: arg.expectTargetId },
       );
       await this.cache.setActivePreset(null);
       return result;
@@ -378,7 +394,7 @@ export class ActionRunner {
   /** The GET -> merge -> PUT pipeline (PRD §3.3, §6). */
   private async applyPayload(
     input: PayloadInput,
-    opts: { skipDefaults?: boolean; replay?: boolean } = {},
+    opts: { skipDefaults?: boolean; replay?: boolean } & ActionOptions = {},
   ): Promise<ActionResult> {
     try {
       // autoStartMint is a refresh-time signal (see stateCache.driftConflict); dropped here so
@@ -388,6 +404,16 @@ export class ActionRunner {
         Date.now(),
         this.store.get().targetPin?.id ?? null,
       );
+      // The caller named the broadcast it meant, and this fresh resolution names another (an
+      // auto-start mint, a stray event, a pin removed elsewhere): refuse before the GET and the
+      // write, so nothing lands on a broadcast the operator was not looking at (review item 2).
+      if (opts.expectTargetId !== undefined && target.id !== opts.expectTargetId) {
+        // The caller's picture is stale, and until a refresh lands it would send the same id and
+        // be refused again. Not awaited: a refresh can queue a replay behind this very action,
+        // which holds the queue until it returns.
+        void this.cache.refresh({ force: true }).catch(() => {});
+        throw new AppError("TARGET_CHANGED");
+      }
       const current = await getBroadcast(this.yt, target.id);
       const payload = typeof input === "function" ? input(current as BroadcastResource) : input;
       // skipDefaults suppresses the app-default fallback for category/stream binding (an
