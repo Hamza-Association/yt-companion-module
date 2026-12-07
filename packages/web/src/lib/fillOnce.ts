@@ -3,9 +3,12 @@ import type { FillRoute } from "./fillRoute.js";
 /**
  * The fill page's apply-once guard (spec 6.2). A preset without variables is applied as the page
  * opens, so a reload, or coming back to the tab, would apply it a second time. The guard marks
- * the link in this tab's session storage when it applies, and skips the apply when the same link
- * is reloaded or revisited. Opening the link afresh (the Companion key pressed again, a phone
+ * the link in this tab's session storage just before it sends, and skips the apply when the same
+ * link is reloaded or revisited. Opening the link afresh (the Companion key pressed again, a phone
  * push opening a new tab) is a new fill and applies.
+ *
+ * Checking and marking are separate: a public preset asks in between, and a reload with the
+ * question still open has applied nothing.
  */
 
 /** The part of `Storage` the guard needs. */
@@ -42,21 +45,32 @@ export function sessionStore(): FillOnceStore | null {
 }
 
 /**
- * True when the page should apply now, and marks the link as applied. False when this tab already
- * applied it and the load is a reload or a return through history.
+ * True when this tab already sent this link's apply and the load is a reload or a return through
+ * history. Call it as the page opens. A fresh open forgets the last fill's mark, so a reload before
+ * this one has sent anything is not taken for it.
  *
  * Blocked storage applies every time: the operator asked for the fill, and a guard the browser
  * will not let it keep must not be the reason nothing happened.
  */
-export function claimFill(key: string, kind: NavigationKind, store: FillOnceStore | null): boolean {
-  if (!store) return true;
+export function alreadyFilled(key: string, kind: NavigationKind, store: FillOnceStore | null): boolean {
+  if (kind === "navigate") {
+    releaseFill(key, store);
+    return false;
+  }
   try {
-    if (kind !== "navigate" && store.getItem(key) !== null) return false;
-    store.setItem(key, String(Date.now()));
+    return (store?.getItem(key) ?? null) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Marks the link as applied. Call it just before sending, so a reload mid-send does not send again. */
+export function markFilled(key: string, store: FillOnceStore | null): void {
+  try {
+    store?.setItem(key, String(Date.now()));
   } catch {
     // Unguarded, but applied.
   }
-  return true;
 }
 
 /** Forgets the mark after a failed apply, so a reload tries again. */

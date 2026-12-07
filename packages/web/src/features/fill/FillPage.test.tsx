@@ -51,10 +51,11 @@ vi.mock("../../api.js", () => ({
   },
 }));
 
-/** The state the page reads on open: just what it uses, the target. */
-const stateWith = (broadcastId: string | null, title: string | null = "Friday khutbah", noTarget = broadcastId === null) =>
+/** The state the page reads: just what it uses, the target and when the cache was last refreshed. */
+const stateWith = (broadcastId: string | null, title: string | null = "Friday khutbah", at = "2026-12-07T18:00:00.000Z") =>
   ({
-    status: { broadcastId, title, privacyStatus: "private", isLive: false, noTarget },
+    lastRefreshedAt: at,
+    status: { broadcastId, title, privacyStatus: "private", isLive: false, noTarget: broadcastId === null },
     target: { state: broadcastId ? "pinned" : "none", label: "Pinned", title },
   }) as unknown as DashboardState;
 
@@ -104,7 +105,7 @@ afterAll(() => configure({ asyncUtilTimeout: 1_000 }));
 
 /** The polite live region: the phase is announced as status. */
 const status = () => screen.getByRole("status").textContent ?? "";
-const applied = (title: string) => screen.findByRole("heading", { name: `Applied “${title}”` });
+const applied = (title: string) => screen.findByRole("heading", { name: `Applied ${title}` });
 
 describe("FillPage — where it returns after applying (ported from PR #79)", () => {
   it("applies the preset but does not follow a redirect the rule refuses, and says why", async () => {
@@ -208,7 +209,7 @@ describe("FillPage — a refused return, on screen", () => {
   it("says where it is returning while it goes", async () => {
     show({ presetId: "jumuah", redirect: "http://192.168.1.20:8000/tablet" }, { navigate: vi.fn() });
     expect(await screen.findByText("Returning to 192.168.1.20:8000…")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Applied “Jumu'ah”" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Applied Jumu'ah" })).toBeTruthy();
   });
 });
 
@@ -336,7 +337,7 @@ describe("FillPage — the rest of the flow (spec 6.2)", () => {
   it("uses the fill step for a preset with variables, and Cancel goes to the dashboard", async () => {
     const navigate = vi.fn();
     show({ presetId: "lesson", redirect: null }, { navigate });
-    expect(await screen.findByRole("heading", { name: "Fill “درس topic”" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Fill درس topic" })).toBeTruthy();
     expect(apply).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(navigate).toHaveBeenCalledWith("/");
@@ -401,6 +402,18 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
   const isha: Preset = { ...preset, id: "isha", title: "صلاة العشاء", privacyStatus: "public" };
   const fiqh: Preset = { ...lesson, id: "fiqh", privacyStatus: "public" };
   beforeEach(() => list.mockResolvedValue([preset, arabic, lesson, isha, fiqh]));
+  /** Pull-to-refresh: the page goes, the tab's storage stays, and the next load is a reload. */
+  const reload = () => {
+    cleanup();
+    vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ type: "reload" } as PerformanceNavigationTiming]);
+  };
+  /** Text on the page itself, not the announcer's copy of it. */
+  const onScreen = (text: RegExp) =>
+    waitFor(() => {
+      const found = screen.getAllByText(text).filter((el) => !el.closest('[data-testid^="announce-"]'));
+      expect(found).toHaveLength(1);
+      return found[0]!;
+    });
 
   it("names the broadcast before the fill step applies, isolated, and sends its id", async () => {
     show({ presetId: "lesson", redirect: null });
@@ -427,29 +440,57 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
     expect(apply).toHaveBeenCalledWith("isha", {}, "b1");
   });
 
-  it("keeps this tab's claim once a public preset is applied, so a reload does not apply it again", async () => {
+  it("marks the link once a public preset is applied, so a reload does not apply it again", async () => {
     const route = { presetId: "isha", redirect: null };
     show(route);
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
     expect(await applied("صلاة العشاء")).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    expect(sessionStorage.getItem(fillOnceKey(route))).not.toBeNull();
+
+    reload();
+    show(route);
+    expect(await onScreen(/reloading did not apply it again/)).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 
-  it("closes the question once the apply has landed, before the return trip is decided", async () => {
+  it("marks the link before sending, so a reload while the apply is out does not send it again", async () => {
+    apply.mockReturnValue(new Promise(() => {}));
+    const route = { presetId: "khutbah", redirect: null };
+    show(route);
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+
+    reload();
+    show(route);
+    expect(await onScreen(/reloading did not apply it again/)).toBeTruthy();
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["with no earlier fill", false],
+    ["with a mark left by an earlier fill in this tab", true],
+  ])("asks again after a reload with the question open, and claims no success (%s)", async (_, earlier) => {
+    const route = { presetId: "isha", redirect: null };
+    if (earlier) sessionStorage.setItem(fillOnceKey(route), "1");
+    show(route);
+    await screen.findByRole("alertdialog");
+
+    reload();
+    show(route);
+    const question = await screen.findByRole("alertdialog");
+    expect(screen.queryByText(/reloading did not apply it again/)).toBeNull();
+    expect(apply).not.toHaveBeenCalled();
+    fireEvent.click(within(question).getByRole("button", { name: "Make public" }));
+    expect(await applied("صلاة العشاء")).toBeTruthy();
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the question without waiting for the return trip to be decided", async () => {
     readAddress.mockReturnValue(new Promise(() => {}));
     show({ presetId: "isha", redirect: "companion" }, { redirectTimeoutMs: 60_000 });
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
     expect(await applied("صلاة العشاء")).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  });
-
-  it("gives the claim back on Keep it as it is, so a reload asks again", async () => {
-    const route = { presetId: "isha", redirect: null };
-    show(route);
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Keep it as it is" }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    expect(sessionStorage.getItem(fillOnceKey(route))).toBeNull();
   });
 
   it("applies nothing on Keep it as it is, and offers to ask again", async () => {
@@ -489,15 +530,113 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
     expect(apply).not.toHaveBeenCalled();
   });
 
-  it("reads the target again after a refused fill, so the next press names the broadcast it would change", async () => {
-    apply.mockResolvedValueOnce({ success: false, error: { code: "TARGET_CHANGED", message: "The target changed — check and press again." } } as PresetActionResult);
-    show({ presetId: "lesson", redirect: null });
-    fireEvent.change(await screen.findByLabelText("topic"), { target: { value: "الصبر" } });
-    readState.mockResolvedValue(stateWith("b2", "Stray"));
-    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
-    expect(await screen.findByText(/The target changed/)).toBeTruthy();
-    await waitFor(async () => expect(await landingTitle()).toBe("Stray"));
-    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
-    await waitFor(() => expect(apply).toHaveBeenLastCalledWith("lesson", { topic: "الصبر" }, "b2"));
+  describe("after a TARGET_CHANGED refusal (recheck of round 4)", () => {
+    const REFUSED = {
+      success: false,
+      error: { code: "TARGET_CHANGED", message: "The target changed — check and press again." },
+    } as PresetActionResult;
+    const LATER = "2026-12-07T18:00:30.000Z";
+    const applyButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Apply now" });
+    const fillIn = async () => {
+      fireEvent.change(await screen.findByLabelText("topic"), { target: { value: "الصبر" } });
+      fireEvent.click(applyButton());
+    };
+    beforeEach(() => void apply.mockResolvedValueOnce(REFUSED));
+
+    it("holds Apply while the cache is still the old one, then names the new broadcast and sends its id once", async () => {
+      show({ presetId: "lesson", redirect: null });
+      await fillIn();
+      expect(await onScreen(/The target changed/)).toBeTruthy();
+      // The server's refresh has not landed: the state still says b1.
+      await waitFor(() => expect(readState.mock.calls.length).toBeGreaterThan(3));
+      expect(applyButton().disabled).toBe(true);
+      expect(screen.queryByText("Will update")).toBeNull();
+
+      readState.mockResolvedValue(stateWith("b2", "Stray", LATER));
+      expect(await landingTitle()).toBe("Stray");
+      expect(applyButton().disabled).toBe(false);
+      fireEvent.click(applyButton());
+      expect(await applied("درس الصبر")).toBeTruthy();
+      expect(apply.mock.calls.map((c) => c[2])).toEqual(["b1", "b2"]);
+    });
+
+    it.each([
+      ["with values", "fiqh"],
+      ["without variables", "isha"],
+    ])("the public question keeps the broadcast it opened with, and sends that id (%s)", async (_, presetId) => {
+      show({ presetId, redirect: null }, { targetTimeoutMs: 100 });
+      if (presetId === "fiqh") await fillIn();
+      const first = await screen.findByRole("alertdialog");
+      let land!: (s: DashboardState) => void;
+      readState.mockReturnValue(new Promise((resolve) => (land = resolve)));
+      fireEvent.click(within(first).getByRole("button", { name: "Make public" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+      // The re-read hangs past its limit, Apply comes back, and the read lands under the question.
+      await waitFor(() => expect(applyButton().disabled).toBe(false));
+      fireEvent.click(applyButton());
+      const question = await screen.findByRole("alertdialog");
+      land(stateWith("b2", "Private test", LATER));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(within(question).getByRole("heading").textContent).toContain("Friday khutbah");
+      fireEvent.click(within(question).getByRole("button", { name: "Make public" }));
+      await waitFor(() => expect(apply).toHaveBeenCalledTimes(2));
+      expect(apply.mock.calls.map((c) => c[2])).toEqual(["b1", "b1"]);
+    });
+
+    it("a preset without variables gets an Apply button, for the broadcast now named", async () => {
+      show({ presetId: "khutbah", redirect: null });
+      expect(await screen.findByRole("heading", { name: /Can’t apply/ })).toBeTruthy();
+      expect(applyButton().disabled).toBe(true);
+      readState.mockResolvedValue(stateWith("b2", "Stray", LATER));
+      expect(await landingTitle()).toBe("Stray");
+      fireEvent.click(applyButton());
+      expect(await applied("خطبة الجمعة: الصبر عند البلاء")).toBeTruthy();
+      expect(apply.mock.calls.map((c) => c[2])).toEqual(["b1", "b2"]);
+    });
+
+    it("a public one asks again before that button sends anything, naming the new broadcast", async () => {
+      show({ presetId: "isha", redirect: null });
+      fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
+      await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+      readState.mockResolvedValue(stateWith("b2", "Stray", LATER));
+      expect(await landingTitle()).toBe("Stray");
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      fireEvent.click(applyButton());
+      const question = await screen.findByRole("alertdialog");
+      expect(within(question).getByRole("heading").textContent).toContain("Stray");
+      fireEvent.click(within(question).getByRole("button", { name: "Keep it as it is" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(apply).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(applyButton());
+      fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
+      expect(await applied("صلاة العشاء")).toBeTruthy();
+      expect(apply.mock.calls.map((c) => c[2])).toEqual(["b1", "b2"]);
+    });
+
+    it("offers no Apply when there is no broadcast any more", async () => {
+      // On open, and beside the apply; then the refresh lands.
+      readState.mockResolvedValueOnce(stateWith("b1")).mockResolvedValueOnce(stateWith("b1"));
+      readState.mockResolvedValue(stateWith(null, null, LATER));
+      show({ presetId: "khutbah", redirect: null });
+      expect(await onScreen(/No broadcast to change — prepare one on Schedule/)).toBeTruthy();
+      expect(applyButton().disabled).toBe(true);
+    });
+  });
+
+  it("offers Apply again at once after any other failure, for the same broadcast", async () => {
+    apply.mockRejectedValueOnce(new Error("Could not reach the app."));
+    show({ presetId: "khutbah", redirect: null });
+    fireEvent.click(await screen.findByRole("button", { name: "Apply now" }));
+    expect(await applied("خطبة الجمعة: الصبر عند البلاء")).toBeTruthy();
+    expect(apply.mock.calls.map((c) => c[2])).toEqual(["b1", "b1"]);
+  });
+
+  it("puts no quote marks round the preset's name in the heading: they part from a right-to-left title", async () => {
+    show({ presetId: "khutbah", redirect: null });
+    const heading = await applied("خطبة الجمعة: الصبر عند البلاء");
+    expect(heading.textContent).not.toMatch(/[“”]/);
+    expect(heading.querySelector("bdi")?.getAttribute("dir")).toBe("auto");
   });
 });

@@ -18,12 +18,13 @@ import { FILL_NOTE, fillStepView, plainTemplate, templateParts } from "../../lib
 /**
  * What an apply came to:
  * - `"applied"`: it worked. The step remembers the values; the caller closes it or moves on.
- * - `{ error }`: it failed. The step shows the sentence and stays, with the values kept.
+ * - `{ error }`: it failed. The step shows the sentence and stays, with the values kept. `code` is
+ *   the server's, when it was the server that refused.
  * - `"cancelled"`: nothing was sent (a confirm question was declined). No error; Apply is offered again.
  *
  * A thrown error counts as `{ error }` with its message.
  */
-export type FillApplyOutcome = "applied" | "cancelled" | { error: string };
+export type FillApplyOutcome = "applied" | "cancelled" | { error: string; code?: string };
 
 export interface FillStepProps {
   /** The preset being filled. */
@@ -115,7 +116,7 @@ export async function applyPresetVars(
   try {
     const res = await api.action.preset(presetId, vars, expectTargetId);
     if (res.success) return "applied";
-    return { error: res.error?.message ?? "The preset was not applied." };
+    return { error: res.error?.message ?? "The preset was not applied.", code: res.error?.code };
   } catch (err) {
     return { error: messageOf(err) };
   }
