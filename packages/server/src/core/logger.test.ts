@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Logger, categoryForCode, levelForCode } from "./logger.js";
+import { Logger, categoryForCode, isRefusal, levelForCode } from "./logger.js";
 
 describe("Logger ring buffer (PRD-06 §3)", () => {
   it("lists a pushed entry, stamping a timestamp", () => {
@@ -45,6 +45,16 @@ describe("categoryForCode", () => {
 
   it("files a press refused on a changed target under action", () => {
     expect(categoryForCode("TARGET_CHANGED")).toBe("action");
+  });
+
+  it("files the refusals with the actions, as warnings: they are safety checks, not faults", () => {
+    for (const code of ["TARGET_CHANGED", "UNDO_TARGET_CHANGED", "NO_UNDO_AVAILABLE"]) {
+      expect(categoryForCode(code)).toBe("action");
+      expect(levelForCode(code)).toBe("warn");
+      expect(isRefusal(code)).toBe(true);
+    }
+    expect(isRefusal("YOUTUBE_ERROR")).toBe(false);
+    expect(isRefusal(null)).toBe(false);
   });
 });
 

@@ -133,7 +133,11 @@
                 when there's nothing to undo, and <code>UNDO_TARGET_CHANGED</code>
                 (nothing written) when another broadcast is the target now. If
                 <code>expectTargetId</code> is not the target either, the answer
-                is <code>TARGET_CHANGED</code>.
+                is <code>TARGET_CHANGED</code>. A change YouTube refused changed
+                nothing, so it is not the one Undo reverts: Undo reverts the
+                change before it. Before anything is live, Undo also takes back
+                what the undone change would have re-applied to a broadcast
+                YouTube starts by itself, and adds nothing of its own there.
               </p>
               <pre>{ <span class="p">"expectTargetId"</span>: <span class="s">"abcd1234"</span> }  <span class="c">// optional</span></pre>
             </div>

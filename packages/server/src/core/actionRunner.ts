@@ -4,6 +4,7 @@ import type {
   PendingMetadata,
   PrivacyStatus,
   TargetConflict,
+  UndoLatch,
   UndoSnapshot,
 } from "../storage/schema.js";
 import { AppError } from "./errors.js";
@@ -12,7 +13,7 @@ import { resolve, presetToPayload, type BroadcastResource, type MetadataPayload 
 import { resolvePresetText, type ResolvedVar } from "./template.js";
 import type { StateCache } from "./stateCache.js";
 import type { StateEvents } from "./events.js";
-import { categoryForCode, levelForCode, type Logger } from "./logger.js";
+import { categoryForCode, isRefusal, levelForCode, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
 import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
 import { isolate } from "@app/shared";
@@ -71,15 +72,38 @@ export function replacedBy(before: string, categoryId: string): string | undefin
 }
 
 /**
- * The refusal for an undo whose broadcast is no longer the target. Named by the title the point
- * holds — the one the change replaced, which is what Undo would have put back.
+ * The refusal for an undo whose broadcast is no longer the target. Named by the title that
+ * broadcast had once the change landed — what the operator last saw it called. Not by `label`,
+ * the title from before the change, which it no longer has.
  */
-function undoTargetChanged(label: string | null): AppError {
-  const which = label ? `“${isolate(label)}”` : "another broadcast";
+function undoTargetChanged(targetTitle: string | null | undefined): AppError {
+  const which = targetTitle ? `“${isolate(targetTitle)}”` : "the broadcast you changed";
   return new AppError(
     "UNDO_TARGET_CHANGED",
     `Undo was for ${which}, which is no longer the target — nothing changed.`,
   );
+}
+
+/**
+ * The latch Undo leaves, given the one standing and how the undone change moved it.
+ *
+ * Undo never latches what it restores: that is the whole state of a broadcast, privacy included,
+ * and replayed onto a broadcast YouTube auto-started it would land where nobody set it. Instead it
+ * puts the latch back as it was before the undone change. Only while the latch is still the one
+ * that change left, though: one a replay or a go-live has cleared since is settled, and stays so.
+ * A change that did not move the latch leaves nothing to put back.
+ *
+ * What comes back is stamped now. replayPending drops a latch older than the last operator write,
+ * and Undo is one: under its old stamp, the restored latch would count as overtaken by the very
+ * Undo that put it back.
+ */
+export function latchAfterUndo(
+  existing: PendingMetadata | null,
+  moved: UndoLatch | undefined,
+): PendingMetadata | null {
+  if (!moved) return existing;
+  if ((existing?.capturedAt ?? null) !== moved.left) return existing;
+  return moved.before ? { ...moved.before, capturedAt: new Date().toISOString() } : null;
 }
 
 /**
@@ -308,6 +332,9 @@ export class ActionRunner {
    * whose change left the category alone writes none. One whose change replaced a category
    * nobody could read restores the rest and says on the activity feed that the category stayed.
    *
+   * Nor does it reach another broadcast through the latch: it latches nothing it restores, and
+   * it takes back what the undone change latched (see latchAfterUndo).
+   *
    * Also takes the same target precondition as the other actions (`expectTargetId`): undo can
    * put a broadcast back to public, so one the dashboard asked about must not land on the
    * broadcast that replaced it. Refused, it writes nothing and the undo point stays.
@@ -321,17 +348,16 @@ export class ActionRunner {
     // Refused before queueing: nothing to undo is no reason to flash busy.
     this.undoablePoint();
     return this.enqueue(async () => {
-      // Read when its turn comes: an undo queued behind an action must undo that action.
+      // Read when its turn comes: an undo queued behind an action must undo that action — and
+      // a point is only saved once a write lands, so one YouTube refused has not replaced it.
       const point = this.undoablePoint();
       // skipDefaults so undo restores exactly the captured values and doesn't re-inject
       // the app-default category/stream.
       const result = await this.applyPayload(point.payload, {
         skipDefaults: true,
-        // In this order: the caller's TARGET_CHANGED wins over the point's own refusal.
-        onlyOnto: [
-          ...this.expected(opts),
-          { id: point.targetId, refusal: () => undoTargetChanged(point.label) },
-        ],
+        // The caller's guard is checked before the point's own, so its TARGET_CHANGED wins.
+        onlyOnto: this.expected(opts),
+        undoing: point,
       });
       await this.cache.setActivePreset(null);
       if (point.categoryUnknown) {
@@ -400,18 +426,25 @@ export class ActionRunner {
    *
    * "Undo will not put the category back" is said only when the press itself asked for a
    * category. A press that only carried the app default would otherwise warn every time.
+   *
+   * `targetTitle` is the title the write gives the broadcast, kept so a refused undo can name it
+   * (#87). `save` takes what only the rest of the press knows: how it moved the latch.
    */
   private undoPointHooks(
     current: BroadcastResource,
     categoryId: string | null,
     payload: MetadataPayload,
-  ): { hooks: CategoryWriteHooks; save: () => Promise<void> } {
+    targetTitle: string | null,
+  ): { hooks: CategoryWriteHooks; save: (extra?: Pick<UndoSnapshot, "latch">) => Promise<void> } {
     const reported = categoryOf(current);
     const asked = typeof payload.category === "string";
-    const base = snapshotOf(
-      current,
-      categoryId === null || reported === null ? undefined : replacedBy(reported, categoryId),
-    );
+    const base: UndoSnapshot = {
+      ...snapshotOf(
+        current,
+        categoryId === null || reported === null ? undefined : replacedBy(reported, categoryId),
+      ),
+      targetTitle,
+    };
     const { category: _fromGet, ...withoutCategory } = base.payload;
     const landed: { point: UndoSnapshot | null; unknown: boolean } = { point: null, unknown: false };
     const unknown = (): UndoSnapshot => {
@@ -440,9 +473,9 @@ export class ActionRunner {
         };
       },
     };
-    const save = async () => {
+    const save = async (extra: Pick<UndoSnapshot, "latch"> = {}) => {
       if (landed.point === null) return;
-      await this.cache.setUndoSnapshot(landed.point);
+      await this.cache.setUndoSnapshot({ ...landed.point, ...extra });
       if (landed.unknown) {
         this.logger?.push({
           level: "warn",
@@ -495,11 +528,19 @@ export class ActionRunner {
       skipDefaults?: boolean;
       replay?: boolean;
       /**
-       * Write only if the target resolves to every one of these broadcasts; otherwise throw the
-       * first mismatch's `refusal()`, in order, before the GET, the undo point and the write — so
-       * a refusal costs only the target lookup and changes nothing. See {@link TargetGuard}.
+       * The caller's own target checks (see {@link TargetGuard}): the dashboard's
+       * `expectTargetId`. Checked in order, and before `undoing`'s, so when both differ the
+       * caller's TARGET_CHANGED is the answer.
        */
       onlyOnto?: readonly TargetGuard[];
+      /**
+       * The undo point this press restores, when it is Undo. It writes only if the target
+       * resolves to that point's broadcast — otherwise it refuses with UNDO_TARGET_CHANGED,
+       * through the same comparison as `onlyOnto` and after it, before the GET, the undo point
+       * and the write, so a refusal costs only the target lookup and changes nothing. And it
+       * latches nothing of its own (see latchAfterUndo).
+       */
+      undoing?: UndoSnapshot & { targetId: string };
     } = {},
   ): Promise<ActionResult> {
     try {
@@ -511,10 +552,17 @@ export class ActionRunner {
         this.store.get().targetPin?.id ?? null,
       );
       // The one place a press is compared with the broadcast it was meant for: the caller's
-      // (review item 2) and an undo point's own (#87). This fresh resolution naming another — an
+      // (review item 2), then an undo point's own (#87). This fresh resolution naming another — an
       // auto-start mint, a stray event, a pin removed elsewhere — refuses before the GET and the
       // write, so nothing lands on a broadcast the operator was not looking at.
-      const missed = opts.onlyOnto?.find((guard) => guard.id !== target.id);
+      const undoing = opts.undoing;
+      const guards: TargetGuard[] = [
+        ...(opts.onlyOnto ?? []),
+        ...(undoing
+          ? [{ id: undoing.targetId, refusal: () => undoTargetChanged(undoing.targetTitle) }]
+          : []),
+      ];
+      const missed = guards.find((guard) => guard.id !== target.id);
       if (missed) throw missed.refusal();
       const current = await getBroadcast(this.yt, target.id);
       const payload = typeof input === "function" ? input(current as BroadcastResource) : input;
@@ -525,27 +573,25 @@ export class ActionRunner {
         ? { defaultCategory: null, defaultStreamBoundId: null }
         : this.store.get().defaults;
       const plan = resolve(current as BroadcastResource, payload, defaults);
-      // The undo point (PRD feature: undo): the owned fields as the GET returned them, finished
-      // by the write as it lands — see undoPointHooks. Saved only once the broadcast write has
-      // landed: a press YouTube refused changed nothing, and must not replace the undo point of
-      // the press before it. Saved even when a later step (the bind) then fails, because what
-      // already landed is on YouTube and undo must be able to take it back.
-      const undo = this.undoPointHooks(current as BroadcastResource, plan.categoryId, payload);
+      // The undo point (PRD feature: undo): the owned fields as the GET returned them, and the
+      // title the write gives the broadcast, finished by the write as it lands — see
+      // undoPointHooks. Saved only once the broadcast write has landed: a press YouTube refused
+      // changed nothing, and must not replace the point of the press before it — the one an Undo
+      // queued behind it is waiting to read. Saved even when a later step (the bind) then fails,
+      // since what landed is on YouTube and Undo must be able to take it back.
+      const undo = this.undoPointHooks(
+        current as BroadcastResource,
+        plan.categoryId,
+        payload,
+        (plan.broadcast.snippet?.title as string | null | undefined) ?? null,
+      );
       try {
         await applyPlan(this.yt, plan, undo.hooks);
       } catch (err) {
         // The press's own failure is what the caller must hear; a failed save is only said.
-        await undo.save().catch((saveErr: unknown) => {
-          this.logger?.push({
-            level: "warn",
-            category: "action",
-            code: null,
-            message: `Part of the last change landed, but it could not be kept for Undo: ${(saveErr as Error).message}`,
-          });
-        });
+        await undo.save().catch((saveErr: unknown) => this.unkeptPoint(saveErr));
         throw err;
       }
-      await undo.save();
       // Stamped before the latch is armed below, so the latch this very action creates always
       // carries the later timestamp and is never mistaken for superseded by its own action.
       if (!opts.replay) this.lastAppliedAt = Date.now();
@@ -554,11 +600,21 @@ export class ActionRunner {
       // airing, so remember the intent — but only once the write actually landed. Arming ahead
       // of applyPlan meant a YouTube-rejected edit still got replayed onto the next broadcast
       // to go live. A replay is itself the resolution of an earlier latch and must not re-arm
-      // it, or a channel that keeps minting broadcasts would loop.
+      // it, or a channel that keeps minting broadcasts would loop. Undo latches nothing of its
+      // own and puts back what the change it undoes replaced (latchAfterUndo). Either way the
+      // move is kept on the point, so undoing this press can put the latch back in turn.
+      let latch: UndoLatch | undefined;
       if (!target.isLive && !opts.replay) {
-        const existing = this.store.get().cache.pendingMetadata;
-        await this.cache.setPendingMetadata(mergePending(existing, payload, target.id));
+        const existing = this.store.get().cache.pendingMetadata ?? null;
+        const next = opts.undoing
+          ? latchAfterUndo(existing, opts.undoing.latch)
+          : mergePending(existing, payload, target.id);
+        if (next !== existing) {
+          await this.cache.setPendingMetadata(next);
+          latch = { before: existing, left: next?.capturedAt ?? null };
+        }
       }
+      await undo.save(latch ? { latch } : {});
 
       const status = {
         ...toStatus(plan.broadcast),
@@ -586,15 +642,26 @@ export class ActionRunner {
     } catch (err) {
       // Surface the failure on the activity feed under the category that caused it (an auth/
       // network/quota write failure lands in that lane; anything else is a generic action error).
+      // A refusal is no failure: it is said in its own words, with the actions.
       const mapped = mapYouTubeError(err);
       this.logger?.push({
         level: levelForCode(mapped.code),
         category: mapped.code === "YOUTUBE_ERROR" ? "action" : categoryForCode(mapped.code),
         code: mapped.code,
-        message: `Action failed: ${mapped.message}`,
+        message: isRefusal(mapped.code) ? mapped.message : `Action failed: ${mapped.message}`,
       });
       throw err;
     }
+  }
+
+  /** Says that part of a failed press landed but its undo point could not be saved. */
+  private unkeptPoint(err: unknown): void {
+    this.logger?.push({
+      level: "warn",
+      category: "action",
+      code: null,
+      message: `Part of the last change landed, but it could not be kept for Undo: ${(err as Error).message}`,
+    });
   }
 
   /**
