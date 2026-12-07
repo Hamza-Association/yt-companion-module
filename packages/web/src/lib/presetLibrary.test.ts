@@ -164,7 +164,7 @@ describe("categoryLine", () => {
 describe("streamLine", () => {
   it("names the preset's own key", () => {
     expect(streamLine(preset({ streamBoundId: "stream-main" }), settings(), streams)).toEqual({
-      value: "Main hall — abcd-efgh",
+      value: "Main hall — …efgh",
       own: true,
       note: "this preset's own",
       stale: false,

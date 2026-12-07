@@ -126,7 +126,7 @@ describe("getting to a section", () => {
 
 describe("the default stream binding", () => {
   const streams = [
-    { id: "s1", title: "Main", streamName: "main-key" },
+    { id: "s1", title: "Main", streamName: "abcd-efgh-ijkl-mnop" },
     { id: "s2", title: "Backup", streamName: null },
   ];
   beforeEach(() => {
@@ -140,7 +140,7 @@ describe("the default stream binding", () => {
     fireEvent.change(input, { target: { value: "s2" } });
     fireEvent.blur(input);
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("Main — main-key")).toBeTruthy();
+    expect(within(dialog).getByText("Main — …mnop")).toBeTruthy();
     expect(within(dialog).getByText("Backup")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());

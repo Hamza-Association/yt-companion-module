@@ -7,7 +7,7 @@ import type { StreamInfo } from "../../api.js";
 import { DefaultBindingField, STALE_BINDING } from "./DefaultBindingField.js";
 
 const streams: StreamInfo[] = [
-  { id: "a", title: "Main", streamName: "key-1" },
+  { id: "a", title: "Main", streamName: "abcd-efgh-ijkl-mnop" },
   { id: "b", title: "Backup", streamName: null },
 ] as StreamInfo[];
 
@@ -39,7 +39,8 @@ describe("the default binding (ported)", () => {
     typeAndLeave("b");
     expect(onSave).not.toHaveBeenCalled();
     const q = question()!;
-    expect(q.textContent).toMatch(/From\s*Main — key-1/);
+    expect(q.textContent).toMatch(/From\s*Main — …mnop/);
+    expect(q.textContent).not.toMatch(/abcd-efgh/);
     expect(q.textContent).toMatch(/To\s*Backup/);
   });
 

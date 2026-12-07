@@ -9,9 +9,19 @@ export function isStaleBinding(boundId: string | null, streams: StreamInfo[]): b
   return boundId != null && streams.length > 0 && !streams.some((s) => s.id === boundId);
 }
 
-/** Human label for a stream option: `title — streamName`, dropping the key when absent. */
+/**
+ * How a stream key is named on screen: its last four characters only, `…mnop`. `streamName` is
+ * the RTMP stream key itself, and anyone who holds it can broadcast to the channel, so the whole
+ * of it is never shown. A key shorter than eight characters shows none of it.
+ * (Stopgap until the server sends a `keyHint` instead of the key: fix/never-send-stream-key.)
+ */
+export function keyTail(streamName: string): string {
+  return streamName.length >= 8 ? `…${streamName.slice(-4)}` : "…";
+}
+
+/** Human label for a stream option: `title — …tail`, dropping the key when absent. */
 export function streamOptionLabel(stream: StreamInfo): string {
-  return stream.streamName ? `${stream.title} — ${stream.streamName}` : stream.title;
+  return stream.streamName ? `${stream.title} — ${keyTail(stream.streamName)}` : stream.title;
 }
 
 /**

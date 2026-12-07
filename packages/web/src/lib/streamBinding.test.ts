@@ -13,7 +13,7 @@ const stream = (id: string, title: string, streamName: string | null = null): St
   streamName,
 });
 
-const streams = [stream("a", "Main", "key-1"), stream("b", "Backup")];
+const streams = [stream("a", "Main", "abcd-efgh-ijkl-mnop"), stream("b", "Backup")];
 
 describe("isStaleBinding", () => {
   it("is false when the id inherits the default (null)", () => {
@@ -34,8 +34,16 @@ describe("isStaleBinding", () => {
 });
 
 describe("streamOptionLabel", () => {
-  it("joins title and streamName with an em dash", () => {
-    expect(streamOptionLabel(stream("a", "Main", "key-1"))).toBe("Main — key-1");
+  it("names the key by its last four characters, never the whole stream key", () => {
+    // streamName is the RTMP stream key itself: anyone holding it can broadcast to the channel.
+    expect(streamOptionLabel(stream("a", "Main hall", "abcd-efgh-ijkl-mnop"))).toBe("Main hall — …mnop");
+    expect(streamOptionLabel(stream("a", "Main hall", "abcd-efgh-ijkl-mnop"))).not.toMatch(/abcd|efgh|ijkl/);
+  });
+
+  it("shows a short key no more fully than a long one", () => {
+    // Four characters of a five-character key is most of it: below eight, nothing is shown.
+    expect(streamOptionLabel(stream("a", "Main", "key-1"))).toBe("Main — …");
+    expect(streamOptionLabel(stream("a", "Main", "abcdefgh"))).toBe("Main — …efgh");
   });
 
   it("shows only the title when streamName is absent", () => {
@@ -49,7 +57,7 @@ describe("bindingLabel", () => {
   });
 
   it("names a known stream the way the picker does", () => {
-    expect(bindingLabel("a", streams)).toBe("Main — key-1");
+    expect(bindingLabel("a", streams)).toBe("Main — …mnop");
   });
 
   it("names an id no live stream carries, and says so", () => {
@@ -69,7 +77,7 @@ describe("describeBindingChange", () => {
 
   it("names both sides of a change between two live streams", () => {
     expect(describeBindingChange("a", "b", streams)).toEqual({
-      from: "Main — key-1",
+      from: "Main — …mnop",
       to: "Backup",
       clearing: false,
     });
@@ -77,7 +85,7 @@ describe("describeBindingChange", () => {
 
   it("flags clearing the binding, which is a change like any other", () => {
     expect(describeBindingChange("a", null, streams)).toEqual({
-      from: "Main — key-1",
+      from: "Main — …mnop",
       to: "not set",
       clearing: true,
     });
