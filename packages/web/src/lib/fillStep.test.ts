@@ -32,7 +32,8 @@ describe("fillStepView", () => {
       {},
     );
     expect(byName(view, "ep").placeholder).toBe("1");
-    expect(byName(view, "topic").placeholder).toBe("required");
+    // A required box has no example text: its one hint, "Required", sits under it.
+    expect(byName(view, "topic").placeholder).toBe("");
     expect(byName(view, "speaker").placeholder).toBe("leave blank for fallback");
   });
 
@@ -91,10 +92,20 @@ describe("fillStepView", () => {
     expect(byName(complete, "speaker").note).toBe("Uses what you typed.");
   });
 
+  it("counts a value needed when a field gives it no default, even if another field does", () => {
+    // The server resolves each field on its own: {speaker} in the title is unresolved when blank.
+    const view = fillStepView(preset({ title: "درس {topic} — {speaker}", description: "With {speaker|the imam}" }), {});
+    expect(byName(view, "speaker").source).toBe("missing");
+    expect(byName(view, "speaker").note).toBe("Required");
+    expect(byName(view, "speaker").placeholder).toBe("");
+    expect(byName(view, "speaker").invalid).toBe(true);
+    expect(view.missing).toContain("speaker");
+  });
+
   it("calls a required blank missing", () => {
     const view = fillStepView(preset({ title: "Lesson {topic}" }), {});
     expect(byName(view, "topic").source).toBe("missing");
-    expect(byName(view, "topic").note).toMatch(/required/i);
+    expect(byName(view, "topic").note).toBe("Required");
   });
 
   it("resolves the preview as the operator types, Arabic included", () => {
@@ -141,14 +152,12 @@ describe("templateParts", () => {
 
 describe("missingWarning", () => {
   it("is singular for one name and plural for several, each name isolated", () => {
-    expect(missingWarning(["topic"])).toBe(
-      `${isolate("topic")} has no value and no fallback — applying will report it as missing.`,
-    );
+    expect(missingWarning(["topic"])).toBe(`${isolate("topic")} needs a value. Nothing was applied.`);
     expect(missingWarning(["topic", "speaker"])).toBe(
-      `${isolate("topic")} and ${isolate("speaker")} have no value and no fallback — applying will report them as missing.`,
+      `${isolate("topic")} and ${isolate("speaker")} need a value. Nothing was applied.`,
     );
     expect(missingWarning(["a", "b", "c"])).toBe(
-      `${isolate("a")}, ${isolate("b")} and ${isolate("c")} have no value and no fallback — applying will report them as missing.`,
+      `${isolate("a")}, ${isolate("b")} and ${isolate("c")} need a value. Nothing was applied.`,
     );
   });
 });

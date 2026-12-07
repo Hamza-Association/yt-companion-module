@@ -20,6 +20,9 @@ const lesson: Preset = {
   descriptionFallback: null,
 };
 
+/** Every value has a default in each field it is in, so Apply sends with nothing typed. */
+const ready: Preset = { ...lesson, id: "ready", title: "درس {topic|الصبر} — {speaker|the imam}" };
+
 // Node's own `localStorage` global (present but unusable without --localstorage-file) shadows
 // jsdom's, so each test gets a plain in-memory one.
 function memoryStorage(): Storage {
@@ -84,26 +87,38 @@ describe("FillStep", () => {
     expect(screen.getByLabelText("topic").getAttribute("dir")).toBe("auto");
   });
 
-  it("marks a required blank invalid once it is left empty, and warns that applying will report it missing", () => {
+  it("says Required once under a required box, and marks it invalid once it is left empty", () => {
     show();
     // Not before the operator has had a chance to type: the step opens calm.
-    expect(screen.getByLabelText("topic").getAttribute("aria-invalid")).toBeNull();
-    fireEvent.blur(screen.getByLabelText("topic"));
-    expect(screen.getByLabelText("topic").getAttribute("aria-invalid")).toBe("true");
+    const topic = screen.getByLabelText("topic");
+    expect(topic.getAttribute("aria-invalid")).toBeNull();
+    expect(topic.getAttribute("placeholder")).toBe("");
+    expect(document.getElementById(topic.getAttribute("aria-describedby")!)?.textContent).toBe("Required");
+    fireEvent.blur(topic);
+    expect(topic.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByLabelText("speaker").getAttribute("aria-invalid")).toBeNull();
-    expect(screen.getByText(/have no value and no fallback — applying will report them as missing\./)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("topic"), { target: { value: "الصبر" } });
-    fireEvent.change(screen.getByLabelText("speaker"), { target: { value: "Yusuf" } });
-    expect(screen.queryByText(/no value and no fallback/)).toBeNull();
-    expect(screen.getByLabelText("topic").getAttribute("aria-invalid")).toBeNull();
+    // The per-box mark says it; no summary until Apply is pressed.
+    expect(screen.queryByText(/Nothing was applied/)).toBeNull();
+    fireEvent.change(topic, { target: { value: "الصبر" } });
+    expect(topic.getAttribute("aria-invalid")).toBeNull();
   });
 
-  it("marks every required blank once Apply is pressed", async () => {
-    show({ apply: vi.fn<(v: Record<string, string>) => Promise<FillApplyOutcome>>().mockResolvedValue({ error: "Missing values" }) });
+  it("sends nothing when Apply is pressed with a value missing: it marks the box and says so once", async () => {
+    const props = show();
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     await waitFor(() => expect(screen.getByLabelText("topic").getAttribute("aria-invalid")).toBe("true"));
-    // speaker has a default in the description, so it is never required.
-    expect(screen.getByLabelText("speaker").getAttribute("aria-invalid")).toBeNull();
+    // speaker's default is in the description only; the title has none, so it is needed too.
+    expect(screen.getByLabelText("speaker").getAttribute("aria-invalid")).toBe("true");
+    const summary = () =>
+      screen.queryAllByText(/need a value\. Nothing was applied\./).filter((el) => !el.closest('[data-testid^="announce-"]'));
+    expect(summary()).toHaveLength(1);
+    expect(props.apply).not.toHaveBeenCalled();
+    // Answered, the summary goes, and Apply sends.
+    fireEvent.change(screen.getByLabelText("topic"), { target: { value: "الصبر" } });
+    fireEvent.change(screen.getByLabelText("speaker"), { target: { value: "Yusuf" } });
+    expect(summary()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    await waitFor(() => expect(props.apply).toHaveBeenCalledWith({ topic: "الصبر", speaker: "Yusuf" }));
   });
 
   it("previews the resolved title and description as the operator types", () => {
@@ -115,13 +130,13 @@ describe("FillStep", () => {
   });
 
   it("sends only the values actually typed, and remembers them on success", async () => {
-    const props = show();
+    const props = show({ preset: ready });
     fireEvent.change(screen.getByLabelText("topic"), { target: { value: "الصبر" } });
     fireEvent.change(screen.getByLabelText("speaker"), { target: { value: "  " } });
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     await waitFor(() => expect(props.apply).toHaveBeenCalledWith({ topic: "الصبر" }));
     await waitFor(() =>
-      expect(JSON.parse(localStorage.getItem(`${FILL_MEMORY_PREFIX}lesson`) ?? "{}")).toEqual({ topic: "الصبر" }),
+      expect(JSON.parse(localStorage.getItem(`${FILL_MEMORY_PREFIX}ready`) ?? "{}")).toEqual({ topic: "الصبر" }),
     );
   });
 
@@ -130,25 +145,25 @@ describe("FillStep", () => {
       .fn<(v: Record<string, string>) => Promise<FillApplyOutcome>>()
       .mockResolvedValueOnce({ error: "Could not reach the app." })
       .mockResolvedValueOnce("applied");
-    show({ apply });
+    show({ apply, preset: ready });
     fireEvent.change(screen.getByLabelText("topic"), { target: { value: "الصبر" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     expect(await screen.findByText("Could not reach the app.")).toBeTruthy();
     expect((screen.getByLabelText("topic") as HTMLInputElement).value).toBe("الصبر");
-    expect(localStorage.getItem(`${FILL_MEMORY_PREFIX}lesson`)).toBeNull();
+    expect(localStorage.getItem(`${FILL_MEMORY_PREFIX}ready`)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(2));
   });
 
   it("reads a thrown error as a failure too", async () => {
-    show({ apply: vi.fn().mockRejectedValue(new Error("Request failed")) });
+    show({ apply: vi.fn().mockRejectedValue(new Error("Request failed")), preset: ready });
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     expect(await screen.findByText("Request failed")).toBeTruthy();
   });
 
   it("asks confirmApply first, and sends nothing when it says no", async () => {
     const confirmApply = vi.fn().mockResolvedValue(false);
-    const props = show({ confirmApply });
+    const props = show({ confirmApply, preset: ready });
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     await waitFor(() => expect(confirmApply).toHaveBeenCalledTimes(1));
     await waitFor(() => expect((screen.getByRole("button", { name: "Apply now" }) as HTMLButtonElement).disabled).toBe(false));
@@ -157,7 +172,7 @@ describe("FillStep", () => {
   });
 
   it("shows no error for a cancelled apply, and offers Apply again", async () => {
-    show({ apply: vi.fn().mockResolvedValue("cancelled") });
+    show({ apply: vi.fn().mockResolvedValue("cancelled"), preset: ready });
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     await waitFor(() => expect((screen.getByRole("button", { name: "Apply now" }) as HTMLButtonElement).disabled).toBe(false));
     expect(screen.queryByText("The preset was not applied.")).toBeNull();

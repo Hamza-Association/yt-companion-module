@@ -14,7 +14,7 @@ export const FILL_NOTE =
 
 export interface FillVarView {
   name: string;
-  /** Example text: the default, or "required", or "leave blank for fallback". */
+  /** Example text: the default, or "leave blank for fallback"; none for a required box, whose note says so. */
   placeholder: string;
   /** Leaving it blank leaves its field with nothing to say (no default, a field with no fallback). */
   required: boolean;
@@ -56,6 +56,10 @@ export function fillStepView(
     },
   ];
   const missing = new Set(resolved.missing);
+  // Needed: left blank, it leaves a field with no fallback unresolved, which the server refuses.
+  // Judged per field, as the server does: a default given in the description does not fill the
+  // same name in a title that gives none.
+  const needed = new Set(resolvePresetText(preset, {}).missing);
 
   const vars = extractVars(preset).map((v): FillVarView => {
     const typed = (values[v.name] ?? "").trim() !== "";
@@ -63,17 +67,17 @@ export function fillStepView(
     // when another variable leaves its field without a value.
     const source: FillVarView["source"] = typed
       ? "provided"
-      : v.default !== null
-        ? "default"
-        : missing.has(v.name)
-          ? "missing"
+      : missing.has(v.name)
+        ? "missing"
+        : v.default !== null
+          ? "default"
           : "fallback";
     const fallingBack = fields.filter((f) => f.names.has(v.name) && f.state === "fallback").map((f) => f.label);
     return {
       name: v.name,
-      placeholder: v.default ?? (v.required ? "required" : "leave blank for fallback"),
-      required: v.required,
-      invalid: v.required && !typed,
+      placeholder: needed.has(v.name) ? "" : (v.default ?? "leave blank for fallback"),
+      required: needed.has(v.name),
+      invalid: needed.has(v.name) && !typed,
       source,
       note: noteFor(source, v.default, fallingBack),
     };
@@ -102,7 +106,7 @@ function noteFor(
   fallbackDefault: string | null,
   fallingBack: Array<"title" | "description">,
 ): string {
-  if (source === "missing") return "Required: it has no default and its field has no fallback text.";
+  if (source === "missing") return "Required";
   if (source === "fallback") return "Blank, so its field uses the fallback text.";
   const base =
     source === "provided"
@@ -133,11 +137,12 @@ export function plainTemplate(text: string): string {
     .join("");
 }
 
-/** "{names} has/have no value and no fallback — applying will report it as missing." */
+/**
+ * "{names} need(s) a value. Nothing was applied." The step shows it after Apply was pressed with
+ * values missing, and sends nothing then: the server refuses a fill with a value missing anyway.
+ */
 export function missingWarning(names: string[]): string {
   const list = names.map((n) => isolate(n));
   const joined = list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
-  return list.length === 1
-    ? `${joined} has no value and no fallback — applying will report it as missing.`
-    : `${joined} have no value and no fallback — applying will report them as missing.`;
+  return `${joined} ${list.length === 1 ? "needs" : "need"} a value. Nothing was applied.`;
 }

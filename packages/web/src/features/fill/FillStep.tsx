@@ -155,6 +155,12 @@ export function FillStep({
     if (busy || unavailable) return;
     setAttempted(true);
     setError(null);
+    // The server refuses a fill with a value missing, so nothing is sent: every missing box is
+    // marked, and one sentence says what is missing and that nothing was applied.
+    if (view.missingWarning) {
+      announce(view.missingWarning, "assertive");
+      return;
+    }
     if (confirmApply) {
       setPhase("asking");
       const go = await confirmApply().catch(() => false);
@@ -240,7 +246,7 @@ export function FillStep({
         </dl>
       </section>
 
-      {view.missingWarning && (
+      {attempted && view.missingWarning && (
         <Alert variant="warning" role={undefined}>
           <TriangleAlert aria-hidden />
           <AlertDescription className="text-foreground">{view.missingWarning}</AlertDescription>
