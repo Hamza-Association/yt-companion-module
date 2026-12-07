@@ -171,6 +171,18 @@ describe("where edits land (ported)", () => {
     await waitFor(() => expect(d.applyState).toHaveBeenCalledWith(after));
   });
 
+  it("does not call a pin that was saved a failure when the state read after it fails", async () => {
+    list().mockResolvedValue(listing(TWO));
+    const pin = vi.spyOn(api.target, "pin").mockResolvedValue(undefined as never);
+    const state = vi.spyOn(api, "state").mockRejectedValue(new Error("Could not reach the app."));
+    show(<TargetList />, fakeDashboard());
+    fireEvent.click(await screen.findByRole("radio", { name: /Tafsir night/ }));
+    await waitFor(() => expect(pin).toHaveBeenCalled());
+    await waitFor(() => expect(state).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("Could not reach the app.")).toBeNull();
+  });
+
   it("shows which row the pin is on from state, not from its own memory", async () => {
     list().mockResolvedValue(listing(TWO));
     const state = fakeState({ targetPin: { id: "b2", label: "Tafsir night", pinnedAt: "2026-12-07T10:00:00Z" } });
@@ -302,6 +314,19 @@ describe("after a delete (ported)", () => {
     await confirmDelete("Tafsir night");
     expect(await screen.findByText(/Tafsir night.*was the target, so actions now choose automatically/)).toBeTruthy();
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  });
+
+  it("does not call a deletion that worked a failure when the state read after it fails", async () => {
+    const read = list().mockResolvedValue(listing(TWO));
+    vi.spyOn(api.broadcasts, "remove").mockResolvedValue({ pinCleared: true } as never);
+    const state = vi.spyOn(api, "state").mockRejectedValue(new Error("Could not reach the app."));
+    const pinned = fakeState({ targetPin: { id: "b2", label: "Tafsir night", pinnedAt: "2026-12-07T10:00:00Z" } });
+    show(<BroadcastList />, fakeDashboard({ state: pinned }));
+    await confirmDelete("Tafsir night");
+    expect(await screen.findByText(/Tafsir night.*was the target, so actions now choose automatically/)).toBeTruthy();
+    await waitFor(() => expect(state).toHaveBeenCalled());
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(toastError).not.toHaveBeenCalled();
   });
 
   it("asks a question that names the broadcast and the link that stops working", async () => {

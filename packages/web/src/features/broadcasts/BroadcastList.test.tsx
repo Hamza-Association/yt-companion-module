@@ -119,3 +119,29 @@ describe("the conflict notice", () => {
     expect(document.body.textContent).not.toMatch(/in YouTube Studio/);
   });
 });
+
+describe("the verdict's age", () => {
+  const showVerdict = (state = fakeState()) => {
+    vi.spyOn(api.broadcasts, "list").mockResolvedValue(listing([entry({ willAir: true })]));
+    render(
+      <WithDashboard value={fakeDashboard({ state })}>
+        <WhatWillAir />
+      </WithDashboard>,
+    );
+  };
+
+  it("always says when the channel was read, even while contact holds", async () => {
+    showVerdict();
+    expect(await screen.findByText("“Friday khutbah” will air.")).toBeTruthy();
+    expect(screen.getByText(/^Read at \d{2}:\d{2}:\d{2}\.$/)).toBeTruthy();
+    expect(screen.queryByText(/out of date/i)).toBeNull();
+  });
+
+  it("is marked out of date when the app's live readout has moved on, and points to Refresh list", async () => {
+    showVerdict(fakeState({ air: { state: "on-air", label: "On air", title: "Friday khutbah", leftovers: null } }));
+    expect(await screen.findByText("“Friday khutbah” will air.")).toBeTruthy();
+    const note = screen.getByText(/out of date/i);
+    expect(note.textContent).toMatch(/Refresh list/);
+    expect(note.textContent).toMatch(/Read at \d{2}:\d{2}:\d{2}/);
+  });
+});

@@ -178,19 +178,22 @@ function DeletePreset({
   const remove = async () => {
     if (!preset) return;
     setRemoving(true);
+    let removed = false;
     try {
       await api.presets.remove(preset.id);
+      removed = true;
       removePreset(preset.id);
       flash("Preset deleted");
       onDone();
-      // The server clears the active-preset fields when it was the active one; show that now.
-      if (d.state?.activePresetId === preset.id) d.applyState(await api.state());
     } catch (err) {
       onDone();
       flash(messageOf(err), "err");
     } finally {
       setRemoving(false);
     }
+    // The server clears the active-preset fields when it was the active one; show that now. Apart
+    // from the delete, so a failed read does not report the delete as failed; the push follows.
+    if (removed && d.state?.activePresetId === preset.id) api.state().then(d.applyState, () => {});
   };
 
   return (

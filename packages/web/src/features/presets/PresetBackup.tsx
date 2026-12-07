@@ -24,7 +24,7 @@ import {
   parsePresetImport,
   type ImportMode,
 } from "../../lib/presetLibrary.js";
-import { setPresets, usePresets } from "../../lib/presetStore.js";
+import { readPresets, setPresets, usePresets } from "../../lib/presetStore.js";
 
 /** A file read and understood, waiting on the operator's answer. */
 interface PendingImport {
@@ -82,9 +82,15 @@ export function PresetBackup() {
       flash(NO_PRESETS_ARRAY, "err");
       return;
     }
+    const job = { name: picked.name, items };
+    // Decided on the library as it is now, not as this page last read it: another tab or operator
+    // may have added presets since, and a silent replace would delete them.
+    const fresh = await readPresets();
+    // Not known: added as copies, which deletes nothing. Asking would offer a Replace count it cannot vouch for.
+    if (fresh === null) void run(job, "merge");
     // With nothing to replace there is nothing to ask: restore it as it is, ids kept.
-    if (existing === 0) void run({ name: picked.name, items }, "replace");
-    else setPending({ name: picked.name, items });
+    else if (fresh.length === 0) void run(job, "replace");
+    else setPending(job);
   };
 
   const run = async (job: PendingImport, mode: ImportMode) => {

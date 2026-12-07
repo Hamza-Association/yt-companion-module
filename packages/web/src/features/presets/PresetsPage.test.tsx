@@ -246,6 +246,21 @@ describe("Duplicate and Delete", () => {
     await waitFor(() => expect(screen.queryByRole("listitem")).toBeNull());
     await waitFor(() => expect(d.applyState).toHaveBeenCalledWith(fresh));
   });
+
+  it("does not call a delete that worked a failure when the state read after it fails", async () => {
+    vi.spyOn(api.presets, "remove").mockResolvedValue({ success: true });
+    const state = vi.spyOn(api, "state").mockRejectedValue(new Error("Could not reach the app."));
+    const ok = vi.spyOn(toast, "success");
+    const err = vi.spyOn(toast, "error");
+    withLibrary([preset()], fakeDashboard({ state: fakeState({ activePresetId: "isha" }) }));
+    openMore(/^More for/);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete preset" }));
+    await waitFor(() => expect(state).toHaveBeenCalled());
+    await waitFor(() => expect(ok).toHaveBeenCalledWith("Preset deleted", expect.anything()));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(err).not.toHaveBeenCalled();
+  });
 });
 
 describe("what Companion is given", () => {
@@ -364,6 +379,26 @@ describe("Import", () => {
     withLibrary([]);
     choose(JSON.stringify([{ id: "isha", title: "صلاة العشاء" }]));
     await waitFor(() => expect(send).toHaveBeenCalledWith([{ id: "isha", title: "صلاة العشاء" }], "replace"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("reads the library again before deciding: one filled since the page loaded is asked about, never replaced", async () => {
+    const send = vi.spyOn(api.presets, "import");
+    withLibrary([]);
+    // Another tab added a preset after this page read the library.
+    vi.mocked(api.presets.list).mockResolvedValue([preset()]);
+    choose(backup);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByRole("button", { name: "Replace all 1 with these 2" })).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("adds the presets as copies when the library cannot be read, so nothing can be replaced unseen", async () => {
+    const send = vi.spyOn(api.presets, "import").mockResolvedValue({ success: true, count: 2, presets: [preset()] });
+    withLibrary([]);
+    vi.mocked(api.presets.list).mockRejectedValue(new Error("Could not reach the app."));
+    choose(backup);
+    await waitFor(() => expect(send).toHaveBeenCalledWith([{ title: "A" }, { title: "B" }], "merge"));
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });

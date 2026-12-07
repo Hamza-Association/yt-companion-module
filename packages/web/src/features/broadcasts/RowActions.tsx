@@ -70,12 +70,13 @@ export function RowActions({
 
   const remove = async () => {
     setDeleting(true);
+    let pinCleared = false;
     try {
       const res = await api.broadcasts.remove(entry.id);
+      pinCleared = res.pinCleared;
       setAsking(false);
       flash(`Deleted from YouTube`);
       onDeleted(res.pinCleared ? pinClearedLine(entry.title) : null);
-      if (res.pinCleared) d.applyState(await api.state());
       // Removing one can change what will air: read the channel again.
       invalidateBroadcasts();
       void readBroadcasts();
@@ -86,6 +87,9 @@ export function RowActions({
     } finally {
       setDeleting(false);
     }
+    // After the write, apart from it: a failed read does not make the deletion a failure, and the
+    // next push brings the cleared pin anyway.
+    if (pinCleared) api.state().then(d.applyState, () => {});
   };
 
   const lockId = `locked-${entry.id}`;

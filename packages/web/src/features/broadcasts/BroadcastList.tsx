@@ -29,7 +29,7 @@ import {
 } from "../../lib/broadcastList.js";
 import { ensureBroadcasts, readBroadcasts, useBroadcasts } from "../../lib/broadcastStore.js";
 import { messageOf } from "../../lib/flash.js";
-import { isOutOfDate } from "../../lib/liveness.js";
+import { clockTime, isOutOfDate } from "../../lib/liveness.js";
 import { asOfLabel, verdictAsOf } from "../../lib/lastKnown.js";
 import {
   CHANGES_REFUSED_NOTE,
@@ -78,6 +78,13 @@ function useBroadcastList() {
     stale: isOutOfDate(d.liveness),
     /** While contact is lost, when the verdict shown was read; else null. */
     verdictAt: verdictAsOf(store.readAt, d.liveness),
+    /** When the channel was last read, shown always: the list is read on demand, never on a timer. */
+    readAt: store.readAt,
+    /**
+     * The pushed state's own "what airs" answer now differs from the one this read gave: the
+     * channel changed since, so the verdict is out of date until the list is read again.
+     */
+    movedOn: Boolean(store.listing && d.state?.air && store.listing.air.state !== d.state.air.state),
   };
 }
 
@@ -218,18 +225,21 @@ function Verdict({ m }: { m: ListModel }) {
   const listing = m.listing;
   const tone = listing ? verdictTone(listing) : null;
   const landing = listing ? whereActionsLand(m.entries, m.pin) : null;
-  // Kept through lost contact, the verdict keeps its words but not its green or amber.
+  // Kept through lost contact, the verdict keeps its words but not its green or amber; so does a
+  // verdict the live readout has moved on from.
   const asOf = m.verdictAt;
+  const lastKnown = asOf != null || m.movedOn;
+  const readAt = m.readAt != null ? `Read at ${clockTime(m.readAt)}.` : null;
   return (
     <>
       {listing && tone && (
         <div
           className={cn(
             "flex gap-2.5 rounded-lg border px-3.5 py-3 text-sm",
-            asOf == null && tone === "warning" ? "border-warning/50 bg-warning/5 dark:bg-warning/10" : "bg-muted/40",
+            !lastKnown && tone === "warning" ? "border-warning/50 bg-warning/5 dark:bg-warning/10" : "bg-muted/40",
           )}
         >
-          {asOf != null ? (
+          {lastKnown ? (
             <LastKnownIcon className="mt-0.5" />
           ) : tone === "warning" ? (
             <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
@@ -239,12 +249,20 @@ function Verdict({ m }: { m: ListModel }) {
           <div className="grid gap-1">
             <p className="font-medium">{listing.verdict}</p>
             {onlyKeyNote(listing) && <p className="text-muted-foreground">{onlyKeyNote(listing)}</p>}
-            {asOf != null && <p className="text-xs text-muted-foreground">Last known, {asOfLabel(asOf)}.</p>}
+            {m.movedOn ? (
+              <p className="text-xs text-muted-foreground">
+                Out of date: what will air has changed since this was read. Press Refresh list to read the channel again. {readAt}
+              </p>
+            ) : asOf != null ? (
+              <p className="text-xs text-muted-foreground">Last known, {asOfLabel(asOf)}.</p>
+            ) : (
+              readAt && <p className="text-xs text-muted-foreground">{readAt}</p>
+            )}
           </div>
         </div>
       )}
       <div role="status" className="text-sm empty:hidden">
-        {landing && <p className={cn("font-medium", asOf != null ? "text-muted-foreground" : "text-foreground")}>{landing}</p>}
+        {landing && <p className={cn("font-medium", lastKnown ? "text-muted-foreground" : "text-foreground")}>{landing}</p>}
       </div>
     </>
   );
@@ -265,15 +283,18 @@ function Rows({ m, manage }: { m: ListModel; manage: boolean }) {
     setPinning(true);
     setPinError(null);
     setAftermath(null);
+    let pinned = false;
     try {
       await api.target.pin(entry ? entry.id : null, entry ? entry.title : null);
-      // The choice shown comes from pushed state, so read it now rather than wait for the push.
-      d.applyState(await api.state());
+      pinned = true;
     } catch (err) {
       setPinError(messageOf(err));
     } finally {
       setPinning(false);
     }
+    // The choice shown comes from pushed state, so read it now rather than wait for the push. Apart
+    // from the pin: a failed read is not a failed pin, and the push brings the choice anyway.
+    if (pinned) api.state().then(d.applyState, () => {});
   };
 
   return (
