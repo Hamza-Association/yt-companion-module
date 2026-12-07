@@ -215,9 +215,10 @@ export interface DashboardState {
   air: AirReadout | null;
   /**
    * A title is waiting to land (the "armed" latch): a preset or ad-hoc update was applied while
-   * nothing was on air, and the app is probing fast for the broadcast it should land on. True
-   * only inside the same window the poll loop treats as "a go-live is plausible" (30 minutes from
-   * the apply), and never while the API switch is off or something is already on air.
+   * nothing was on air, and the app will re-apply it to the broadcast that goes live. True for as
+   * long as the latch would still replay (six hours from the apply), not only the first 30
+   * minutes in which the server probes fast for it, and never while the API switch is off or
+   * something is already on air.
    *
    * Pushed so the dashboard can tell an operator who is about to go live that nothing will air
    * (spec 5.6, trigger 3) — the latch otherwise lived only inside the server.

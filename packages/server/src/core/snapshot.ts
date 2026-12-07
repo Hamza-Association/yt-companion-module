@@ -1,5 +1,5 @@
 import type { JsonStore } from "../storage/jsonStore.js";
-import type { StateCache } from "./stateCache.js";
+import { latchArmed, type StateCache } from "./stateCache.js";
 import type { ActionRunner } from "./actionRunner.js";
 import type { QuotaTracker } from "./quota.js";
 import type { FillRequests } from "./fillRequests.js";
@@ -9,7 +9,6 @@ export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
 import { summarizePrepared, type IngestionSnapshot, type UndoSnapshot } from "@app/shared";
 import { describeAir } from "@app/shared";
-import { isFastWindow } from "./pollCadence.js";
 
 /** Assembles the current state from its sources — the single source of truth for the state
  *  route, the SSE stream, and webhook payloads. */
@@ -49,13 +48,13 @@ export function buildDashboardState(
     // Cached by the refresh, worded here (PRD-18). Not shown while the switch is off: the app
     // has stopped reading the channel, so the last answer would be presented as if current.
     air: store.get().service.apiEnabled && c.air ? describeAir(c.air) : null,
-    // The latch, read with the poll loop's own predicate, so "a title is waiting to land" means
-    // exactly what makes the server probe fast: applied while idle, inside the 30-minute window,
-    // with the switch on and nothing yet on air (spec 5.6, trigger 3).
-    armed: isFastWindow({
+    // The latch, read with the replay's own lifetime, so "a title is waiting to land" means
+    // exactly what would land it: applied while idle, still fresh enough to replay (six hours),
+    // with the switch on and nothing yet on air (spec 5.6, trigger 3). Not the 30-minute fast-probe
+    // window: past it the latch still replays, only the server looks less often (review item 14).
+    armed: latchArmed({
       cache: c,
       apiEnabled: store.get().service.apiEnabled,
-      normalIntervalMs: 0,
       now: Date.now(),
     }),
   };

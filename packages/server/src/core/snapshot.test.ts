@@ -312,8 +312,15 @@ describe("buildDashboardState and the armed latch (spec 5.6)", () => {
     expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(5)) })).armed).toBe(true);
   });
 
-  it("is not armed once the go-live window has passed", () => {
-    expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(31)) })).armed).toBe(false);
+  it("stays armed past the fast-probe window, while the latch can still replay (review item 14)", () => {
+    // The fast probing stops at 30 minutes, but the latch does not: it replays onto the broadcast
+    // that airs for six hours. "A title is waiting to land" is true for all of that.
+    expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(31)) })).armed).toBe(true);
+    expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(5 * 60)) })).armed).toBe(true);
+  });
+
+  it("is not armed once the latch is too old to replay", () => {
+    expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(6 * 60 + 1)) })).armed).toBe(false);
   });
 
   it("is not armed while the API switch is off", () => {

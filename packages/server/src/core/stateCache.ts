@@ -33,6 +33,39 @@ interface ListsRead {
  */
 const PENDING_TTL_MS = 6 * 60 * 60 * 1000;
 
+/** Whether a latched intent is still young enough to replay — the TTL above, and nothing else. */
+function latchFresh(pending: PendingMetadata, now: number): boolean {
+  return Date.parse(pending.capturedAt) >= now - PENDING_TTL_MS;
+}
+
+/**
+ * Whether a title is waiting to land: a latch is held, still fresh enough to replay, nothing is on
+ * air, and the API switch is on. What `DashboardState.armed` reports.
+ *
+ * Measured with the replay's own lifetime ({@link PENDING_TTL_MS}, shared with
+ * StateCache.replayEligible), not the 30-minute fast-probe window: the latch replays onto the
+ * broadcast that airs for six hours, and the dashboard reads `armed` as "a title is waiting to
+ * land" (review item 14). The fast window only decides how often the server looks.
+ *
+ * The switch is part of it because with it off the replay is refused and the dashboard stops
+ * describing the channel; on air because going live is where the latch resolves, landing or
+ * disarming.
+ */
+export function latchArmed({
+  cache,
+  apiEnabled,
+  now,
+}: {
+  cache: CacheState;
+  apiEnabled: boolean;
+  now: number;
+}): boolean {
+  if (!apiEnabled) return false;
+  const pending = cache.pendingMetadata;
+  if (!pending || cache.status.isLive) return false;
+  return latchFresh(pending, now);
+}
+
 /**
  * How long one refresh may take before it is abandoned as hung.
  *
@@ -585,7 +618,7 @@ export class StateCache {
     if (!pending || !this.replay) return false;
     if (!target.isLive) return false;
     if (target.id === pending.targetId) return false;
-    return Date.parse(pending.capturedAt) >= Date.now() - PENDING_TTL_MS;
+    return latchFresh(pending, Date.now());
   }
 
   /**
