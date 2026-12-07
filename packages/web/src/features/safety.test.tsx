@@ -83,7 +83,7 @@ function entry(over: Partial<BroadcastListEntry> = {}): BroadcastListEntry {
 describe("deleting a broadcast asks first", () => {
   it("deletes nothing until confirmed, and Keep it has the focus", async () => {
     const remove = vi.spyOn(api.broadcasts, "remove").mockResolvedValue({ pinCleared: false } as never);
-    show(<RowActions entry={entry()} riding={false} onDeleted={vi.fn()} />, fakeDashboard());
+    show(<RowActions entry={entry()} locked={false} onDeleted={vi.fn()} />, fakeDashboard());
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Keep it" }));
@@ -94,10 +94,10 @@ describe("deleting a broadcast asks first", () => {
   });
 
   it("never offers Delete on a broadcast that is on air or has aired", () => {
-    const { unmount } = show(<RowActions entry={entry({ isLive: true })} riding={false} onDeleted={vi.fn()} />, fakeDashboard());
+    const { unmount } = show(<RowActions entry={entry({ isLive: true })} locked={false} onDeleted={vi.fn()} />, fakeDashboard());
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
     unmount();
-    show(<RowActions entry={entry({ lifeCycleStatus: "complete" })} riding={false} onDeleted={vi.fn()} />, fakeDashboard());
+    show(<RowActions entry={entry({ lifeCycleStatus: "complete" })} locked={false} onDeleted={vi.fn()} />, fakeDashboard());
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 });

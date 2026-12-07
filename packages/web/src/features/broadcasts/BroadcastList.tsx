@@ -31,7 +31,13 @@ import { ensureBroadcasts, readBroadcasts, useBroadcasts } from "../../lib/broad
 import { messageOf } from "../../lib/flash.js";
 import { isOutOfDate } from "../../lib/liveness.js";
 import { asOfLabel, verdictAsOf } from "../../lib/lastKnown.js";
-import { LEFTOVER_EXPLANATION, RIDING_EMPTY, RIDING_NO_EDIT } from "../../lib/studioCopy.js";
+import {
+  CHANGES_REFUSED_NOTE,
+  RIDING_CAN_CHANGE,
+  RIDING_EMPTY,
+  changesRefused,
+  leftoverExplanation,
+} from "../../lib/studioCopy.js";
 import { LastKnownIcon } from "../status/tone.js";
 import { RowActions } from "./RowActions.js";
 
@@ -67,6 +73,8 @@ function useBroadcastList() {
     ready: apiKnown && apiOn,
     firstRead: store.reading && !store.listing && !store.error,
     riding: d.state ? !canCreateBroadcasts(d.state.liveEligibility) : false,
+    /** Riding for a reason that refuses this app's Edit and Delete too (YouTube's live errors page). */
+    locked: d.state ? changesRefused(d.state.liveEligibility) : false,
     stale: isOutOfDate(d.liveness),
     /** While contact is lost, when the verdict shown was read; else null. */
     verdictAt: verdictAsOf(store.readAt, d.liveness),
@@ -173,7 +181,7 @@ export function BroadcastList() {
           <>
             <Verdict m={m} />
             {m.riding && (
-              <p className="text-sm text-muted-foreground">{RIDING_NO_EDIT}</p>
+              <p className="text-sm text-muted-foreground">{m.locked ? CHANGES_REFUSED_NOTE : RIDING_CAN_CHANGE}</p>
             )}
             <Rows m={m} manage />
           </>
@@ -298,7 +306,7 @@ function Rows({ m, manage }: { m: ListModel; manage: boolean }) {
             liveCount={liveCount}
             now={now}
             manage={manage}
-            riding={m.riding}
+            locked={m.locked}
             onDeleted={setAftermath}
           />
         ))}
@@ -346,7 +354,7 @@ function BroadcastRow({
   liveCount,
   now,
   manage,
-  riding,
+  locked,
   onDeleted,
 }: {
   entry: BroadcastListEntry;
@@ -355,7 +363,7 @@ function BroadcastRow({
   liveCount: number;
   now: number;
   manage: boolean;
-  riding: boolean;
+  locked: boolean;
   onDeleted: (aftermath: string | null) => void;
 }) {
   const id = useId();
@@ -416,7 +424,7 @@ function BroadcastRow({
           </span>
           {open && (
             <div id={`${id}-more`} className="grid gap-1 text-xs text-muted-foreground">
-              {entry.leftover && <p>{LEFTOVER_EXPLANATION}</p>}
+              {entry.leftover && <p>{leftoverExplanation(locked)}</p>}
               <p>
                 YouTube id <span className="font-mono select-all">{entry.id}</span>
               </p>
@@ -438,7 +446,7 @@ function BroadcastRow({
       </div>
       {manage && (
         <div className="flex flex-wrap items-center gap-2 pl-7">
-          <RowActions entry={entry} riding={riding} onDeleted={onDeleted} />
+          <RowActions entry={entry} locked={locked} onDeleted={onDeleted} />
         </div>
       )}
     </div>

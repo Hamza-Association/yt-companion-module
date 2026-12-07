@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Bidi } from "@/components/bidi";
+import { cn } from "@/lib/utils";
 import { api } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { canDelete, pinClearedLine } from "../../lib/broadcastList.js";
@@ -23,21 +24,24 @@ import { copyText } from "../../lib/clipboard.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { useCopied } from "../../lib/useCopied.js";
 import { watchUrl } from "../../lib/watch.js";
+import { CHANGES_REFUSED_REASON } from "../../lib/studioCopy.js";
 import { DeleteWarning } from "./DeleteWarning.js";
 import { EditBroadcastDialog } from "./EditBroadcastDialog.js";
 
 /**
  * Copy link, Edit and Delete for one broadcast (spec 4.2, Broadcasts page only). Delete is never
  * offered once a broadcast is on air or has aired, and always asks first, naming the broadcast and
- * the link that will stop working (spec 4.5).
+ * the link that will stop working (spec 4.5). While YouTube refuses this channel's edits and
+ * deletes (`changesRefused`), both are shown off, each read with the reason and where to go
+ * instead, rather than offered and then refused.
  */
 export function RowActions({
   entry,
-  riding,
+  locked,
   onDeleted,
 }: {
   entry: BroadcastListEntry;
-  riding: boolean;
+  locked: boolean;
   onDeleted: (aftermath: string | null) => void;
 }) {
   const d = useDashboard();
@@ -84,7 +88,7 @@ export function RowActions({
     }
   };
 
-  const editReason = riding ? "YouTube will not let this channel change broadcasts right now" : null;
+  const lockId = `locked-${entry.id}`;
 
   return (
     <>
@@ -92,37 +96,45 @@ export function RowActions({
         {copied === url ? <Check data-icon="inline-start" aria-hidden /> : <Copy data-icon="inline-start" aria-hidden />}
         {copied === url ? "Copied" : "Copy link"}
       </Button>
-      {editReason ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span tabIndex={0} className="inline-flex">
-              <Button size="sm" variant="outline" disabled aria-describedby={`edit-reason-${entry.id}`}>
-                <Pencil data-icon="inline-start" aria-hidden />
-                Edit
-              </Button>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent id={`edit-reason-${entry.id}`}>{editReason}</TooltipContent>
-        </Tooltip>
+      {locked && (
+        <span id={lockId} className="sr-only">
+          {CHANGES_REFUSED_REASON}
+        </span>
+      )}
+      {locked ? (
+        <Locked>
+          <Button size="sm" variant="outline" disabled aria-describedby={lockId}>
+            <Pencil data-icon="inline-start" aria-hidden />
+            Edit
+          </Button>
+        </Locked>
       ) : (
         <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
           <Pencil data-icon="inline-start" aria-hidden />
           Edit
         </Button>
       )}
-      {canDelete(entry) && (
-        <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive sm:ml-auto" onClick={() => setAsking(true)}>
-          <Trash2 data-icon="inline-start" aria-hidden />
-          Delete
-        </Button>
-      )}
+      {canDelete(entry) &&
+        (locked ? (
+          <Locked className="sm:ml-auto">
+            <Button size="sm" variant="ghost" disabled aria-describedby={lockId}>
+              <Trash2 data-icon="inline-start" aria-hidden />
+              Delete
+            </Button>
+          </Locked>
+        ) : (
+          <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive sm:ml-auto" onClick={() => setAsking(true)}>
+            <Trash2 data-icon="inline-start" aria-hidden />
+            Delete
+          </Button>
+        ))}
       {fallback && (
         <p className="basis-full text-sm text-destructive">
           Could not reach the clipboard — here is the link, copy it by hand:{" "}
           <span className="font-mono text-foreground select-all">{fallback}</span>
         </p>
       )}
-      <EditBroadcastDialog open={editing} onOpenChange={setEditing} entry={entry} />
+      {!locked && <EditBroadcastDialog open={editing} onOpenChange={setEditing} entry={entry} />}
       <AlertDialog open={asking} onOpenChange={(o) => !deleting && setAsking(o)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -151,5 +163,23 @@ export function RowActions({
         </AlertDialogContent>
       </AlertDialog>
     </>
+  );
+}
+
+/**
+ * A disabled action that can still be reached and read: the reason shows on hover or focus. Screen
+ * readers get it from the always-present span the buttons are described by, not from the tooltip,
+ * which is only in the page while open.
+ */
+function Locked({ className, children }: { className?: string; children: React.ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} className={cn("inline-flex", className)}>
+          {children}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{CHANGES_REFUSED_REASON}</TooltipContent>
+    </Tooltip>
   );
 }

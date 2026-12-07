@@ -47,6 +47,7 @@ import { flash, messageOf } from "../../lib/flash.js";
 import { lastReceivedLine, livenessHeadline } from "../../lib/liveness.js";
 import { expiryNotice } from "../../lib/session.js";
 import { TRIGGER_SENTENCE, nothingWillAirUrgent } from "../../lib/statusSummary.js";
+import { STRAYS_IN_STUDIO, changesRefused } from "../../lib/studioCopy.js";
 import { describeUpdate, hasUpdateNotes } from "../../lib/whatsNew.js";
 import { updateErrorMessage } from "../../lib/updateErrors.js";
 import { WhatsNewDialog } from "../updates/WhatsNewDialog.js";
@@ -409,8 +410,10 @@ function TargetConflictNotice({ conflict }: { conflict: NonNullable<DashboardSta
     ...(state?.status.broadcastId && state.status.title ? [{ id: state.status.broadcastId, title: state.status.title }] : []),
   ];
   const involved = conflictBroadcasts(conflict.ids, known);
-  // The remedy is a delete: point at this app's own Delete, never at YouTube Studio (PRD-18).
+  // The remedy is a delete: point at this app's own Delete, never at YouTube Studio (PRD-18) —
+  // unless YouTube refuses this channel's deletes, when Studio's Content page is the way.
   const deletes = conflict.code === "MULTIPLE_UPCOMING" || conflict.code === "SHARED_STREAM_KEY";
+  const deletesRefused = deletes && state != null && changesRefused(state.liveEligibility);
   return (
     <Alert variant="warning" role={undefined}>
       <TriangleAlert aria-hidden />
@@ -419,7 +422,7 @@ function TargetConflictNotice({ conflict }: { conflict: NonNullable<DashboardSta
         <p dir="auto" className="bidi-lines">
           {conflict.message}
         </p>
-        <p className="font-medium text-foreground">{term.remedy}</p>
+        <p className="font-medium text-foreground">{deletesRefused ? STRAYS_IN_STUDIO : term.remedy}</p>
         {involved.length > 0 && (
           <div className="grid gap-1">
             <p className="text-muted-foreground">Broadcasts involved:</p>
