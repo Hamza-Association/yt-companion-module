@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ACTION_GLOSSARY } from "@app/shared";
 import { api } from "../api.js";
 import { fakeDashboard, fakeState, WithDashboard } from "../app/dashboard-fixture.js";
 import { DashboardProvider, useDashboard } from "../app/dashboard.js";
@@ -202,5 +203,54 @@ describe("a double press sends once", () => {
     });
     expect(d.pushAdHoc).toHaveBeenCalledTimes(1);
     await act(async () => pending.resolve(true));
+  });
+});
+
+describe("Undo that would make the target public asks first", () => {
+  const show = (restoresPrivacy: "public" | "private" | "unlisted" | null) => {
+    const d = fakeDashboard({
+      state: fakeState({
+        status: { privacyStatus: "private", title: "Jumuah" },
+        undo: { label: "Jumuah (draft)", capturedAt: "2026-12-07T10:00:00.000Z", restoresPrivacy },
+      }),
+    });
+    render(
+      <WithDashboard value={d}>
+        <OnAirActions />
+      </WithDashboard>,
+    );
+    return d;
+  };
+  const undoButton = () => screen.getByRole("button", { name: ACTION_GLOSSARY.undo.label });
+  const hintOf = (el: HTMLElement) => document.getElementById(el.getAttribute("aria-describedby")!)?.textContent ?? "";
+
+  it("asks, and undoes only once Make public is pressed", async () => {
+    const d = show("public");
+    expect(hintOf(undoButton())).toMatch(/makes the target public again, so this asks first/);
+    fireEvent.click(undoButton());
+    const dialog = await screen.findByRole("alertdialog");
+    expect(d.undo).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep it as it is" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(d.undo).not.toHaveBeenCalled();
+
+    fireEvent.click(undoButton());
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
+    await waitFor(() => expect(d.undo).toHaveBeenCalledTimes(1));
+  });
+
+  it("undoes in one press when it puts back a privacy that is not public, and says which", () => {
+    const d = show("unlisted");
+    expect(hintOf(undoButton())).toMatch(/sets the privacy back to unlisted/);
+    fireEvent.click(undoButton());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(d.undo).toHaveBeenCalledTimes(1);
+  });
+
+  it("undoes in one press when it leaves privacy as it is", () => {
+    const d = show(null);
+    fireEvent.click(undoButton());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(d.undo).toHaveBeenCalledTimes(1);
   });
 });

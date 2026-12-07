@@ -17,6 +17,7 @@ export function OnAirActions() {
   const id = useId();
   const [adHoc, setAdHoc] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [confirmingUndo, setConfirmingUndo] = useState(false);
   const s = d.state;
   const paused = d.apiKnown && !d.apiEnabled;
   const busy = s?.busy ?? false;
@@ -31,7 +32,18 @@ export function OnAirActions() {
         : !s.undo
           ? "Nothing to undo yet"
           : null;
-  const undoHint = s?.undo ? `Revert the last change (was “${isolate(s.undo.label ?? "untitled")}”)` : "Nothing to undo yet";
+  // Undo can put a privacy back (the server says which): back to public asks first, as every
+  // other way to go public does, and any other privacy change is said before the press.
+  const restores = s?.undo?.restoresPrivacy ?? null;
+  const undoGoesPublic = restores === "public";
+  const undoHint = s?.undo
+    ? `Revert the last change (was “${isolate(s.undo.label ?? "untitled")}”).` +
+      (undoGoesPublic
+        ? " It makes the target public again, so this asks first."
+        : restores
+          ? ` It also sets the privacy back to ${restores}.`
+          : "")
+    : "Nothing to undo yet";
 
   const privacyReason = !s
     ? "Waiting for the connection…"
@@ -71,7 +83,7 @@ export function OnAirActions() {
           reason={undoReason}
           hint={undoHint}
           button={
-            <Button variant="outline" className="w-full" disabled={!!undoReason || d.undoing} onClick={() => void d.undo()}>
+            <Button variant="outline" className="w-full" disabled={!!undoReason || d.undoing} onClick={() => (undoGoesPublic ? setConfirmingUndo(true) : void d.undo())}>
               {d.undoing ? <Spinner data-icon="inline-start" /> : <Undo2 data-icon="inline-start" aria-hidden />}
               {ACTION_GLOSSARY.undo.label}
             </Button>
@@ -117,6 +129,13 @@ export function OnAirActions() {
         onOpenChange={setConfirming}
         title={s?.target.title ?? s?.status.title ?? null}
         onConfirm={() => d.setPrivacy("public")}
+      />
+      <ConfirmPublic
+        open={confirmingUndo}
+        onOpenChange={setConfirmingUndo}
+        title={s?.target.title ?? s?.status.title ?? null}
+        detail="Undo puts back the privacy it had before the last change, which was public."
+        onConfirm={() => d.undo()}
       />
     </Card>
   );

@@ -22,12 +22,15 @@ export function ConfirmPublic({
   open,
   onOpenChange,
   title,
+  detail,
   onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The broadcast it acts on, when the app knows it. */
   title: string | null;
+  /** Why this press makes it public, when that is not plain from the button (Undo). */
+  detail?: string;
   onConfirm: () => unknown;
 }) {
   const { busy, guardOpenChange, confirm } = useConfirmOnce(onConfirm, onOpenChange);
@@ -45,7 +48,8 @@ export function ConfirmPublic({
             )}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            Anyone can find and watch it on YouTube as soon as this lands. It acts on the target shown in Status.
+            {detail ? `${detail} ` : null}Anyone can find and watch it on YouTube as soon as this lands. It acts on the target
+            shown in Status.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
