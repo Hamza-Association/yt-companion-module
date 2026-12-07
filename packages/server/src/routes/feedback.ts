@@ -20,15 +20,16 @@ export function feedbackRouter(ctx: AppContext): Router {
     // The saved preset that was last applied, so Companion can label/inspect the active key
     // without a second call to /api/dashboard/presets. null when none is active or the preset
     // has since been deleted. `title` below stays the live broadcast title, not the preset's.
+    const activePresetId = ctx.cache.activePresetId();
     const activePreset =
-      c.activePresetId != null
-        ? (ctx.store.get().presets.find((p) => p.id === c.activePresetId) ?? null)
+      activePresetId != null
+        ? (ctx.store.get().presets.find((p) => p.id === activePresetId) ?? null)
         : null;
     // Latin-safe button label and the two Arabic-capable PNGs (base64) so a single poll can
     // drive a button that shows the slug text, the slug image, or the full-title image.
-    const displayLabel = resolveDisplayLabel(ctx.store, c.activePresetId);
+    const displayLabel = resolveDisplayLabel(ctx.store, activePresetId);
     res.json({
-      activePresetId: c.activePresetId,
+      activePresetId,
       activePreset,
       title: c.status.title,
       displayLabel,
@@ -48,8 +49,7 @@ export function feedbackRouter(ctx: AppContext): Router {
   // out of the JSON/WebSocket state. `slug.png` always draws (label falls back to "Custom");
   // `title.png` 404s when there is no live title to draw.
   router.get("/slug.png", (_req, res) => {
-    const c = ctx.cache.snapshot();
-    const png = renderTextPng(resolveDisplayLabel(ctx.store, c.activePresetId), "slug");
+    const png = renderTextPng(resolveDisplayLabel(ctx.store, ctx.cache.activePresetId()), "slug");
     sendPng(res, png);
   });
 

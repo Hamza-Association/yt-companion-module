@@ -38,31 +38,6 @@ export const healthStatusSchema = z.enum(["ok", "degraded", "offline", "auth_err
 export type HealthStatus = z.infer<typeof healthStatusSchema>;
 
 /**
- * Metadata applied while idle, held so it can be re-applied if YouTube goes live on a
- * *different* broadcast than the one we wrote to.
- *
- * This is the fix for "set the title, then go live, and nothing happened": with an auto-start
- * encoder YouTube mints the broadcast that actually airs roughly a minute before air, so at the
- * moment the operator sets the title the real target does not exist yet. Rather than ask them to
- * re-apply mid-show, we remember the intent and land it once the real broadcast appears.
- *
- * `streamBoundId` is deliberately not carried: by the time this replays, the encoder is already
- * feeding the live broadcast and re-binding would interrupt it.
- */
-export const pendingMetadataSchema = z.object({
-  payload: z.object({
-    title: z.string().optional(),
-    description: z.string().optional(),
-    privacyStatus: privacyStatusSchema.optional(),
-    category: z.string().nullable().optional(),
-  }),
-  /** The broadcast this was written to. A live broadcast with a different id triggers the replay. */
-  targetId: z.string(),
-  capturedAt: z.string(),
-});
-export type PendingMetadata = z.infer<typeof pendingMetadataSchema>;
-
-/**
  * The owned metadata captured before the most recent change, so it can be restored via
  * /api/action/undo.
  *
@@ -101,24 +76,8 @@ export const undoSnapshotSchema = z.object({
    * the broadcast has no title.
    */
   targetTitle: z.string().nullable().optional(),
-  /**
-   * How the change moved the latch (`pendingMetadata`), when it ran while idle and moved it:
-   * what was latched before it (null for nothing), and the `capturedAt` of the latch it left
-   * (null when it left none). Undo puts `before` back — but only while the latch is still the
-   * one this change left; one a replay or a go-live has settled since stays settled. Undo never
-   * latches what it restores itself: that is a whole broadcast's state, privacy included, and
-   * replayed onto a broadcast YouTube auto-started it would land somewhere it was never set.
-   */
-  latch: z
-    .object({
-      before: pendingMetadataSchema.nullable(),
-      left: z.string().nullable(),
-    })
-    .optional(),
 });
 export type UndoSnapshot = z.infer<typeof undoSnapshotSchema>;
-/** How one change moved the latch — see `undoSnapshotSchema.latch`. */
-export type UndoLatch = NonNullable<UndoSnapshot["latch"]>;
 
 /**
  * A warning that the broadcast we are editing may not be the one that goes to air. Kept
@@ -137,6 +96,43 @@ export const targetConflictSchema = z.object({
   ids: z.array(z.string()).prefault([]),
 });
 export type TargetConflict = z.infer<typeof targetConflictSchema>;
+
+/**
+ * Metadata applied while idle, held so it can be re-applied if YouTube goes live on a
+ * *different* broadcast than the one we wrote to.
+ *
+ * This is the fix for "set the title, then go live, and nothing happened": with an auto-start
+ * encoder YouTube mints the broadcast that actually airs roughly a minute before air, so at the
+ * moment the operator sets the title the real target does not exist yet. Rather than ask them to
+ * re-apply mid-show, we remember the intent and land it once the real broadcast appears.
+ *
+ * `streamBoundId` is deliberately not carried: by the time this replays, the encoder is already
+ * feeding the live broadcast and re-binding would interrupt it.
+ *
+ * Two limits keep the replay on the broadcast it is meant for. It lands only on a live broadcast
+ * bound to the same stream key as the one written to (`boundStreamId`), so a test on another key
+ * going live gets nothing (and drops this, with a warning). And it never makes a broadcast public: `privacyStatus: "public"` is
+ * held here as the operator set it, but dropped when it replays (see `replayablePayload`).
+ */
+export const pendingMetadataSchema = z.object({
+  payload: z.object({
+    title: z.string().optional(),
+    description: z.string().optional(),
+    privacyStatus: privacyStatusSchema.optional(),
+    category: z.string().nullable().optional(),
+  }),
+  /** The broadcast this was written to. A live broadcast with a different id triggers the replay. */
+  targetId: z.string(),
+  capturedAt: z.string(),
+  /**
+   * The stream key that broadcast was bound to once the write landed, kept current by refreshes
+   * while it is the idle target. The replay lands only on a
+   * live broadcast bound to this same key. Null (the broadcast had none) or absent (a latch saved
+   * before this field) never replays: an unknown key matches nothing.
+   */
+  boundStreamId: z.string().nullable().optional(),
+});
+export type PendingMetadata = z.infer<typeof pendingMetadataSchema>;
 
 /**
  * What YouTube says it is seeing on one ingestion key, read from `liveStreams.list` (issue 059).

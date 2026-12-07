@@ -725,6 +725,25 @@ describe("feedback routes (cache-served, zero quota)", () => {
     expect(typeof res.body.slugPng).toBe("string");
   });
 
+  it("stops naming the preset everywhere once another broadcast is the target", async () => {
+    const id = await createPreset({ title: "Fajr", slug: "FAJR", privacyStatus: "public" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    const slugPng = async () =>
+      Buffer.from(await (await fetch(`${h.url}/api/feedback/slug.png`)).arrayBuffer()).toString("base64");
+    const lit = await slugPng();
+
+    await h.store.update((s) => {
+      s.cache.status.broadcastId = "another-broadcast";
+    });
+
+    const feedback = await call("GET", "/api/feedback/active-preset");
+    expect(feedback.body).toMatchObject({ activePresetId: null, activePreset: null, displayLabel: "Custom" });
+    const state = await call("GET", "/api/dashboard/state");
+    expect(state.body).toMatchObject({ activePresetId: null, displayLabel: "Custom" });
+    expect(state.body.slugPng).toBe(feedback.body.slugPng);
+    expect(await slugPng()).not.toBe(lit);
+  });
+
   it("serves status and busy", async () => {
     const status = await call("GET", "/api/feedback/status");
     expect(status.status).toBe(200);

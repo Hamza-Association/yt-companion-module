@@ -30,6 +30,7 @@ function fakeContext() {
         }) as unknown as Store,
     },
     cache: {
+      activePresetId: () => null,
       snapshot: () =>
         cacheSchema.parse({
           status: { title: null, privacyStatus: null, isLive: false },

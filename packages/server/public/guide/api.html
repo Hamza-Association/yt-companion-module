@@ -137,9 +137,12 @@
                 <code>expectTargetId</code> is not the target either, the answer
                 is <code>TARGET_CHANGED</code>. A change YouTube refused changed
                 nothing, so it is not the one Undo reverts: Undo reverts the
-                change before it. Before anything is live, Undo also takes back
-                what the undone change would have re-applied to a broadcast
-                YouTube starts by itself, and adds nothing of its own there.
+                change before it. Before anything is live, Undo also forgets the
+                change waiting to be re-applied for that broadcast (see
+                <a href="#before-live">Changes made before going live</a>), and
+                adds nothing of its own. Pressed again while an Undo is still
+                running, it returns that Undo's result; with one of the checks
+                below, only if that Undo is for the same change and broadcast.
               </p>
               <p>
                 <code>expectUndoAt</code> is the <code>capturedAt</code> of the
@@ -176,6 +179,36 @@
             <code>BUSY_TRY_AGAIN</code>. This covers the realistic "click, then
             a catch-up click" without a full queue.
           </p>
+
+          <h3 id="before-live">Changes made before going live</h3>
+          <p>
+            A preset or update applied while nothing is live is remembered for
+            6 hours. If YouTube then starts a broadcast of its own — an encoder
+            with auto-start, or Studio's Stream tab — the title, description and
+            category are re-applied to it, and the activity log says so.
+          </p>
+          <ul>
+            <li>
+              <strong>Same stream key only.</strong> It is re-applied only to a
+              broadcast bound to the same stream key as the one you changed. A
+              broadcast on another key going live (a test on a spare key, say)
+              gets nothing, and the remembered change is dropped. The same
+              happens when either stream key is unknown. The activity log tells
+              you to apply the preset again.
+            </li>
+            <li>
+              <strong>Never made public.</strong> Private and unlisted are
+              re-applied; public is not. The new broadcast keeps the privacy
+              YouTube gave it, and the activity log tells you to make it public
+              from the dashboard if you meant to.
+            </li>
+            <li>
+              <strong>Newer changes win.</strong> Changing a live broadcast
+              yourself forgets the remembered change. So does a newer change that only
+              partly lands: nothing is re-applied, and the activity log tells
+              you to make the change again.
+            </li>
+          </ul>
         </section>
 
 <section id="feedback">
@@ -285,8 +318,10 @@
                 <code>/busy</code> and <code>/health</code> separately. Note
                 the top-level <code>title</code> is the <em>live broadcast</em>
                 title (what's on air now); <code>activePreset.title</code> is
-                the preset's configured template. The narrow endpoints stay for
-                buttons that need just one field.
+                the preset's configured template. No preset is active while the
+                target is a broadcast it was not applied to (a test on another
+                key, say). The narrow endpoints stay for buttons that need just
+                one field.
               </p>
             </div>
           </div>

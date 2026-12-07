@@ -290,7 +290,7 @@ describe("buildDashboardState and the armed latch (spec 5.6)", () => {
             preparedBroadcasts: [],
           }) as unknown as Store,
       } as JsonStore,
-      { snapshot: () => cache } as unknown as StateCache,
+      { snapshot: () => cache, activePresetId: () => cache.activePresetId } as unknown as StateCache,
       { isBusy: () => false } as unknown as ActionRunner,
       {
         snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }),
@@ -361,7 +361,7 @@ describe("buildDashboardState and what undo would restore", () => {
             preparedBroadcasts: [],
           }) as unknown as Store,
       } as JsonStore,
-      { snapshot: () => cache } as unknown as StateCache,
+      { snapshot: () => cache, activePresetId: () => cache.activePresetId } as unknown as StateCache,
       { isBusy: () => false } as unknown as ActionRunner,
       {
         snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }),
