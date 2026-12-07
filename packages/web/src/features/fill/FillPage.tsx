@@ -315,9 +315,19 @@ const AGAIN_NOTE = "This tab applied it already, so reloading did not apply it a
 const NO_PRESET_TITLE = "This link names no preset";
 const NO_PRESET_HINT = "Copy the button’s URL again from Copy URL on the Presets page. It ends with ?preset= and the preset id.";
 
-/** `Will update “{title}”`, the title isolated: where the apply lands, said before it is pressed. */
-function landingOf(target: DecidedTarget): string {
-  return target.title ? `Will update “${isolate(target.title)}”` : "Will update the target broadcast";
+/**
+ * Where the apply lands, said before it is pressed: "Will update", then the broadcast's title on a
+ * line of its own, isolated, with no quotes round it. Wrapped on a phone, a right-to-left title in
+ * quotes set left to right strands a quote mark at the wrong end of a line (as `FillTitle` avoids).
+ */
+function TargetLanding({ target }: { target: DecidedTarget }) {
+  if (!target.title) return <>Will update the target broadcast</>;
+  return (
+    <span className="grid gap-0.5">
+      <span>Will update</span>{" "}
+      <Bidi className="block font-semibold">{target.title}</Bidi>
+    </span>
+  );
 }
 
 const NO_TARGET_TITLE = "No broadcast to change";
@@ -397,7 +407,7 @@ function FillCard({
             <FillStep
               preset={phase.preset}
               roomy
-              landing={landingOf(target)}
+              landing={<TargetLanding target={target} />}
               unavailable={target.id ? null : "No broadcast to change — prepare one on Schedule, or go live"}
               onCancel={onCancel}
               confirmApply={confirmApply(phase.preset)}
@@ -412,7 +422,9 @@ function FillCard({
         <>
           <Heading status="Apply" quoted={phase.preset.title} />
           <CardContent className="grid gap-2">
-            <p className="text-sm font-medium">{landingOf(target)}</p>
+            <p className="text-sm font-medium">
+              <TargetLanding target={target} />
+            </p>
             <p className="text-sm text-muted-foreground">
               This preset makes the broadcast public, so it asks first. Nothing has been applied yet.
             </p>

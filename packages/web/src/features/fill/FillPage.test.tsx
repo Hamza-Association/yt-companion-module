@@ -391,16 +391,20 @@ describe("FillPage — the rest of the flow (spec 6.2)", () => {
 });
 
 describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", () => {
-  const FSI = "\u2068";
-  const PDI = "\u2069";
+  /** The broadcast named under "Will update": its own line, its direction from its content. */
+  const landingTitle = async () => {
+    const lead = await screen.findByText("Will update");
+    const title = lead.parentElement!.querySelector("bdi");
+    expect(title?.getAttribute("dir")).toBe("auto");
+    return title!.textContent;
+  };
   const isha: Preset = { ...preset, id: "isha", title: "صلاة العشاء", privacyStatus: "public" };
   const fiqh: Preset = { ...lesson, id: "fiqh", privacyStatus: "public" };
   beforeEach(() => list.mockResolvedValue([preset, arabic, lesson, isha, fiqh]));
 
   it("names the broadcast before the fill step applies, isolated, and sends its id", async () => {
     show({ presetId: "lesson", redirect: null });
-    const landing = await screen.findByText(/Will update/);
-    expect(landing.textContent).toBe(`Will update “${FSI}Friday khutbah${PDI}”`);
+    expect(await landingTitle()).toBe("Friday khutbah");
     fireEvent.change(await screen.findByLabelText("topic"), { target: { value: "الصبر" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     await waitFor(() => expect(apply).toHaveBeenCalledWith("lesson", { topic: "الصبر" }, "b1"));
@@ -492,7 +496,7 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
     readState.mockResolvedValue(stateWith("b2", "Stray"));
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     expect(await screen.findByText(/The target changed/)).toBeTruthy();
-    await waitFor(() => expect(screen.getByText(/Will update/).textContent).toContain("Stray"));
+    await waitFor(async () => expect(await landingTitle()).toBe("Stray"));
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     await waitFor(() => expect(apply).toHaveBeenLastCalledWith("lesson", { topic: "الصبر" }, "b2"));
   });

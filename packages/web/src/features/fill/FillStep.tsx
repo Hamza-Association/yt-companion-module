@@ -45,7 +45,7 @@ export interface FillStepProps {
   /** Why Apply is unavailable right now, shown under it; null or absent when it is available. */
   unavailable?: string | null;
   /** Where the write lands, stated first. */
-  landing?: string | null;
+  landing?: React.ReactNode;
   /** An id for the note, so a dialog can point `aria-describedby` at it. */
   noteId?: string;
   /** Larger inputs and buttons, for the phone-first fill page. */
