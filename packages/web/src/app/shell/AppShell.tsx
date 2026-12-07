@@ -8,6 +8,7 @@ import { StatusPanel } from "../../features/status/StatusPanel.js";
 import { PresetFillHost } from "../../features/presets/PresetFillHost.js";
 import { AppSidebar } from "./AppSidebar.js";
 import { SiteHeader } from "./SiteHeader.js";
+import { useConnectReturnToSettings } from "./useConnectReturnToSettings.js";
 
 /**
  * The dashboard frame (spec 2.1 gate 6): the page list, the bar with the at-a-glance facts, the
@@ -15,6 +16,7 @@ import { SiteHeader } from "./SiteHeader.js";
  */
 export function AppShell() {
   useAirAnnouncements();
+  useConnectReturnToSettings();
   return (
     <SidebarProvider>
       <AppSidebar />
