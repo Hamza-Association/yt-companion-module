@@ -20,6 +20,36 @@ describe("mapYouTubeError", () => {
     expect(mapYouTubeError(original)).toBe(original);
   });
 
+  it("carries YouTube's reasons and locations on whatever code the refusal maps to", () => {
+    // A caller that sees only the AppError (the category retry, after writeBroadcast mapped it)
+    // still needs to know what YouTube refused.
+    const err = {
+      response: {
+        status: 403,
+        data: { error: { errors: [{ reason: "invalidCategoryId", location: "snippet.categoryId" }, { reason: "forbidden" }] } },
+      },
+      message: "Forbidden",
+    };
+    const mapped = mapYouTubeError(err);
+    expect(mapped.code).toBe("YOUTUBE_AUTH_ERROR");
+    expect(mapped.youtubeErrors).toEqual([
+      { reason: "invalidCategoryId", location: "snippet.categoryId" },
+      { reason: "forbidden", location: null },
+    ]);
+    expect(mapYouTubeError(new Error("socket hang up")).youtubeErrors).toEqual([]);
+  });
+
+  it("carries the HTTP status, wherever the client library put it, and null when there was none", () => {
+    // A caller deciding whether a refusal will repeat (prepare's warnings) reads the status after
+    // the call site mapped the error: 429 and 400 both map to YOUTUBE_ERROR.
+    expect(mapYouTubeError(ytError(429, ["rateLimitExceeded"])).status).toBe(429);
+    expect(mapYouTubeError({ status: 404, message: "Not Found" }).status).toBe(404);
+    expect(mapYouTubeError({ code: 400, message: "Bad Request" }).status).toBe(400);
+    expect(mapYouTubeError(ytError(403, ["liveStreamingNotEnabled"])).status).toBe(403);
+    expect(mapYouTubeError(new Error("socket hang up")).status).toBeNull();
+    expect(mapYouTubeError(Object.assign(new Error("refused"), { code: "ECONNREFUSED" })).status).toBeNull();
+  });
+
   it("maps a 403 quotaExceeded to YOUTUBE_QUOTA_EXCEEDED", () => {
     expect(mapYouTubeError(ytError(403, ["quotaExceeded"])).code).toBe("YOUTUBE_QUOTA_EXCEEDED");
   });

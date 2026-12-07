@@ -137,8 +137,12 @@ changes when another action fails, so the last failure stays visible.
   made, and will the encoder reach it? The dropdown picks the state that lights: *Prepared and
   bound*, *Prepared, not bound*, *Nothing prepared*. The middle one is the one worth a key —
   the broadcast exists and its link works, but no ingestion key is bound, so nothing arrives.
-  Attach its key with Edit on the Broadcasts page, or delete it there and prepare again; do
-  **not** prepare a second one on top, that puts two links in the world.
+  Attach its key with Edit on the Broadcasts page, or in YouTube Studio if YouTube refused the
+  bind or the app is riding along (Live Control Room, Manage tab, then the broadcast). Opening
+  Studio's Stream tab creates a public broadcast on the encoder's key; delete it afterwards, on
+  the Broadcasts page or in YouTube Studio under Content. Or delete the broadcast on the
+  Broadcasts page and prepare again; do **not** prepare a second one on top, that puts two links
+  in the world.
 - **Target is a guess (off air)** — true when nothing is on air and nothing is pinned, so the next
   press lands on whichever upcoming broadcast the app ranked highest. This is **not** *Target
   conflict*: a conflict fires only when the app can see evidence its aim is wrong (two broadcasts

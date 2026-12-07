@@ -19,7 +19,7 @@
  * Cost: 1 unit for the insert and 1 for the bind; 51 more only when the category falls back.
  */
 import type { youtube_v3 } from "googleapis";
-import { STREAM_TAB_WARNING } from "@app/shared";
+import { STREAM_TAB_WARNING, STREAM_TAB_WARNING_RIDING } from "@app/shared";
 import type { PreparedBroadcast, PrivacyStatus } from "../storage/schema.js";
 import { AppError } from "../core/errors.js";
 import { QUOTA_COST } from "../core/quota.js";
@@ -199,16 +199,11 @@ export async function prepareBroadcast(
       streamId: input.streamId,
     });
   } catch (err) {
-    const next = refusedAgainByEdit(err)
-      ? `Edit on the Broadcasts page makes the same request and would be refused the same way, so ` +
-        `attach the key in YouTube Studio instead (Live Control Room, Manage tab, then this broadcast). ` +
-        `${STREAM_TAB_WARNING} Or delete it on the Broadcasts page and try again`
-      : `Attach its key with Edit on the Broadcasts page, or delete it there and try again`;
     return {
       broadcast: record,
       warning:
         `The broadcast exists, but the ingestion key could not be bound to it ` +
-        `(${mapYouTubeError(err).message}). ${next} — do not press create a second time, that makes a duplicate.`,
+        `(${mapYouTubeError(err).message}). ${afterFailedBind(err)} — do not press create a second time, that makes a duplicate.`,
       quotaUnits,
     };
   }
@@ -242,22 +237,62 @@ export async function prepareBroadcast(
 }
 
 /**
+ * What to do about a broadcast whose bind failed: Edit when that can work, Studio when Edit would
+ * be refused the same way, and never a fresh press that would be.
+ *
+ * - `liveStreamNotFound`: the key itself is gone ("The stream specified by the streamId parameter
+ *   does not exist", liveBroadcasts.bind on YouTube's errors page). Edit can attach another key;
+ *   a fresh press uses the same one until Settings or the preset names a valid key.
+ * - Riding mode: YouTube may refuse this app's deletes too, so the cleanup is Studio's Content page.
+ */
+function afterFailedBind(err: unknown): string {
+  const mapped = mapYouTubeError(err);
+  if (mapped.youtubeErrors.some((e) => e.reason === "liveStreamNotFound")) {
+    return (
+      `YouTube has no key with that id on this channel, so attach one it has with Edit on the ` +
+      `Broadcasts page, or delete the broadcast there and press again once Settings (or the preset) ` +
+      `names a valid key; pressed before that, it is refused the same way`
+    );
+  }
+  if (!refusedAgainByEdit(mapped)) {
+    return `Attach its key with Edit on the Broadcasts page, or delete it there and try again`;
+  }
+  // Each message carries its route and its warning whole, so the guard (studioGuard.test.ts) reads
+  // them as one string.
+  if (mapped.code === "LIVE_NOT_ELIGIBLE") {
+    return (
+      `YouTube is refusing this channel's live requests, and this app's Edit would be refused the ` +
+      `same way, so attach the key in YouTube Studio instead (Live Control Room, Manage tab, then ` +
+      `this broadcast). ${STREAM_TAB_WARNING_RIDING} Or delete it in YouTube Studio under Content`
+    );
+  }
+  return (
+    `Edit on the Broadcasts page makes the same request and would be refused the same way, so ` +
+    `attach the key in YouTube Studio instead (Live Control Room, Manage tab, then this broadcast). ` +
+    `${STREAM_TAB_WARNING} Or delete it on the Broadcasts page; a fresh press is likely refused ` +
+    `the same way until the cause above is fixed`
+  );
+}
+
+/** Reasons YouTube gives for "too many requests just now". They pass, whatever status carries them. */
+const RATE_LIMITED = /ratelimit|quotaexceeded|dailylimitexceeded/i;
+
+/**
  * Whether Edit on the Broadcasts page, which makes the same YouTube call, would be refused the
- * same way. A 4xx refusal is about the request or the channel (a key YouTube does not know, a bind
- * it does not allow, a category it rejects, a channel it will not let stream) and repeats. A 5xx,
- * a dropped connection, the day's quota running out or a lapsed sign-in can pass, so Edit is the
- * right next step for those.
+ * same way. One rule for the bind and the category write, read off the mapped error, which carries
+ * YouTube's status and reasons (the category's error arrives already mapped).
+ *
+ * Repeats: a 4xx about the request or the channel (a key YouTube does not know, a bind it does not
+ * allow, a category it rejects, a channel it will not let stream). Passes: a 5xx, a dropped
+ * connection, a timeout (408), a rate limit (429, or a rate-limit reason on any status), the
+ * day's quota, and a lapsed sign-in (401), which a reconnect fixes.
  */
 function refusedAgainByEdit(err: unknown): boolean {
   const mapped = mapYouTubeError(err);
-  if (mapped.code === "YOUTUBE_QUOTA_EXCEEDED") return false;
   if (mapped.code === "LIVE_NOT_ELIGIBLE" || mapped.code === "BROADCAST_STATE_LOCKED") return true;
-  // Read by reason on a raw error, by its text once mapped: `setVideoCategory` maps its own.
-  if (isCategoryRefusal(err)) return true;
-  const raw = err as { response?: { status?: number }; status?: number; code?: number | string } | null;
-  const status = Number(raw?.response?.status ?? raw?.status ?? raw?.code);
-  // Already mapped, the status is gone. A sign-in refusal right after the insert and bind went
-  // through with the same token is a 403 on this video (forbidden), not a lapsed sign-in.
-  if (Number.isNaN(status)) return mapped.code === "YOUTUBE_AUTH_ERROR";
-  return status >= 400 && status < 500 && status !== 401;
+  if (mapped.code === "YOUTUBE_QUOTA_EXCEEDED" || mapped.code === "NETWORK_ERROR") return false;
+  if (mapped.youtubeErrors.some((e) => RATE_LIMITED.test(e.reason))) return false;
+  const status = mapped.status;
+  if (status === null || status === 401 || status === 408 || status === 429) return false;
+  return status >= 400 && status < 500;
 }

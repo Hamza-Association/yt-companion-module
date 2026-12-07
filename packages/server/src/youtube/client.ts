@@ -36,7 +36,26 @@ const NETWORK_ERROR_CODES = new Set([
 /** Maps a googleapis/GaxiosError into one of the PRD §7 error codes. */
 export function mapYouTubeError(err: unknown): AppError {
   if (err instanceof AppError) return err;
+  const mapped = classifyYouTubeError(err);
+  // YouTube's errors[] and the HTTP status ride along on whatever code the refusal maps to, so a
+  // caller reading the AppError later (the category retry, prepare's warnings) can still see what
+  // YouTube actually refused, and how.
+  const raw = err as {
+    code?: unknown;
+    status?: unknown;
+    response?: { status?: unknown; data?: { error?: { errors?: Array<{ reason?: unknown; location?: unknown }> } } };
+  } | null;
+  const youtubeErrors = (raw?.response?.data?.error?.errors ?? []).map((e) => ({
+    reason: typeof e?.reason === "string" ? e.reason : "",
+    location: typeof e?.location === "string" ? e.location : null,
+  }));
+  const status = Number(raw?.response?.status ?? raw?.status ?? raw?.code);
+  const httpStatus = Number.isInteger(status) && status >= 100 && status <= 599 ? status : null;
+  if (youtubeErrors.length === 0 && httpStatus === null) return mapped;
+  return new AppError(mapped.code, mapped.message, { reason: mapped.reason, youtubeErrors, status: httpStatus });
+}
 
+function classifyYouTubeError(err: unknown): AppError {
   const rawErr = err as {
     code?: number | string;
     status?: number;

@@ -73,6 +73,14 @@ export const STREAM_TAB_WARNING =
   "Opening Studio's Stream tab creates a public broadcast on the encoder's key; delete it afterwards, on the Broadcasts page or in YouTube Studio under Content.";
 
 /**
+ * The same warning for riding mode, where YouTube may refuse this app's deletes as well as its
+ * creates (its errors page lists two of the three riding reasons on liveBroadcasts.delete), so the
+ * only cleanup named is Studio's Content page.
+ */
+export const STREAM_TAB_WARNING_RIDING =
+  "Opening Studio's Stream tab creates a public broadcast on the encoder's key; make it private or delete it afterwards in YouTube Studio under Content.";
+
+/**
  * The action slice of the glossary: the operator actions PRD-07 §2 (#10) enumerates — apply a
  * preset, update metadata, toggle privacy, undo, and the two refreshes the guide is careful to
  * keep apart. `endpoint` is the POST route Companion and the dashboard fire; `refreshLists` is a
@@ -144,11 +152,14 @@ export const TARGET_CONFLICT_GLOSSARY: Record<TargetConflict["code"], TargetConf
   },
   MULTIPLE_UPCOMING: {
     label: "More than one broadcast is waiting",
-    remedy: "Delete the strays on the Broadcasts page, then refresh.",
+    // One sentence for both modes: the banner that shows it does not know the mode, and riding
+    // mode may refuse this app's deletes (two of the three riding reasons are listed on
+    // liveBroadcasts.delete).
+    remedy: "Delete the strays on the Broadcasts page, or in YouTube Studio under Content while riding along, then refresh.",
   },
   TARGET_DRIFT: {
     label: "The broadcast being edited changed on its own",
-    remedy: "Close YouTube Studio's Stream tab so it stops creating broadcasts, delete the one it made on the Broadcasts page, then refresh.",
+    remedy: "Close YouTube Studio's Stream tab so it stops creating broadcasts, delete the one it made on the Broadcasts page (or in YouTube Studio under Content while riding along), then refresh.",
   },
   PINNED_TARGET_GONE: {
     label: "The broadcast you pinned no longer exists",
@@ -449,7 +460,7 @@ export const LIVE_ELIGIBILITY_GLOSSARY: Record<LiveEligibilityMode, LiveEligibil
       // Riding mode may also refuse this app's edits and deletes (YouTube lists two of the three
       // riding reasons on liveBroadcasts.update and .delete too), so the cleanup here is Studio's
       // Content page, not the Broadcasts page.
-      "Schedule the broadcast in YouTube Studio (Live Control Room, Manage tab, Schedule stream), with the privacy you want. Opening Studio's Stream tab creates a public broadcast on the encoder's key; if it is not the one you want, make it private or delete it in YouTube Studio under Content. Everything else here still works — the list, the signal-in readout and the player all follow whatever Studio made.",
+      `Schedule the broadcast in YouTube Studio (Live Control Room, Manage tab, Schedule stream), with the privacy you want. ${STREAM_TAB_WARNING_RIDING} Everything else here still works — the list, the signal-in readout and the player all follow whatever Studio made.`,
   },
 };
 
@@ -495,8 +506,9 @@ export const PREPARED_GLOSSARY: Record<PreparedState, PreparedTerm> = {
     meaning:
       "The broadcast exists and its link works, but no ingestion key is bound to it — so nothing the encoder sends will reach it.",
     keyColor: "Yellow",
-    remedy:
-      "Attach the key to it with Edit on the Broadcasts page, or delete it there and prepare again. Do not prepare a second one on top: that puts two links in the world.",
+    // Edit makes the same bind call, so when YouTube refused the bind (or refuses this channel's
+    // live requests: riding along) Edit is refused the same way and Studio is the route.
+    remedy: `Attach the key to it with Edit on the Broadcasts page, or in YouTube Studio if YouTube refused the bind or this app is riding along (Live Control Room, Manage tab, then this broadcast). ${STREAM_TAB_WARNING} Or delete it on the Broadcasts page and prepare again. Do not prepare a second one on top: that puts two links in the world.`,
   },
   none: {
     label: "Nothing prepared",

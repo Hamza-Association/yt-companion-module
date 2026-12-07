@@ -421,7 +421,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
 
     expect(listing.contested).toBe(true);
     expect(listing.verdict).toBe(
-      "2 broadcasts are on air at once — “\u2068first\u2069”, “\u2068second\u2069”. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others, which this app cannot do: stop the encoder feeding each one (with auto-stop on, that ends it), or press End stream on it in YouTube Studio's Live Control Room. Go live opens Live Control Room on its Stream tab. " + STREAM_TAB_WARNING,
+      "2 broadcasts are on air at once — “\u2068first\u2069” (one), “\u2068second\u2069” (two). Only one of them is your show, and the app cannot tell which. End only the ones that are not your show, which this app cannot do: in YouTube Studio's Live Control Room, find each by the title and id above and press End stream on that broadcast. Do not stop your encoder to end them: with auto-stop on, that ends your show too. Go live opens Live Control Room on its Stream tab. " + STREAM_TAB_WARNING,
     );
   });
 

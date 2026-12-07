@@ -241,7 +241,10 @@ function verdictFor(v: {
 }): string {
   // Already airing settles it, whatever the app does or does not know about ingestion keys.
   if (v.live.length > 1)
-    return `${v.live.length} broadcasts are on air at once — ${v.live.map((w) => `“${isolate(w.title)}”`).join(", ")}. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others, which this app cannot do: stop the encoder feeding each one (with auto-stop on, that ends it), or press End stream on it in YouTube Studio's Live Control Room. Go live opens Live Control Room on its Stream tab. ${STREAM_TAB_WARNING}`;
+    // Never "stop the encoder": the app cannot tell which encoder feeds which broadcast, and
+    // stopping the operator's own OBS ends the real show (auto-stop is on for everything this app
+    // prepares). Only End stream on a broadcast named by title and id is safe advice.
+    return `${v.live.length} broadcasts are on air at once — ${v.live.map((w) => `“${isolate(w.title)}” (${w.id})`).join(", ")}. Only one of them is your show, and the app cannot tell which. End only the ones that are not your show, which this app cannot do: in YouTube Studio's Live Control Room, find each by the title and id above and press End stream on that broadcast. Do not stop your encoder to end them: with auto-stop on, that ends your show too. Go live opens Live Control Room on its Stream tab. ${STREAM_TAB_WARNING}`;
   if (v.live.length === 1) {
     const live = v.live[0];
     // A live broadcast and an upcoming one both marked means they sit on different ingestion
