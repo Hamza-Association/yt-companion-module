@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { messageOf } from "./flash.js";
 import { api, type Preset } from "../api.js";
 
 /**
@@ -47,7 +48,7 @@ export function readPresets(): Promise<Preset[] | null> {
         return presets;
       },
       (err: unknown) => {
-        if (mine === generation) set({ error: err instanceof Error ? err.message : String(err) });
+        if (mine === generation) set({ error: messageOf(err) });
         return null;
       },
     )

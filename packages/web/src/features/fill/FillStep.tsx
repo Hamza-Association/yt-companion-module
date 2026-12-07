@@ -53,18 +53,15 @@ export interface FillStepProps {
 
 /** `Fill “{title}”`, the title isolated: the heading a dialog or the fill page puts above the step. */
 export function FillTitle({ title }: { title: string }) {
-  // "Fill" on its own line above the title, as on the /fill page: a long right-to-left title then
-  // wraps as one paragraph instead of breaking around the word before it.
+  // "Fill" on its own line above the title, as on the /fill page. The title is a paragraph of its
+  // own with its direction from its content and no quotes round it: wrapped, a right-to-left title
+  // inside quotes set left to right strands a quote mark and a dash at the wrong ends of its lines.
   return (
     <span className="grid gap-1">
       <span className="text-sm font-medium text-muted-foreground">Fill</span>{" "}
-      <span className="text-lg leading-snug font-semibold">
-        “
-        <Bidi>
-          <TemplateText text={title} />
-        </Bidi>
-        ”
-      </span>
+      <Bidi className="block text-lg leading-snug font-semibold">
+        <TemplateText text={title} />
+      </Bidi>
     </span>
   );
 }

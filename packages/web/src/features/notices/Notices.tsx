@@ -346,11 +346,11 @@ function OfflineNotice() {
       <AlertTitle>{OFFLINE_TITLE}</AlertTitle>
       <AlertDescription className="grid gap-3 text-foreground/80">
         <p>{OFFLINE_EXPLANATION}</p>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2 [&>*]:min-w-0">
           {FIREWALL_GUIDANCE.map((g) => (
-            <section key={g.os} className="grid gap-1.5">
+            <section key={g.os} className="grid min-w-0 gap-1.5">
               <h3 className="font-medium text-foreground">{g.os}</h3>
-              <ol className="grid list-decimal gap-1.5 pl-5">
+              <ol className="grid min-w-0 list-decimal gap-1.5 pl-5 [&>li]:min-w-0">
                 {g.steps.map((step) => (
                   <li key={step.text}>
                     {step.text}

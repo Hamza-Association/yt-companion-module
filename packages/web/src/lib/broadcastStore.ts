@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { messageOf } from "./flash.js";
 import { api, type BroadcastListing } from "../api.js";
 
 /**
@@ -47,7 +48,7 @@ export function readBroadcasts(): Promise<void> {
         if (mine === generation) set({ listing, error: null });
       },
       (err: unknown) => {
-        if (mine === generation) set({ error: err instanceof Error ? err.message : String(err) });
+        if (mine === generation) set({ error: messageOf(err) });
       },
     )
     .finally(() => {
