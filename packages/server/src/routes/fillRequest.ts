@@ -3,8 +3,7 @@ import { z } from "zod";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
 import { notifySchema, type NotifyState } from "../storage/schema.js";
-import { applyPatch } from "../core/applyPatch.js";
-import { noteAudit } from "../audit/middleware.js";
+import { patchRecord } from "./patchRecord.js";
 import { pushFillNotification } from "../core/ntfy.js";
 import { phoneBaseUrl } from "../core/baseUrl.js";
 import { isolate } from "@app/shared";
@@ -134,38 +133,23 @@ export function notifyRouter(ctx: AppContext): Router {
   });
 
   /**
-   * Changes only the fields sent; a field left out keeps its value. The whole request is
-   * validated before anything is written, so an invalid field saves nothing. Answers with the full
-   * record as saved.
+   * Changes only the fields sent; a field left out keeps its value. Answers with the full record
+   * — see patchRecord for what keeps it safe.
    */
-  router.patch("/", async (req, res) => {
-    try {
-      const patch = notifyPatchBody.parse(req.body);
-      let changed: Partial<NotifyState> = {};
-      // Merged inside the write, against the record as it stands then, so a save queued behind
-      // another tab's lands on top of it rather than instead of it.
-      const saved = await ctx.store.update((s) => {
-        const merged = applyPatch(s.notify, patch);
-        changed = merged.changed;
-        s.notify = notifySchema.parse(merged.next);
-      });
-      const moved = Object.keys(changed).length > 0;
-      noteAudit(req, {
-        action: moved
-          ? "changed the phone push settings"
-          : "saved the phone push settings with no changes",
-        notable: false,
-        body: changed,
-      });
-      res.json(saved.notify);
-    } catch (err) {
-      if (err instanceof z.ZodError) {
-        res.status(400).json(toErrorBody(new AppError("INVALID_REQUEST", err.issues[0]?.message)));
-        return;
-      }
-      res.status(400).json(toErrorBody(err));
-    }
-  });
+  router.patch(
+    "/",
+    patchRecord<NotifyState>(ctx, {
+      body: notifyPatchBody,
+      read: (s) => s.notify,
+      write: (s, next) => {
+        s.notify = notifySchema.parse(next);
+      },
+      labels: {
+        changed: "changed the phone push settings",
+        unchanged: "saved the phone push settings with no changes",
+      },
+    }),
+  );
 
   return router;
 }

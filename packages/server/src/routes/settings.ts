@@ -3,8 +3,7 @@ import { z } from "zod";
 import type { AppContext } from "./context.js";
 import { defaultSettingsSchema, type DefaultSettings } from "../storage/schema.js";
 import { AppError, toErrorBody } from "../core/errors.js";
-import { applyPatch } from "../core/applyPatch.js";
-import { noteAudit } from "../audit/middleware.js";
+import { patchRecord } from "./patchRecord.js";
 
 /** Each field's rule, stated once so the PUT and the PATCH cannot validate differently. */
 const fields = {
@@ -55,36 +54,20 @@ export function settingsRouter(ctx: AppContext): Router {
   });
 
   /**
-   * Changes only the fields sent; a field left out keeps its value, and `null` clears one. The
-   * whole request is validated before anything is written, so an invalid field saves nothing.
-   * Answers with the full record as saved.
+   * Changes only the fields sent; a field left out keeps its value, and `null` clears one.
+   * Answers with the full record — see patchRecord for what keeps it safe.
    */
-  router.patch("/", async (req, res) => {
-    try {
-      const patch = patchBody.parse(req.body);
-      let changed: Partial<DefaultSettings> = {};
-      // Merged inside the write, against the record as it stands then — not as this request
-      // found it — so a save queued behind another tab's lands on top of it, not instead of it.
-      const saved = await ctx.store.update((s) => {
-        const merged = applyPatch(s.defaults, patch);
-        changed = merged.changed;
-        s.defaults = defaultSettingsSchema.parse(merged.next);
-      });
-      const moved = Object.keys(changed).length > 0;
-      noteAudit(req, {
-        action: moved ? "changed the settings" : "saved the settings with no changes",
-        notable: false,
-        body: changed,
-      });
-      res.json(saved.defaults);
-    } catch (err) {
-      if (err instanceof z.ZodError) {
-        res.status(400).json(toErrorBody(new AppError("INVALID_REQUEST", err.issues[0]?.message)));
-        return;
-      }
-      res.status(400).json(toErrorBody(err));
-    }
-  });
+  router.patch(
+    "/",
+    patchRecord<DefaultSettings>(ctx, {
+      body: patchBody,
+      read: (s) => s.defaults,
+      write: (s, next) => {
+        s.defaults = defaultSettingsSchema.parse(next);
+      },
+      labels: { changed: "changed the settings", unchanged: "saved the settings with no changes" },
+    }),
+  );
 
   return router;
 }
