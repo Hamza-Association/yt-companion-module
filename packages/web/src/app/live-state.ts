@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, onNetworkFailure, type DashboardState } from "../api.js";
-import { livenessOf, type Liveness } from "../lib/liveness.js";
+import { livenessOf, STALE_AFTER_MS, type Liveness } from "../lib/liveness.js";
 
 /** Fallback 2: a plain read this often once the event stream has failed (spec 2.3). */
 export const POLL_MS = 5000;
@@ -20,7 +20,9 @@ export interface LiveState {
  * Seed with one read, then the push channel (WebSocket, falling back to the event stream inside
  * `api.streamState`), then a 5 s read once the stream errors. The server re-sends the full state
  * every 25 s on either push transport, so silence past 60 s means the picture may be old, and a
- * failed transport or request means contact is lost. Recovery is the first fresh state; nothing
+ * failed transport or request means contact is lost. A stream silent that long is also suspect
+ * (a proxy holding frames, a socket that never errored): the 5 s read starts and the stream is
+ * opened again, and its first frame stops the reads. Recovery is the first fresh state; nothing
  * the operator presses is needed.
  */
 export function useLiveState(enabled = true): LiveState {
@@ -70,20 +72,38 @@ export function useLiveState(enabled = true): LiveState {
       poll = null;
     };
 
+    // When the push stream last brought a frame (or was opened): polled reads do not count, as
+    // they say nothing about whether the stream works.
+    let lastPushAt = Date.now();
+    let unsubscribe = () => {};
+    const openStream = () => {
+      unsubscribe();
+      lastPushAt = Date.now();
+      unsubscribe = api.streamState(
+        (s) => {
+          if (disposed) return;
+          lastPushAt = Date.now();
+          stopPolling();
+          apply(s);
+        },
+        () => {
+          lose();
+          startPolling();
+        },
+      );
+    };
+
     read();
-    const unsubscribe = api.streamState(
-      (s) => {
-        if (disposed) return;
-        stopPolling();
-        apply(s);
-      },
-      () => {
-        lose();
-        startPolling();
-      },
-    );
+    openStream();
     const stopNetwork = onNetworkFailure(lose);
-    const tick = setInterval(recompute, STALE_CHECK_MS);
+    const tick = setInterval(() => {
+      recompute();
+      // Quiet past the stale mark: read meanwhile, and try a new stream (again each time it passes).
+      if (Date.now() - lastPushAt > STALE_AFTER_MS) {
+        startPolling();
+        openStream();
+      }
+    }, STALE_CHECK_MS);
     return () => {
       disposed = true;
       unsubscribe();
