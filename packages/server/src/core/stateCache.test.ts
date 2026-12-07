@@ -180,6 +180,19 @@ describe("latchArmed", () => {
     expect(latchArmed(input({ capturedAt: hoursAgo(6.1) }))).toBe(false);
   });
 
+  it("is armed at exactly six hours, and not a millisecond past (second review of #85)", () => {
+    // The edge the replay uses too (latchFresh), so `armed` cannot say "waiting to land" for a
+    // latch the replay would already refuse, or the other way round.
+    const now = Date.parse("2026-12-07T18:00:00.000Z");
+    const at = (capturedAt: number) => ({
+      ...input({ capturedAt: new Date(capturedAt).toISOString() }),
+      now,
+    });
+    const SIX_HOURS = 6 * 3600_000;
+    expect(latchArmed(at(now - SIX_HOURS))).toBe(true);
+    expect(latchArmed(at(now - SIX_HOURS - 1))).toBe(false);
+  });
+
   it("is not armed with no latch, with the switch off, or with something on air", () => {
     expect(latchArmed(input({ capturedAt: null }))).toBe(false);
     expect(latchArmed(input({ apiEnabled: false }))).toBe(false);
