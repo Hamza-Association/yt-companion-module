@@ -1,6 +1,6 @@
 import { isolate } from "@app/shared";
 import type { Preset } from "../api.js";
-import { detectVars, extractVars, resolveField, resolvePresetText, type ResolvedField, type VarSource } from "./template.js";
+import { detectVars, extractVars, resolveField, resolvePresetText, templateSegments, type ResolvedField, type VarSource } from "./template.js";
 
 /**
  * What the fill step shows for a preset and the values typed so far (spec 4.12). Pure, so the
@@ -123,40 +123,7 @@ export type TemplatePart = { text: string } | { variable: string };
  * braces, `{name|default}` is a variable, and a brace that opens nothing is text.
  */
 export function templateParts(text: string): TemplatePart[] {
-  const parts: TemplatePart[] = [];
-  let literal = "";
-  const flush = () => {
-    if (literal) parts.push({ text: literal });
-    literal = "";
-  };
-  let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    if ((c === "{" || c === "}") && text[i + 1] === c) {
-      literal += c;
-      i += 2;
-      continue;
-    }
-    if (c === "{") {
-      const end = text.indexOf("}", i + 1);
-      const name = end === -1 ? "" : text.slice(i + 1, end).split("|")[0].trim();
-      if (end !== -1 && name) {
-        flush();
-        parts.push({ variable: name });
-        i = end + 1;
-        continue;
-      }
-      if (end !== -1) {
-        literal += text.slice(i, end + 1);
-        i = end + 1;
-        continue;
-      }
-    }
-    literal += c;
-    i += 1;
-  }
-  flush();
-  return parts;
+  return templateSegments(text).map((s) => ("ref" in s ? { variable: s.ref.name } : { text: s.literal }));
 }
 
 /** The same, as plain text with each variable by its name: for accessible names and announcements. */

@@ -17,7 +17,7 @@ import type { Category, DefaultSettings, Preset, PrivacyStatus, StreamInfo } fro
 import { categoryLine, streamLine } from "../../lib/presetLibrary.js";
 import { extractVars, templateLabel } from "../../lib/template.js";
 import { CompanionDetails } from "./CompanionDetails.js";
-import { TemplateText } from "./TemplateText.js";
+import { TemplateText } from "../fill/FillStep.js";
 
 const PRIVACY: Record<PrivacyStatus, { label: string; Icon: typeof Globe }> = {
   public: { label: "Public", Icon: Globe },

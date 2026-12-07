@@ -84,7 +84,7 @@ export function TemplateText({ text }: { text: string }) {
         ) : (
           <bdi
             key={i}
-            dir="ltr"
+            dir="auto"
             className="mx-0.5 rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[0.75em] font-medium whitespace-nowrap text-muted-foreground"
           >
             {part.variable}
