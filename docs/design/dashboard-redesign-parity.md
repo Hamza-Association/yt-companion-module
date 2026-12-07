@@ -6,18 +6,22 @@ Status: **Done**; **Done, tested** (a component or unit test asserts it); **Chan
 
 Items the old app tested (`[T]`) are tested here too, most by porting the old component tests' assertions (files named `*.ported.test.tsx`). Three are not: 115 and 272 rest on Radix dialog behaviour that jsdom does not model, and 339 is two separately labelled buttons.
 
-Totals: Done, tested 253, Done 62, Server 12, Changed 10, Superseded 4, Out of scope 1 (342 in all).
+Totals: Done, tested 254, Done 58, Changed 13, Server 12, Superseded 4, Out of scope 1 (342 in all).
 
 ## Decisions that change the spec
 
 - **On air reads in the present.** With one broadcast live, the verdict is "On air now: “{title}”, which viewers are watching.", not the spec's "“{title}” will air. On air now — this is what viewers are watching." (a live broadcast is not something that will air); idle reads "Nothing on air", with no title or privacy (owner, checkpoint 1). The server's `willAir.ts` produces the verdict.
 - **Live leads with the show.** What will air, On-air actions, Signal in, Where edits land, Audience view. Management stays on Broadcasts (owner, checkpoint 1).
 - **Compact rows.** Title, badges and one facts line; the reason shows on the target and live rows and under "Why?" on others, and screen readers always get it (owner, checkpoint 1).
-- **No Studio remedy for strays.** The MULTIPLE_UPCOMING glossary remedy points at this app's Delete on Broadcasts. Only the web reads that text; Companion reads the code and message (grepped).
+- **No Studio remedy for strays.** The MULTIPLE_UPCOMING glossary remedy points at this app's Delete on Broadcasts. Only the web reads that text; Companion reads the code and message (grepped). While YouTube refuses this channel's deletes, the dashboard says instead to make the strays private or delete them in Studio under Content.
 - **Going public always asks first.** Toggle privacy, Ad-hoc, Apply now, the fill dialog, Prepare and Edit, with the safe choice focused. The `/fill` page does not ask: spec 6 has none, and it is the Companion key's own surface.
 - **Fill refusals lead to the real field.** `COMPANION_ADDRESS_HELP` in `@app/shared` now reads "Settings → Companion address (/settings#companion-address)".
 - **Network faults in words.** `messageOf` puts `NETWORK_ERROR` in a sentence instead of the system's text (item 338).
-- **Required values are marked once left empty**, not the moment the fill step opens (item 215).
+- **A needed value says Required once**, under its box, and is marked invalid once left empty or Apply is pressed (item 215). **Apply with a value missing sends nothing** and says once what is missing (item 218).
+- **Stream keys are never shown.** The server sends `keyHint` ("…mnop", #82) instead of the key; every key picker and label shows the title and that hint.
+- **Last known looks last known.** While contact is lost, readouts keep their words but lose their live, green and red colour, and say as of when they were true (item 24).
+- **No casual Studio advice in the dashboard's own copy** (#83's rule). Riding copy names Live Control Room, Manage tab, Schedule stream and carries #83's riding warning; cleanup goes to Studio under Content, which riding mode cannot refuse.
+- **Riding locks follow YouTube's reason** (#83's findings, YouTube's live errors page). insufficientLivePermissions, liveStreamingNotEnabled or no recorded reason lock Edit and Delete; livePermissionBlocked locks neither (items 91, 96).
 
 
 
@@ -48,7 +52,7 @@ Totals: Done, tested 253, Done 62, Server 12, Changed 10, Superseded 4, Out of s
 | 21 | Titles inside server sentences are isolated, so an Arabic title cannot reorder the sentence around it. [PR #76] | Done | server sentences shown as sent |  |
 | 22 | Titles inside sentences the dashboard builds itself are isolated the same way (`isolate()`). [REDESIGN] | Done, tested | `isolate()` throughout; `lib/broadcastList.test.ts` |  |
 | 23 | Losing the server, or no state for 60 s, is told plainly as an alert. It is never a silent display of old state. [REDESIGN] | Done, tested | `lib/liveness.ts`, `LostAppNotice` in `features/notices/Notices.tsx`; `features/safety.test.tsx` |  |
-| 24 | While the server is lost or stale, every pushed readout is marked out of date, with the time of the last state. [REDESIGN] | Done | "last known" on every Status readout, stale banner, glance dimmed |  |
+| 24 | While the server is lost or stale, every pushed readout is marked out of date, with the time of the last state. [REDESIGN] | Done, tested | `lib/lastKnown.ts`, `features/status/readouts.tsx`, `StatusPanel.tsx`, `app/shell/SiteHeader.tsx`, `AppSidebar.tsx`, `BroadcastList.tsx` (verdict), `features/live/SignalIn.tsx`; `features/status/LastKnown.test.tsx`, `lib/lastKnown.test.ts` | Checkpoint 2 review: last-known values keep their words but lose the live, green and red colour (one neutral icon) and say "as of HH:MM:SS": the top-bar tally and chips, the Status panel (the time once, in its banner), the verdict, Signal in and the sidebar LIVE. "If OBS starts" is also dated from #80's `air.refreshedAt` while health is not ok. Restored when contact returns. |
 | 25 | Recovery is automatic and announced as status. Refresh from YouTube is never offered as the fix. [REDESIGN] | Done | `LostAppNotice` (polite recovery line) |  |
 
 ## Persistent status summary
@@ -129,8 +133,8 @@ Totals: Done, tested 253, Done 62, Server 12, Changed 10, Superseded 4, Out of s
 | 87 | Entry title has direction from content. [PR #70] | Done | `Rows` / `AutoRow` in `BroadcastList.tsx`, `api.target.pin` |  |
 | 88 | Entry reason sentence and id are shown. | Changed | `BroadcastRow` | Owner, checkpoint 1: the reason is visible on the target and live rows, under "Why?" on others, and is always the radio's description; the id is under "Why?". |
 | 89 | Empty-list text, different on Live and on Broadcasts. | Superseded | — | Replaced by 90. |
-| 90 | The empty-list text on both pages points to Prepare on the Schedule page in this app, never to YouTube Studio (except in riding mode). [REDESIGN] | Done | `EmptyList` (points to Prepare on Schedule) |  |
-| 91 | Riding on Broadcasts: one sentence saying editing is off. | Done | `BroadcastList` |  |
+| 90 | The empty-list text on both pages points to Prepare on the Schedule page in this app, never to YouTube Studio (except in riding mode). [REDESIGN] | Done, tested | `EmptyList` (points to Prepare on Schedule), `lib/studioCopy.ts`; `lib/studioCopy.test.ts` | In riding mode it names Live Control Room, Manage tab, Schedule stream, and carries #83's Stream tab warning. |
+| 91 | Riding on Broadcasts: one sentence saying editing is off. | Changed | `BroadcastList`, `lib/studioCopy.ts`; `features/broadcasts/RidingLocks.test.tsx` | By YouTube's reason: for insufficientLivePermissions, liveStreamingNotEnabled or no reason, Edit and Delete are off and the sentence points at Studio under Content; for livePermissionBlocked it says only creating is refused. |
 
 ## Broadcasts page and per-broadcast actions
 
@@ -140,13 +144,13 @@ Totals: Done, tested 253, Done 62, Server 12, Changed 10, Superseded 4, Out of s
 | 93 | Copy link copies the watch URL of that broadcast; "Copied" for 2.5 s on that broadcast only. [T] | Done, tested | `features/broadcasts/RowActions.tsx`, `lib/clipboard.ts`; `features/broadcasts/BroadcastList.ported.test.tsx` (old BroadcastList assertions) |  |
 | 94 | Copy failure puts the URL on screen to copy by hand. [T] | Done, tested | `features/broadcasts/RowActions.tsx`, `lib/clipboard.ts`; `features/broadcasts/BroadcastList.ported.test.tsx` (old BroadcastList assertions) |  |
 | 95 | Copy works over plain HTTP through the fallback. [PR #70] | Done | `features/broadcasts/RowActions.tsx`, `lib/clipboard.ts` |  |
-| 96 | Edit is unavailable in riding mode, with the reason. | Done | `RowActions.tsx` (reason in tooltip and description) |  |
+| 96 | Edit is unavailable in riding mode, with the reason. | Changed | `RowActions.tsx`, `changesRefused` in `lib/studioCopy.ts`; `features/broadcasts/RidingLocks.test.tsx` | Delete is locked with Edit for the two reasons YouTube also refuses update and delete for (#83's findings); livePermissionBlocked locks neither. The reason shows in a tooltip and in an always-present description. |
 | 97 | Delete is offered on broadcasts the app did not create. [T] | Done, tested | `canDelete`; `features/safety.test.tsx`, `lib/broadcastList.test.ts` |  |
 | 98 | Delete is never offered for on-air or aired broadcasts, including test-starting ones. [T] | Done, tested | `canDelete`; `features/safety.test.tsx`, `lib/broadcastList.test.ts` |  |
 | 99 | Deleting the pinned broadcast says the target is gone and actions now choose automatically. [T] | Done, tested | `RowActions.tsx`, `pinClearedLine`; `features/broadcasts/BroadcastList.ported.test.tsx` (old BroadcastList assertions) |  |
 | 100 | The list re-reads after a delete. [T] | Done, tested | `RowActions.tsx`, `pinClearedLine`; `features/broadcasts/BroadcastList.ported.test.tsx` (old BroadcastList assertions) |  |
 | 101 | A refused delete keeps the broadcast listed and gives the reason. [T] | Done, tested | `RowActions.tsx`, `pinClearedLine`; `features/broadcasts/BroadcastList.ported.test.tsx` (old BroadcastList assertions) |  |
-| 102 | "Not made here" marker, with its explanation, on exactly the upcoming broadcasts bound to the encoder's key that this app did not make; on Live and on Broadcasts. [PR #76] [T] | Done, tested | "Not made here" badge, `LEFTOVER_EXPLANATION` under "Why?"; `BroadcastList.test.tsx` |  |
+| 102 | "Not made here" marker, with its explanation, on exactly the upcoming broadcasts bound to the encoder's key that this app did not make; on Live and on Broadcasts. [PR #76] [T] | Done, tested | "Not made here" badge, `leftoverExplanation` (`lib/studioCopy.ts`) under "Why?"; `BroadcastList.test.tsx`, `RidingLocks.test.tsx` | The explanation points at Delete and Edit on Broadcasts, or at Studio under Content while YouTube refuses this app's deletes (#83's rule). |
 | 103 | A leftover is deleted only by hand, through the usual delete confirmation; never automatically. [PR #76] | Done | no automatic path |  |
 
 ## Edit a broadcast
@@ -309,10 +313,10 @@ Totals: Done, tested 253, Done 62, Server 12, Changed 10, Superseded 4, Out of s
 | 212 | A preset without variables applies at once; a preset with variables opens the fill step. | Done, tested | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` |  |
 | 213 | Applying never creates a broadcast. | Done | server applies to the target only |  |
 | 214 | One input per variable. [T] | Done, tested | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` |  |
-| 215 | The default shown as example text; a bare variable marked required. [T] | Changed | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` | Checkpoint 2 review: "required" is named from the start (placeholder and note); the red invalid marking comes once the box is left empty or Apply is pressed. |
+| 215 | The default shown as example text; a bare variable marked required. [T] | Changed | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` | Checkpoint 2 review: a needed box has one hint, "Required", and no example text; it is marked invalid once left empty or Apply is pressed. Needed is judged per field, as the server does. |
 | 216 | A variable with a whole-sentence fallback counts as optional. [T] | Done, tested | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` |  |
 | 217 | Live resolved title and description. [T] | Done, tested | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` |  |
-| 218 | Missing-value warning before applying, removed once answered. [T] | Done, tested | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` |  |
+| 218 | Missing-value warning before applying, removed once answered. [T] | Changed | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` | Checkpoint 2 review: the summary shows only after Apply is pressed with values missing; Apply then sends nothing (the server refuses such a fill with MISSING_TEMPLATE_VARS), and the summary goes once they are filled. |
 | 219 | Only typed values are sent. [T] | Done, tested | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` |  |
 | 220 | Closes on success. [T] | Done, tested | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` |  |
 | 221 | Stays open with values on failure; reports network errors; allows retry. [T] | Done, tested | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` |  |
