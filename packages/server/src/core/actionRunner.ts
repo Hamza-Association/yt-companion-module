@@ -261,8 +261,12 @@ export class ActionRunner {
    * broadcast takes it, 51 units (`videos.list` + `videos.update`) where it does not. An undo
    * whose change left the category alone writes none. One whose change replaced a category
    * nobody could read restores the rest and says on the activity feed that the category stayed.
+   *
+   * Takes the same target precondition as the other actions: undo can put a broadcast back to
+   * public, so one the dashboard asked about must not land on the broadcast that replaced it.
+   * Refused, it writes nothing and the undo point stays.
    */
-  async runUndo(): Promise<ActionResult> {
+  async runUndo(opts: ActionOptions = {}): Promise<ActionResult> {
     this.assertEnabled();
     // Cheap answer first: with nothing saved there is nothing to wait for, so an Undo pressed
     // with nothing to undo neither flashes busy nor comes back BUSY_TRY_AGAIN.
@@ -274,7 +278,10 @@ export class ActionRunner {
       if (!snapshot) throw new AppError("NO_UNDO_AVAILABLE");
       // skipDefaults so undo restores exactly the captured values and doesn't re-inject
       // the app-default category/stream.
-      const result = await this.applyPayload(snapshot.payload, { skipDefaults: true });
+      const result = await this.applyPayload(snapshot.payload, {
+        skipDefaults: true,
+        expectTargetId: opts.expectTargetId,
+      });
       await this.cache.setActivePreset(null);
       if (snapshot.categoryUnknown) {
         this.logger?.push({

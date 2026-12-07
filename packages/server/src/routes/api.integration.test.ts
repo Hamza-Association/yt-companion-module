@@ -517,6 +517,46 @@ describe("action routes: the target precondition (expectTargetId)", () => {
     expect(res.body).toMatchObject({ success: true, status: { title: "Plain" } });
   });
 
+  it("refuses an undo aimed at another broadcast, on both bases, writing nothing", async () => {
+    // Undo can put a broadcast back to public, so it takes the same precondition (second review
+    // of #85). The undo point stays for the press that names the right broadcast.
+    await call("POST", "/api/dashboard/action/update", { title: "Landed" });
+    const before = structuredClone(h.state.broadcast);
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      const res = await call("POST", `${base}/undo`, { expectTargetId: "not-bc1" });
+      expect(res.status, base).toBe(200);
+      expect(res.body, base).toEqual(refusal);
+    }
+    expect(h.state.broadcast).toEqual(before);
+    expect((await call("GET", "/api/dashboard/state")).body.undo).not.toBeNull();
+  });
+
+  it("undoes when the expected broadcast is still the target, on both bases", async () => {
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      await call("POST", "/api/dashboard/action/update", { title: `Landed via ${base}` });
+      const res = await call("POST", `${base}/undo`, { expectTargetId: "bc1" });
+      expect(res.body, base).toMatchObject({ success: true, target: { id: "bc1" } });
+      expect(h.state.broadcast?.snippet?.title, base).not.toBe(`Landed via ${base}`);
+    }
+  });
+
+  it("undoes as before with an empty body, with no body, and without an expectation", async () => {
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      await call("POST", "/api/dashboard/action/update", { title: "One" });
+      expect((await call("POST", `${base}/undo`, {})).body.success, `${base} {}`).toBe(true);
+      await call("POST", "/api/dashboard/action/update", { title: "Two" });
+      expect((await call("POST", `${base}/undo`)).body.success, `${base} no body`).toBe(true);
+    }
+  });
+
+  it("rejects an empty undo expectation as a malformed body", async () => {
+    await call("POST", "/api/dashboard/action/update", { title: "Landed" });
+    const res = await call("POST", "/api/dashboard/action/undo", { expectTargetId: "" });
+    expect(res.status).toBe(200);
+    expect(res.body.error.code).toBe("INVALID_REQUEST");
+    expect(h.state.broadcast?.snippet?.title).toBe("Landed");
+  });
+
   it("rejects an empty expectation as a malformed body", async () => {
     const res = await call("POST", "/api/dashboard/action/update", { title: "x", expectTargetId: "" });
     expect(res.status).toBe(200);

@@ -391,6 +391,39 @@ describe("ActionRunner target precondition (expectTargetId)", () => {
     const entry = c.logger.list().find((e) => e.code === "TARGET_CHANGED");
     expect(entry).toMatchObject({ level: "warn", category: "action" });
   });
+
+  /** An undo point as a press on the live broadcast would have left it. */
+  const undoPoint = {
+    payload: { title: "Before", description: "", privacyStatus: "public" as const },
+    label: "Before",
+    capturedAt: "2026-12-07T10:00:00.000Z",
+  };
+
+  it("refuses an undo aimed at another broadcast, writing nothing and keeping the undo point", async () => {
+    // Undo can put a broadcast back to public. Asked about one broadcast, it must not land on the
+    // one that took its place (second review of #85).
+    await store.update((s) => {
+      s.cache.undoSnapshot = undoPoint;
+    });
+    const c = channel();
+    await expect(c.runner.runUndo({ expectTargetId: "bc1" })).rejects.toMatchObject(refused);
+    expect(c.writes).toEqual([]);
+    expect(store.get().cache.undoSnapshot).toEqual(undoPoint);
+  });
+
+  it("undoes when the broadcast it expected is still the target, and when nothing is expected", async () => {
+    await store.update((s) => {
+      s.cache.undoSnapshot = undoPoint;
+    });
+    const c = channel();
+    const result = await c.runner.runUndo({ expectTargetId: "bc2" });
+    expect(result).toMatchObject({ target: { id: "bc2" }, status: { title: "Before" } });
+    expect(c.writes).toEqual(["bc2"]);
+
+    // Absent, as Companion sends it: the undo runs exactly as it always has.
+    await c.runner.runUndo();
+    expect(c.writes).toEqual(["bc2", "bc2"]);
+  });
 });
 
 /**

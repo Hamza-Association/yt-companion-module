@@ -46,7 +46,8 @@
             </p>
             <p>
               <strong>Optional target check.</strong> <code>preset</code>,
-              <code>update</code> and <code>privacy</code> also take
+              <code>update</code>, <code>privacy</code> and <code>undo</code>
+              also take
               <code>expectTargetId</code>: the broadcast id you expect the
               press to land on. If the target resolved just before the write is
               a different broadcast, nothing is written and the answer is
@@ -127,9 +128,10 @@
               <p>
                 Revert the last action: title, description, privacy and stream
                 key as they were, and the category too when that action changed
-                it. Empty body. Returns
+                it. Empty body, or just the optional target check. Returns
                 <code>NO_UNDO_AVAILABLE</code> when there's nothing to undo.
               </p>
+              <pre>{ <span class="p">"expectTargetId"</span>: <span class="s">"abcd1234"</span> }  <span class="c">// optional</span></pre>
             </div>
           </div>
 
