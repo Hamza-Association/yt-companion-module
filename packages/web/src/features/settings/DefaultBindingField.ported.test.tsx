@@ -7,8 +7,8 @@ import type { StreamInfo } from "../../api.js";
 import { DefaultBindingField, STALE_BINDING } from "./DefaultBindingField.js";
 
 const streams: StreamInfo[] = [
-  { id: "a", title: "Main", streamName: "abcd-efgh-ijkl-mnop" },
-  { id: "b", title: "Backup", streamName: null },
+  { id: "a", title: "Main", keyHint: "…mnop" },
+  { id: "b", title: "Backup", keyHint: null },
 ] as StreamInfo[];
 
 const onSave = vi.fn<(next: string | null) => Promise<boolean>>();

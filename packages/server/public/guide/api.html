@@ -475,7 +475,11 @@
                 <tr>
                   <td><span class="m get">GET</span></td>
                   <td><code>/api/dashboard/streams</code></td>
-                  <td>Available stream bindings (keys).</td>
+                  <td>
+                    Available stream bindings: <code>id</code>, <code>title</code> and
+                    <code>keyHint</code>, the last four characters of the stream key
+                    (<code>…mnop</code>). The key itself is never sent.
+                  </td>
                 </tr>
                 <tr>
                   <td>

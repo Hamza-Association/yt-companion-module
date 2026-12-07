@@ -22,7 +22,7 @@ const existing: Preset = {
   descriptionFallback: null,
 };
 
-const streams = [{ id: "stream-main", title: "Main hall", streamName: "abcd" }];
+const streams = [{ id: "stream-main", title: "Main hall", keyHint: null }];
 
 beforeEach(() => resetPresets());
 afterEach(() => {

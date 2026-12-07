@@ -126,8 +126,8 @@ describe("getting to a section", () => {
 
 describe("the default stream binding", () => {
   const streams = [
-    { id: "s1", title: "Main", streamName: "abcd-efgh-ijkl-mnop" },
-    { id: "s2", title: "Backup", streamName: null },
+    { id: "s1", title: "Main", keyHint: "…mnop" },
+    { id: "s2", title: "Backup", keyHint: null },
   ];
   beforeEach(() => {
     api.settings.mockResolvedValue({ defaultCategory: null, defaultStreamBoundId: "s1" });

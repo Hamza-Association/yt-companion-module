@@ -7,13 +7,13 @@ import {
   streamOptionLabel,
 } from "./streamBinding.js";
 
-const stream = (id: string, title: string, streamName: string | null = null): StreamInfo => ({
+const stream = (id: string, title: string, keyHint: string | null = null): StreamInfo => ({
   id,
   title,
-  streamName,
+  keyHint,
 });
 
-const streams = [stream("a", "Main", "abcd-efgh-ijkl-mnop"), stream("b", "Backup")];
+const streams = [stream("a", "Main", "…mnop"), stream("b", "Backup")];
 
 describe("isStaleBinding", () => {
   it("is false when the id inherits the default (null)", () => {
@@ -34,19 +34,11 @@ describe("isStaleBinding", () => {
 });
 
 describe("streamOptionLabel", () => {
-  it("names the key by its last four characters, never the whole stream key", () => {
-    // streamName is the RTMP stream key itself: anyone holding it can broadcast to the channel.
-    expect(streamOptionLabel(stream("a", "Main hall", "abcd-efgh-ijkl-mnop"))).toBe("Main hall — …mnop");
-    expect(streamOptionLabel(stream("a", "Main hall", "abcd-efgh-ijkl-mnop"))).not.toMatch(/abcd|efgh|ijkl/);
+  it("joins title and the key hint with an em dash", () => {
+    expect(streamOptionLabel(stream("a", "Main", "…mnop"))).toBe("Main — …mnop");
   });
 
-  it("shows a short key no more fully than a long one", () => {
-    // Four characters of a five-character key is most of it: below eight, nothing is shown.
-    expect(streamOptionLabel(stream("a", "Main", "key-1"))).toBe("Main — …");
-    expect(streamOptionLabel(stream("a", "Main", "abcdefgh"))).toBe("Main — …efgh");
-  });
-
-  it("shows only the title when streamName is absent", () => {
+  it("shows only the title when there is no key hint", () => {
     expect(streamOptionLabel(stream("b", "Backup"))).toBe("Backup");
   });
 });

@@ -38,8 +38,8 @@ const categories: Category[] = [
   { id: "29", title: "Nonprofits & Activism" },
 ];
 const streams: StreamInfo[] = [
-  { id: "stream-main", title: "Main hall", streamName: "abcd-efgh" },
-  { id: "stream-women", title: "مصلى النساء", streamName: null },
+  { id: "stream-main", title: "Main hall", keyHint: "…efgh" },
+  { id: "stream-women", title: "مصلى النساء", keyHint: null },
 ];
 const settings = (over: Partial<DefaultSettings> = {}): DefaultSettings => ({
   defaultCategory: null,

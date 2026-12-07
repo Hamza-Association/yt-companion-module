@@ -44,8 +44,12 @@ export interface Category {
 export interface StreamInfo {
   id: string;
   title: string;
-  /** cdn ingestion/stream key, when present — useful to disambiguate similarly-named streams. */
-  streamName: string | null;
+  /**
+   * The last four characters of the stream key, as `…mnop`, to tell similarly named streams apart;
+   * null when there is no key or it is too short to hint at safely (see `keyHint`). The key itself
+   * is a credential and is never sent.
+   */
+  keyHint: string | null;
 }
 
 /** The cached, Companion-facing status view of the current broadcast. */
