@@ -309,7 +309,8 @@ describe("FillPage — the rest of the flow (spec 6.2)", () => {
     vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ type: "reload" } as PerformanceNavigationTiming]);
     show(route);
     expect(await applied("Jumu'ah")).toBeTruthy();
-    expect(screen.getByText(/reloading did not apply it again/)).toBeTruthy();
+    // On screen, not the announcer's copy of the same sentence.
+    expect(screen.getAllByText(/reloading did not apply it again/).filter((el) => !el.closest('[data-testid^="announce-"]'))).toHaveLength(1);
     expect(apply).not.toHaveBeenCalled();
   });
 

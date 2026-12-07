@@ -91,7 +91,8 @@ describe("disconnecting asks first", () => {
     api.status.mockReturnValue(new Promise(() => {}));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(api.disconnect).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText("Waiting for the app to restart…")).toBeTruthy();
+    // On screen, not the announcer's copy of the same sentence.
+    await waitFor(() => expect(screen.getAllByText("Waiting for the app to restart…").filter((el) => !el.closest('[data-testid^="announce-"]'))).toHaveLength(1));
   });
 });
 
