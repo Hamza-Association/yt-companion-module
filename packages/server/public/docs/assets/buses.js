@@ -33,10 +33,10 @@ window.BUSES = [
     desc: "One-shot control actions. Each performs YouTube's read-modify-write dance internally. LAN-only: no auth on this base. One handler on two bases, split by caller: /api/action/* is the Companion base, /api/dashboard/action/* is the dashboard base — and the dashboard base sits behind the session guard wherever an admin is seeded, while this one stays open. Both intentional and supported.",
     endpoints: [
       { m:"POST", path:"/api/action/preset", cost:"live", auth:false,
-        desc:"Apply a saved preset to the active broadcast. Get an id from <code>GET /api/dashboard/presets</code>.",
+        desc:"Apply a saved preset to the active broadcast. Get an id from <code>GET /api/dashboard/presets</code>. Applied while nothing is live, it is re-applied to a broadcast YouTube starts by itself on the same stream key — never as public (see the guide's <em>Changes made before going live</em>).",
         body:[ {k:"presetId", t:"text", req:true, hint:"preset id"} ] },
       { m:"POST", path:"/api/action/update", cost:"live", auth:false,
-        desc:"Ad-hoc metadata override. Only <code>title</code> is required; blank optional fields inherit app defaults.",
+        desc:"Ad-hoc metadata override. Only <code>title</code> is required; blank optional fields inherit app defaults. Applied while nothing is live, it is re-applied to a broadcast YouTube starts by itself on the same stream key — never as public (see the guide's <em>Changes made before going live</em>).",
         body:[
           {k:"title", t:"text", req:true},
           {k:"description", t:"textarea"},

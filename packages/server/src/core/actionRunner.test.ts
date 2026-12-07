@@ -75,7 +75,7 @@ describe("mergePending (latch accumulation while idle)", () => {
   it("keeps earlier fields when a narrower action follows", () => {
     // Set a title, then flip privacy: the latch has to describe the ghost broadcast's final
     // owned state, or the replay lands privacy and leaves YouTube's default title on air.
-    const merged = mergePending(armed, { privacyStatus: "public" }, "ghost");
+    const merged = mergePending(armed, { privacyStatus: "public" }, "ghost", "stream-main");
     expect(merged?.payload).toEqual({
       title: "Tonight",
       description: "Doors at 7",
@@ -85,15 +85,15 @@ describe("mergePending (latch accumulation while idle)", () => {
   });
 
   it("lets a later action overwrite a field it does carry", () => {
-    expect(mergePending(armed, { title: "New title" }, "ghost")?.payload.title).toBe("New title");
+    expect(mergePending(armed, { title: "New title" }, "ghost", "stream-main")?.payload.title).toBe("New title");
   });
 
   it("leaves the latch standing when the action carries nothing replayable", () => {
-    expect(mergePending(armed, { streamBoundId: "stream-9" }, "ghost")).toEqual(armed);
+    expect(mergePending(armed, { streamBoundId: "stream-9" }, "ghost", "stream-main")).toEqual(armed);
   });
 
   it("starts fresh when the target changed — another broadcast holds the old fields", () => {
-    const merged = mergePending(armed, { privacyStatus: "public" }, "other");
+    const merged = mergePending(armed, { privacyStatus: "public" }, "other", "stream-main");
     expect(merged?.targetId).toBe("other");
     expect(merged?.payload.title).toBeUndefined();
   });
@@ -101,11 +101,19 @@ describe("mergePending (latch accumulation while idle)", () => {
   it("leaves the latch standing when a bare re-bind runs against another broadcast", () => {
     // Nothing replayable was carried, so nothing was said about tonight's title — whichever
     // broadcast the re-bind touched. Wiping the latch here would lose a still-valid intent.
-    expect(mergePending(armed, { streamBoundId: "stream-9" }, "other")).toEqual(armed);
+    expect(mergePending(armed, { streamBoundId: "stream-9" }, "other", "stream-main")).toEqual(armed);
   });
 
   it("arms nothing when there is no latch and no replayable field", () => {
-    expect(mergePending(null, { streamBoundId: "stream-9" }, "ghost")).toBeNull();
+    expect(mergePending(null, { streamBoundId: "stream-9" }, "ghost", "stream-main")).toBeNull();
+  });
+
+  it("records the key the newest action left the broadcast bound to", () => {
+    expect(mergePending(null, { title: "Tonight" }, "ghost", "stream-main")?.boundStreamId).toBe("stream-main");
+    const rebound = { ...armed, boundStreamId: "stream-main" };
+    expect(mergePending(rebound, { title: "Tonight" }, "ghost", "stream-backup")?.boundStreamId).toBe(
+      "stream-backup",
+    );
   });
 });
 
@@ -347,12 +355,15 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     return r;
   }
 
-  /** YouTube auto-starts a broadcast of its own (the case the latch is for), and a refresh sees it. */
-  async function autoStart(): Promise<void> {
+  /**
+   * YouTube auto-starts a broadcast of its own on the main key (the case the latch is for), and a
+   * refresh sees it.
+   */
+  async function autoStart(privacyStatus = "private"): Promise<void> {
     broadcasts.bc3 = {
       id: "bc3",
       snippet: { title: "Live stream", description: "" },
-      status: { lifeCycleStatus: "live", privacyStatus: "private" },
+      status: { lifeCycleStatus: "live", privacyStatus },
       contentDetails: { boundStreamId: "stream-main" },
     };
     await cache.refresh();
@@ -520,6 +531,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
       payload: { title: "Latched earlier" },
       targetId: "ghost",
       capturedAt: new Date(Date.now() - 60_000).toISOString(),
+      boundStreamId: "stream-main",
     };
     refuseNextBind = new Error("bind refused");
     await expect(r.runUpdate({ title: "Operator's fix", streamBoundId: "stream-backup" })).rejects.toThrow();
@@ -668,6 +680,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
           payload: { title: "Last week's show", privacyStatus: "public" },
           targetId: "bcX",
           capturedAt: new Date(Date.now() - 5 * 3600_000).toISOString(),
+          boundStreamId: "stream-main",
         };
       });
       const r = runner();
@@ -711,5 +724,73 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
       expect(store.get().cache.undoSnapshot).toMatchObject({ targetId: "bc2", targetTitle: "Tonight's lesson" });
     });
 
+    /**
+     * Found by the #85 recheck: while idle, a public title confirmed for tonight's show (bc2, on
+     * the main key); then a private test broadcast on another key went live, became the target,
+     * and the next refresh replayed the latch onto it — public, under the show's title.
+     */
+    it("does not replay onto a private test broadcast on another key that goes live", async () => {
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's show", privacyStatus: "public" });
+      broadcasts.bc4 = {
+        id: "bc4",
+        snippet: { title: "Encoder test", description: "" },
+        status: { lifeCycleStatus: "live", privacyStatus: "private" },
+        contentDetails: { boundStreamId: "stream-test" },
+      };
+
+      await cache.refresh();
+
+      expect(writes.filter((w) => w.id === "bc4")).toHaveLength(0);
+      expect(broadcasts.bc4.status?.privacyStatus).toBe("private");
+      expect(broadcasts.bc4.snippet?.title).toBe("Encoder test");
+      expect(store.get().cache.pendingMetadata).toBeNull();
+    });
+
+    it("replays the title onto the broadcast auto-started on the same key, but not public, and says so", async () => {
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's show", privacyStatus: "public" });
+
+      await autoStart();
+
+      expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+      expect(broadcasts.bc3.status?.privacyStatus).toBe("private");
+      expect(logger.list().map((e) => e.message)).toContain(
+        "YouTube started a new broadcast — re-applied your metadata (“⁨Tonight's show⁩”); privacy was left as YouTube set it — make it public from the dashboard if you meant to.",
+      );
+    });
+
+    it("strips public at the write too, whoever hands the runner a latch", async () => {
+      const r = runner();
+      broadcasts.bc3 = {
+        id: "bc3",
+        snippet: { title: "Live stream", description: "" },
+        status: { lifeCycleStatus: "live", privacyStatus: "private" },
+        contentDetails: { boundStreamId: "stream-main" },
+      };
+      const latched = {
+        payload: { title: "Tonight's show", privacyStatus: "public" as const },
+        targetId: "bc2",
+        capturedAt: new Date().toISOString(),
+        boundStreamId: "stream-main",
+      };
+
+      await r.replayPending(latched);
+
+      expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+      expect(broadcasts.bc3.status?.privacyStatus).toBe("private");
+      expect(await r.replayPending({ ...latched, payload: { privacyStatus: "public" } })).toBeNull();
+    });
+
+    it.each(["unlisted", "private"] as const)("still replays %s privacy onto the broadcast auto-started on the same key", async (privacy) => {
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's show", privacyStatus: privacy });
+
+      // As Studio's Stream tab makes it: public. Lowering it is safe, so it still replays.
+      await autoStart("public");
+
+      expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+      expect(broadcasts.bc3.status?.privacyStatus).toBe(privacy);
+    });
   });
 });

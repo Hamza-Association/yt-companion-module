@@ -33,6 +33,32 @@ interface ListsRead {
  */
 const PENDING_TTL_MS = 6 * 60 * 60 * 1000;
 
+/** The broadcast a refresh found as the target, with the stream key it is bound to (null: none). */
+type OnAir = { id: string; isLive: boolean; boundStreamId: string | null };
+
+/** Said on the activity feed when a replay left privacy alone instead of making it public. */
+const PUBLIC_LEFT =
+  "privacy was left as YouTube set it — make it public from the dashboard if you meant to.";
+
+/**
+ * What of a latched payload may replay. A replay never makes a broadcast public: it is a write
+ * nobody pressed, onto a broadcast nobody picked, so `privacyStatus: "public"` is dropped and
+ * `publicDropped` says so. Private and unlisted still replay; neither makes anything public.
+ */
+export function replayablePayload(payload: PendingMetadata["payload"]): {
+  payload: PendingMetadata["payload"];
+  publicDropped: boolean;
+} {
+  if (payload.privacyStatus !== "public") return { payload, publicDropped: false };
+  const { privacyStatus: _public, ...rest } = payload;
+  return { payload: rest, publicDropped: true };
+}
+
+/** Whether a latched payload carries anything to write at all. */
+export function hasReplayableField(payload: PendingMetadata["payload"]): boolean {
+  return Object.values(payload).some((v) => v !== undefined);
+}
+
 /**
  * How long one refresh may take before it is abandoned as hung.
  *
@@ -251,6 +277,7 @@ export class StateCache {
       // The key the broadcast about to air is actually bound to — which is not always the one
       // named as the default. See refreshIngestion.
       this.boundStreamId = broadcast.contentDetails?.boundStreamId ?? null;
+      const onAir: OnAir = { id: target.id, isLive: target.isLive, boundStreamId: this.boundStreamId };
       this.health = onSuccess(this.health);
       this.logRecovery(wasUnhealthy);
       const previous = this.snapshot();
@@ -260,7 +287,7 @@ export class StateCache {
       // means the title just read is YouTube's placeholder, not evidence the preset came off air.
       // Skipping the reconcile leaves the preset lit; if the replay fails, the next refresh (with
       // the latch now cleared) reconciles and drops it.
-      const replaying = this.replayEligible(previous, target);
+      const replaying = this.replayEligible(previous, onAir);
       await this.writeCache({
         status: { ...status, noTarget: false },
         health: "ok",
@@ -276,7 +303,7 @@ export class StateCache {
       });
       // Ordered after the cache write so the dashboard reflects the live broadcast even if the
       // replay itself fails; the replay writes the cache again on success.
-      await this.replayPendingIfNeeded(previous, target);
+      await this.replayPendingIfNeeded(previous, onAir);
       await this.noteGoLive(target);
     } catch (err) {
       const mapped = mapYouTubeError(err);
@@ -492,10 +519,7 @@ export class StateCache {
    * whether it succeeds or fails — a stuck latch would re-fire every refresh for the rest of the
    * show, which is far worse than one missed title.
    */
-  private async replayPendingIfNeeded(
-    previous: CacheState,
-    target: { id: string; isLive: boolean },
-  ): Promise<void> {
+  private async replayPendingIfNeeded(previous: CacheState, target: OnAir): Promise<void> {
     const pending = previous.pendingMetadata;
     if (!pending || !this.replay) return;
     if (!target.isLive) return;
@@ -507,16 +531,27 @@ export class StateCache {
       return;
     }
     await this.writeCache({ pendingMetadata: null });
+    const { payload, publicDropped } = replayablePayload(pending.payload);
+    if (!hasReplayableField(payload)) {
+      // Public was all there was to re-apply, and a replay never makes a broadcast public.
+      this.logger?.push({
+        level: "warn",
+        category: "action",
+        code: null,
+        message: `YouTube started a new broadcast — ${PUBLIC_LEFT}`,
+      });
+      return;
+    }
     try {
       // null means the runner dropped the replay because a newer operator action already wrote to
       // the broadcast that aired. Nothing was applied, and nothing should be said about it.
-      if ((await this.replay(pending)) === null) return;
-      await this.adoptReplayedTarget(target.id, pending.payload.title ?? null);
+      if ((await this.replay({ ...pending, payload })) === null) return;
+      await this.adoptReplayedTarget(target.id, payload.title ?? null);
       this.logger?.push({
-        level: "info",
+        level: publicDropped ? "warn" : "info",
         category: "action",
         code: null,
-        message: `YouTube started a new broadcast — re-applied your metadata${pending.payload.title ? ` (“${isolate(pending.payload.title)}”)` : ""}`,
+        message: `YouTube started a new broadcast — re-applied your metadata${payload.title ? ` (“${isolate(payload.title)}”)` : ""}${publicDropped ? `; ${PUBLIC_LEFT}` : ""}`,
       });
     } catch (err) {
       const mapped = mapYouTubeError(err);
@@ -577,14 +612,21 @@ export class StateCache {
 
   /**
    * Whether a latched intent will actually be replayed onto `target`: something is live now, it
-   * is not the broadcast we wrote to, and the latch is still fresh. Shared with runRefresh, which
-   * has to know a replay is coming *before* it reconciles the active preset.
+   * is not the broadcast we wrote to, it is bound to the same stream key, and the latch is still
+   * fresh. Shared with runRefresh, which has to know a replay is coming *before* it reconciles
+   * the active preset.
+   *
+   * The key check is what keeps the replay on the broadcast it is for. A broadcast YouTube
+   * auto-starts for the operator's encoder is bound to the key the latched broadcast was; a test
+   * on another key going live is not that broadcast, and replaying there once made a private test
+   * public under the show's title. A key unknown on either side matches nothing.
    */
-  private replayEligible(previous: CacheState, target: { id: string; isLive: boolean }): boolean {
+  private replayEligible(previous: CacheState, target: OnAir): boolean {
     const pending = previous.pendingMetadata;
     if (!pending || !this.replay) return false;
     if (!target.isLive) return false;
     if (target.id === pending.targetId) return false;
+    if (!pending.boundStreamId || pending.boundStreamId !== target.boundStreamId) return false;
     return Date.parse(pending.capturedAt) >= Date.now() - PENDING_TTL_MS;
   }
 

@@ -10,7 +10,7 @@ import { AppError } from "./errors.js";
 import { applyPlan, getBroadcast, resolveTarget, toStatus } from "../youtube/broadcasts.js";
 import { resolve, presetToPayload, type BroadcastResource, type MetadataPayload } from "./resolve.js";
 import { resolvePresetText, type ResolvedVar } from "./template.js";
-import type { StateCache } from "./stateCache.js";
+import { hasReplayableField, replayablePayload, type StateCache } from "./stateCache.js";
 import type { StateEvents } from "./events.js";
 import { categoryForCode, isRefusal, levelForCode, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
@@ -89,8 +89,15 @@ export function latchAfterUndo(existing: PendingMetadata | null, targetId: strin
  * Narrows a payload to the fields worth replaying onto a broadcast YouTube minted after the
  * fact. Stream binding is excluded (the encoder is already feeding the live broadcast by then);
  * a payload carrying none of these latches nothing.
+ *
+ * `boundStreamId` is the key the written broadcast is bound to once the write lands: a replay
+ * only ever lands on a live broadcast bound to that same key (StateCache.replayEligible).
  */
-export function pendingFrom(payload: MetadataPayload, targetId: string): PendingMetadata | null {
+export function pendingFrom(
+  payload: MetadataPayload,
+  targetId: string,
+  boundStreamId: string | null,
+): PendingMetadata | null {
   const carried = {
     title: payload.title,
     description: payload.description,
@@ -99,7 +106,7 @@ export function pendingFrom(payload: MetadataPayload, targetId: string): Pending
   };
   const hasIntent = Object.values(carried).some((v) => v !== undefined);
   if (!hasIntent) return null;
-  return { payload: carried, targetId, capturedAt: new Date().toISOString() };
+  return { payload: carried, targetId, capturedAt: new Date().toISOString(), boundStreamId };
 }
 
 /**
@@ -111,14 +118,15 @@ export function pendingFrom(payload: MetadataPayload, targetId: string): Pending
  * on screen. A narrower action only overwrites the fields it actually carries.
  *
  * A different target means a different broadcast holds those earlier fields, so nothing is
- * carried over — the new action starts the latch fresh.
+ * carried over — the new action starts the latch fresh. The key is always the newest action's.
  */
 export function mergePending(
   existing: PendingMetadata | null | undefined,
   payload: MetadataPayload,
   targetId: string,
+  boundStreamId: string | null,
 ): PendingMetadata | null {
-  const next = pendingFrom(payload, targetId);
+  const next = pendingFrom(payload, targetId, boundStreamId);
   // An action carrying none of the replayable fields (a bare stream re-bind) says nothing about
   // the latched intent, so it leaves it standing rather than disarming it. This holds whichever
   // broadcast it ran against: a re-bind on some other target is still no reason to drop a title
@@ -310,10 +318,15 @@ export class ActionRunner {
    * stream binding were already resolved when the operator applied it, and re-binding a stream
    * that is mid-broadcast would cut the feed.
    *
-   * Returns null when the replay was superseded and nothing was written.
+   * Never makes the broadcast public (replayablePayload): the cache strips that already, and it is
+   * stripped again here, at the write, so no other caller can bring it back.
+   *
+   * Returns null when the replay was superseded, or left nothing to write, and nothing was written.
    */
   async replayPending(pending: PendingMetadata): Promise<ActionResult | null> {
     this.assertEnabled();
+    const { payload } = replayablePayload(pending.payload);
+    if (!hasReplayableField(payload)) return null;
     return this.enqueue(async () => {
       // The replay queues behind operator actions, so by the time it runs an action that started
       // moments earlier may already have written newer metadata to the broadcast that aired.
@@ -323,7 +336,7 @@ export class ActionRunner {
       if (this.lastAppliedAt !== null && this.lastAppliedAt > Date.parse(pending.capturedAt)) {
         return null;
       }
-      return this.applyPayload(pending.payload, { skipDefaults: true, replay: true });
+      return this.applyPayload(payload, { skipDefaults: true, replay: true });
     });
   }
 
@@ -403,12 +416,16 @@ export class ActionRunner {
       // of applyPlan meant a YouTube-rejected edit still got replayed onto the next broadcast
       // to go live. A replay is itself the resolution of an earlier latch and must not re-arm
       // it, or a channel that keeps minting broadcasts would loop. Undo latches nothing and
-      // drops the latch for its broadcast (latchAfterUndo).
+      // drops the latch for its broadcast (latchAfterUndo). The latch records the key the
+      // broadcast is bound to now — the plan's re-bind if there was one — since a replay only
+      // lands on a broadcast bound to the same key.
       if (!target.isLive && !opts.replay) {
         const existing = this.store.get().cache.pendingMetadata ?? null;
+        const boundStreamId =
+          plan.streamBoundId ?? (current.contentDetails?.boundStreamId as string | null | undefined) ?? null;
         const next = opts.undoing
           ? latchAfterUndo(existing, target.id)
-          : mergePending(existing, payload, target.id);
+          : mergePending(existing, payload, target.id, boundStreamId);
         if (next !== existing) await this.cache.setPendingMetadata(next);
       }
 

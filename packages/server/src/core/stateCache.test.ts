@@ -4,7 +4,8 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import type { youtube_v3 } from "googleapis";
 import { JsonStore } from "../storage/jsonStore.js";
-import { StateCache } from "./stateCache.js";
+import { StateCache, replayablePayload } from "./stateCache.js";
+import type { PendingMetadata } from "../storage/schema.js";
 import { StateEvents } from "./events.js";
 import { Logger } from "./logger.js";
 import { AppError } from "./errors.js";
@@ -123,6 +124,13 @@ const live = (id: string, title: string) => ({
   snippet: { title },
   status: { lifeCycleStatus: "live", privacyStatus: "public" },
 });
+/** The operator's stream key: the one a latched broadcast and an auto-started one share. */
+const KEY = "stream-main";
+/** `broadcast` bound to stream `key` — or to none, for null. */
+const onKey = <T extends object>(broadcast: T, key: string | null = KEY) => ({
+  ...broadcast,
+  contentDetails: key === null ? {} : { boundStreamId: key },
+});
 /** A scheduled show later tonight — not the broadcast YouTube mints as an auto-start begins. */
 const upcoming = (id: string, title: string) => ({
   id,
@@ -166,9 +174,26 @@ describe("StateCache pending-metadata replay", () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
-  const arm = (targetId: string, capturedAt = new Date().toISOString()) =>
+  /**
+   * Latches an intent for `targetId`, as written while it was bound to `KEY` unless
+   * `boundStreamId` says otherwise. `legacy` is a latch saved before latches named their key.
+   */
+  const arm = (
+    targetId: string,
+    opts: {
+      capturedAt?: string;
+      payload?: PendingMetadata["payload"];
+      boundStreamId?: string | null;
+      legacy?: boolean;
+    } = {},
+  ) =>
     store.update((s) => {
-      s.cache.pendingMetadata = { payload: { title: "Tonight" }, targetId, capturedAt };
+      s.cache.pendingMetadata = {
+        payload: opts.payload ?? { title: "Tonight" },
+        targetId,
+        capturedAt: opts.capturedAt ?? new Date().toISOString(),
+        ...(opts.legacy ? {} : { boundStreamId: opts.boundStreamId === undefined ? KEY : opts.boundStreamId }),
+      };
     });
 
   function cacheFor(broadcasts: Record<string, youtube_v3.Schema$LiveBroadcast[]>) {
@@ -182,7 +207,7 @@ describe("StateCache pending-metadata replay", () => {
   }
 
   it("replays onto the broadcast that actually went live", async () => {
-    const cache = cacheFor({ active: [live("new-one", "Studio's title")] });
+    const cache = cacheFor({ active: [onKey(live("new-one", "Studio's title"))] });
     const replayed: unknown[] = [];
     cache.setReplayHandler(async (p) => void replayed.push(p));
     await arm("ghost-we-edited");
@@ -227,10 +252,10 @@ describe("StateCache pending-metadata replay", () => {
   });
 
   it("drops a stale latch instead of putting yesterday's title on tonight's show", async () => {
-    const cache = cacheFor({ active: [live("new-one", "Studio's title")] });
+    const cache = cacheFor({ active: [onKey(live("new-one", "Studio's title"))] });
     const replayed: unknown[] = [];
     cache.setReplayHandler(async (p) => void replayed.push(p));
-    await arm("ghost", new Date(Date.now() - 7 * 3600_000).toISOString());
+    await arm("ghost", { capturedAt: new Date(Date.now() - 7 * 3600_000).toISOString() });
 
     await cache.refresh();
     expect(replayed).toHaveLength(0);
@@ -238,7 +263,7 @@ describe("StateCache pending-metadata replay", () => {
   });
 
   it("clears the latch and logs when the replay itself fails, so it cannot re-fire all show", async () => {
-    const cache = cacheFor({ active: [live("new-one", "Studio's title")] });
+    const cache = cacheFor({ active: [onKey(live("new-one", "Studio's title"))] });
     cache.setReplayHandler(() => Promise.reject(new Error("YouTube said no")));
     await arm("ghost");
 
@@ -248,7 +273,7 @@ describe("StateCache pending-metadata replay", () => {
   });
 
   it("keeps the latch when the runner was busy — no YouTube call was made", async () => {
-    const cache = cacheFor({ active: [live("new-one", "Studio's title")] });
+    const cache = cacheFor({ active: [onKey(live("new-one", "Studio's title"))] });
     cache.setReplayHandler(() => Promise.reject(new AppError("BUSY_TRY_AGAIN")));
     await arm("ghost");
 
@@ -316,7 +341,7 @@ describe("StateCache pending-metadata replay", () => {
   });
 
   it("replays once when the timer and a manual refresh overlap", async () => {
-    const cache = cacheFor({ active: [live("new-one", "Studio's title")] });
+    const cache = cacheFor({ active: [onKey(live("new-one", "Studio's title"))] });
     const replayed: unknown[] = [];
     cache.setReplayHandler(async (p) => void replayed.push(p));
     await arm("ghost-we-edited");
@@ -341,7 +366,7 @@ describe("StateCache pending-metadata replay", () => {
   it("does not overwrite a newer latch when re-arming after a busy replay", async () => {
     // The replay was rejected before touching YouTube, so the latch is re-armed — but an action
     // that ran meanwhile has latched the operator's current intent, and that one wins.
-    const cache = cacheFor({ active: [live("new-one", "Studio's title")] });
+    const cache = cacheFor({ active: [onKey(live("new-one", "Studio's title"))] });
     cache.setReplayHandler(async () => {
       await store.update((s) => {
         s.cache.pendingMetadata = { payload: { title: "Newer" }, targetId: "ghost-2", capturedAt: new Date().toISOString() };
@@ -352,6 +377,104 @@ describe("StateCache pending-metadata replay", () => {
 
     await cache.refresh();
     expect(store.get().cache.pendingMetadata?.payload.title).toBe("Newer");
+  });
+
+  /**
+   * Found by the #85 recheck: a public preset confirmed for tonight's show while idle, then a
+   * private test broadcast on another key went live and became the target — and the next refresh
+   * replayed the latch onto it, making it public under the show's title.
+   */
+  describe("stays on the broadcast it is for", () => {
+    const replayedInto = (cache: StateCache) => {
+      const replayed: PendingMetadata[] = [];
+      cache.setReplayHandler(async (p) => void replayed.push(p));
+      return replayed;
+    };
+
+    it("does not replay onto a broadcast on another stream key, and disarms", async () => {
+      const cache = cacheFor({ active: [onKey(live("test-stream", "Encoder test"), "stream-test")] });
+      const replayed = replayedInto(cache);
+      await arm("show", { payload: { title: "Tonight's show", privacyStatus: "public" } });
+
+      await cache.refresh();
+
+      expect(replayed).toHaveLength(0);
+      expect(store.get().cache.pendingMetadata).toBeNull();
+    });
+
+    it.each([
+      ["the latch was saved before latches named their key", { legacy: true }, KEY],
+      ["the latched broadcast had no key", { boundStreamId: null }, KEY],
+      ["the live broadcast has no key", {}, null],
+    ] as const)("does not replay when %s", async (_why, latch, liveKey) => {
+      const cache = cacheFor({ active: [onKey(live("new-one", "Live stream"), liveKey)] });
+      const replayed = replayedInto(cache);
+      await arm("ghost", latch);
+
+      await cache.refresh();
+
+      expect(replayed).toHaveLength(0);
+      expect(store.get().cache.pendingMetadata).toBeNull();
+    });
+
+    it("re-applies the title on the same key but never makes the broadcast public, and says so", async () => {
+      const cache = cacheFor({ active: [onKey(live("new-one", "Live stream"))] });
+      const replayed = replayedInto(cache);
+      await arm("ghost", { payload: { title: "Tonight", privacyStatus: "public" } });
+
+      await cache.refresh();
+
+      expect(replayed).toHaveLength(1);
+      expect(replayed[0].payload).toEqual({ title: "Tonight" });
+      expect(logger.list()[0]).toMatchObject({
+        level: "warn",
+        category: "action",
+        message:
+          "YouTube started a new broadcast — re-applied your metadata (“⁨Tonight⁩”); privacy was left as YouTube set it — make it public from the dashboard if you meant to.",
+      });
+    });
+
+    it.each(["unlisted", "private"] as const)("still re-applies %s privacy", async (privacy) => {
+      const cache = cacheFor({ active: [onKey(live("new-one", "Live stream"))] });
+      const replayed = replayedInto(cache);
+      await arm("ghost", { payload: { title: "Tonight", privacyStatus: privacy } });
+
+      await cache.refresh();
+
+      expect(replayed[0].payload).toEqual({ title: "Tonight", privacyStatus: privacy });
+      expect(logger.list()[0]).toMatchObject({ level: "info" });
+      expect(logger.list()[0].message).not.toMatch(/privacy/);
+    });
+
+    it("writes nothing when public was all there was to re-apply, and says so", async () => {
+      const cache = cacheFor({ active: [onKey(live("new-one", "Live stream"))] });
+      const replayed = replayedInto(cache);
+      await arm("ghost", { payload: { privacyStatus: "public" } });
+
+      await cache.refresh();
+
+      expect(replayed).toHaveLength(0);
+      expect(store.get().cache.pendingMetadata).toBeNull();
+      expect(logger.list()[0].message).toBe(
+        "YouTube started a new broadcast — privacy was left as YouTube set it — make it public from the dashboard if you meant to.",
+      );
+    });
+  });
+});
+
+describe("replayablePayload", () => {
+  it("drops public, and says it did", () => {
+    expect(replayablePayload({ title: "Tonight", privacyStatus: "public" })).toEqual({
+      payload: { title: "Tonight" },
+      publicDropped: true,
+    });
+  });
+
+  it("keeps private and unlisted, and everything else", () => {
+    for (const privacyStatus of ["private", "unlisted"] as const) {
+      const payload = { title: "Tonight", description: "d", category: "27", privacyStatus };
+      expect(replayablePayload(payload)).toEqual({ payload, publicDropped: false });
+    }
   });
 });
 
@@ -521,7 +644,7 @@ describe("StateCache active-preset reconciliation", () => {
     // The go-live case (PRD-12 §2): the operator applied a preset while idle, YouTube minted a
     // different broadcast, and this refresh reads its default title. The replay puts the preset's
     // metadata on air moments later, so the title read here is no reason to clear it.
-    const cache = cacheFor({ active: [live("new-one", "Live stream")] });
+    const cache = cacheFor({ active: [onKey(live("new-one", "Live stream"))] });
     cache.setReplayHandler(async () => undefined);
     await cache.setActivePreset("p1", "Jumu'ah");
     await store.update((s) => {
@@ -529,6 +652,7 @@ describe("StateCache active-preset reconciliation", () => {
         payload: { title: "Jumu'ah" },
         targetId: "ghost-we-edited",
         capturedAt: new Date().toISOString(),
+        boundStreamId: KEY,
       };
     });
 
@@ -550,6 +674,7 @@ describe("StateCache active-preset reconciliation", () => {
         payload: { title: "Jumu'ah" },
         targetId: "ghost-we-edited",
         capturedAt: new Date().toISOString(),
+        boundStreamId: KEY,
       };
     });
 
@@ -573,7 +698,7 @@ describe("StateCache active-preset reconciliation", () => {
   it("re-points the active preset at the broadcast a replay landed on", async () => {
     // Once the replay has put the preset's metadata on the new broadcast, that broadcast is the
     // one to reconcile against — otherwise the preset names a stale id and never drops again.
-    const cache = cacheFor({ active: [live("new-one", "Live stream")] });
+    const cache = cacheFor({ active: [onKey(live("new-one", "Live stream"))] });
     cache.setReplayHandler(async () => ({}));
     await cache.setActivePreset("p1", "Jumu'ah", "ghost-we-edited");
     await store.update((s) => {
@@ -581,6 +706,7 @@ describe("StateCache active-preset reconciliation", () => {
         payload: { title: "Jumu'ah" },
         targetId: "ghost-we-edited",
         capturedAt: new Date().toISOString(),
+        boundStreamId: KEY,
       };
     });
 
@@ -588,13 +714,13 @@ describe("StateCache active-preset reconciliation", () => {
     expect(store.get().cache.activePresetTargetId).toBe("new-one");
 
     // And an outside edit to that broadcast now drops the preset, as it always did.
-    await cacheFor({ active: [live("new-one", "Edited in Studio")] }).refresh();
+    await cacheFor({ active: [onKey(live("new-one", "Edited in Studio"))] }).refresh();
     expect(store.get().cache.activePresetId).toBeNull();
   });
 
   it("drops the active preset when the replayed metadata is not what the preset wrote", async () => {
     // The latch carried a later ad-hoc edit, so what is on air after the replay is not the preset.
-    const cache = cacheFor({ active: [live("new-one", "Live stream")] });
+    const cache = cacheFor({ active: [onKey(live("new-one", "Live stream"))] });
     cache.setReplayHandler(async () => ({}));
     await cache.setActivePreset("p1", "Jumu'ah", "ghost-we-edited");
     await store.update((s) => {
@@ -602,6 +728,7 @@ describe("StateCache active-preset reconciliation", () => {
         payload: { title: "Something else entirely" },
         targetId: "ghost-we-edited",
         capturedAt: new Date().toISOString(),
+        boundStreamId: KEY,
       };
     });
 
@@ -685,12 +812,13 @@ describe("StateCache fast probe while armed (issue 054 / PRD-14)", () => {
     return new StateCache(yt, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
   }
 
-  /** Arms a latch pointing at `targetId`, captured `agoMs` in the past. */
+  /** Arms a latch pointing at `targetId` on the main key, captured `agoMs` in the past. */
   async function arm(cache: StateCache, targetId: string, agoMs: number) {
     await cache.setPendingMetadata({
       payload: { title: "Tonight's show" },
       targetId,
       capturedAt: new Date(Date.now() - agoMs).toISOString(),
+      boundStreamId: KEY,
     });
   }
 
@@ -735,7 +863,7 @@ describe("StateCache fast probe while armed (issue 054 / PRD-14)", () => {
     await arm(cache, "ghost-we-edited", 60_000);
     await cache.refresh();
     calls.length = 0;
-    broadcasts.active = [live("the-one-that-aired", "Studio's title")]; // the show starts
+    broadcasts.active = [onKey(live("the-one-that-aired", "Studio's title"))]; // the show starts
 
     await cache.pollOnce();
 
@@ -748,7 +876,7 @@ describe("StateCache fast probe while armed (issue 054 / PRD-14)", () => {
   it("still replays on the normal interval once the fast window has expired", async () => {
     // Arming early must never be worse than arming late: past the window the latch stays armed
     // and the ordinary poll lands it, which is today's behaviour.
-    const { yt } = countingClient({ active: [live("the-one-that-aired", "Studio's title")] });
+    const { yt } = countingClient({ active: [onKey(live("the-one-that-aired", "Studio's title"))] });
     const cache = cacheFor(yt);
     const replayed: unknown[] = [];
     cache.setReplayHandler(async (p) => void replayed.push(p));
