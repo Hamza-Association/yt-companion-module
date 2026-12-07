@@ -46,24 +46,41 @@ export function streamHandler(ctx: AppContext, opts: StreamOptions = {}) {
     const gone = (): boolean => res.writableEnded || res.destroyed;
 
     let lastSignature: string | null = null;
+    // A change arrived while the client was not reading, and has not been sent.
+    let held = false;
     // `force` re-delivers the current state even when unchanged — the resending heartbeat.
     const send = (force = false): void => {
       if (gone()) return;
+      // A client that has stopped reading gets no new frame until it drains: each one is a full
+      // state, and queuing one per change behind a paused reader grew the server's memory without
+      // bound (53.7 MB in the review). It needs only where things stand once it reads again, so the
+      // change is noted and the latest state goes out on 'drain'.
+      if (res.writableNeedDrain) {
+        held = true;
+        return;
+      }
       const state = buildDashboardState(ctx.store, ctx.cache, ctx.runner, ctx.quota, ctx.fills);
       const signature = changeSignature(state);
       if (!force && signature === lastSignature) return;
       lastSignature = signature;
       res.write(`event: state\ndata: ${JSON.stringify(state)}\n\n`);
     };
+    // Built when the client catches up, not when the change happened, so it is the latest state;
+    // deduped like any change, so changes that came back to what the client has send nothing.
+    const sendHeld = (): void => {
+      if (!held) return;
+      held = false;
+      send();
+    };
+    res.on("drain", sendHeld);
 
     send();
     // onChange passes no args, so real changes stay deduped by signature.
     const unsubscribe = ctx.events.onChange(() => send());
     const heartbeat = setInterval(() => {
-      // A client that has stopped reading is skipped until it drains. A resending heartbeat is a
-      // full state frame, so queuing one every 25 s behind a stalled socket grows memory without
-      // bound and tells that client nothing it will read. A real change is still queued: it is
-      // news.
+      // A client that has stopped reading is skipped until it drains, for the same reason a
+      // change is held: a frame every 25 s behind a stalled socket only grows memory. Not marked
+      // as held either: a heartbeat is no news, and the next one follows the drain anyway.
       if (gone() || res.writableNeedDrain) return;
       if (opts.resendOnHeartbeat) send(true);
       else res.write(": ping\n\n");
@@ -76,6 +93,7 @@ export function streamHandler(ctx: AppContext, opts: StreamOptions = {}) {
     const teardown = (): void => {
       clearInterval(heartbeat);
       unsubscribe();
+      res.off("drain", sendHeld);
       stopWatchingGrace?.();
     };
 

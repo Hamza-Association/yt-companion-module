@@ -111,20 +111,35 @@ function harness(opts: { tokenless?: boolean; resendOnHeartbeat?: boolean } = {}
     },
     on: (event: string, fn: () => void) => {
       if (event === "close") onResClose = fn;
+      if (event === "drain") drainListeners.add(fn);
+      return res;
+    },
+    off: (event: string, fn: () => void) => {
+      if (event === "drain") drainListeners.delete(fn);
       return res;
     },
   };
+  const drainListeners = new Set<() => void>();
   streamHandler(f.ctx, { resendOnHeartbeat: opts.resendOnHeartbeat })(
     req,
     res as unknown as Response,
   );
-  const states = () => writes.filter((w) => w.startsWith("event: state")).length;
+  const stateFrames = () => writes.filter((w) => w.startsWith("event: state"));
+  const states = () => stateFrames().length;
   const pings = () => writes.filter((w) => w.startsWith(": ping")).length;
   return {
     ...f,
     res,
     states,
     pings,
+    /** The last state frame written, parsed. */
+    lastState: () => JSON.parse(stateFrames().at(-1)!.split("\ndata: ")[1]!),
+    /** The client caught up: Node clears `writableNeedDrain` and emits 'drain'. */
+    drain: () => {
+      res.writableNeedDrain = false;
+      for (const fn of [...drainListeners]) fn();
+    },
+    drainListeners,
     close: () => onReqClose?.(),
     resClose: () => onResClose?.(),
   };
@@ -263,6 +278,49 @@ describe("a stream cut, closed, or not being read", () => {
     h.close();
   });
 
+  it("holds changes while the client is not reading, and sends only the latest once it drains", () => {
+    // Queuing every change behind a client that reads nothing grows memory without bound (the
+    // review measured 53.7 MB); the client only needs where things stand once it reads again.
+    const h = harness();
+    h.res.writableNeedDrain = true;
+    for (const message of ["first", "second", "third"]) {
+      h.live.healthMessage = message;
+      h.change();
+    }
+    expect(h.states()).toBe(1);
+
+    h.drain();
+    expect(h.states()).toBe(2);
+    expect(h.lastState().healthMessage).toBe("third");
+
+    // A drain with nothing held sends nothing.
+    h.res.writableNeedDrain = true;
+    h.drain();
+    expect(h.states()).toBe(2);
+    h.close();
+  });
+
+  it("sends nothing on drain when the held changes came back to what the client already has", () => {
+    const h = harness();
+    h.res.writableNeedDrain = true;
+    h.live.healthMessage = "moved";
+    h.change();
+    h.live.healthMessage = null;
+    h.change();
+    h.drain();
+    expect(h.states()).toBe(1);
+    h.close();
+  });
+
+  it("stops listening for drain once the stream is torn down", () => {
+    const h = harness();
+    h.res.writableNeedDrain = true;
+    h.live.healthMessage = "moved";
+    h.change();
+    h.close();
+    expect(h.drainListeners.size).toBe(0);
+  });
+
   it("skips the heartbeat while the client is not reading, and resumes once it drains", () => {
     // Each heartbeat is a full state frame. Queuing one every 25 s for a client that reads
     // nothing grows the server's memory without bound and tells that client nothing.
@@ -275,6 +333,60 @@ describe("a stream cut, closed, or not being read", () => {
     vi.advanceTimersByTime(HEARTBEAT_MS);
     expect(h.states()).toBe(2);
     h.close();
+  });
+});
+
+/**
+ * Changes behind a client that has stopped reading, over a real socket. Each one used to be queued
+ * on the response, so a paused reader grew the server's memory by one full state frame per change.
+ */
+describe("a stream whose client has paused (real socket)", () => {
+  it("queues nothing per change while paused, and delivers the latest state when it reads again", async () => {
+    const f = fakeContext();
+    // Big enough that the first frame cannot fit in the kernel's socket buffers, so the response
+    // reports `writableNeedDrain` while the client stays paused.
+    f.live.healthMessage = "x".repeat(16 * 1024 * 1024);
+    let captured: http.ServerResponse | null = null;
+    const handler = streamHandler(f.ctx);
+    const server = http.createServer((req, res) => {
+      captured = res;
+      res.on("error", () => {});
+      handler(req as unknown as Request, res as unknown as Response);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address() as net.AddressInfo;
+    const sock = net.connect(port, "127.0.0.1");
+    sock.on("error", () => {});
+    await new Promise<void>((r) => sock.once("connect", () => r()));
+    sock.write(`GET /api/dashboard/stream HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
+    sock.pause();
+    try {
+      await vi.waitFor(() => expect(captured?.writableNeedDrain).toBe(true));
+      const held = captured!.writableLength;
+
+      const MB = 1024 * 1024;
+      for (let i = 0; i < 20; i++) {
+        f.live.healthMessage = `${"y".repeat(MB)}#change-${i}#`;
+        f.change();
+      }
+      // Twenty 1 MB changes, none of them queued behind the paused reader.
+      expect(captured!.writableLength - held).toBeLessThan(MB);
+
+      // The client reads again: it gets what it was sent first, then only the latest state.
+      let received = "";
+      sock.setEncoding("latin1");
+      sock.on("data", (chunk: string) => {
+        received += chunk;
+      });
+      sock.resume();
+      await vi.waitFor(() => expect(received).toContain("#change-19#"), { timeout: 10_000 });
+      expect(received.split("event: state").length - 1).toBe(2);
+      expect(received).not.toContain("#change-18#");
+    } finally {
+      sock.destroy();
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
   });
 });
 
