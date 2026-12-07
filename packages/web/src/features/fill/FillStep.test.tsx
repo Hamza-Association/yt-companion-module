@@ -84,14 +84,26 @@ describe("FillStep", () => {
     expect(screen.getByLabelText("topic").getAttribute("dir")).toBe("auto");
   });
 
-  it("marks a required blank invalid and warns that applying will report it missing", () => {
+  it("marks a required blank invalid once it is left empty, and warns that applying will report it missing", () => {
     show();
+    // Not before the operator has had a chance to type: the step opens calm.
+    expect(screen.getByLabelText("topic").getAttribute("aria-invalid")).toBeNull();
+    fireEvent.blur(screen.getByLabelText("topic"));
     expect(screen.getByLabelText("topic").getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText("speaker").getAttribute("aria-invalid")).toBeNull();
     expect(screen.getByText(/have no value and no fallback — applying will report them as missing\./)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("topic"), { target: { value: "الصبر" } });
     fireEvent.change(screen.getByLabelText("speaker"), { target: { value: "Yusuf" } });
     expect(screen.queryByText(/no value and no fallback/)).toBeNull();
     expect(screen.getByLabelText("topic").getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("marks every required blank once Apply is pressed", async () => {
+    show({ apply: vi.fn<(v: Record<string, string>) => Promise<FillApplyOutcome>>().mockResolvedValue({ error: "Missing values" }) });
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    await waitFor(() => expect(screen.getByLabelText("topic").getAttribute("aria-invalid")).toBe("true"));
+    // speaker has a default in the description, so it is never required.
+    expect(screen.getByLabelText("speaker").getAttribute("aria-invalid")).toBeNull();
   });
 
   it("previews the resolved title and description as the operator types", () => {

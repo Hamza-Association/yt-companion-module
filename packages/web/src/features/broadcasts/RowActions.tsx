@@ -23,6 +23,7 @@ import { copyText } from "../../lib/clipboard.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { useCopied } from "../../lib/useCopied.js";
 import { watchUrl } from "../../lib/watch.js";
+import { DeleteWarning } from "./DeleteWarning.js";
 import { EditBroadcastDialog } from "./EditBroadcastDialog.js";
 
 /**
@@ -129,7 +130,9 @@ export function RowActions({
               Delete “<Bidi>{entry.title}</Bidi>” from YouTube?
             </AlertDialogTitle>
             {/* The warning is the shared text, word for word: the server refuses with the same. */}
-            <AlertDialogDescription className="break-words">{confirm.warning}</AlertDialogDescription>
+            <AlertDialogDescription className="break-words">
+              <DeleteWarning text={confirm.warning} url={url} />
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>Keep it</AlertDialogCancel>

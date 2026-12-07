@@ -53,14 +53,19 @@ export interface FillStepProps {
 
 /** `Fill “{title}”`, the title isolated: the heading a dialog or the fill page puts above the step. */
 export function FillTitle({ title }: { title: string }) {
+  // "Fill" on its own line above the title, as on the /fill page: a long right-to-left title then
+  // wraps as one paragraph instead of breaking around the word before it.
   return (
-    <>
-      Fill “
-      <Bidi>
-        <TemplateText text={title} />
-      </Bidi>
-      ”
-    </>
+    <span className="grid gap-1">
+      <span className="text-sm font-medium text-muted-foreground">Fill</span>{" "}
+      <span className="text-lg leading-snug font-semibold">
+        “
+        <Bidi>
+          <TemplateText text={title} />
+        </Bidi>
+        ”
+      </span>
+    </span>
   );
 }
 
@@ -133,7 +138,12 @@ export function FillStep({
   const [values, setValues] = useState<Record<string, string>>(() => readLastFill(preset.id));
   const [phase, setPhase] = useState<"idle" | "asking" | "applying">("idle");
   const [error, setError] = useState<string | null>(null);
+  // A required value is marked invalid once it has been left empty, or Apply was pressed: not
+  // the moment the step opens, before the operator has had a chance to type.
+  const [left, setLeft] = useState<ReadonlySet<string>>(() => new Set());
+  const [attempted, setAttempted] = useState(false);
   const view = fillStepView(preset, values);
+  const marked = (v: { name: string; invalid: boolean }) => v.invalid && (attempted || left.has(v.name));
   const busy = phase !== "idle";
 
   usePreviewAnnouncement(view.title, view.description);
@@ -146,6 +156,7 @@ export function FillStep({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy || unavailable) return;
+    setAttempted(true);
     setError(null);
     if (confirmApply) {
       setPhase("asking");
@@ -184,7 +195,7 @@ export function FillStep({
 
       <FieldGroup className="gap-4">
         {view.vars.map((v, i) => (
-          <Field key={v.name} data-invalid={v.invalid || undefined}>
+          <Field key={v.name} data-invalid={marked(v) || undefined}>
             <FieldLabel htmlFor={`${id}-var-${i}`}>
               <Bidi>{v.name}</Bidi>
             </FieldLabel>
@@ -197,12 +208,13 @@ export function FillStep({
               placeholder={v.placeholder}
               value={values[v.name] ?? ""}
               disabled={busy}
-              aria-invalid={v.invalid || undefined}
+              aria-invalid={marked(v) || undefined}
               aria-describedby={`${id}-var-${i}-note`}
               onFocus={(e) => e.currentTarget.select()}
+              onBlur={() => setLeft((prev) => (prev.has(v.name) ? prev : new Set(prev).add(v.name)))}
               onChange={(e) => edit(v.name, e.target.value)}
             />
-            <FieldDescription id={`${id}-var-${i}-note`} className={cn("text-xs", v.invalid && "text-destructive")}>
+            <FieldDescription id={`${id}-var-${i}-note`} className={cn("text-xs", marked(v) && "text-destructive")}>
               {v.note}
             </FieldDescription>
           </Field>

@@ -147,7 +147,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
                 Asked for by a Companion key
               </p>
             )}
-            <DialogTitle className="text-base leading-snug font-semibold">
+            <DialogTitle className="font-normal">
               <FillTitle title={preset.title} />
             </DialogTitle>
             {d.state && <p className="text-sm font-medium">{adHocLanding(d.state)}</p>}

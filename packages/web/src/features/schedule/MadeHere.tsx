@@ -28,6 +28,7 @@ import { copyText } from "../../lib/clipboard.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { canCopyPrepared, canDeletePrepared, preparedStatus } from "../../lib/preparedList.js";
 import { useCopied } from "../../lib/useCopied.js";
+import { DeleteWarning } from "../broadcasts/DeleteWarning.js";
 
 export interface MadeHereRecord {
   records: PreparedBroadcast[] | null;
@@ -255,7 +256,9 @@ function MadeHereRow({
               Delete “<Bidi>{record.title}</Bidi>” from YouTube?
             </AlertDialogTitle>
             {/* The shared warning, word for word: the server refuses an unconfirmed delete with the same. */}
-            <AlertDialogDescription className="break-words">{confirm.warning}</AlertDialogDescription>
+            <AlertDialogDescription className="break-words">
+              <DeleteWarning text={confirm.warning} url={subjectOf(record).watchUrl} />
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>Keep it</AlertDialogCancel>
