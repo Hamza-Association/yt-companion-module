@@ -506,6 +506,25 @@ describe("ActionRunner target precondition (expectTargetId)", () => {
     expect(c.writes).toEqual(["bc2", "bc2"]);
   });
 
+  it("treats an expectation of null as 'no target', refusing every action once one resolves", async () => {
+    // The dashboard showed no broadcast; a press must not land on one that appeared since
+    // (recheck of #85). Absent still means no check — that is the case above.
+    await store.update((s) => {
+      s.cache.undoSnapshot = undoPoint;
+    });
+    const c = channel();
+    const refresh = vi.spyOn(c.cache, "refresh").mockResolvedValue();
+    await expect(c.runner.runUpdate({ title: "New" }, { expectTargetId: null })).rejects.toMatchObject(refused);
+    await expect(c.runner.runPreset("jumuah", {}, { expectTargetId: null })).rejects.toMatchObject(refused);
+    await expect(c.runner.runPrivacy({ status: "private", expectTargetId: null })).rejects.toMatchObject(
+      refused,
+    );
+    await expect(c.runner.runUndo({ expectTargetId: null })).rejects.toMatchObject(refused);
+    expect(c.writes).toEqual([]);
+    expect(refresh).toHaveBeenCalled();
+    expect(store.get().cache.undoSnapshot).toEqual(undoPoint);
+  });
+
   it("answers TARGET_CHANGED when both the caller's broadcast and the undo point's are not the target", async () => {
     // The caller's check wins: the dashboard re-reads, sees the new target, and its Undo readout
     // goes null on its own, which says the rest. UNDO_TARGET_CHANGED would name a broadcast the

@@ -10,7 +10,8 @@ import type { MetadataPayload } from "../core/resolve.js";
 // the one it is showing; when the fresh resolution before the write names another, the runner
 // refuses with TARGET_CHANGED and writes nothing. Optional, and absent behaves as it always did:
 // Companion never sends it.
-const expectTargetId = z.string().min(1).optional();
+// `null` is "the caller showed no broadcast": any target that resolves is refused the same way.
+const expectTargetId = z.string().min(1).nullable().optional();
 
 const presetBody = z.object({
   presetId: z.string().min(1),

@@ -161,10 +161,12 @@ export function mergePending(
  * `expectTargetId` is the broadcast the caller believes the press will land on — the dashboard
  * sends the one it is showing. The runner compares it with the target it resolves fresh before
  * writing and refuses with TARGET_CHANGED, writing nothing, when they differ (review item 2).
+ * `null` means the caller showed no broadcast at all: any target that resolves is one it did not
+ * mean, so the press refuses the same way (and with none, there is nothing to write to anyway).
  * Absent, the action runs exactly as it always has: Companion never sends it.
  */
 export interface ActionOptions {
-  expectTargetId?: string;
+  expectTargetId?: string | null;
 }
 
 /**
@@ -181,7 +183,8 @@ export interface UndoOptions extends ActionOptions {
 }
 
 /**
- * A broadcast a write may land on, and the refusal when the target resolves to another.
+ * A broadcast a write may land on, and the refusal when the target resolves to another. A null
+ * `id` is "no broadcast": every resolved target is another.
  *
  * Both target checks are guards: the caller's `expectTargetId` (TARGET_CHANGED) and an undo
  * point's own broadcast (UNDO_TARGET_CHANGED). applyPayload compares the freshly resolved target
@@ -189,7 +192,7 @@ export interface UndoOptions extends ActionOptions {
  * undo point and the write, so a refusal costs only the target lookup and changes nothing.
  */
 interface TargetGuard {
-  id: string;
+  id: string | null;
   refusal: () => AppError;
 }
 

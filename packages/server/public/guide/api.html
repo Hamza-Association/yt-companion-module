@@ -51,7 +51,9 @@
               <code>expectTargetId</code>: the broadcast id you expect the
               press to land on. If the target resolved just before the write is
               a different broadcast, nothing is written and the answer is
-              <code>TARGET_CHANGED</code>. Leave it out and the action runs as
+              <code>TARGET_CHANGED</code>. Send <code>null</code> to say you
+              expect no broadcast at all: any target that resolves is then
+              refused the same way. Leave it out and the action runs as
               before.
             </p>
           </div>

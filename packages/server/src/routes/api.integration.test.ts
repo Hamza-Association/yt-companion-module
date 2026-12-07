@@ -584,6 +584,38 @@ describe("action routes: the target precondition (expectTargetId)", () => {
     }
   });
 
+  it("takes expectTargetId: null as 'no target expected', refusing all four actions on both bases", async () => {
+    // Belt and braces for a dashboard that showed no broadcast (recheck of #85): a target that
+    // resolves since is not the one it meant. Absent still means no check.
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "unlisted" });
+    await call("POST", "/api/action/update", { title: "Undo point" });
+    const before = structuredClone(h.state.broadcast);
+    const bodies: Record<string, Record<string, unknown>> = {
+      "/preset": { presetId: id },
+      "/update": { title: "Should not land" },
+      "/privacy": { status: "private" },
+      "/undo": {},
+    };
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      for (const [route, body] of Object.entries(bodies)) {
+        const res = await call("POST", `${base}${route}`, { ...body, expectTargetId: null });
+        expect(res.status, `${base}${route}`).toBe(200);
+        expect(res.body, `${base}${route}`).toEqual(refusal);
+      }
+    }
+    expect(h.state.broadcast).toEqual(before);
+  });
+
+  it("still answers NO_TARGET_FOUND, writing nothing, when null was expected and none resolves", async () => {
+    h.state.broadcast = null;
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      const res = await call("POST", `${base}/update`, { title: "x", expectTargetId: null });
+      expect(res.status, base).toBe(200);
+      expect(res.body.error.code, base).toBe("NO_TARGET_FOUND");
+    }
+    expect(h.state.broadcast).toBeNull();
+  });
+
   it("refuses an undo whose point is not the one the caller saw, on both bases, writing nothing", async () => {
     // expectUndoAt is the `capturedAt` of the point the dashboard showed (recheck of #85).
     const undoChanged = {
