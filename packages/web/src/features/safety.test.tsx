@@ -33,7 +33,7 @@ describe("making a broadcast public asks first", () => {
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Keep it as it is" }));
     expect(d.setPrivacy).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Make public" }));
-    await waitFor(() => expect(d.setPrivacy).toHaveBeenCalledWith("public"));
+    await waitFor(() => expect(d.setPrivacy).toHaveBeenCalledWith("public", "b1"));
   });
 
   it("changes nothing when the operator keeps it as it is", async () => {
@@ -49,7 +49,7 @@ describe("making a broadcast public asks first", () => {
     show(<OnAirActions />, d);
     fireEvent.click(screen.getByRole("button", { name: "Toggle privacy" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(d.setPrivacy).toHaveBeenCalledWith("private");
+    expect(d.setPrivacy).toHaveBeenCalledWith("private", "b1");
   });
 
   it("says why an action cannot be pressed, as the button's description", () => {

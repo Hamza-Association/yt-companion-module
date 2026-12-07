@@ -203,6 +203,35 @@ describe("Apply now", () => {
     expect(button.disabled).toBe(true);
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toMatch(/still being processed/);
   });
+
+  const maghrib = preset({ id: "maghrib", title: "صلاة المغرب", slug: "Maghrib" });
+
+  it("offers no other Apply while one preset is being applied, and says why", async () => {
+    let done!: (v: { success: boolean }) => void;
+    vi.spyOn(api.action, "preset").mockReturnValue(new Promise((r) => (done = r)));
+    withLibrary([preset(), maghrib]);
+    const [isha, other] = screen.getAllByRole("button", { name: /^Apply now/ }) as HTMLButtonElement[];
+    fireEvent.click(isha);
+    await waitFor(() => expect(other.disabled).toBe(true));
+    expect(document.getElementById(other.getAttribute("aria-describedby")!)?.textContent).toMatch(/Another preset is still being applied/);
+    await act(async () => done({ success: true }));
+    await waitFor(() => expect(other.disabled).toBe(false));
+  });
+
+  it("says so when a second preset is pressed before the first has gone, rather than dropping it in silence", async () => {
+    let done!: (v: { success: boolean }) => void;
+    const run = vi.spyOn(api.action, "preset").mockReturnValue(new Promise((r) => (done = r)));
+    const err = vi.spyOn(toast, "error");
+    withLibrary([preset(), maghrib]);
+    const [isha, other] = screen.getAllByRole("button", { name: /^Apply now/ });
+    act(() => {
+      isha.click();
+      other.click();
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/Another preset is still being applied/), expect.anything());
+    await act(async () => done({ success: true }));
+  });
 });
 
 /** Radix opens a menu from the keyboard in jsdom; a click alone needs pointer events it lacks. */

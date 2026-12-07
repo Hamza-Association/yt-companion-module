@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import type { Preset } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { announce } from "../../lib/announcer.js";
+import { decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
 import { flash } from "../../lib/flash.js";
 import {
   FillRequestTracker,
@@ -103,6 +104,10 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
   stateRef.current = d.state;
   const livenessRef = useRef(d.liveness);
   livenessRef.current = d.liveness;
+  // The broadcast the apply was decided for, captured at the press, before any question: the
+  // question names it and the apply carries its id, so a target that moves meanwhile is refused.
+  const [decided, setDecided] = useState<DecidedTarget>({ id: null, title: null });
+  const decidedRef = useRef(decided);
 
   const settle = (go: boolean) => {
     answer.current?.(go);
@@ -121,6 +126,9 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
   const fromCompanion = session?.origin.kind === "request";
 
   const confirmApply = (p: Preset) => () => {
+    const target = decidedTarget(stateRef.current);
+    decidedRef.current = target;
+    setDecided(target);
     if (!makesPublic(p.privacyStatus, stateRef.current, livenessRef.current)) return Promise.resolve(true);
     return new Promise<boolean>((resolve) => {
       answer.current = resolve;
@@ -129,7 +137,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
   };
 
   const apply = (p: Preset, request: boolean) => async (vars: Record<string, string>) => {
-    const outcome = await applyPresetVars(p.id, vars, stateRef.current?.status.broadcastId);
+    const outcome = await applyPresetVars(p.id, vars, decidedRef.current.id ?? undefined);
     if (outcome === "applied") {
       const title = resolvePresetText(p, vars).title || p.title;
       flash(request ? "Preset applied to YouTube" : `Applied “${isolate(title)}” to YouTube`);
@@ -170,7 +178,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
               setAsking(open);
               if (!open) settle(false);
             }}
-            title={d.state?.target.title ?? d.state?.status.title ?? null}
+            title={decided.title}
             onConfirm={() => settle(true)}
           />
         </DialogContent>

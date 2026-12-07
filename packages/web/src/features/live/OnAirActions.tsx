@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { useDashboard } from "../../app/dashboard.js";
+import { decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
+import { makesPublic } from "../../lib/presetLibrary.js";
 import { AdHocDialog } from "./AdHocDialog.js";
 import { ConfirmPublic } from "./ConfirmPublic.js";
 
@@ -16,8 +18,10 @@ export function OnAirActions() {
   const d = useDashboard();
   const id = useId();
   const [adHoc, setAdHoc] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [confirmingUndo, setConfirmingUndo] = useState(false);
+  // Each question keeps the broadcast it was opened about: its title stays and its answer carries
+  // that id, so a target that moves while it is open is refused rather than written to.
+  const [privacyQuestion, setPrivacyQuestion] = useState<Question>(CLOSED);
+  const [undoQuestion, setUndoQuestion] = useState<Question>(CLOSED);
   const s = d.state;
   const paused = d.apiKnown && !d.apiEnabled;
   const busy = s?.busy ?? false;
@@ -32,18 +36,24 @@ export function OnAirActions() {
         : !s.undo
           ? "Nothing to undo yet"
           : null;
-  // Undo can put a privacy back (the server says which): back to public asks first, as every
-  // other way to go public does, and any other privacy change is said before the press.
-  const restores = s?.undo?.restoresPrivacy ?? null;
-  const undoGoesPublic = restores === "public";
+  // Undo writes the privacy its undo point captured (the server says which). Writing public asks
+  // by the same rule as every other way to go public — not by comparing with the cached privacy,
+  // which can be stale — and any other privacy it writes is said before the press.
+  const undoPrivacy = s?.undo?.privacy ?? null;
+  const undoGoesPublic = makesPublic(undoPrivacy ?? undefined, s, d.liveness);
   const undoHint = s?.undo
     ? `Revert the last change (was “${isolate(s.undo.label ?? "untitled")}”).` +
       (undoGoesPublic
         ? " It makes the target public again, so this asks first."
-        : restores
-          ? ` It also sets the privacy back to ${restores}.`
+        : undoPrivacy
+          ? ` It also sets the privacy back to ${undoPrivacy}.`
           : "")
     : "Nothing to undo yet";
+  const pressUndo = () => {
+    const target = decidedTarget(s);
+    if (undoGoesPublic) setUndoQuestion({ open: true, target });
+    else void d.undo(target.id);
+  };
 
   const privacyReason = !s
     ? "Waiting for the connection…"
@@ -58,6 +68,11 @@ export function OnAirActions() {
   // else (or not known) becomes public, which asks first. The server's own toggle is never used.
   const privacyNow = s?.status.privacyStatus ?? null;
   const goesPublic = privacyNow !== "public";
+  const pressPrivacy = () => {
+    const target = decidedTarget(s);
+    if (goesPublic) setPrivacyQuestion({ open: true, target });
+    else void d.setPrivacy("private", target.id);
+  };
 
   const adHocReason = !s
     ? "Waiting for the connection…"
@@ -83,7 +98,7 @@ export function OnAirActions() {
           reason={undoReason}
           hint={undoHint}
           button={
-            <Button variant="outline" className="w-full" disabled={!!undoReason || d.undoing} onClick={() => (undoGoesPublic ? setConfirmingUndo(true) : void d.undo())}>
+            <Button variant="outline" className="w-full" disabled={!!undoReason || d.undoing} onClick={pressUndo}>
               {d.undoing ? <Spinner data-icon="inline-start" /> : <Undo2 data-icon="inline-start" aria-hidden />}
               {ACTION_GLOSSARY.undo.label}
             </Button>
@@ -104,7 +119,7 @@ export function OnAirActions() {
               variant="outline"
               className="w-full"
               disabled={!!privacyReason || d.togglingPrivacy}
-              onClick={() => (goesPublic ? setConfirming(true) : void d.setPrivacy("private"))}
+              onClick={pressPrivacy}
             >
               {d.togglingPrivacy ? <Spinner data-icon="inline-start" /> : <Eye data-icon="inline-start" aria-hidden />}
               {ACTION_GLOSSARY.privacyToggle.label}
@@ -125,21 +140,28 @@ export function OnAirActions() {
       </CardContent>
       <AdHocDialog open={adHoc} onOpenChange={setAdHoc} />
       <ConfirmPublic
-        open={confirming}
-        onOpenChange={setConfirming}
-        title={s?.target.title ?? s?.status.title ?? null}
-        onConfirm={() => d.setPrivacy("public")}
+        open={privacyQuestion.open}
+        onOpenChange={(open) => setPrivacyQuestion((q) => ({ ...q, open }))}
+        title={privacyQuestion.target.title}
+        onConfirm={() => d.setPrivacy("public", privacyQuestion.target.id)}
       />
       <ConfirmPublic
-        open={confirmingUndo}
-        onOpenChange={setConfirmingUndo}
-        title={s?.target.title ?? s?.status.title ?? null}
+        open={undoQuestion.open}
+        onOpenChange={(open) => setUndoQuestion((q) => ({ ...q, open }))}
+        title={undoQuestion.target.title}
         detail="Undo puts back the privacy it had before the last change, which was public."
-        onConfirm={() => d.undo()}
+        onConfirm={() => d.undo(undoQuestion.target.id)}
       />
     </Card>
   );
 }
+
+/** An open-or-closed question; the target stays after it closes, so the title does not blank mid-fade. */
+interface Question {
+  open: boolean;
+  target: DecidedTarget;
+}
+const CLOSED: Question = { open: false, target: { id: null, title: null } };
 
 function Action({
   id,

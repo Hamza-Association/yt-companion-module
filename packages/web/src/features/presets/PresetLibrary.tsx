@@ -51,7 +51,8 @@ export function PresetLibrary() {
   const presets = store.presets;
   const firstRead = presets === null && !store.error;
   useAnnouncement(firstRead ? "Reading the presets…" : null, "polite");
-  const blocked = applyBlockedReason(d.state, d);
+  // While one preset is being applied no other Apply is offered: pressing one would be refused.
+  const blocked = applyBlockedReason(d.state, d) ?? (apply.applyingId !== null ? "Another preset is still being applied" : null);
 
   const duplicate = async (preset: Preset) => {
     setDuplicating(preset.id);
@@ -149,9 +150,9 @@ export function PresetLibrary() {
       />
       <DeletePreset preset={deleting} returnFocus={returnFocus} onDone={() => setDeleting(null)} />
       <ConfirmPublic
-        open={apply.confirming !== null}
+        open={apply.question.open}
         onOpenChange={(open) => !open && apply.dismiss()}
-        title={d.state?.target.title ?? d.state?.status.title ?? null}
+        title={apply.question.title}
         onConfirm={apply.confirm}
       />
     </Card>

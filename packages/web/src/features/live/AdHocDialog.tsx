@@ -16,6 +16,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import type { PrivacyStatus } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
+import { decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
 import { isStaleBinding, streamOptionLabel } from "../../lib/streamBinding.js";
 import { ConfirmPublic } from "./ConfirmPublic.js";
 import { makesPublic } from "../../lib/presetLibrary.js";
@@ -57,29 +58,37 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const landing = d.state ? adHocLanding(d.state) : null;
 
   const [confirming, setConfirming] = useState(false);
+  // The broadcast the push was decided for, captured at submit: the question names it, and the
+  // push carries its id, so a target that moves meanwhile is refused rather than written to.
+  const [decided, setDecided] = useState<DecidedTarget>({ id: null, title: null });
   // Pushing "public" asks first, by the same rule as Apply now (lib/presetLibrary.ts).
   const asks = makesPublic(privacy, d.state, d.liveness);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+    const target = decidedTarget(d.state);
+    setDecided(target);
     if (asks) setConfirming(true);
-    else void push();
+    else void push(target);
   };
 
   // One push at a time: a double press lands before React re-renders.
   const pushingRef = useRef(false);
-  const push = async () => {
+  const push = async (target: DecidedTarget) => {
     if (pushingRef.current) return;
     pushingRef.current = true;
     setPushing(true);
-    const ok = await d.pushAdHoc({
-      title: title.trim(),
-      description: description || undefined,
-      privacyStatus: privacy,
-      ...(category !== INHERIT ? { category } : {}),
-      ...(stream !== INHERIT ? { streamBoundId: stream } : {}),
-    });
+    const ok = await d.pushAdHoc(
+      {
+        title: title.trim(),
+        description: description || undefined,
+        privacyStatus: privacy,
+        ...(category !== INHERIT ? { category } : {}),
+        ...(stream !== INHERIT ? { streamBoundId: stream } : {}),
+      },
+      target.id,
+    );
     pushingRef.current = false;
     setPushing(false);
     if (ok) onOpenChange(false);
@@ -177,8 +186,8 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
         <ConfirmPublic
           open={confirming}
           onOpenChange={setConfirming}
-          title={d.state?.target.title ?? d.state?.status.title ?? null}
-          onConfirm={push}
+          title={decided.title}
+          onConfirm={() => push(decided)}
         />
       </DialogContent>
     </Dialog>

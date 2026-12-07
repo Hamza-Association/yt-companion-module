@@ -45,21 +45,21 @@ describe("Toggle privacy sends the privacy it asked about", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(d.setPrivacy).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Make public" }));
-    await waitFor(() => expect(d.setPrivacy).toHaveBeenCalledWith("public"));
+    await waitFor(() => expect(d.setPrivacy).toHaveBeenCalledWith("public", "b1"));
   });
 
   it("asks when the privacy is not known, and sends public", async () => {
     const d = show(null);
     fireEvent.click(screen.getByRole("button", { name: "Toggle privacy" }));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
-    await waitFor(() => expect(d.setPrivacy).toHaveBeenCalledWith("public"));
+    await waitFor(() => expect(d.setPrivacy).toHaveBeenCalledWith("public", "b1"));
   });
 
   it("makes a public broadcast private in one press, and sends private", () => {
     const d = show("public");
     fireEvent.click(screen.getByRole("button", { name: "Toggle privacy" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(d.setPrivacy).toHaveBeenCalledWith("private");
+    expect(d.setPrivacy).toHaveBeenCalledWith("private", "b1");
   });
 
   it("says which way it will go", () => {
@@ -207,19 +207,23 @@ describe("a double press sends once", () => {
 });
 
 describe("Undo that would make the target public asks first", () => {
-  const show = (restoresPrivacy: "public" | "private" | "unlisted" | null) => {
+  const show = (
+    privacy: "public" | "private" | "unlisted" | null,
+    over: { status?: Record<string, unknown>; target?: Record<string, unknown> } = {},
+  ) => {
     const d = fakeDashboard({
       state: fakeState({
-        status: { privacyStatus: "private", title: "Jumuah" },
-        undo: { label: "Jumuah (draft)", capturedAt: "2026-12-07T10:00:00.000Z", restoresPrivacy },
+        status: { privacyStatus: "private", title: "Jumuah", ...over.status },
+        ...(over.target ? { target: over.target } : {}),
+        undo: { label: "Jumuah (draft)", capturedAt: "2026-12-07T10:00:00.000Z", privacy },
       }),
     });
-    render(
+    const view = render(
       <WithDashboard value={d}>
         <OnAirActions />
       </WithDashboard>,
     );
-    return d;
+    return Object.assign(d, { view });
   };
   const undoButton = () => screen.getByRole("button", { name: ACTION_GLOSSARY.undo.label });
   const hintOf = (el: HTMLElement) => document.getElementById(el.getAttribute("aria-describedby")!)?.textContent ?? "";
@@ -237,6 +241,50 @@ describe("Undo that would make the target public asks first", () => {
     fireEvent.click(undoButton());
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
     await waitFor(() => expect(d.undo).toHaveBeenCalledTimes(1));
+    expect(d.undo).toHaveBeenCalledWith("b1");
+  });
+
+  it("asks even when the cached privacy already says public: the cache can be stale", async () => {
+    // The undo point writes public; the dashboard last heard "public", but nothing is on air to
+    // vouch for that, so it may already be private on YouTube.
+    const d = show("public", { status: { privacyStatus: "public" } });
+    expect(hintOf(undoButton())).toMatch(/so this asks first/);
+    fireEvent.click(undoButton());
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    expect(d.undo).not.toHaveBeenCalled();
+  });
+
+  it("does not ask when the target is on air and public, as Apply now does not", () => {
+    const d = show("public", {
+      status: { privacyStatus: "public", isLive: true },
+      target: { state: "live", label: "Live", title: "Jumuah" },
+    });
+    fireEvent.click(undoButton());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(d.undo).toHaveBeenCalledWith("b1");
+  });
+
+  it("undoes the broadcast the question named, even if the target moved while it was open", async () => {
+    const d = show("public");
+    fireEvent.click(undoButton());
+    await screen.findByRole("alertdialog");
+    const moved = {
+      ...d,
+      state: fakeState({
+        status: { broadcastId: "b2", privacyStatus: "private", title: "Stray" },
+        target: { state: "pinned", label: "Pinned", title: "Stray" },
+        undo: { label: "Jumuah (draft)", capturedAt: "2026-12-07T10:00:00.000Z", privacy: "public" },
+      }),
+    };
+    d.view.rerender(
+      <WithDashboard value={moved}>
+        <OnAirActions />
+      </WithDashboard>,
+    );
+    const open = await screen.findByRole("alertdialog");
+    expect(within(open).getByRole("heading").textContent).not.toContain("Stray");
+    fireEvent.click(within(open).getByRole("button", { name: "Make public" }));
+    await waitFor(() => expect(d.undo).toHaveBeenCalledWith("b1"));
   });
 
   it("undoes in one press when it puts back a privacy that is not public, and says which", () => {
@@ -244,7 +292,7 @@ describe("Undo that would make the target public asks first", () => {
     expect(hintOf(undoButton())).toMatch(/sets the privacy back to unlisted/);
     fireEvent.click(undoButton());
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(d.undo).toHaveBeenCalledTimes(1);
+    expect(d.undo).toHaveBeenCalledWith("b1");
   });
 
   it("undoes in one press when it leaves privacy as it is", () => {

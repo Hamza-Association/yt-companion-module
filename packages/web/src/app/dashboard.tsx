@@ -52,14 +52,20 @@ export interface Dashboard {
   /** Re-reads YouTube and applies the answer; resolves to the new state, or null on failure. */
   refreshFromYouTube: (opts?: { quiet?: boolean }) => Promise<DashboardState | null>;
   undoing: boolean;
-  undo: () => Promise<void>;
+  /**
+   * Restores the undo point. `expectTargetId` is the broadcast the operator decided on (when they
+   * pressed, or when the question about it opened); left out, the target as it is now.
+   */
+  undo: (expectTargetId?: string | null) => Promise<void>;
   togglingPrivacy: boolean;
   /**
    * Sets the target's privacy to `status`, the one the operator was asked about. Sends the
-   * broadcast they decided on, so the server refuses rather than writing to another one.
+   * broadcast they decided on (`expectTargetId`, captured when the question opened; left out, the
+   * target as it is now), so the server refuses rather than writing to another one.
    */
-  setPrivacy: (status: PrivacyStatus) => Promise<boolean>;
-  pushAdHoc: (payload: AdHocPayload) => Promise<boolean>;
+  setPrivacy: (status: PrivacyStatus, expectTargetId?: string | null) => Promise<boolean>;
+  /** Pushes an ad-hoc update to the broadcast the operator decided on; see `setPrivacy`. */
+  pushAdHoc: (payload: AdHocPayload, expectTargetId?: string | null) => Promise<boolean>;
 
   categories: Category[];
   streams: StreamInfo[];
@@ -216,11 +222,14 @@ export function DashboardProvider({
     [apply],
   );
 
-  // The broadcast the operator is looking at when they press: sent with each write so the server
-  // refuses one that would land somewhere else (the target can move between the read and the write).
+  // The broadcast the operator decided on: sent with each write so the server refuses one that
+  // would land somewhere else (the target can move between the read and the write). A caller that
+  // asked a question passes the id it captured when the question opened; otherwise it is the
+  // target as the dashboard shows it at the press.
   const stateRef = useRef(state);
   stateRef.current = state;
-  const expectTarget = () => stateRef.current?.status.broadcastId ?? null;
+  const expectTarget = (decided: string | null | undefined) =>
+    decided !== undefined ? decided : (stateRef.current?.status.broadcastId ?? null);
 
   // A write already on its way is not sent again: a double press lands before React re-renders.
   const inFlight = useRef({ undo: false, privacy: false, adHoc: false });
@@ -238,22 +247,27 @@ export function DashboardProvider({
   );
 
   const undo = useCallback(
-    () =>
+    (expectTargetId?: string | null) =>
       once("undo", undefined, async () => {
+        const target = expectTarget(expectTargetId);
         setUndoing(true);
-        await run(() => api.action.undo(), "Reverted to previous state");
-        setUndoing(false);
+        try {
+          await run(() => api.action.undo(target), "Reverted to previous state");
+        } finally {
+          setUndoing(false);
+        }
       }),
     [once],
   );
 
   const setPrivacy = useCallback(
-    (status: PrivacyStatus) =>
+    (status: PrivacyStatus, expectTargetId?: string | null) =>
       once("privacy", false, async () => {
+        const target = expectTarget(expectTargetId);
         setTogglingPrivacy(true);
         try {
           // Say the result and the broadcast, not that something was toggled.
-          return await run(() => api.action.privacy(status, expectTarget()), (res) => privacyChangedMessage(res.status ?? null));
+          return await run(() => api.action.privacy(status, target), (res) => privacyChangedMessage(res.status ?? null));
         } finally {
           setTogglingPrivacy(false);
         }
@@ -262,9 +276,9 @@ export function DashboardProvider({
   );
 
   const pushAdHoc = useCallback(
-    (payload: AdHocPayload) =>
+    (payload: AdHocPayload, expectTargetId?: string | null) =>
       once("adHoc", false, () => {
-        const target = expectTarget();
+        const target = expectTarget(expectTargetId);
         return run(() => api.action.update({ ...payload, ...(target ? { expectTargetId: target } : {}) }), "Ad-hoc update pushed");
       }),
     [once],

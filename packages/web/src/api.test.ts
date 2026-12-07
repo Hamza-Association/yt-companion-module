@@ -112,4 +112,17 @@ describe("the partial-update calls", () => {
     expect(init?.method).toBe("PATCH");
     expect(JSON.parse(String(init?.body))).toEqual({ publicBaseUrl: "" });
   });
+
+  it("sends Undo with the broadcast it was decided for, and an empty body when there is none", async () => {
+    const fetchMock = capture({ success: true });
+
+    await api.action.undo("b-A");
+    await api.action.undo(null);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/dashboard/action/undo");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ expectTargetId: "b-A" });
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({});
+  });
 });
