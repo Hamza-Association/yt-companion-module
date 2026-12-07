@@ -5,6 +5,7 @@ import { announce } from "../../lib/announcer.js";
 import { useDashboard } from "../dashboard.js";
 import { Notices } from "../../features/notices/Notices.js";
 import { StatusPanel } from "../../features/status/StatusPanel.js";
+import { PresetFillHost } from "../../features/presets/PresetFillHost.js";
 import { AppSidebar } from "./AppSidebar.js";
 import { SiteHeader } from "./SiteHeader.js";
 
@@ -34,6 +35,7 @@ export function AppShell() {
         </div>
       </SidebarInset>
       <ScrollRestoration />
+      <PresetFillHost />
     </SidebarProvider>
   );
 }

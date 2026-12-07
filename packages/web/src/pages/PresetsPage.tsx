@@ -1,6 +1,19 @@
-import { PendingPage } from "./PendingPage.js";
+import { useEffect } from "react";
+import { PresetBackup } from "../features/presets/PresetBackup.js";
+import { PresetLibrary } from "../features/presets/PresetLibrary.js";
+import { ensurePresets } from "../lib/presetStore.js";
 
-/** Interim: replaced at checkpoint 2. */
+/**
+ * Presets (spec 4.10): the library of one-press updates, then the backup. Applying one with
+ * variables opens the fill step, which the shell shows over any page (Companion's fill requests
+ * open it too).
+ */
 export function PresetsPage() {
-  return <PendingPage />;
+  useEffect(() => ensurePresets(), []);
+  return (
+    <div className="flex flex-col gap-4">
+      <PresetLibrary />
+      <PresetBackup />
+    </div>
+  );
 }

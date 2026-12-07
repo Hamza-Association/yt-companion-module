@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Preset } from "../api.js";
-import { extractVars, resolvePresetText } from "./template.js";
+import { extractVars, resolvePresetText, templateLabel, templateSegments } from "./template.js";
 
 function preset(over: Partial<Preset>): Preset {
   return {
@@ -84,5 +84,34 @@ describe("resolvePresetText (preview)", () => {
   it("reports missing when a var is unresolved and there is no fallback", () => {
     const r = resolvePresetText(preset({ title: "Lesson {lesson}" }), {});
     expect(r.missing).toEqual(["lesson"]);
+  });
+});
+
+describe("templateSegments (showing a template as written)", () => {
+  it("splits literal text from variables, keeping each variable's default", () => {
+    expect(templateSegments("خطبة: {topic} — {speaker|الشيخ}")).toEqual([
+      { literal: "خطبة: " },
+      { ref: { name: "topic", default: null } },
+      { literal: " — " },
+      { ref: { name: "speaker", default: "الشيخ" } },
+    ]);
+  });
+
+  it("reads doubled braces as literal braces, as the engine does", () => {
+    expect(templateSegments("{{x}} {y}")).toEqual([{ literal: "{x} " }, { ref: { name: "y", default: null } }]);
+  });
+
+  it("returns nothing for empty text", () => {
+    expect(templateSegments("")).toEqual([]);
+  });
+});
+
+describe("templateLabel", () => {
+  it("names each variable without its default, isolated, so mixed scripts keep their order", () => {
+    expect(templateLabel("خطبة: {topic} — {speaker|الشيخ عبد الرحمن}")).toBe("خطبة: ⁨{topic}⁩ — ⁨{speaker}⁩");
+  });
+
+  it("leaves a plain title as it is", () => {
+    expect(templateLabel("Isha prayer")).toBe("Isha prayer");
   });
 });

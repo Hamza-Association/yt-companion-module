@@ -181,6 +181,28 @@ export function resolvePresetText(
   };
 }
 
+/** A template as written: literal text and variables, in order, `{{`/`}}` read as braces. */
+export type TemplateSegment = { literal: string } | { ref: VarRef };
+
+/**
+ * Public: a raw field split for display, so a list can show a preset's variables as variables
+ * instead of as braces typed into the text. Same parse rules as resolution.
+ */
+export function templateSegments(text: string): TemplateSegment[] {
+  return parse(text);
+}
+
+/**
+ * A template as one line of text for a heading: each variable as `{name}` without its default,
+ * isolated (U+2068…U+2069) so an Arabic title around a Latin variable name, or the reverse, keeps
+ * its order.
+ */
+export function templateLabel(text: string): string {
+  return parse(text)
+    .map((s) => (isRef(s) ? `⁨{${s.ref.name}}⁩` : s.literal))
+    .join("");
+}
+
 /** Refs (name + inline default) detected in one raw field, in order of appearance. */
 function fieldRefs(text: string): VarRef[] {
   return parse(text)

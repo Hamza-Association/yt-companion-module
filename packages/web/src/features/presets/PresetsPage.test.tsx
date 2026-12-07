@@ -1,0 +1,363 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { api, type Preset } from "../../api.js";
+import { fakeDashboard, fakeState, WithDashboard } from "../../app/dashboard-fixture.js";
+import type { Dashboard } from "../../app/dashboard.js";
+import * as clipboard from "../../lib/clipboard.js";
+import { resetFill } from "../../lib/presetFill.js";
+import { resetPresets, setPresets } from "../../lib/presetStore.js";
+import { PresetsPage } from "../../pages/PresetsPage.js";
+import { CLIPBOARD_FAILED } from "./CopyField.js";
+import { NO_REACHABLE_ADDRESS } from "./CompanionDetails.js";
+import { PresetFillHost } from "./PresetFillHost.js";
+
+/**
+ * The Presets page (spec 4.10–4.12) at the surface an operator presses: the library's states,
+ * Apply now (and its public question), Duplicate, Delete (and its question), what Companion is
+ * given, and Import's three answers.
+ */
+
+const preset = (over: Partial<Preset> = {}): Preset => ({
+  id: "isha",
+  title: "صلاة العشاء",
+  slug: "Isha",
+  description: "",
+  privacyStatus: "unlisted",
+  category: null,
+  streamBoundId: null,
+  titleFallback: null,
+  descriptionFallback: null,
+  ...over,
+});
+
+const lesson = preset({
+  id: "fiqh",
+  title: "درس الفقه — الدرس {lesson}",
+  slug: "Fiqh",
+  privacyStatus: "public",
+});
+
+function memoryStorage(): Storage {
+  const data = new Map<string, string>();
+  return {
+    get length() {
+      return data.size;
+    },
+    clear: () => data.clear(),
+    getItem: (k) => data.get(k) ?? null,
+    key: (i) => [...data.keys()][i] ?? null,
+    removeItem: (k) => void data.delete(k),
+    setItem: (k, v) => void data.set(k, String(v)),
+  };
+}
+
+beforeEach(() => {
+  resetPresets();
+  resetFill();
+  vi.stubGlobal("localStorage", memoryStorage());
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+/** The page as the shell shows it: with the one fill step host beside it. */
+function show(d: Dashboard = fakeDashboard()) {
+  return render(
+    <WithDashboard value={d}>
+      <PresetsPage />
+      <PresetFillHost />
+    </WithDashboard>,
+  );
+}
+
+function withLibrary(presets: Preset[], d?: Dashboard) {
+  vi.spyOn(api.presets, "list").mockResolvedValue(presets);
+  setPresets(presets);
+  return show(d);
+}
+
+describe("the library's states", () => {
+  it("stands skeletons in while the library is first read, and says so once", async () => {
+    vi.spyOn(api.presets, "list").mockReturnValue(new Promise(() => {}));
+    show();
+    expect(screen.getByTestId("preset-skeleton").getAttribute("aria-hidden")).toBe("true");
+    await waitFor(() => expect(screen.getByTestId("announce-polite").textContent).toBe("Reading the presets…"));
+  });
+
+  it("invites the first preset once the library is known to be empty", async () => {
+    vi.spyOn(api.presets, "list").mockResolvedValue([]);
+    show();
+    expect(await screen.findByText("No presets yet")).toBeTruthy();
+    expect(screen.getByText("Create one to map it to a Stream Deck button.")).toBeTruthy();
+    expect(screen.queryByTestId("preset-skeleton")).toBeNull();
+    expect((screen.getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says the read failed rather than animating forever", async () => {
+    vi.spyOn(api.presets, "list").mockRejectedValue(new Error("Could not reach the app."));
+    show();
+    expect(
+      await screen.findByText("Could not read the presets. Reload the page to try again — nothing has been lost."),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("preset-skeleton")).toBeNull();
+  });
+
+  it("shows each preset with its privacy and where its category and key come from", () => {
+    withLibrary([preset({ category: "27" })], fakeDashboard({ categories: [{ id: "27", title: "Education" }] }));
+    const row = screen.getByRole("listitem");
+    expect(within(row).getByText("صلاة العشاء")).toBeTruthy();
+    expect(within(row).getByText("Unlisted")).toBeTruthy();
+    expect(within(row).getByText("Education")).toBeTruthy();
+    expect(within(row).getByText(/this preset's own/)).toBeTruthy();
+    expect(within(row).getByText(/no default in Settings/)).toBeTruthy();
+    expect(screen.queryByTestId("preset-skeleton")).toBeNull();
+  });
+
+  it("takes each description line's direction from its own content", () => {
+    withLibrary([preset({ description: "مواعيد الدروس\nThis week's classes" })]);
+    const text = screen.getByText(/This week's classes/);
+    expect(text.closest("[dir=auto]")?.className).toContain("bidi-lines");
+  });
+});
+
+describe("Apply now", () => {
+  it("applies a preset without variables at once, when it does not make anything public", async () => {
+    const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
+    const ok = vi.spyOn(toast, "success");
+    withLibrary([preset()]);
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    await waitFor(() => expect(run).toHaveBeenCalledWith("isha"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => expect(ok).toHaveBeenCalledWith("Applied “⁨صلاة العشاء⁩” to YouTube", expect.anything()));
+  });
+
+  it("asks before a public preset makes the target public, with Keep it as it is focused", async () => {
+    const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
+    withLibrary([preset({ privacyStatus: "public" })], fakeDashboard({ state: fakeState({ status: { privacyStatus: "private" } }) }));
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Keep it as it is" }));
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep it as it is" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(run).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not ask when the target is public already", async () => {
+    const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
+    withLibrary([preset({ privacyStatus: "public" })], fakeDashboard({ state: fakeState({ status: { privacyStatus: "public" } }) }));
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("reports a refusal in the server's words", async () => {
+    vi.spyOn(api.action, "preset").mockResolvedValue({
+      success: false,
+      error: { code: "NO_TARGET_FOUND", message: "Nothing to edit." },
+    });
+    const err = vi.spyOn(toast, "error");
+    withLibrary([preset()]);
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    await waitFor(() => expect(err).toHaveBeenCalledWith("Nothing to edit.", expect.anything()));
+  });
+
+  it("opens the fill step for a preset with variables, and sends nothing yet", async () => {
+    const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
+    withLibrary([lesson]);
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: /Fill/ }).textContent).toContain("درس الفقه");
+    expect(within(dialog).getByLabelText("lesson")).toBeTruthy();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("is unavailable while paused, and says why next to the list", () => {
+    withLibrary([preset()], fakeDashboard({ apiEnabled: false }));
+    const button = screen.getByRole("button", { name: /^Apply now/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toMatch(/YouTube API is paused/);
+  });
+
+  it("is unavailable while a change is being processed", () => {
+    withLibrary([preset()], fakeDashboard({ state: fakeState({ busy: true }) }));
+    const button = screen.getByRole("button", { name: /^Apply now/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toMatch(/still being processed/);
+  });
+});
+
+/** Radix opens a menu from the keyboard in jsdom; a click alone needs pointer events it lacks. */
+function openMore(name: RegExp) {
+  fireEvent.keyDown(screen.getByRole("button", { name }), { key: "Enter" });
+}
+
+describe("Duplicate and Delete", () => {
+  it("duplicates as “{title} (copy)”", async () => {
+    const create = vi.spyOn(api.presets, "create").mockImplementation(async (input) => ({ ...input, id: "new1" }));
+    withLibrary([preset()]);
+    openMore(/^More for/);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: "صلاة العشاء (copy)" })));
+    expect(await screen.findByText("صلاة العشاء (copy)")).toBeTruthy();
+  });
+
+  it("deletes nothing until confirmed, and Keep it has the focus", async () => {
+    const remove = vi.spyOn(api.presets, "remove").mockResolvedValue({ success: true });
+    withLibrary([preset()]);
+    openMore(/^More for/);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByRole("heading", { name: /Delete preset/ }).textContent).toContain("صلاة العشاء");
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Keep it" })));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep it" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(remove).not.toHaveBeenCalled();
+    expect(screen.getByText("صلاة العشاء")).toBeTruthy();
+  });
+
+  it("deletes once confirmed, and re-reads state when it was the active preset", async () => {
+    vi.spyOn(api.presets, "remove").mockResolvedValue({ success: true });
+    const fresh = fakeState({ activePresetId: null });
+    vi.spyOn(api, "state").mockResolvedValue(fresh);
+    const d = fakeDashboard({ state: fakeState({ activePresetId: "isha" }) });
+    withLibrary([preset()], d);
+    openMore(/^More for/);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete preset" }));
+    await waitFor(() => expect(screen.queryByRole("listitem")).toBeNull());
+    await waitFor(() => expect(d.applyState).toHaveBeenCalledWith(fresh));
+  });
+});
+
+describe("what Companion is given", () => {
+  it("builds the fill link from the app's reachable address, never from this page's", async () => {
+    withLibrary([preset()], fakeDashboard({ baseUrl: { url: "http://192.168.1.37:8080", source: "lan-address" } }));
+    fireEvent.click(screen.getByRole("button", { name: /^Companion setup/ }));
+    expect((screen.getByLabelText("Fill link") as HTMLInputElement).value).toBe("http://192.168.1.37:8080/fill?preset=isha");
+    expect((screen.getByLabelText("API body") as HTMLInputElement).value).toBe('{ "presetId": "isha" }');
+    expect(location.origin).not.toBe("http://192.168.1.37:8080");
+  });
+
+  it("offers no fill link when no other machine can reach the app, and says what to do", () => {
+    withLibrary([preset()], fakeDashboard({ baseUrl: { url: null, source: null } }));
+    expect(screen.getByText(NO_REACHABLE_ADDRESS)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Companion setup/ }));
+    expect(screen.queryByLabelText("Fill link")).toBeNull();
+    expect(screen.getByLabelText("API body")).toBeTruthy();
+  });
+
+  it("says it copied, naming what", async () => {
+    vi.spyOn(clipboard, "copyText").mockResolvedValue(true);
+    const ok = vi.spyOn(toast, "success");
+    withLibrary([preset()], fakeDashboard({ baseUrl: { url: "http://10.0.0.5:8080", source: "lan-address" } }));
+    fireEvent.click(screen.getByRole("button", { name: /^Companion setup/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy URL" }));
+    await waitFor(() => expect(ok).toHaveBeenCalledWith("Fill URL copied", expect.anything()));
+    expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
+  });
+
+  it("leaves the text on screen to copy by hand when the clipboard cannot be reached", async () => {
+    vi.spyOn(clipboard, "copyText").mockResolvedValue(false);
+    withLibrary([preset()]);
+    fireEvent.click(screen.getByRole("button", { name: /^Companion setup/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy JSON" }));
+    expect(await screen.findByText(CLIPBOARD_FAILED)).toBeTruthy();
+    expect((screen.getByLabelText("API body") as HTMLInputElement).value).toBe('{ "presetId": "isha" }');
+  });
+});
+
+/** Chooses a file in the hidden picker, as the Import button's click would. */
+function choose(text: string, name = "presets-2026-12-01.json") {
+  const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+  const file = new File([text], name, { type: "application/json" });
+  fireEvent.change(input, { target: { files: [file] } });
+}
+
+describe("Import", () => {
+  const backup = JSON.stringify({ version: 2, presets: [{ title: "A" }, { title: "B" }] });
+
+  it("refuses a file with no presets in it", async () => {
+    const send = vi.spyOn(api.presets, "import");
+    const err = vi.spyOn(toast, "error");
+    withLibrary([preset()]);
+    choose(JSON.stringify({ items: [] }));
+    await waitFor(() => expect(err).toHaveBeenCalledWith("File has no presets array", expect.anything()));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("asks Replace, Merge or Cancel when presets exist, with Cancel focused, and sends nothing yet", async () => {
+    const send = vi.spyOn(api.presets, "import");
+    withLibrary([preset()]);
+    choose(backup);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByRole("button", { name: "Replace all 1 with these 2" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Merge: add 2 as copies" })).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("imports nothing on Cancel", async () => {
+    const send = vi.spyOn(api.presets, "import");
+    withLibrary([preset()]);
+    choose(backup);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("imports nothing on Escape — dismissing is Cancel, never Merge", async () => {
+    const send = vi.spyOn(api.presets, "import");
+    withLibrary([preset()]);
+    choose(backup);
+    fireEvent.keyDown(await screen.findByRole("alertdialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("sends the chosen way, and takes the server's library", async () => {
+    const after = [preset(), preset({ id: "a", title: "A" }), preset({ id: "b", title: "B" })];
+    const send = vi.spyOn(api.presets, "import").mockResolvedValue({ success: true, count: 2, presets: after });
+    const ok = vi.spyOn(toast, "success");
+    withLibrary([preset()]);
+    choose(backup);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Merge: add 2 as copies" }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith([{ title: "A" }, { title: "B" }], "merge"));
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(3));
+    expect(ok).toHaveBeenCalledWith("Imported 2 presets (added as copies)", expect.anything());
+  });
+
+  it("restores straight away into an empty library, keeping the file's ids", async () => {
+    const send = vi.spyOn(api.presets, "import").mockResolvedValue({ success: true, count: 1, presets: [preset()] });
+    withLibrary([]);
+    choose(JSON.stringify([{ id: "isha", title: "صلاة العشاء" }]));
+    await waitFor(() => expect(send).toHaveBeenCalledWith([{ id: "isha", title: "صلاة العشاء" }], "replace"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+});
+
+describe("Export", () => {
+  it("downloads presets-YYYY-MM-DD.json and says how many", async () => {
+    vi.spyOn(api.presets, "export").mockResolvedValue({ version: 2, exportedAt: "x", presets: [preset()] });
+    const ok = vi.spyOn(toast, "success");
+    const created = vi.fn(() => "blob:x");
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() }));
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      expect(this.download).toMatch(/^presets-\d{4}-\d{2}-\d{2}\.json$/);
+    });
+    withLibrary([preset()]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    });
+    await waitFor(() => expect(ok).toHaveBeenCalledWith("Exported 1 preset", expect.anything()));
+    expect(clicked).toHaveBeenCalledTimes(1);
+  });
+});

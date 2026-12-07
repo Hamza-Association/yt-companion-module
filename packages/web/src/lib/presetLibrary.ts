@@ -1,0 +1,190 @@
+import type { BaseUrlInfo } from "@app/shared";
+import type { Category, DashboardState, DefaultSettings, Preset, PresetInput, PrivacyStatus, StreamInfo } from "../api.js";
+import { buildFillUrl } from "./fillRoute.js";
+import { bindingLabel, isStaleBinding } from "./streamBinding.js";
+
+/**
+ * The preset library's small decisions (spec 4.10, 4.11, 7.2), out of the components so they can
+ * be tested: what a backup file holds, what Companion is handed, where a preset's category and key
+ * come from, and when applying one has to ask first.
+ */
+
+/** Spec 4.10: the refusal for a file that is neither `{presets: [...]}` nor a bare array. */
+export const NO_PRESETS_ARRAY = "File has no presets array";
+
+/** The presets in a backup file's text, or null when it holds none (or is not JSON at all). */
+export function parsePresetImport(text: string): unknown[] | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (Array.isArray(data)) return data;
+  if (data && typeof data === "object" && Array.isArray((data as { presets?: unknown }).presets)) {
+    return (data as { presets: unknown[] }).presets;
+  }
+  return null;
+}
+
+/** `presets-YYYY-MM-DD.json`, for the operator's own day. */
+export function exportFileName(at: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `presets-${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}.json`;
+}
+
+export function countOf(n: number): string {
+  return `${n} ${n === 1 ? "preset" : "presets"}`;
+}
+
+export function exportedMessage(n: number): string {
+  return `Exported ${countOf(n)}`;
+}
+
+export type ImportMode = "replace" | "merge";
+
+export function importedMessage(n: number, mode: ImportMode): string {
+  return `Imported ${countOf(n)} (${mode === "replace" ? "replaced the library" : "added as copies"})`;
+}
+
+/** Spec 4.10: "Duplicate" creates "{title} (copy)", every other field as it is. */
+export function duplicateOf(preset: Preset): PresetInput {
+  const { id: _id, ...fields } = preset;
+  return { ...fields, title: `${preset.title} (copy)` };
+}
+
+/**
+ * The fill link a Companion key opens (spec 6.1, 7.1): built from the address other machines reach
+ * this app on, never from the address this page happens to be open at. Null when there is no such
+ * address, or it is not known yet: a `localhost` link is never offered as if it worked elsewhere.
+ */
+export function presetFillUrl(base: BaseUrlInfo | null, presetId: string): string | null {
+  if (!base?.url) return null;
+  return buildFillUrl(base.url, presetId);
+}
+
+/** The direct-API body for a Companion HTTP action (spec 7.2). */
+export function presetApiBody(presetId: string): string {
+  return `{ "presetId": ${JSON.stringify(presetId)} }`;
+}
+
+/** What the Companion button shows: the button label, or the id when it has none (spec 4.11). */
+export function buttonLabel(preset: Pick<Preset, "id" | "slug">): { text: string; fromId: boolean } {
+  const slug = preset.slug.trim();
+  return slug ? { text: slug, fromId: false } : { text: preset.id, fromId: true };
+}
+
+/** A category or key as applied: its value, and whether the preset sets it or follows Settings. */
+export interface SourceLine {
+  value: string;
+  own: boolean;
+  note: string;
+}
+
+const OWN = "this preset's own";
+const DEFAULT = "default from Settings";
+const NO_DEFAULT = "no default in Settings";
+/** Neither the preset nor Settings names one, so the update leaves the broadcast's own alone. */
+const UNTOUCHED = "Not changed";
+
+export function categoryLine(
+  preset: Pick<Preset, "category">,
+  settings: DefaultSettings | null,
+  categories: Category[],
+): SourceLine {
+  const name = (id: string) => categories.find((c) => c.id === id)?.title ?? `Category ${id}`;
+  if (preset.category) return { value: name(preset.category), own: true, note: OWN };
+  const fallback = settings?.defaultCategory ?? null;
+  return fallback
+    ? { value: name(fallback), own: false, note: DEFAULT }
+    : { value: UNTOUCHED, own: false, note: NO_DEFAULT };
+}
+
+export function streamLine(
+  preset: Pick<Preset, "streamBoundId">,
+  settings: DefaultSettings | null,
+  streams: StreamInfo[],
+): SourceLine & { stale: boolean } {
+  if (preset.streamBoundId) {
+    return {
+      value: bindingLabel(preset.streamBoundId, streams),
+      own: true,
+      note: OWN,
+      stale: isStaleBinding(preset.streamBoundId, streams),
+    };
+  }
+  const fallback = settings?.defaultStreamBoundId ?? null;
+  return fallback
+    ? { value: bindingLabel(fallback, streams), own: false, note: DEFAULT, stale: isStaleBinding(fallback, streams) }
+    : { value: UNTOUCHED, own: false, note: NO_DEFAULT, stale: false };
+}
+
+/** The select value that means "follow the default in Settings". */
+export const INHERIT = "__inherit__";
+
+/** The editor's fields as typed: every one a string, so inputs stay controlled. */
+export interface EditorForm {
+  title: string;
+  slug: string;
+  titleFallback: string;
+  description: string;
+  descriptionFallback: string;
+  privacyStatus: PrivacyStatus;
+  category: string;
+  streamBoundId: string;
+}
+
+/** A new preset opens on public (spec 4.11), inheriting category and key. */
+export function editorFormOf(preset: Preset | null): EditorForm {
+  return {
+    title: preset?.title ?? "",
+    slug: preset?.slug ?? "",
+    titleFallback: preset?.titleFallback ?? "",
+    description: preset?.description ?? "",
+    descriptionFallback: preset?.descriptionFallback ?? "",
+    privacyStatus: preset?.privacyStatus ?? "public",
+    category: preset?.category ?? INHERIT,
+    streamBoundId: preset?.streamBoundId ?? INHERIT,
+  };
+}
+
+/**
+ * What the server is sent. A blank fallback goes as none: an empty string is a fallback, and would
+ * blank the whole field the moment one variable went unanswered instead of reporting it missing.
+ */
+export function presetInputOf(form: EditorForm): PresetInput {
+  const orNull = (v: string) => (v.trim() === "" ? null : v);
+  return {
+    title: form.title.trim(),
+    slug: form.slug.trim(),
+    description: form.description,
+    privacyStatus: form.privacyStatus,
+    category: form.category === INHERIT ? null : form.category,
+    streamBoundId: form.streamBoundId === INHERIT ? null : form.streamBoundId,
+    titleFallback: orNull(form.titleFallback),
+    descriptionFallback: orNull(form.descriptionFallback),
+  };
+}
+
+/**
+ * Applying a public preset to a target that is not public makes it public, so it asks first, as
+ * every other way to go public does. A privacy the app does not know yet asks too.
+ */
+export function makesPublic(privacy: PrivacyStatus, state: DashboardState | null): boolean {
+  return privacy === "public" && state?.status.privacyStatus !== "public";
+}
+
+/**
+ * Why "Apply now" cannot be pressed, or null when it can (spec 4.10: unavailable while busy or
+ * paused). With no broadcast at all there is nothing to edit: applying never creates one.
+ */
+export function applyBlockedReason(
+  state: DashboardState | null,
+  api: { apiKnown: boolean; apiEnabled: boolean },
+): string | null {
+  if (!state || !api.apiKnown) return "Waiting for the connection…";
+  if (!api.apiEnabled) return "YouTube API is paused";
+  if (state.busy) return "Wait — a change is still being processed";
+  if (state.status.noTarget) return "No broadcast to update — prepare one on Schedule, or go live";
+  return null;
+}
