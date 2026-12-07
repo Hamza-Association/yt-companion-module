@@ -143,6 +143,19 @@ export interface ActionOptions {
   expectTargetId?: string;
 }
 
+/**
+ * A broadcast a write may land on, and the refusal when the target resolves to another.
+ *
+ * Both target checks are guards: the caller's `expectTargetId` (TARGET_CHANGED) and an undo
+ * point's own broadcast (UNDO_TARGET_CHANGED). applyPayload compares the freshly resolved target
+ * with each in order, in one place, and throws the first mismatch's refusal before the GET, the
+ * undo point and the write, so a refusal costs only the target lookup and changes nothing.
+ */
+interface TargetGuard {
+  id: string;
+  refusal: () => AppError;
+}
+
 export interface ActionResult {
   status: { title: string | null; privacyStatus: string | null; isLive: boolean };
   target: { id: string; isLive: boolean };
@@ -225,7 +238,7 @@ export class ActionRunner {
       const payload = presetToPayload(preset);
       payload.title = resolved.title;
       payload.description = resolved.description;
-      const result = await this.applyPayload(payload, { expectTargetId: opts.expectTargetId });
+      const result = await this.applyPayload(payload, { onlyOnto: this.expected(opts) });
       // The title this action actually put on the broadcast, templates resolved — taken from the
       // merged plan (what we sent), since the PUT response is not read back. A refresh compares
       // against it to notice the metadata being changed outside this app; the comparison trims,
@@ -246,7 +259,7 @@ export class ActionRunner {
   async runUpdate(payload: MetadataPayload, opts: ActionOptions = {}): Promise<ActionResult> {
     this.assertEnabled();
     return this.enqueue(async () => {
-      const result = await this.applyPayload(payload, { expectTargetId: opts.expectTargetId });
+      const result = await this.applyPayload(payload, { onlyOnto: this.expected(opts) });
       await this.cache.setActivePreset(null);
       return result;
     });
@@ -267,7 +280,7 @@ export class ActionRunner {
         }),
         // A privacy flip must not silently re-apply the default category or re-bind the
         // default stream mid-broadcast — touch privacy only.
-        { skipDefaults: true, expectTargetId: arg.expectTargetId },
+        { skipDefaults: true, onlyOnto: this.expected(arg) },
       );
       await this.cache.setActivePreset(null);
       return result;
@@ -298,6 +311,10 @@ export class ActionRunner {
    * Also takes the same target precondition as the other actions (`expectTargetId`): undo can
    * put a broadcast back to public, so one the dashboard asked about must not land on the
    * broadcast that replaced it. Refused, it writes nothing and the undo point stays.
+   *
+   * When both checks fail, the caller's TARGET_CHANGED is the answer, not UNDO_TARGET_CHANGED:
+   * the dashboard re-reads, sees the new target, and its Undo readout goes null on its own, which
+   * says the rest. The point's refusal would name a broadcast the dashboard was not showing.
    */
   async runUndo(opts: ActionOptions = {}): Promise<ActionResult> {
     this.assertEnabled();
@@ -310,8 +327,11 @@ export class ActionRunner {
       // the app-default category/stream.
       const result = await this.applyPayload(point.payload, {
         skipDefaults: true,
-        expectTargetId: opts.expectTargetId,
-        onlyOnto: { id: point.targetId, refusal: () => undoTargetChanged(point.label) },
+        // In this order: the caller's TARGET_CHANGED wins over the point's own refusal.
+        onlyOnto: [
+          ...this.expected(opts),
+          { id: point.targetId, refusal: () => undoTargetChanged(point.label) },
+        ],
       });
       await this.cache.setActivePreset(null);
       if (point.categoryUnknown) {
@@ -436,6 +456,32 @@ export class ActionRunner {
     return { hooks, save };
   }
 
+  /**
+   * The caller's `expectTargetId` as a guard, or none when it sent none (Companion never does).
+   *
+   * Its refusal is TARGET_CHANGED, and it starts a forced refresh: the caller's picture is stale,
+   * and until a refresh lands it would send the same id and be refused again. Not awaited, since
+   * a refresh can queue a replay behind this very action, which holds the queue until it returns;
+   * and one at a time (see refusalRefresh).
+   */
+  private expected(opts: ActionOptions): TargetGuard[] {
+    if (opts.expectTargetId === undefined) return [];
+    return [
+      {
+        id: opts.expectTargetId,
+        refusal: () => {
+          this.refusalRefresh ??= this.cache
+            .refresh({ force: true })
+            .catch(() => {})
+            .finally(() => {
+              this.refusalRefresh = null;
+            });
+          return new AppError("TARGET_CHANGED");
+        },
+      },
+    ];
+  }
+
   /** A drift conflict already on the cache, which only a later refresh can clear. */
   private keptDrift(): TargetConflict | null {
     const existing = this.store.get().cache.targetConflict;
@@ -449,12 +495,12 @@ export class ActionRunner {
       skipDefaults?: boolean;
       replay?: boolean;
       /**
-       * Write only if the target resolves to this broadcast; otherwise throw `refusal()` before
-       * the GET, the undo point and the write — so a refusal costs only the target lookup and
-       * changes nothing.
+       * Write only if the target resolves to every one of these broadcasts; otherwise throw the
+       * first mismatch's `refusal()`, in order, before the GET, the undo point and the write — so
+       * a refusal costs only the target lookup and changes nothing. See {@link TargetGuard}.
        */
-      onlyOnto?: { id: string; refusal: () => AppError };
-    } & ActionOptions = {},
+      onlyOnto?: readonly TargetGuard[];
+    } = {},
   ): Promise<ActionResult> {
     try {
       // autoStartMint is a refresh-time signal (see stateCache.driftConflict); dropped here so
@@ -464,22 +510,12 @@ export class ActionRunner {
         Date.now(),
         this.store.get().targetPin?.id ?? null,
       );
-      // The caller named the broadcast it meant, and this fresh resolution names another (an
-      // auto-start mint, a stray event, a pin removed elsewhere): refuse before the GET and the
-      // write, so nothing lands on a broadcast the operator was not looking at (review item 2).
-      if (opts.expectTargetId !== undefined && target.id !== opts.expectTargetId) {
-        // The caller's picture is stale, and until a refresh lands it would send the same id and
-        // be refused again. Not awaited: a refresh can queue a replay behind this very action,
-        // which holds the queue until it returns. One at a time (see refusalRefresh).
-        this.refusalRefresh ??= this.cache
-          .refresh({ force: true })
-          .catch(() => {})
-          .finally(() => {
-            this.refusalRefresh = null;
-          });
-        throw new AppError("TARGET_CHANGED");
-      }
-      if (opts.onlyOnto && target.id !== opts.onlyOnto.id) throw opts.onlyOnto.refusal();
+      // The one place a press is compared with the broadcast it was meant for: the caller's
+      // (review item 2) and an undo point's own (#87). This fresh resolution naming another — an
+      // auto-start mint, a stray event, a pin removed elsewhere — refuses before the GET and the
+      // write, so nothing lands on a broadcast the operator was not looking at.
+      const missed = opts.onlyOnto?.find((guard) => guard.id !== target.id);
+      if (missed) throw missed.refusal();
       const current = await getBroadcast(this.yt, target.id);
       const payload = typeof input === "function" ? input(current as BroadcastResource) : input;
       // skipDefaults suppresses the app-default fallback for category/stream binding (an

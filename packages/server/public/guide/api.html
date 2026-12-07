@@ -131,7 +131,9 @@
                 category too when that action changed it. Empty body, or just
                 the optional target check. Returns <code>NO_UNDO_AVAILABLE</code>
                 when there's nothing to undo, and <code>UNDO_TARGET_CHANGED</code>
-                (nothing written) when another broadcast is the target now.
+                (nothing written) when another broadcast is the target now. If
+                <code>expectTargetId</code> is not the target either, the answer
+                is <code>TARGET_CHANGED</code>.
               </p>
               <pre>{ <span class="p">"expectTargetId"</span>: <span class="s">"abcd1234"</span> }  <span class="c">// optional</span></pre>
             </div>

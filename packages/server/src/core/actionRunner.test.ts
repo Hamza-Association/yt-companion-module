@@ -467,6 +467,35 @@ describe("ActionRunner target precondition (expectTargetId)", () => {
     await c.runner.runUndo();
     expect(c.writes).toEqual(["bc2", "bc2"]);
   });
+
+  it("answers TARGET_CHANGED when both the caller's broadcast and the undo point's are not the target", async () => {
+    // The caller's check wins: the dashboard re-reads, sees the new target, and its Undo readout
+    // goes null on its own, which says the rest. UNDO_TARGET_CHANGED would name a broadcast the
+    // dashboard was not even showing.
+    const elsewhere = { ...undoPoint, targetId: "bc1" };
+    await store.update((s) => {
+      s.cache.undoSnapshot = elsewhere;
+    });
+    const c = channel();
+    const refresh = vi.spyOn(c.cache, "refresh").mockResolvedValue();
+    await expect(c.runner.runUndo({ expectTargetId: "bc3" })).rejects.toMatchObject(refused);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(c.writes).toEqual([]);
+    expect(store.get().cache.undoSnapshot).toEqual(elsewhere);
+  });
+
+  it("still refuses with UNDO_TARGET_CHANGED when the caller's broadcast is the target but the point's is not", async () => {
+    const elsewhere = { ...undoPoint, targetId: "bc1" };
+    await store.update((s) => {
+      s.cache.undoSnapshot = elsewhere;
+    });
+    const c = channel();
+    await expect(c.runner.runUndo({ expectTargetId: "bc2" })).rejects.toMatchObject({
+      code: "UNDO_TARGET_CHANGED",
+    });
+    expect(c.writes).toEqual([]);
+    expect(store.get().cache.undoSnapshot).toEqual(elsewhere);
+  });
 });
 
 /**
