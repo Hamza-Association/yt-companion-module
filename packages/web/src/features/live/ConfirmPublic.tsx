@@ -23,6 +23,7 @@ export function ConfirmPublic({
   onOpenChange,
   title,
   detail,
+  actsOn = "It acts on the target shown in Status.",
   onConfirm,
 }: {
   open: boolean;
@@ -31,9 +32,11 @@ export function ConfirmPublic({
   title: string | null;
   /** Why this press makes it public, when that is not plain from the button (Undo). */
   detail?: string;
+  /** Where the broadcast it acts on is named, for a page with no Status panel (the fill page). */
+  actsOn?: string;
   onConfirm: () => unknown;
 }) {
-  const { busy, guardOpenChange, confirm } = useConfirmOnce(onConfirm, onOpenChange);
+  const { busy, locked, guardOpenChange, confirm } = useConfirmOnce(open, onConfirm, onOpenChange);
   return (
     <AlertDialog open={open} onOpenChange={guardOpenChange}>
       <AlertDialogContent>
@@ -48,13 +51,12 @@ export function ConfirmPublic({
             )}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {detail ? `${detail} ` : null}Anyone can find and watch it on YouTube as soon as this lands. It acts on the target
-            shown in Status.
+            {detail ? `${detail} ` : null}Anyone can find and watch it on YouTube as soon as this lands. {actsOn}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Keep it as it is</AlertDialogCancel>
-          <AlertDialogAction disabled={busy} onClick={confirm}>
+          <AlertDialogCancel disabled={locked}>Keep it as it is</AlertDialogCancel>
+          <AlertDialogAction disabled={locked} onClick={confirm}>
             {busy && <Spinner data-icon="inline-start" />}
             Make public
           </AlertDialogAction>

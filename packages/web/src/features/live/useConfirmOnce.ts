@@ -1,33 +1,49 @@
-import { useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 
 /**
  * The answer to a question that writes, acted on once: the dialog stays open and disabled until
  * the action settles, then closes (the delete dialogs' pattern). A second press while it runs, or
- * the exit animation's last clickable frames, sends nothing.
+ * in the exit animation's last clickable frames, sends nothing: the latch holds until the question
+ * is next opened, not just until the action settles (recheck of #85, item 4).
  */
-export function useConfirmOnce(onConfirm: () => unknown, onOpenChange: (open: boolean) => void) {
-  const [busy, setBusy] = useState(false);
-  const running = useRef(false);
+export function useConfirmOnce(open: boolean, onConfirm: () => unknown, onOpenChange: (open: boolean) => void) {
+  /** `running` while the action is out; `answered` once it settled, until the question reopens. */
+  const [phase, setPhase] = useState<"idle" | "running" | "answered">("idle");
+  const latched = useRef(false);
+
+  // A new asking starts unanswered. Only on opening: closing keeps the latch through the fade.
+  useEffect(() => {
+    if (open) {
+      latched.current = false;
+      setPhase("idle");
+    }
+  }, [open]);
 
   const confirm = async (e: MouseEvent) => {
     // Radix would close the dialog on click; it closes once the action has settled instead.
     e.preventDefault();
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
+    if (latched.current) return;
+    latched.current = true;
+    setPhase("running");
     try {
       await onConfirm();
     } finally {
-      running.current = false;
-      setBusy(false);
+      setPhase("answered");
       onOpenChange(false);
     }
   };
 
   /** Escape and the outside click wait too, while the action runs. */
-  const guardOpenChange = (open: boolean) => {
-    if (!running.current) onOpenChange(open);
+  const guardOpenChange = (next: boolean) => {
+    if (phase !== "running") onOpenChange(next);
   };
 
-  return { busy, confirm, guardOpenChange };
+  return {
+    /** The action is out: show the spinner. */
+    busy: phase === "running",
+    /** Nothing more can be pressed: running, or answered and on its way out. */
+    locked: phase !== "idle",
+    confirm,
+    guardOpenChange,
+  };
 }

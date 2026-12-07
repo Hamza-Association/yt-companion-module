@@ -35,7 +35,7 @@ export function ConfirmGoingPublic({
   confirmLabel: string;
   onConfirm: () => unknown;
 }) {
-  const { busy, guardOpenChange, confirm } = useConfirmOnce(onConfirm, onOpenChange);
+  const { busy, locked, guardOpenChange, confirm } = useConfirmOnce(open, onConfirm, onOpenChange);
   return (
     <AlertDialog open={open} onOpenChange={guardOpenChange}>
       <AlertDialogContent>
@@ -44,8 +44,8 @@ export function ConfirmGoingPublic({
           <AlertDialogDescription>{consequence}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>{keepLabel}</AlertDialogCancel>
-          <AlertDialogAction disabled={busy} onClick={confirm}>
+          <AlertDialogCancel disabled={locked}>{keepLabel}</AlertDialogCancel>
+          <AlertDialogAction disabled={locked} onClick={confirm}>
             {busy && <Spinner data-icon="inline-start" />}
             {confirmLabel}
           </AlertDialogAction>
