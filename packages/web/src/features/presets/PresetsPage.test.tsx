@@ -250,15 +250,29 @@ describe("Duplicate and Delete", () => {
 
 describe("what Companion is given", () => {
   it("builds the fill link from the app's reachable address, never from this page's", async () => {
-    withLibrary([preset()], fakeDashboard({ baseUrl: { url: "http://192.168.1.37:8080", source: "lan-address" } }));
+    withLibrary([preset()], fakeDashboard({ baseUrl: { url: "http://192.168.1.37:8080", source: "lan-address", companion: { url: "http://192.168.1.37:8080", source: "lan-address" } } }));
     fireEvent.click(screen.getByRole("button", { name: /^Companion setup/ }));
     expect((screen.getByLabelText("Fill link") as HTMLInputElement).value).toBe("http://192.168.1.37:8080/fill?preset=isha");
     expect((screen.getByLabelText("API body") as HTMLInputElement).value).toBe('{ "presetId": "isha" }');
     expect(location.origin).not.toBe("http://192.168.1.37:8080");
   });
 
+  it("names Companion's address apart from the phones' when a Public base URL is set", () => {
+    const split = {
+      url: "https://masjid.tail1234.ts.net",
+      source: "public-base-url",
+      companion: { url: "http://192.168.1.37:8080", source: "lan-address" },
+    } as const;
+    withLibrary([preset()], fakeDashboard({ baseUrl: split }));
+    expect((screen.getByLabelText("Companion's “Middleware base URL”") as HTMLInputElement).value).toBe("http://192.168.1.37:8080");
+    expect((screen.getByLabelText("This app's address for phones") as HTMLInputElement).value).toBe("https://masjid.tail1234.ts.net");
+    // Fill links are opened on phones, so they stay on the phones' address.
+    fireEvent.click(screen.getByRole("button", { name: /^Companion setup/ }));
+    expect((screen.getByLabelText("Fill link") as HTMLInputElement).value).toBe("https://masjid.tail1234.ts.net/fill?preset=isha");
+  });
+
   it("offers no fill link when no other machine can reach the app, and says what to do", () => {
-    withLibrary([preset()], fakeDashboard({ baseUrl: { url: null, source: null } }));
+    withLibrary([preset()], fakeDashboard({ baseUrl: { url: null, source: null, companion: { url: null, source: null } } }));
     expect(screen.getByText(NO_REACHABLE_ADDRESS)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Companion setup/ }));
     expect(screen.queryByLabelText("Fill link")).toBeNull();
@@ -268,7 +282,7 @@ describe("what Companion is given", () => {
   it("says it copied, naming what", async () => {
     vi.spyOn(clipboard, "copyText").mockResolvedValue(true);
     const ok = vi.spyOn(toast, "success");
-    withLibrary([preset()], fakeDashboard({ baseUrl: { url: "http://10.0.0.5:8080", source: "lan-address" } }));
+    withLibrary([preset()], fakeDashboard({ baseUrl: { url: "http://10.0.0.5:8080", source: "lan-address", companion: { url: "http://10.0.0.5:8080", source: "lan-address" } } }));
     fireEvent.click(screen.getByRole("button", { name: /^Companion setup/ }));
     fireEvent.click(screen.getByRole("button", { name: "Copy URL" }));
     await waitFor(() => expect(ok).toHaveBeenCalledWith("Fill URL copied", expect.anything()));

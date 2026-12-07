@@ -6,6 +6,7 @@ import type { Preset } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { buttonLabel, presetApiBody, presetFillUrl } from "../../lib/presetLibrary.js";
 import { Bidi } from "@/components/bidi";
+import { NO_COMPANION_ADDRESS } from "../../lib/settings.js";
 import { CopyField } from "./CopyField.js";
 
 /** Spec 7.1, the sentence for an app nothing else can reach. */
@@ -21,26 +22,45 @@ const SOURCE: Record<BaseUrlSource, string> = {
 
 /**
  * This app's address for Companion and phones (spec 7.1), shown above the fill links that are built
- * from it. Never the address this page is open at: in the desktop window that is localhost.
+ * from it. Never the address this page is open at: in the desktop window that is localhost. With a
+ * Public base URL set the two differ (review of #85, item 16): Companion gets its own, and the
+ * Public base URL is the phones' only.
  */
 export function AppAddress() {
   const { baseUrl } = useDashboard();
   if (!baseUrl) {
     return <p className="text-sm text-muted-foreground">This app's address is not known yet, so fill links are not shown.</p>;
   }
-  if (!baseUrl.url) return <Unreachable />;
+  const phonesHint = (
+    <>
+      {baseUrl.source ? SOURCE[baseUrl.source] : null} Fill links below are built from it.
+    </>
+  );
+  if (baseUrl.companion.url === baseUrl.url) {
+    if (!baseUrl.url) return <Unreachable />;
+    return (
+      <CopyField label="This app's address, for Companion and phones" value={baseUrl.url} copyLabel="Copy" copiedMessage="Address copied" hint={phonesHint} />
+    );
+  }
   return (
-    <CopyField
-      label="This app's address, for Companion and phones"
-      value={baseUrl.url}
-      copyLabel="Copy"
-      copiedMessage="Address copied"
-      hint={
-        <>
-          {baseUrl.source ? SOURCE[baseUrl.source] : null} Fill links below are built from it.
-        </>
-      }
-    />
+    <div className="grid gap-3">
+      {baseUrl.companion.url ? (
+        <CopyField
+          label="Companion's “Middleware base URL”"
+          value={baseUrl.companion.url}
+          copyLabel="Copy"
+          copiedMessage="Address copied"
+          hint={baseUrl.companion.source ? SOURCE[baseUrl.companion.source] : undefined}
+        />
+      ) : (
+        <p className="text-sm text-muted-foreground">{NO_COMPANION_ADDRESS}</p>
+      )}
+      {baseUrl.url ? (
+        <CopyField label="This app's address for phones" value={baseUrl.url} copyLabel="Copy" copiedMessage="Address copied" hint={phonesHint} />
+      ) : (
+        <Unreachable />
+      )}
+    </div>
   );
 }
 

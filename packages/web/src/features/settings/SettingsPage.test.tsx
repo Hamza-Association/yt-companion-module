@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CrossSiteReadout } from "@app/shared";
 import { ApiError } from "../../api.js";
-import { NO_REACHABLE_ADDRESS } from "../../lib/settings.js";
+import { NO_COMPANION_ADDRESS, NO_REACHABLE_ADDRESS } from "../../lib/settings.js";
 import { SettingsPage } from "../../pages/SettingsPage.js";
 import { AtSettings, settingsDashboard, stubSettingsApi } from "./settings-fixture.js";
 
@@ -28,6 +28,17 @@ const page = (kind: "no-accounts" | "admin" | "user", at = "/settings", over = {
       <SettingsPage />
     </AtSettings>,
   );
+
+/** The page, returning the dashboard it was given so a test can see what reached it. */
+const pageOf = (kind: "no-accounts" | "admin" | "user", over = {}) => {
+  const d = settingsDashboard(kind, over);
+  render(
+    <AtSettings value={d}>
+      <SettingsPage />
+    </AtSettings>,
+  );
+  return d;
+};
 
 const headings = () => screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
 const jumpLinks = () =>
@@ -157,7 +168,58 @@ describe("the default stream binding", () => {
     expect(within(dialog).getByText("not set")).toBeTruthy();
     expect(within(dialog).getByText(/no binding to inherit/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Change the binding" }));
-    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ defaultCategory: null, defaultStreamBoundId: null }));
+    // Only the field edited: another tab's category is never written over with this tab's copy.
+    await waitFor(() => expect(api.patchSettings).toHaveBeenCalledWith({ defaultStreamBoundId: null }));
+    expect(api.saveSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe("the default category", () => {
+  const categories = [
+    { id: "22", title: "People & Blogs" },
+    { id: "27", title: "Education" },
+  ];
+
+  it("saves when the field is left, sending only the category, and the rest of the dashboard takes it", async () => {
+    const d = pageOf("no-accounts", { categories });
+    const select = (await screen.findByLabelText("Default category")) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "22" } });
+    fireEvent.change(select, { target: { value: "27" } });
+    expect(api.patchSettings).not.toHaveBeenCalled();
+    fireEvent.blur(select);
+    await waitFor(() => expect(api.patchSettings).toHaveBeenCalledTimes(1));
+    expect(api.patchSettings).toHaveBeenCalledWith({ defaultCategory: "27" });
+    expect(api.saveSettings).not.toHaveBeenCalled();
+    await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null }));
+  });
+
+  it("sends nothing when it is left unchanged", async () => {
+    page("no-accounts", "/settings", { categories });
+    const select = (await screen.findByLabelText("Default category")) as HTMLSelectElement;
+    fireEvent.focus(select);
+    fireEvent.blur(select);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(api.patchSettings).not.toHaveBeenCalled();
+  });
+
+  it("hands a change read from another tab to the rest of the dashboard", async () => {
+    api.settings.mockResolvedValue({ defaultCategory: "27", defaultStreamBoundId: null });
+    const d = pageOf("no-accounts", { categories });
+    await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null }));
+  });
+});
+
+describe("phone push", () => {
+  it("sends only the field that was left, and the dashboard takes the saved record", async () => {
+    const d = pageOf("no-accounts");
+    const topic = (await screen.findByLabelText("Topic")) as HTMLInputElement;
+    fireEvent.change(topic, { target: { value: "masjid-fill-8k2j" } });
+    fireEvent.blur(topic);
+    await waitFor(() => expect(api.patchNotify).toHaveBeenCalledWith({ ntfyTopic: "masjid-fill-8k2j" }));
+    expect(api.saveNotify).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(d.applyNotify).toHaveBeenCalledWith({ ntfyServer: "https://ntfy.sh", ntfyTopic: "masjid-fill-8k2j", publicBaseUrl: "" }),
+    );
   });
 });
 
@@ -201,10 +263,43 @@ describe("Companion setup", () => {
   });
 
   it("says plainly when there is no address another device can reach", async () => {
-    api.baseUrl.mockResolvedValue({ url: null, source: null });
-    page("no-accounts", "/settings", { baseUrl: { url: null, source: null } });
+    api.baseUrl.mockResolvedValue({ url: null, source: null, companion: { url: null, source: null } });
+    page("no-accounts", "/settings", { baseUrl: { url: null, source: null, companion: { url: null, source: null } } });
     const card = await screen.findByRole("region", { name: "Companion setup" });
     expect(await within(card).findByText(NO_REACHABLE_ADDRESS)).toBeTruthy();
+  });
+
+  it("gives Companion its own address, and the Public base URL to phones only", async () => {
+    const split = {
+      url: "https://masjid.tail1234.ts.net",
+      source: "public-base-url",
+      companion: { url: "http://192.168.1.20:8080", source: "lan-address" },
+    } as const;
+    api.baseUrl.mockResolvedValue(split);
+    page("no-accounts", "/settings", { baseUrl: split });
+    const card = await screen.findByRole("region", { name: "Companion setup" });
+    await waitFor(() => expect(within(card).getByRole("button", { name: "Copy this app's address for Companion" })).toBeTruthy());
+    expect(within(card).getByText("http://192.168.1.20:8080")).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Copy this app's address for phones" })).toBeTruthy();
+    expect(within(card).getByText("https://masjid.tail1234.ts.net")).toBeTruthy();
+    // The Companion address card names the address Companion reaches this app on, too.
+    const address = await screen.findByRole("region", { name: "Companion address" });
+    expect(within(address).getByText("http://192.168.1.20:8080")).toBeTruthy();
+    expect(within(address).queryByText("https://masjid.tail1234.ts.net")).toBeNull();
+  });
+
+  it("says when only phones have an address, without offering the phones' one to Companion", async () => {
+    const phonesOnly = {
+      url: "https://masjid.tail1234.ts.net",
+      source: "public-base-url",
+      companion: { url: null, source: null },
+    } as const;
+    api.baseUrl.mockResolvedValue(phonesOnly);
+    page("no-accounts", "/settings", { baseUrl: phonesOnly });
+    const card = await screen.findByRole("region", { name: "Companion setup" });
+    expect(await within(card).findByText(NO_COMPANION_ADDRESS)).toBeTruthy();
+    expect(within(card).queryByRole("button", { name: "Copy this app's address for Companion" })).toBeNull();
+    expect(within(card).getByRole("button", { name: "Copy this app's address for phones" })).toBeTruthy();
   });
 
   it("gives each preset its fill URL and API body when opened", async () => {

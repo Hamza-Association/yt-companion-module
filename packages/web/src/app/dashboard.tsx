@@ -72,7 +72,11 @@ export interface Dashboard {
   /** Reads the category and stream-key lists again. */
   rereadLists: () => void;
   settings: DefaultSettings | null;
+  /** Takes a defaults record the Settings page saved or read, so every page uses it at once. */
+  applySettings: (settings: DefaultSettings) => void;
   notify: NotifyState | null;
+  /** Takes a phone push record the Settings page saved or read. */
+  applyNotify: (notify: NotifyState) => void;
   webhookUrl: string | null;
 }
 
@@ -297,7 +301,9 @@ export function DashboardProvider({
       listsRefused,
       rereadLists,
       settings,
+      applySettings: setSettings,
       notify,
+      applyNotify: setNotify,
       webhookUrl,
     }),
     [

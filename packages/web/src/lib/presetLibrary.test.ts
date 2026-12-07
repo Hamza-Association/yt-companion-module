@@ -105,21 +105,21 @@ describe("duplicateOf", () => {
 
 describe("what Companion is given", () => {
   it("builds the fill link from the server's reachable address, never from the page", () => {
-    expect(presetFillUrl({ url: "http://192.168.1.37:8080", source: "lan-address" }, "jumuah")).toBe(
+    expect(presetFillUrl({ url: "http://192.168.1.37:8080", source: "lan-address", companion: { url: "http://192.168.1.37:8080", source: "lan-address" } }, "jumuah")).toBe(
       "http://192.168.1.37:8080/fill?preset=jumuah",
     );
-    expect(presetFillUrl({ url: "https://live.example.org/", source: "public-base-url" }, "a b")).toBe(
+    expect(presetFillUrl({ url: "https://live.example.org/", source: "public-base-url", companion: { url: null, source: null } }, "a b")).toBe(
       "https://live.example.org/fill?preset=a+b",
     );
   });
 
   it("offers no fill link when no other machine can reach the app, or the address is not known", () => {
-    expect(presetFillUrl({ url: null, source: null }, "jumuah")).toBeNull();
+    expect(presetFillUrl({ url: null, source: null, companion: { url: null, source: null } }, "jumuah")).toBeNull();
     expect(presetFillUrl(null, "jumuah")).toBeNull();
   });
 
   it("keeps plain HTTP as it is", () => {
-    expect(presetFillUrl({ url: "http://10.0.0.5:8080", source: "request-host" }, "x")).toMatch(/^http:\/\//);
+    expect(presetFillUrl({ url: "http://10.0.0.5:8080", source: "request-host", companion: { url: "http://10.0.0.5:8080", source: "request-host" } }, "x")).toMatch(/^http:\/\//);
   });
 
   it("gives the API body as JSON naming the preset", () => {

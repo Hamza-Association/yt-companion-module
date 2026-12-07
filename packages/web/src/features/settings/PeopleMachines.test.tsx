@@ -24,7 +24,7 @@ afterEach(() => {
 const showPeople = () =>
   render(
     <AtSettings value={settingsDashboard("admin")}>
-      <PeopleCard baseUrl={{ url: "http://192.168.1.20:8080", source: "lan-address" }} />
+      <PeopleCard baseUrl={{ url: "http://192.168.1.20:8080", source: "lan-address", companion: { url: "http://192.168.1.20:8080", source: "lan-address" } }} />
     </AtSettings>,
   );
 

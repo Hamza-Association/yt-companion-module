@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { DefaultSettings } from "@app/shared";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -16,6 +16,7 @@ const NONE: DefaultSettings = { defaultCategory: null, defaultStreamBoundId: nul
  * App defaults (spec 4.16.6), for everyone: the category and stream binding a preset or ad-hoc
  * update falls back to. Re-read while the page is open, so a change made in another tab or by
  * another operator shows here; if they cannot be read at all they read as "none" (PR #70).
+ * A save sends only the field edited, and what is saved or read reaches every other page.
  */
 export function DefaultsCard() {
   const d = useDashboard();
@@ -23,11 +24,22 @@ export function DefaultsCard() {
   const fresh = useFreshReadout(() => api.settings.get(), { intervalMs: 30_000 });
   const [answer, setAnswer] = useState<{ value: DefaultSettings; at: number } | null>(null);
   const [savingCategory, setSavingCategory] = useState(false);
-  const saved = newerReading({ value: fresh.data, at: fresh.readAt }, answer) ?? d.settings ?? NONE;
+  // The category picked but not saved yet: it saves when the field is left, not on each pick.
+  const [categoryDraft, setCategoryDraft] = useState<string | null>(null);
+  const latest = newerReading({ value: fresh.data, at: fresh.readAt }, answer);
+  const saved = latest ?? d.settings ?? NONE;
 
-  const save = async (next: DefaultSettings): Promise<boolean> => {
+  // The newest record, saved here or read from the server, is the one every page uses.
+  const { settings: shared, applySettings } = d;
+  useEffect(() => {
+    if (!latest) return;
+    if (shared?.defaultCategory === latest.defaultCategory && shared?.defaultStreamBoundId === latest.defaultStreamBoundId) return;
+    applySettings(latest);
+  }, [latest, shared, applySettings]);
+
+  const save = async (fields: Partial<DefaultSettings>): Promise<boolean> => {
     try {
-      const value = await api.settings.save(next);
+      const value = await api.settings.patch(fields);
       setAnswer({ value, at: Date.now() });
       flash("Defaults saved");
       return true;
@@ -49,12 +61,18 @@ export function DefaultsCard() {
         <NativeSelect
           id={`${id}-category`}
           className="w-full sm:max-w-sm"
-          value={saved.defaultCategory ?? ""}
+          value={categoryDraft ?? saved.defaultCategory ?? ""}
           disabled={savingCategory}
-          onChange={async (e) => {
-            setSavingCategory(true);
-            await save({ ...saved, defaultCategory: e.target.value || null });
-            setSavingCategory(false);
+          onChange={(e) => setCategoryDraft(e.target.value)}
+          onBlur={async () => {
+            if (categoryDraft === null) return;
+            const next = categoryDraft || null;
+            if (next !== saved.defaultCategory) {
+              setSavingCategory(true);
+              await save({ defaultCategory: next });
+              setSavingCategory(false);
+            }
+            setCategoryDraft(null);
           }}
         >
           <NativeSelectOption value="">— none (leave untouched) —</NativeSelectOption>
@@ -74,7 +92,7 @@ export function DefaultsCard() {
       <DefaultBindingField
         saved={saved.defaultStreamBoundId}
         streams={d.streams}
-        onSave={(next) => save({ ...saved, defaultStreamBoundId: next })}
+        onSave={(next) => save({ defaultStreamBoundId: next })}
       />
 
       <p className="text-xs text-muted-foreground">The category saves when you leave the field; the stream binding asks first.</p>

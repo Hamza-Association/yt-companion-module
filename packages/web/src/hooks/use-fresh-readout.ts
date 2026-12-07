@@ -5,7 +5,11 @@ export interface FreshReadout<T> {
   data: T | null;
   /** Why the last read failed, or null after a good one. */
   error: unknown;
-  /** When the last good answer arrived (ms since the epoch), so the card can say how old it is. */
+  /**
+   * When the request behind the last good answer was sent (ms since the epoch): the answer is the
+   * server's state as of then at the latest. Not when it arrived, so a write answered while the
+   * read was on its way counts as newer than the read (see `newerReading`).
+   */
   readAt: number | null;
   /** True while a read is in flight. */
   reading: boolean;
@@ -38,12 +42,13 @@ export function useFreshReadout<T>(
     if (inFlight.current) return inFlight.current;
     setReading(true);
     const run = (async () => {
+      const sentAt = Date.now();
       try {
         const value = await readRef.current();
         if (!mounted.current) return;
         setData(value);
         setError(null);
-        setReadAt(Date.now());
+        setReadAt(sentAt);
       } catch (err) {
         if (mounted.current) setError(err);
       } finally {

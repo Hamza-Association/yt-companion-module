@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { NotifyState } from "@app/shared";
 import { FieldGroup } from "@/components/ui/field";
 import { api } from "../../api.js";
@@ -74,11 +74,20 @@ const NTFY_DEFAULT = "https://ntfy.sh";
  */
 export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
   const d = useDashboard();
-  const [saved, setSaved] = useState<NotifyState | null>(d.notify);
+  const { applyNotify } = d;
+  const [saved, setSavedHere] = useState<NotifyState | null>(d.notify);
+  // What is saved or read here is the record the rest of the dashboard holds too.
+  const setSaved = useCallback(
+    (next: NotifyState) => {
+      setSavedHere(next);
+      applyNotify(next);
+    },
+    [applyNotify],
+  );
 
   useEffect(() => {
     api.notify.get().then(setSaved, () => {});
-  }, []);
+  }, [setSaved]);
 
   const current: NotifyState = saved ?? { ntfyServer: NTFY_DEFAULT, ntfyTopic: "", publicBaseUrl: "" };
 
@@ -88,7 +97,8 @@ export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
       const c = fieldCommit(draft, current[field] || null);
       if (!c.changed) return { ok: true, saved: current[field] };
       try {
-        const next = await api.notify.save({ ...current, [field]: c.value ?? "" });
+        // Only the field left: one whose read failed is never blanked by a stale copy.
+        const next = await api.notify.patch({ [field]: c.value ?? "" });
         setSaved(next);
         flash(next.ntfyTopic ? "Phone push saved" : "Phone push disabled");
         onSaved();

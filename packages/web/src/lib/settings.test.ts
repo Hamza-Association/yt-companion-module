@@ -236,10 +236,10 @@ describe("invites", () => {
   });
 
   it("builds the whole link from the reachable address, never a bare path", () => {
-    expect(inviteLink({ url: "https://live.example.org", source: "public-origin" }, "/invite?token=t", "http://localhost:8080")).toBe(
+    expect(inviteLink({ url: "https://live.example.org", source: "public-origin", companion: { url: "https://live.example.org", source: "public-origin" } }, "/invite?token=t", "http://localhost:8080")).toBe(
       "https://live.example.org/invite?token=t",
     );
-    expect(inviteLink({ url: "http://192.168.1.20:8080/", source: "lan-address" }, "/invite?token=t", "http://x")).toBe(
+    expect(inviteLink({ url: "http://192.168.1.20:8080/", source: "lan-address", companion: { url: "http://192.168.1.20:8080/", source: "lan-address" } }, "/invite?token=t", "http://x")).toBe(
       "http://192.168.1.20:8080/invite?token=t",
     );
     expect(inviteLink(null, "/invite?token=t", "https://here.example")).toBe("https://here.example/invite?token=t");

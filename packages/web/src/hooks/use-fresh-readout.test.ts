@@ -30,6 +30,16 @@ describe("useFreshReadout", () => {
     expect(result.current.readAt).toBe(Date.parse("2026-12-07T10:00:00Z"));
   });
 
+  it("dates an answer by when its request was sent, so a write answered meanwhile is not taken back", async () => {
+    vi.setSystemTime(new Date("2026-12-07T10:00:00Z"));
+    let answer!: (v: unknown) => void;
+    const read = vi.fn(() => new Promise((r) => (answer = r)));
+    const { result } = renderHook(() => useFreshReadout(read));
+    vi.setSystemTime(new Date("2026-12-07T10:00:05Z"));
+    await act(async () => answer({ enforcing: false }));
+    expect(result.current.readAt).toBe(Date.parse("2026-12-07T10:00:00Z"));
+  });
+
   it("re-reads on the interval while the page is visible, so the evidence stays current", async () => {
     const read = vi.fn().mockResolvedValueOnce({ refusedCount: 0 }).mockResolvedValue({ refusedCount: 2 });
     const { result } = renderHook(() => useFreshReadout(read, { intervalMs: 10_000 }));

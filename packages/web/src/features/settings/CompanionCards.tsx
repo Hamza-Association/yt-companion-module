@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ExternalLink, TriangleAlert } from "lucide-react";
-import type { BaseUrlInfo, Preset } from "@app/shared";
+import type { BaseUrlInfo, BaseUrlSource, Preset } from "@app/shared";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { Bidi } from "@/components/bidi";
@@ -9,7 +9,13 @@ import { api } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { messageOf, flash } from "../../lib/flash.js";
 import { buildFillUrl } from "../../lib/fillRoute.js";
-import { NO_REACHABLE_ADDRESS, baseUrlSourceLine, companionAddressCommit, presetApiBody } from "../../lib/settings.js";
+import {
+  NO_COMPANION_ADDRESS,
+  NO_REACHABLE_ADDRESS,
+  baseUrlSourceLine,
+  companionAddressCommit,
+  presetApiBody,
+} from "../../lib/settings.js";
 import { CopyValue, Disclosure, InlineError, SectionCard, SubHeading } from "./parts.js";
 import { SaveOnLeaveField, type CommitResult } from "./SaveOnLeaveField.js";
 import { SectionLink } from "./SectionNav.js";
@@ -30,9 +36,6 @@ export function CompanionSetupCard({ baseUrl }: { baseUrl: BaseUrlInfo | null })
       <section aria-labelledby="companion-setup-address" className="grid gap-2">
         <SubHeading id="companion-setup-address">This app's address</SubHeading>
         <ReachableAddress baseUrl={baseUrl} />
-        <p className="text-muted-foreground">
-          Paste it into the Companion module's “Middleware base URL” setting. Phones open fill links on it too.
-        </p>
       </section>
 
       <section aria-labelledby="companion-setup-key" className="grid gap-1">
@@ -66,7 +69,11 @@ export function CompanionSetupCard({ baseUrl }: { baseUrl: BaseUrlInfo | null })
   );
 }
 
-/** This app's reachable address with Copy, or a plain statement that there is none. */
+/**
+ * This app's address with Copy, or a plain statement that there is none. Companion and phones
+ * usually share one; with a Public base URL set (a phone's way in, such as a Tailscale name) they
+ * differ, and Companion, on the desk beside the app, is never sent the phones' one.
+ */
 export function ReachableAddress({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
   if (!baseUrl) {
     return (
@@ -75,27 +82,73 @@ export function ReachableAddress({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
       </p>
     );
   }
-  if (!baseUrl.url || !baseUrl.source) {
+  const phones = baseUrl.url && baseUrl.source ? { url: baseUrl.url, source: baseUrl.source } : null;
+  const { companion } = baseUrl;
+  if (companion.url === baseUrl.url) {
+    if (!phones) return <NoPhoneAddress />;
     return (
-      <p className="flex gap-1.5 text-warning">
-        <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-        <span>
-          {NO_REACHABLE_ADDRESS}{" "}
-          <SectionLink to="phone-push">Go to Phone push</SectionLink>
-        </span>
-      </p>
+      <div className="grid gap-1">
+        <AddressValue url={phones.url} source={phones.source} what="this app's address" />
+        <p className="text-muted-foreground">
+          Paste it into the Companion module's “Middleware base URL” setting. Phones open fill links on it too.
+        </p>
+      </div>
     );
   }
   return (
-    <div className="grid gap-1">
+    <div className="grid gap-4">
+      <div className="grid gap-1">
+        <p className="text-xs font-medium text-muted-foreground">For Companion</p>
+        {companion.url && companion.source ? (
+          <>
+            <AddressValue url={companion.url} source={companion.source} what="this app's address for Companion" />
+            <p className="text-muted-foreground">Paste it into the Companion module's “Middleware base URL” setting.</p>
+          </>
+        ) : (
+          <p className="flex gap-1.5 text-warning">
+            <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <span>{NO_COMPANION_ADDRESS}</span>
+          </p>
+        )}
+      </div>
+      <div className="grid gap-1">
+        <p className="text-xs font-medium text-muted-foreground">For phones</p>
+        {phones ? (
+          <>
+            <AddressValue url={phones.url} source={phones.source} what="this app's address for phones" />
+            <p className="text-muted-foreground">Phones open fill links on it. Not for Companion.</p>
+          </>
+        ) : (
+          <NoPhoneAddress />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AddressValue({ url, source, what }: { url: string; source: BaseUrlSource; what: string }) {
+  return (
+    <>
       <CopyValue
-        value={baseUrl.url}
-        what="this app's address"
+        value={url}
+        what={what}
         copiedMessage="Address copied"
         handCopyMessage="Could not reach the clipboard — select the address above and copy it by hand"
       />
-      <p className="text-xs text-muted-foreground">{baseUrlSourceLine(baseUrl.source)}</p>
-    </div>
+      <p className="text-xs text-muted-foreground">{baseUrlSourceLine(source)}</p>
+    </>
+  );
+}
+
+function NoPhoneAddress() {
+  return (
+    <p className="flex gap-1.5 text-warning">
+      <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <span>
+        {NO_REACHABLE_ADDRESS}{" "}
+        <SectionLink to="phone-push">Go to Phone push</SectionLink>
+      </span>
+    </p>
   );
 }
 
@@ -242,11 +295,11 @@ export function CompanionAddressCard({ baseUrl }: { baseUrl: BaseUrlInfo | null 
       </p>
       <p className="text-muted-foreground">
         This is Companion's address, not this app's.{" "}
-        {baseUrl?.url ? (
+        {baseUrl?.companion.url ? (
           <>
-            This app is reached at{" "}
+            Companion reaches this app at{" "}
             <span dir="ltr" className="font-mono text-xs text-foreground">
-              {baseUrl.url}
+              {baseUrl.companion.url}
             </span>{" "}
             (see{" "}
             <SectionLink to="companion-setup">Companion setup</SectionLink>

@@ -113,11 +113,17 @@ export function stubSettingsApi() {
     audit: vi.spyOn(api.audit, "list").mockResolvedValue({ entries: [] }),
     settings: vi.spyOn(api.settings, "get").mockResolvedValue({ defaultCategory: null, defaultStreamBoundId: null }),
     saveSettings: vi.spyOn(api.settings, "save").mockImplementation(async (s) => s),
+    patchSettings: vi
+      .spyOn(api.settings, "patch")
+      .mockImplementation(async (f) => ({ defaultCategory: null, defaultStreamBoundId: null, ...f })),
     webhook: vi.spyOn(api.webhook, "get").mockResolvedValue({ url: null }),
     saveWebhook: vi.spyOn(api.webhook, "save").mockImplementation(async (url) => ({ url })),
     notify: vi.spyOn(api.notify, "get").mockResolvedValue({ ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "" }),
     saveNotify: vi.spyOn(api.notify, "save").mockImplementation(async (n) => n),
-    baseUrl: vi.spyOn(api, "baseUrl").mockResolvedValue({ url: "http://192.168.1.20:8080", source: "lan-address" }),
+    patchNotify: vi
+      .spyOn(api.notify, "patch")
+      .mockImplementation(async (f) => ({ ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "", ...f })),
+    baseUrl: vi.spyOn(api, "baseUrl").mockResolvedValue({ url: "http://192.168.1.20:8080", source: "lan-address", companion: { url: "http://192.168.1.20:8080", source: "lan-address" } }),
     presets: vi.spyOn(api.presets, "list").mockResolvedValue([]),
     companionAddress: vi.spyOn(api.companionAddress, "get").mockResolvedValue({ companionAddress: null }),
     saveCompanionAddress: vi.spyOn(api.companionAddress, "save").mockImplementation(async (v) => ({ companionAddress: v })),

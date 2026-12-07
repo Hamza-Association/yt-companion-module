@@ -58,6 +58,8 @@ export function fakeDashboard(over: Partial<Dashboard> = {}): Dashboard {
     streams: [],
     listsRefused: null,
     rereadLists: vi.fn(),
+    applySettings: vi.fn(),
+    applyNotify: vi.fn(),
     settings: null,
     notify: null,
     webhookUrl: null,

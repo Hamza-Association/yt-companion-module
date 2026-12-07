@@ -246,6 +246,13 @@ export function companionAddressCommit(draft: string, saved: string | null): Com
 export const NO_REACHABLE_ADDRESS =
   "This app has no address other machines can reach. Set a Public base URL under Phone push.";
 
+/**
+ * Companion's address is never the Public base URL (that is a phone's way in), so with no network
+ * address the server offers none. Companion on this computer reaches the app where this page does.
+ */
+export const NO_COMPANION_ADDRESS =
+  "This app has no network address for Companion. If Companion runs on this computer, use the address this page is open at.";
+
 const SOURCE_LINE: Record<BaseUrlSource, string> = {
   "public-base-url": "Set as the Public base URL under Phone push.",
   "public-origin": "Set by PUBLIC_ORIGIN on the server.",
