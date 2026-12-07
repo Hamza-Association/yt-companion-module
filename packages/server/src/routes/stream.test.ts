@@ -78,7 +78,7 @@ function fakeContext() {
  * (Node emits ERR_STREAM_WRITE_AFTER_END, and with no listener the process exits), and
  * `writableNeedDrain` says the client has stopped reading.
  */
-function harness(opts: { tokenless?: boolean } = {}) {
+function harness(opts: { tokenless?: boolean; resendOnHeartbeat?: boolean } = {}) {
   const f = fakeContext();
   const writes: string[] = [];
   let onReqClose: (() => void) | null = null;
@@ -111,18 +111,23 @@ function harness(opts: { tokenless?: boolean } = {}) {
       return res;
     },
   };
-  streamHandler(f.ctx)(req, res as unknown as Response);
+  streamHandler(f.ctx, { resendOnHeartbeat: opts.resendOnHeartbeat })(
+    req,
+    res as unknown as Response,
+  );
   const states = () => writes.filter((w) => w.startsWith("event: state")).length;
+  const pings = () => writes.filter((w) => w.startsWith(": ping")).length;
   return {
     ...f,
     res,
     states,
+    pings,
     close: () => onReqClose?.(),
     resClose: () => onResClose?.(),
   };
 }
 
-describe("GET /api/dashboard/stream heartbeat", () => {
+describe("GET /api/dashboard/stream heartbeat (resendOnHeartbeat)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -144,7 +149,7 @@ describe("GET /api/dashboard/stream heartbeat", () => {
   });
 
   it("re-sends the full state every heartbeat, even when nothing changed", () => {
-    const h = harness();
+    const h = harness({ resendOnHeartbeat: true });
     vi.advanceTimersByTime(HEARTBEAT_MS);
     expect(h.states()).toBe(2);
     vi.advanceTimersByTime(HEARTBEAT_MS);
@@ -153,10 +158,50 @@ describe("GET /api/dashboard/stream heartbeat", () => {
   });
 
   it("stops the heartbeat when the client goes away", () => {
-    const h = harness();
+    const h = harness({ resendOnHeartbeat: true });
     h.close();
     vi.advanceTimersByTime(HEARTBEAT_MS * 3);
     expect(h.states()).toBe(1);
+  });
+});
+
+/**
+ * Review item 15. /api/feedback/stream is documented as one event per change; an integration
+ * that counts or logs events would read a resend every 25 s as a change every 25 s. The resend is
+ * the dashboard's (spec 2.3), so the feedback stream keeps a plain comment heartbeat, which an
+ * EventSource never surfaces and which still keeps proxies from closing the idle connection.
+ */
+describe("GET /api/feedback/stream heartbeat (the default)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("sends a comment ping, never a state event, when nothing changed", () => {
+    const h = harness();
+    vi.advanceTimersByTime(HEARTBEAT_MS * 2);
+    expect(h.states()).toBe(1);
+    expect(h.pings()).toBe(2);
+    h.close();
+  });
+
+  it("still sends one event per real change", () => {
+    const h = harness();
+    h.live.healthMessage = "moved";
+    h.change();
+    h.change();
+    expect(h.states()).toBe(2);
+    h.close();
+  });
+
+  it("holds the ping too while the client is not reading", () => {
+    const h = harness();
+    h.res.writableNeedDrain = true;
+    vi.advanceTimersByTime(HEARTBEAT_MS * 2);
+    expect(h.pings()).toBe(0);
+    h.close();
   });
 });
 
@@ -208,7 +253,7 @@ describe("a stream cut, closed, or not being read", () => {
   it("skips the heartbeat while the client is not reading, and resumes once it drains", () => {
     // Each heartbeat is a full state frame. Queuing one every 25 s for a client that reads
     // nothing grows the server's memory without bound and tells that client nothing.
-    const h = harness();
+    const h = harness({ resendOnHeartbeat: true });
     h.res.writableNeedDrain = true;
     vi.advanceTimersByTime(HEARTBEAT_MS * 2);
     expect(h.states()).toBe(1);

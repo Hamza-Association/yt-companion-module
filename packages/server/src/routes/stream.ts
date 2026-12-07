@@ -5,19 +5,31 @@ import { admittedTokenless } from "../auth/actor.js";
 
 export const HEARTBEAT_MS = 25000;
 
+export interface StreamOptions {
+  /**
+   * Fill each heartbeat with the full state, changed or not, instead of a comment ping. For the
+   * dashboard's stream only — see {@link streamHandler}.
+   */
+  resendOnHeartbeat?: boolean;
+}
+
 /**
  * Server-Sent Events stream of state changes (PRD feature: push instead of poll). Emits an
  * initial `state` event on connect, then one on every meaningful change — so the dashboard
  * (and any custom integration) reacts instantly instead of polling every 5s.
  *
- * Every {@link HEARTBEAT_MS} it also re-sends the full state, changed or not, exactly as the
- * WebSocket does. A comment ping used to fill that slot, and a page cannot observe a comment: on
- * this fallback a dashboard could not tell a quiet channel from a dead server, so it showed old
- * state as current (spec 2.3). With the resend, two missed heartbeats mean the picture may be
- * old, whichever transport carried it. It also keeps intermediary proxies from closing the idle
- * connection, which is what the ping was for.
+ * Every {@link HEARTBEAT_MS} it writes a heartbeat, which keeps intermediary proxies from closing
+ * the idle connection. By default that is a comment ping, which an EventSource never surfaces:
+ * /api/feedback/stream is documented as one event per change, and an integration counting events
+ * would read a resend as a change every 25 s.
+ *
+ * With `resendOnHeartbeat` (the dashboard's /api/dashboard/stream) the heartbeat re-sends the full
+ * state instead, exactly as the WebSocket does. A page cannot observe a comment: on this fallback
+ * a dashboard could not tell a quiet channel from a dead server, so it showed old state as current
+ * (spec 2.3). With the resend, two missed heartbeats mean the picture may be old, whichever
+ * transport carried it.
  */
-export function streamHandler(ctx: AppContext) {
+export function streamHandler(ctx: AppContext, opts: StreamOptions = {}) {
   return (req: Request, res: Response): void => {
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
@@ -34,7 +46,7 @@ export function streamHandler(ctx: AppContext) {
     const gone = (): boolean => res.writableEnded || res.destroyed;
 
     let lastSignature: string | null = null;
-    // `force` re-delivers the current state even when unchanged — the heartbeat (see above).
+    // `force` re-delivers the current state even when unchanged — the resending heartbeat.
     const send = (force = false): void => {
       if (gone()) return;
       const state = buildDashboardState(ctx.store, ctx.cache, ctx.runner, ctx.quota, ctx.fills);
@@ -48,11 +60,13 @@ export function streamHandler(ctx: AppContext) {
     // onChange passes no args, so real changes stay deduped by signature.
     const unsubscribe = ctx.events.onChange(() => send());
     const heartbeat = setInterval(() => {
-      // A client that has stopped reading is skipped until it drains. Each heartbeat is a full
-      // state frame, so queuing one every 25 s behind a stalled socket grows memory without bound
-      // and tells that client nothing it will read. A real change is still queued: it is news.
-      if (res.writableNeedDrain) return;
-      send(true);
+      // A client that has stopped reading is skipped until it drains. A resending heartbeat is a
+      // full state frame, so queuing one every 25 s behind a stalled socket grows memory without
+      // bound and tells that client nothing it will read. A real change is still queued: it is
+      // news.
+      if (gone() || res.writableNeedDrain) return;
+      if (opts.resendOnHeartbeat) send(true);
+      else res.write(": ping\n\n");
     }, HEARTBEAT_MS);
 
     // Stops everything that writes. Run before ending the response and on any close, because a

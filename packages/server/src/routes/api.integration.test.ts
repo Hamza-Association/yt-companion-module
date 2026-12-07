@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import http from "node:http";
 import os from "node:os";
@@ -15,6 +15,7 @@ import { FillRequests } from "../core/fillRequests.js";
 import { mountApiRoutes, mountAuditTrail, mountBootRoutes } from "../app.js";
 import { AuditLog } from "../audit/log.js";
 import { attachStateSocket } from "./socket.js";
+import { HEARTBEAT_MS } from "./stream.js";
 import WebSocket from "ws";
 import type { AppContext } from "./context.js";
 import { Auth, SESSION_COOKIE } from "../auth/actor.js";
@@ -1083,6 +1084,71 @@ describe("state push socket", () => {
     // Without the close teardown the subscription (and its heartbeat) leaks for the process life.
     await new Promise((r) => setTimeout(r, 100));
     expect(h.events.listenerCount("change")).toBe(before);
+  });
+});
+
+/** Opens an SSE stream and buffers its text, so a test can count events and pings. */
+async function openEventStream(route: string) {
+  const ac = new AbortController();
+  const res = await fetch(`${h.url}${route}`, { signal: ac.signal });
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let done = false;
+  void (async () => {
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        text += decoder.decode(chunk.value, { stream: true });
+      }
+    } catch {
+      // aborted
+    }
+    done = true;
+  })();
+  const count = (marker: string) => text.split("\n").filter((l) => l.startsWith(marker)).length;
+  return {
+    states: () => count("event: state"),
+    pings: () => count(": ping"),
+    isDone: () => done,
+    close: () => ac.abort(),
+  };
+}
+
+/**
+ * Which stream re-sends state on its heartbeat (review item 15). The dashboard's does, so a quiet
+ * channel and a dead server look different (spec 2.3); the Companion-facing one is documented as
+ * one event per change, so its heartbeat stays a comment. Only the interval timer is faked: the
+ * sockets and every other timer stay real.
+ */
+describe("SSE heartbeats, by stream", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("re-sends state on the dashboard stream and only pings on the feedback stream", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const dashboard = await openEventStream("/api/dashboard/stream");
+    const feedback = await openEventStream("/api/feedback/stream");
+    try {
+      await vi.waitFor(() => {
+        expect(dashboard.states()).toBe(1);
+        expect(feedback.states()).toBe(1);
+      });
+
+      vi.advanceTimersByTime(HEARTBEAT_MS);
+
+      await vi.waitFor(() => {
+        expect(dashboard.states()).toBe(2);
+        expect(feedback.pings()).toBe(1);
+      });
+      expect(feedback.states()).toBe(1);
+      expect(dashboard.pings()).toBe(0);
+    } finally {
+      dashboard.close();
+      feedback.close();
+    }
   });
 });
 

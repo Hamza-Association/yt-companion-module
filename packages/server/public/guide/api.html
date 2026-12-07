@@ -372,7 +372,9 @@
                 Server-Sent Events stream of state changes — an alternative to
                 polling for any custom integration that prefers push. Emits an
                 initial <code>state</code> event on connect, then one per
-                meaningful change.
+                meaningful change. Every ~25&nbsp;s it writes a comment line
+                (<code>: ping</code>), which an <code>EventSource</code> never
+                surfaces, to keep proxies from closing the idle connection.
               </p>
             </div>
           </div>
@@ -521,7 +523,7 @@
                 <tr>
                   <td><span class="m get">GET</span></td>
                   <td><code>/api/dashboard/stream</code></td>
-                  <td>SSE state stream (same as <code>/api/feedback/stream</code>).</td>
+                  <td>SSE state stream: the events of <code>/api/feedback/stream</code>, plus the full state re-sent on every ~25&nbsp;s heartbeat.</td>
                 </tr>
                 <tr>
                   <td><span class="m ws">WS</span></td>

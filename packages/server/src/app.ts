@@ -361,8 +361,10 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
     ctx.auth.requireAdmin(),
     companionAddressRouter(ctx),
   );
-  // Live SSE stream so the dashboard reacts instantly instead of polling.
-  app.get("/api/dashboard/stream", streamHandler(ctx));
+  // Live SSE stream so the dashboard reacts instantly instead of polling. Unlike the feedback
+  // stream it re-sends state on every heartbeat, so the page can tell a quiet channel from a dead
+  // server (spec 2.3) — see streamHandler.
+  app.get("/api/dashboard/stream", streamHandler(ctx, { resendOnHeartbeat: true }));
   // Same handler under a dashboard-namespaced base. The split is by caller, not
   // legacy: /api/action/* is the Companion base, /api/dashboard/action/* is the
   // dashboard base. Both are intentional and supported (issue 027).
