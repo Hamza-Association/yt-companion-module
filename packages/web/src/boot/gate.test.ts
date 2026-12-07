@@ -32,6 +32,21 @@ describe("bootGate", () => {
     });
   });
 
+  it("reads /invite without a token as any other path", () => {
+    expect(bootGate(input({ pathname: "/invite", search: "", session: signedOut })).kind).toBe("sign-in");
+    expect(bootGate(input({ pathname: "/invite", search: "?token=", session: user })).kind).toBe("dashboard");
+  });
+
+  it("sends a fill link back to sign-in when the session is lost, and does not apply", () => {
+    expect(bootGate(input({ pathname: "/fill", search: "?preset=p1", session: user, sessionLost: true })).kind).toBe(
+      "sign-in",
+    );
+  });
+
+  it("reads a failed who-am-I as no sign-in, so an unconnected channel still reaches setup", () => {
+    expect(bootGate(input({ session: NO_SIGN_IN, setup: notConnected })).kind).toBe("setup");
+  });
+
   it("waits on both probes before deciding anything else", () => {
     expect(bootGate(input({ session: null })).kind).toBe("starting");
     expect(bootGate(input({ setup: null })).kind).toBe("starting");

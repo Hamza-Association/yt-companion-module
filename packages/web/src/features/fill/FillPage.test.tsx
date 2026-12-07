@@ -1,0 +1,286 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { Preset, PresetActionResult } from "../../api.js";
+import { Announcer } from "../../lib/announcer.js";
+import { fillOnceKey } from "../../lib/fillOnce.js";
+import type { FillRoute } from "../../lib/fillRoute.js";
+import { COMPANION_ADDRESS_SETTING_URL, FillPage, type FillPageProps } from "./FillPage.js";
+
+/**
+ * The fill page (spec 6.2), and its return trip (owner's decision, 2026-12-07; PR #79). A redirect
+ * is followed only when `checkFillRedirect` allows it; a refused one is named, with where to fix it,
+ * and the preset is applied either way, because a bad return address must never stop a title
+ * change mid-show.
+ *
+ * The first six cases are ported from PR #79's FillPage test, assertion for assertion.
+ */
+
+const preset: Preset = {
+  id: "jumuah",
+  title: "Jumu'ah",
+  slug: "",
+  description: "",
+  privacyStatus: "public",
+  category: null,
+  streamBoundId: null,
+  titleFallback: null,
+  descriptionFallback: null,
+};
+
+const arabic: Preset = { ...preset, id: "khutbah", title: "خطبة الجمعة: الصبر عند البلاء" };
+const lesson: Preset = { ...preset, id: "lesson", title: "درس {topic}", description: "With {speaker|the imam}" };
+
+const list = vi.fn<() => Promise<Preset[]>>();
+const apply = vi.fn<(id: string, vars?: Record<string, string>) => Promise<PresetActionResult>>();
+const readAddress = vi.fn<() => Promise<{ companionAddress: string | null }>>();
+
+vi.mock("../../api.js", () => ({
+  api: {
+    presets: { list: () => list() },
+    action: { preset: (id: string, vars?: Record<string, string>) => apply(id, vars) },
+    companionAddress: { get: () => readAddress() },
+    auth: { logout: vi.fn() },
+  },
+}));
+
+function memoryStorage(): Storage {
+  const data = new Map<string, string>();
+  return {
+    get length() {
+      return data.size;
+    },
+    clear: () => data.clear(),
+    getItem: (k) => data.get(k) ?? null,
+    key: (i) => [...data.keys()][i] ?? null,
+    removeItem: (k) => void data.delete(k),
+    setItem: (k, v) => void data.set(k, String(v)),
+  };
+}
+
+beforeEach(() => {
+  list.mockReset().mockResolvedValue([preset, arabic, lesson]);
+  apply.mockReset().mockResolvedValue({ success: true });
+  readAddress.mockReset().mockResolvedValue({ companionAddress: "http://companion.hamzacami.org:8000" });
+  vi.stubGlobal("localStorage", memoryStorage());
+  vi.stubGlobal("sessionStorage", memoryStorage());
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const ORIGIN = "http://192.168.1.9:8080";
+
+function show(route: FillRoute | null, over: Partial<FillPageProps> = {}) {
+  return render(
+    <>
+      <FillPage route={route} origin={ORIGIN} {...over} />
+      <Announcer />
+    </>,
+  );
+}
+
+/** The polite live region: the phase is announced as status. */
+const status = () => screen.getByRole("status").textContent ?? "";
+const applied = (title: string) => screen.findByRole("heading", { name: `Applied “${title}”` });
+
+describe("FillPage — where it returns after applying (ported from PR #79)", () => {
+  it("applies the preset but does not follow a redirect the rule refuses, and says why", async () => {
+    const navigate = vi.fn();
+    show({ presetId: "jumuah", redirect: "https://evil.example/" }, { navigate });
+
+    expect(await applied("Jumu'ah")).toBeTruthy();
+    expect(apply).toHaveBeenCalledTimes(1);
+    // The verdict is judged beside the apply, so the refusal can land a moment after it.
+    await waitFor(() => {
+      expect(status()).toContain("https://evil.example/");
+      expect(status()).toContain("Settings → Companion address");
+    });
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("returns to the saved Companion address on redirect=companion", async () => {
+    const navigate = vi.fn();
+    show({ presetId: "jumuah", redirect: "companion" }, { navigate });
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("http://companion.hamzacami.org:8000/"));
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it("still applies when the saved address cannot be read, and refuses the return it needed", async () => {
+    readAddress.mockRejectedValue(new Error("Request failed (500)"));
+    const navigate = vi.fn();
+    show({ presetId: "jumuah", redirect: "companion" }, { navigate });
+
+    expect(await applied("Jumu'ah")).toBeTruthy();
+    expect(apply).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(status()).toMatch(/could not read the saved Companion address/i));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("applies at once while the address request hangs, then refuses the return when it times out", async () => {
+    // A return address can never stop a title change: the request for the saved address never
+    // answers, and the preset must not wait on it.
+    readAddress.mockReturnValue(new Promise(() => {}));
+    const navigate = vi.fn();
+    show({ presetId: "jumuah", redirect: "companion" }, { navigate, redirectTimeoutMs: 200 });
+
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1), { timeout: 150 });
+    expect(await applied("Jumu'ah")).toBeTruthy();
+    await waitFor(() => expect(status()).toMatch(/could not read the saved Companion address/i));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("follows a local return address without waiting for the saved address at all", async () => {
+    readAddress.mockReturnValue(new Promise(() => {}));
+    const navigate = vi.fn();
+    show({ presetId: "jumuah", redirect: "http://192.168.1.20:8000/tablet" }, { navigate });
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("http://192.168.1.20:8000/tablet"));
+    expect(readAddress).not.toHaveBeenCalled();
+  });
+
+  it("does not read the address at all when the link has no redirect", async () => {
+    show({ presetId: "jumuah", redirect: null });
+
+    expect(await screen.findByText("Live target updated on YouTube.")).toBeTruthy();
+    expect(readAddress).not.toHaveBeenCalled();
+  });
+});
+
+describe("FillPage — a refused return, on screen", () => {
+  it("names the refused address and links to Settings → Companion address", async () => {
+    show({ presetId: "jumuah", redirect: "https://evil.example/" }, { navigate: vi.fn() });
+    expect(await screen.findByText("Not returning to Companion")).toBeTruthy();
+    expect(screen.getByText("https://evil.example/")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Settings → Companion address" });
+    expect(link.getAttribute("href")).toBe(COMPANION_ADDRESS_SETTING_URL);
+    expect(COMPANION_ADDRESS_SETTING_URL).toBe("/settings#companion-address");
+  });
+
+  it("refuses redirect=companion with no address saved, after applying", async () => {
+    readAddress.mockResolvedValue({ companionAddress: null });
+    const navigate = vi.fn();
+    show({ presetId: "jumuah", redirect: "companion" }, { navigate });
+    expect(await applied("Jumu'ah")).toBeTruthy();
+    expect(await screen.findByText(/no Companion address is saved/)).toBeTruthy();
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("never follows another scheme, and still applies", async () => {
+    const navigate = vi.fn();
+    show({ presetId: "jumuah", redirect: "javascript:alert(1)" }, { navigate });
+    expect(await screen.findByText("Not returning to Companion")).toBeTruthy();
+    expect(screen.getByText("javascript:alert(1)")).toBeTruthy();
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("follows a same-origin relative path", async () => {
+    const navigate = vi.fn();
+    show({ presetId: "jumuah", redirect: "/presets" }, { navigate });
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(`${ORIGIN}/presets`));
+  });
+
+  it("says it is returning while it goes", async () => {
+    show({ presetId: "jumuah", redirect: "http://192.168.1.20:8000/tablet" }, { navigate: vi.fn() });
+    expect(await screen.findByRole("heading", { name: "Returning to Companion…" })).toBeTruthy();
+  });
+});
+
+describe("FillPage — the rest of the flow (spec 6.2)", () => {
+  it("says Opening fill… while it loads presets", () => {
+    list.mockReturnValue(new Promise(() => {}));
+    show({ presetId: "jumuah", redirect: null });
+    expect(screen.getByText("Opening fill…")).toBeTruthy();
+  });
+
+  it("names an unknown preset id", async () => {
+    show({ presetId: "nope", redirect: null });
+    expect(await screen.findByRole("heading", { name: /No preset matches “nope”\./ })).toBeTruthy();
+    expect(screen.getByText("Check the button’s preset id.")).toBeTruthy();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("says when the link names no preset at all", () => {
+    show(null);
+    expect(screen.getByRole("heading", { name: /This link names no preset/ })).toBeTruthy();
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("applies a preset without variables once, with no variables sent", async () => {
+    show({ presetId: "khutbah", redirect: null });
+    expect(await applied("خطبة الجمعة: الصبر عند البلاء")).toBeTruthy();
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith("khutbah", {});
+  });
+
+  it("does not apply again when the tab reloads", async () => {
+    const route = { presetId: "jumuah", redirect: null };
+    sessionStorage.setItem(fillOnceKey(route), "1");
+    vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ type: "reload" } as PerformanceNavigationTiming]);
+    show(route);
+    expect(await applied("Jumu'ah")).toBeTruthy();
+    expect(screen.getByText(/reloading did not apply it again/)).toBeTruthy();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("uses the fill step for a preset with variables, and Cancel goes to the dashboard", async () => {
+    const navigate = vi.fn();
+    show({ presetId: "lesson", redirect: null }, { navigate });
+    expect(await screen.findByRole("heading", { name: "Fill “درس topic”" })).toBeTruthy();
+    expect(apply).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(navigate).toHaveBeenCalledWith("/");
+  });
+
+  it("applies the fill step's values, then shows the applied state", async () => {
+    show({ presetId: "lesson", redirect: null });
+    fireEvent.change(await screen.findByLabelText("topic"), { target: { value: "الصبر" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    expect(await applied("درس الصبر")).toBeTruthy();
+    expect(apply).toHaveBeenCalledWith("lesson", { topic: "الصبر" });
+  });
+
+  it("returns after the fill step too, when the rule allows", async () => {
+    const navigate = vi.fn();
+    show({ presetId: "lesson", redirect: "companion" }, { navigate });
+    fireEvent.change(await screen.findByLabelText("topic"), { target: { value: "الصبر" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("http://companion.hamzacami.org:8000/"));
+  });
+
+  it("stays on a failure, with Can’t apply, the error and Open dashboard, and never redirects", async () => {
+    apply.mockResolvedValue({ success: false, error: { code: "NO_TARGET", message: "There is no broadcast to update." } });
+    const navigate = vi.fn();
+    show({ presetId: "jumuah", redirect: "http://192.168.1.20:8000/tablet" }, { navigate });
+    expect(await screen.findByRole("heading", { name: /Can’t apply/ })).toBeTruthy();
+    expect(screen.getByText("There is no broadcast to update.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open dashboard" }).getAttribute("href")).toBe("/");
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("lets a reload retry after a failure", async () => {
+    apply.mockRejectedValue(new Error("Could not reach the app."));
+    const route = { presetId: "jumuah", redirect: null };
+    show(route);
+    expect(await screen.findByText("Could not reach the app.")).toBeTruthy();
+    expect(sessionStorage.getItem(fillOnceKey(route))).toBeNull();
+  });
+
+  it("says Can’t apply when the presets cannot be read", async () => {
+    list.mockRejectedValue(new Error("Could not reach the app."));
+    show({ presetId: "jumuah", redirect: null });
+    expect(await screen.findByRole("heading", { name: /Can’t apply/ })).toBeTruthy();
+    expect(screen.getByText("Could not reach the app.")).toBeTruthy();
+  });
+
+  it("announces the phase as status", async () => {
+    apply.mockReturnValue(new Promise(() => {}));
+    show({ presetId: "jumuah", redirect: null });
+    await waitFor(() => expect(status()).toMatch(/Applying “.*Jumu'ah.*”…/));
+  });
+});

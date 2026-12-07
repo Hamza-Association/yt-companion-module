@@ -15,6 +15,7 @@ export function Boot() {
   const [setupFailed, setSetupFailed] = useState(false);
   const [sessionLost, setSessionLost] = useState(false);
 
+  // Any guarded request answering 401, now or mid-show, brings back sign-in (spec 2.2).
   useEffect(() => onSessionLost(() => setSessionLost(true)), []);
 
   useEffect(() => {
@@ -41,6 +42,20 @@ export function Boot() {
         </DashboardProvider>
       );
     default:
-      return <GateScreen gate={gate} />;
+      return (
+        <GateScreen
+          gate={gate}
+          session={session ?? NO_SIGN_IN}
+          setup={setup}
+          // "Your sign-in has ended" only for someone who was signed in. On a first visit the
+          // setup probe answers 401 too, and that is a sign-in nobody has made yet.
+          sessionLost={sessionLost && session?.authenticated === true}
+          // Setup finished and the restarted server says so: the dashboard appears (spec 2.1, gate 5).
+          onSetupReady={(next) => {
+            setSetupFailed(false);
+            setSetup(next);
+          }}
+        />
+      );
   }
 }
