@@ -106,6 +106,9 @@ function harness(opts: { tokenless?: boolean; resendOnHeartbeat?: boolean } = {}
     end: () => {
       res.writableEnded = true;
     },
+    destroy: () => {
+      res.destroyed = true;
+    },
     on: (event: string, fn: () => void) => {
       if (event === "close") onResClose = fn;
       return res;
@@ -232,6 +235,16 @@ describe("a stream cut, closed, or not being read", () => {
     expect(h.listeners.size).toBe(0);
   });
 
+  it("destroys the response after the cut, so a client that is not reading cannot hold it open", () => {
+    // `end()` alone waits for the buffered frames to flush, which a stalled client never lets
+    // happen: the socket and everything queued on it stay held (second review of #85).
+    const h = harness({ tokenless: true });
+    h.enforce();
+    expect(h.res.writableEnded).toBe(true);
+    expect(h.res.destroyed).toBe(true);
+    expect(h.listeners.size).toBe(0);
+  });
+
   it("tears down when the response closes, whichever side ended it", () => {
     const h = harness();
     h.resClose();
@@ -302,6 +315,44 @@ describe("a keyless stream whose client has stalled (real socket)", () => {
 
       expect(errors.map((e) => (e as NodeJS.ErrnoException).code)).toEqual([]);
       expect(f.listeners.size).toBe(0);
+    } finally {
+      sock.destroy();
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+
+  it("lets go of the socket and the frames queued on it once cut, though the client never reads", async () => {
+    // The reviewer measured 16.8 MB held by one such client after the cut: `end()` waits for the
+    // queue to flush, and a client that has stopped reading never lets it.
+    const f = fakeContext();
+    f.live.healthMessage = "x".repeat(16 * 1024 * 1024);
+    let captured: http.ServerResponse | null = null;
+    const handler = streamHandler(f.ctx);
+    const server = http.createServer((req, res) => {
+      captured = res;
+      res.on("error", () => {});
+      (req as unknown as Record<symbol, boolean>)[GRACE_RECORDED] = true;
+      handler(req as unknown as Request, res as unknown as Response);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address() as net.AddressInfo;
+    const connections = () =>
+      new Promise<number>((r, j) => server.getConnections((err, n) => (err ? j(err) : r(n))));
+    const sock = net.connect(port, "127.0.0.1");
+    sock.on("error", () => {});
+    await new Promise<void>((r) => sock.once("connect", () => r()));
+    sock.write(`GET /api/feedback/stream HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
+    sock.pause();
+    try {
+      await vi.waitFor(() => expect(captured?.writableNeedDrain).toBe(true));
+      expect(await connections()).toBe(1);
+
+      f.enforce();
+
+      // The client is still connected and still not reading; the server has let go regardless.
+      await vi.waitFor(async () => expect(await connections()).toBe(0));
+      expect(captured!.destroyed).toBe(true);
     } finally {
       sock.destroy();
       server.closeAllConnections();

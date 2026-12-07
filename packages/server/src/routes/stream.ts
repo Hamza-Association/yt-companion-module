@@ -83,10 +83,14 @@ export function streamHandler(ctx: AppContext, opts: StreamOptions = {}) {
     // turned on (issue 049). The guard runs once, at connect; without this a keyless integration
     // that connected in July would still be reading state in September, and the switch that
     // promised "stops working at once" would have stopped nothing that was already running.
+    // `end()` alone only finishes once the queued frames flush, which a client that has stopped
+    // reading never allows, so the socket and everything on it would stay held. `destroy()` lets go
+    // of both; the client is being cut off, so what it never read is not owed to it.
     if (admittedTokenless(req)) {
       stopWatchingGrace = ctx.auth.grace.onEnforced(() => {
         teardown();
         res.end();
+        res.destroy();
       });
     }
 
