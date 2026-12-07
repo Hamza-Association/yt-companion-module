@@ -1,0 +1,206 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api.js";
+import { fakeDashboard, fakeState, WithDashboard } from "../app/dashboard-fixture.js";
+import { DashboardProvider, useDashboard } from "../app/dashboard.js";
+import { AdHocDialog } from "./live/AdHocDialog.js";
+import { ConfirmPublic } from "./live/ConfirmPublic.js";
+import { OnAirActions } from "./live/OnAirActions.js";
+import { ConfirmGoingPublic } from "./schedule/ConfirmGoingPublic.js";
+
+/**
+ * Review of PR #85, safety items 1 and 3: the privacy toggle sends the privacy it asked about, and
+ * nothing that writes runs twice from a double press. Two presses inside one act() land before
+ * React re-renders, as a fast double click does in a browser.
+ */
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+/** A promise and the function that settles it. */
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+describe("Toggle privacy sends the privacy it asked about", () => {
+  const show = (privacyStatus: "public" | "unlisted" | "private" | null) => {
+    const d = fakeDashboard({ state: fakeState({ status: { privacyStatus, title: "Jumuah" } }) });
+    render(
+      <WithDashboard value={d}>
+        <OnAirActions />
+      </WithDashboard>,
+    );
+    return d;
+  };
+
+  it("asks before making an unlisted broadcast public, and sends public", async () => {
+    const d = show("unlisted");
+    fireEvent.click(screen.getByRole("button", { name: "Toggle privacy" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(d.setPrivacy).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Make public" }));
+    await waitFor(() => expect(d.setPrivacy).toHaveBeenCalledWith("public"));
+  });
+
+  it("asks when the privacy is not known, and sends public", async () => {
+    const d = show(null);
+    fireEvent.click(screen.getByRole("button", { name: "Toggle privacy" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
+    await waitFor(() => expect(d.setPrivacy).toHaveBeenCalledWith("public"));
+  });
+
+  it("makes a public broadcast private in one press, and sends private", () => {
+    const d = show("public");
+    fireEvent.click(screen.getByRole("button", { name: "Toggle privacy" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(d.setPrivacy).toHaveBeenCalledWith("private");
+  });
+
+  it("says which way it will go", () => {
+    show("unlisted");
+    const button = screen.getByRole("button", { name: "Toggle privacy" });
+    const hint = document.getElementById(button.getAttribute("aria-describedby")!.split(" ").pop()!)?.textContent ?? "";
+    expect(hint).toMatch(/not public now, so this asks before making it public/);
+    expect(hint).not.toMatch(/between private and public/);
+  });
+});
+
+describe("the dashboard's writes", () => {
+  /** The dashboard with every read it makes on load held open, so only the writes are seen. */
+  function mountProvider(broadcastId: string) {
+    const never = () => new Promise<never>(() => {});
+    vi.spyOn(api.app, "info").mockImplementation(never);
+    vi.spyOn(api.categories, "list").mockImplementation(never);
+    vi.spyOn(api.streams, "list").mockImplementation(never);
+    vi.spyOn(api.settings, "get").mockImplementation(never);
+    vi.spyOn(api.notify, "get").mockImplementation(never);
+    vi.spyOn(api.webhook, "get").mockImplementation(never);
+    vi.spyOn(api, "baseUrl").mockImplementation(never);
+    vi.spyOn(api, "state").mockResolvedValue(fakeState({ status: { broadcastId, privacyStatus: "unlisted", title: "Jumuah" } }));
+    vi.spyOn(api, "streamState").mockReturnValue(() => {});
+    let d!: ReturnType<typeof useDashboard>;
+    function Grab() {
+      d = useDashboard();
+      return null;
+    }
+    render(
+      <DashboardProvider session={{ authenticated: true } as never} setup={null}>
+        <Grab />
+      </DashboardProvider>,
+    );
+    return () => d;
+  }
+
+  it("sends an explicit privacy with the target it was decided on, once while in flight", async () => {
+    const dash = mountProvider("b-7");
+    await waitFor(() => expect(dash().state?.status.broadcastId).toBe("b-7"));
+    const pending = deferred<{ success: boolean }>();
+    const privacy = vi.spyOn(api.action, "privacy").mockReturnValue(pending.promise as never);
+    await act(async () => {
+      void dash().setPrivacy("public");
+      void dash().setPrivacy("public");
+    });
+    expect(privacy).toHaveBeenCalledTimes(1);
+    expect(privacy).toHaveBeenCalledWith("public", "b-7");
+    await act(async () => pending.resolve({ success: true }));
+  });
+
+  it("pushes an ad-hoc update once while in flight, with the target it was decided on", async () => {
+    const dash = mountProvider("b-9");
+    await waitFor(() => expect(dash().state?.status.broadcastId).toBe("b-9"));
+    const pending = deferred<{ success: boolean }>();
+    const update = vi.spyOn(api.action, "update").mockReturnValue(pending.promise as never);
+    await act(async () => {
+      void dash().pushAdHoc({ title: "Tonight" });
+      void dash().pushAdHoc({ title: "Tonight" });
+    });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith({ title: "Tonight", expectTargetId: "b-9" });
+    await act(async () => pending.resolve({ success: true }));
+  });
+
+  it("undoes once while in flight", async () => {
+    const dash = mountProvider("b-1");
+    await waitFor(() => expect(dash().state).not.toBeNull());
+    const pending = deferred<{ success: boolean }>();
+    const undo = vi.spyOn(api.action, "undo").mockReturnValue(pending.promise as never);
+    await act(async () => {
+      void dash().undo();
+      void dash().undo();
+    });
+    expect(undo).toHaveBeenCalledTimes(1);
+    await act(async () => pending.resolve({ success: true }));
+  });
+});
+
+describe("a public question answered twice acts once", () => {
+  it("ConfirmPublic stays open and disabled until the action settles, then closes", async () => {
+    const pending = deferred<void>();
+    const onConfirm = vi.fn(() => pending.promise);
+    const onOpenChange = vi.fn();
+    render(<ConfirmPublic open onOpenChange={onOpenChange} title="Jumuah" onConfirm={onConfirm} />);
+    const make = screen.getByRole("button", { name: "Make public" });
+    act(() => {
+      make.click();
+      make.click();
+    });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect((screen.getByRole("button", { name: /Make public/ }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => pending.resolve());
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("ConfirmGoingPublic stays open and disabled until the action settles, then closes", async () => {
+    const pending = deferred<void>();
+    const onConfirm = vi.fn(() => pending.promise);
+    const onOpenChange = vi.fn();
+    render(
+      <ConfirmGoingPublic
+        open
+        onOpenChange={onOpenChange}
+        heading="Create it public?"
+        consequence="Anyone can find it."
+        keepLabel="Keep editing"
+        confirmLabel="Create public broadcast"
+        onConfirm={onConfirm}
+      />,
+    );
+    const create = screen.getByRole("button", { name: "Create public broadcast" });
+    act(() => {
+      create.click();
+      create.click();
+    });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    await act(async () => pending.resolve());
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});
+
+describe("a double press sends once", () => {
+  it("Ad-hoc: Push update twice pushes once", async () => {
+    const pending = deferred<boolean>();
+    const d = fakeDashboard();
+    (d.pushAdHoc as ReturnType<typeof vi.fn>).mockReturnValue(pending.promise);
+    render(
+      <WithDashboard value={d}>
+        <AdHocDialog open onOpenChange={vi.fn()} />
+      </WithDashboard>,
+    );
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Tonight" } });
+    fireEvent.change(screen.getByLabelText("Privacy"), { target: { value: "unlisted" } });
+    const push = screen.getByRole("button", { name: "Push update" });
+    act(() => {
+      push.click();
+      push.click();
+    });
+    expect(d.pushAdHoc).toHaveBeenCalledTimes(1);
+    await act(async () => pending.resolve(true));
+  });
+});

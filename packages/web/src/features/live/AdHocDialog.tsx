@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { describeTarget, type DashboardState } from "@app/shared";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +18,7 @@ import type { PrivacyStatus } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { isStaleBinding, streamOptionLabel } from "../../lib/streamBinding.js";
 import { ConfirmPublic } from "./ConfirmPublic.js";
+import { makesPublic } from "../../lib/presetLibrary.js";
 
 const INHERIT = "__inherit__";
 
@@ -56,17 +57,21 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const landing = d.state ? adHocLanding(d.state) : null;
 
   const [confirming, setConfirming] = useState(false);
-  // Pushing "public" onto a broadcast that is not public yet asks first, as Toggle privacy does.
-  const makesPublic = privacy === "public" && d.state?.status.privacyStatus !== "public";
+  // Pushing "public" asks first, by the same rule as Apply now (lib/presetLibrary.ts).
+  const asks = makesPublic(privacy, d.state, d.liveness);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    if (makesPublic) setConfirming(true);
+    if (asks) setConfirming(true);
     else void push();
   };
 
+  // One push at a time: a double press lands before React re-renders.
+  const pushingRef = useRef(false);
   const push = async () => {
+    if (pushingRef.current) return;
+    pushingRef.current = true;
     setPushing(true);
     const ok = await d.pushAdHoc({
       title: title.trim(),
@@ -75,6 +80,7 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
       ...(category !== INHERIT ? { category } : {}),
       ...(stream !== INHERIT ? { streamBoundId: stream } : {}),
     });
+    pushingRef.current = false;
     setPushing(false);
     if (ok) onOpenChange(false);
   };
@@ -172,7 +178,7 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           open={confirming}
           onOpenChange={setConfirming}
           title={d.state?.target.title ?? d.state?.status.title ?? null}
-          onConfirm={() => void push()}
+          onConfirm={push}
         />
       </DialogContent>
     </Dialog>

@@ -9,11 +9,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Spinner } from "@/components/ui/spinner";
+import { useConfirmOnce } from "../live/useConfirmOnce.js";
 
 /**
  * The question asked before a broadcast is created public, or edited to public (the dashboard's
  * rule, as in `features/live/ConfirmPublic.tsx`: going public is always confirmed). The safe
- * answer comes first and has the focus.
+ * answer comes first and has the focus. Once answered it stays open, disabled, until the action
+ * settles, so a second press cannot create or save twice.
  */
 export function ConfirmGoingPublic({
   open,
@@ -30,18 +33,22 @@ export function ConfirmGoingPublic({
   consequence: string;
   keepLabel: string;
   confirmLabel: string;
-  onConfirm: () => void;
+  onConfirm: () => unknown;
 }) {
+  const { busy, guardOpenChange, confirm } = useConfirmOnce(onConfirm, onOpenChange);
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={guardOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle className="break-words">{heading}</AlertDialogTitle>
           <AlertDialogDescription>{consequence}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>{keepLabel}</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>{confirmLabel}</AlertDialogAction>
+          <AlertDialogCancel disabled={busy}>{keepLabel}</AlertDialogCancel>
+          <AlertDialogAction disabled={busy} onClick={confirm}>
+            {busy && <Spinner data-icon="inline-start" />}
+            {confirmLabel}
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

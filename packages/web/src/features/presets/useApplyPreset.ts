@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { isolate } from "@app/shared";
 import { api, type Preset } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
@@ -18,15 +18,21 @@ export function useApplyPreset() {
   /** The preset waiting on the public question, if any. */
   const [confirming, setConfirming] = useState<Preset | null>(null);
 
+  // One apply at a time: a double press lands before React re-renders.
+  const sending = useRef(false);
+
   const send = async (preset: Preset) => {
+    if (sending.current) return;
+    sending.current = true;
     setApplyingId(preset.id);
     try {
-      const res = await api.action.preset(preset.id);
+      const res = await api.action.preset(preset.id, undefined, d.state?.status.broadcastId);
       if (res.success) flash(`Applied “${isolate(preset.title)}” to YouTube`);
       else flash(res.error?.message ?? "The preset was not applied.", "err");
     } catch (err) {
       flash(messageOf(err), "err");
     } finally {
+      sending.current = false;
       setApplyingId(null);
     }
   };
@@ -37,7 +43,7 @@ export function useApplyPreset() {
       openFill(preset);
       return;
     }
-    if (makesPublic(preset.privacyStatus, d.state)) setConfirming(preset);
+    if (makesPublic(preset.privacyStatus, d.state, d.liveness)) setConfirming(preset);
     else void send(preset);
   };
 
@@ -46,10 +52,9 @@ export function useApplyPreset() {
     start,
     confirming,
     /** The public question's answers. */
-    confirm: () => {
-      const preset = confirming;
-      setConfirming(null);
-      if (preset) void send(preset);
+    /** Settles when the apply has; the question stays open until then. */
+    confirm: async () => {
+      if (confirming) await send(confirming);
     },
     dismiss: () => setConfirming(null),
   };

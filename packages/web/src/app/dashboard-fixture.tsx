@@ -52,7 +52,7 @@ export function fakeDashboard(over: Partial<Dashboard> = {}): Dashboard {
     undoing: false,
     undo: vi.fn().mockResolvedValue(undefined),
     togglingPrivacy: false,
-    togglePrivacy: vi.fn().mockResolvedValue(undefined),
+    setPrivacy: vi.fn().mockResolvedValue(true),
     pushAdHoc: vi.fn().mockResolvedValue(true),
     categories: [],
     streams: [],

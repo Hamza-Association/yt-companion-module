@@ -230,21 +230,35 @@ describe("the editor form", () => {
 const state = (over: Partial<DashboardState["status"]> = {}, rest: Partial<DashboardState> = {}) =>
   ({
     status: { broadcastId: "b1", title: "t", privacyStatus: "unlisted", isLive: false, noTarget: false, ...over },
+    target: { state: "guessed" },
     busy: false,
     ...rest,
   }) as DashboardState;
 
 describe("makesPublic", () => {
-  it("is true only when a public preset lands on a target that is not public", () => {
-    expect(makesPublic("public", state({ privacyStatus: "unlisted" }))).toBe(true);
-    expect(makesPublic("public", state({ privacyStatus: "private" }))).toBe(true);
-    expect(makesPublic("public", state({ privacyStatus: "public" }))).toBe(false);
-    expect(makesPublic("unlisted", state({ privacyStatus: "private" }))).toBe(false);
+  const live = { kind: "live", receivedAt: 1 } as const;
+  const onAirPublic = (over: Partial<DashboardState["status"]> = {}, target = "live") =>
+    state({ privacyStatus: "public", isLive: true, ...over }, { target: { state: target } as DashboardState["target"] });
+
+  it("asks whenever the payload sets public and the cache cannot vouch for where it lands", () => {
+    expect(makesPublic("public", state({ privacyStatus: "unlisted" }), live)).toBe(true);
+    expect(makesPublic("public", state({ privacyStatus: "private" }), live)).toBe(true);
+    // A cached "public" on an upcoming target is not enough: the server resolves the target at write time.
+    expect(makesPublic("public", state({ privacyStatus: "public" }, { target: { state: "guessed" } as DashboardState["target"] }), live)).toBe(true);
+    expect(makesPublic("unlisted", state({ privacyStatus: "private" }), live)).toBe(false);
+  });
+
+  it("skips the question only for the public broadcast on air, read over live contact", () => {
+    expect(makesPublic("public", onAirPublic(), live)).toBe(false);
+    expect(makesPublic("public", onAirPublic(), { kind: "stale", receivedAt: 1 })).toBe(true);
+    expect(makesPublic("public", onAirPublic(), { kind: "lost", receivedAt: 1 })).toBe(true);
+    expect(makesPublic("public", onAirPublic({ isLive: false }), live)).toBe(true);
+    expect(makesPublic("public", onAirPublic({}, "pinned"), live)).toBe(true);
   });
 
   it("asks when the target's privacy is not known", () => {
-    expect(makesPublic("public", state({ privacyStatus: null }))).toBe(true);
-    expect(makesPublic("public", null)).toBe(true);
+    expect(makesPublic("public", state({ privacyStatus: null }), live)).toBe(true);
+    expect(makesPublic("public", null, live)).toBe(true);
   });
 });
 

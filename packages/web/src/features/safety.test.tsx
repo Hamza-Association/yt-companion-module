@@ -31,9 +31,9 @@ describe("making a broadcast public asks first", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/Make .*public\?/)).toBeTruthy();
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Keep it as it is" }));
-    expect(d.togglePrivacy).not.toHaveBeenCalled();
+    expect(d.setPrivacy).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Make public" }));
-    expect(d.togglePrivacy).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(d.setPrivacy).toHaveBeenCalledWith("public"));
   });
 
   it("changes nothing when the operator keeps it as it is", async () => {
@@ -41,7 +41,7 @@ describe("making a broadcast public asks first", () => {
     show(<OnAirActions />, d);
     fireEvent.click(screen.getByRole("button", { name: "Toggle privacy" }));
     fireEvent.click(await screen.findByRole("button", { name: "Keep it as it is" }));
-    expect(d.togglePrivacy).not.toHaveBeenCalled();
+    expect(d.setPrivacy).not.toHaveBeenCalled();
   });
 
   it("makes a public broadcast private in one press: that direction is the safe one", () => {
@@ -49,7 +49,7 @@ describe("making a broadcast public asks first", () => {
     show(<OnAirActions />, d);
     fireEvent.click(screen.getByRole("button", { name: "Toggle privacy" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(d.togglePrivacy).toHaveBeenCalledTimes(1);
+    expect(d.setPrivacy).toHaveBeenCalledWith("private");
   });
 
   it("says why an action cannot be pressed, as the button's description", () => {

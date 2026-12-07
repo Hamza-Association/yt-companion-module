@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BroadcastListEntry } from "@app/shared";
 import { fakeDashboard, WithDashboard } from "../../app/dashboard-fixture.js";
@@ -138,6 +138,19 @@ describe("saving", () => {
     await waitFor(() => expect(edit).toHaveBeenCalledWith("b1", { title: "درس الفقه: أحكام الزكاة" }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(api.broadcasts.list).toHaveBeenCalled();
+  });
+
+  it("saves once from a double press", async () => {
+    vi.spyOn(api.broadcasts, "editable").mockResolvedValue(view());
+    const edit = vi.spyOn(api.broadcasts, "edit").mockReturnValue(new Promise(() => {}) as never);
+    show();
+    fireEvent.change(await titleInput(), { target: { value: "درس الفقه: أحكام الزكاة" } });
+    const save = saveButton();
+    act(() => {
+      save.click();
+      save.click();
+    });
+    expect(edit).toHaveBeenCalledTimes(1);
   });
 
   it("will not save a broadcast without a title", async () => {

@@ -130,7 +130,8 @@ describe("Apply now", () => {
     const ok = vi.spyOn(toast, "success");
     withLibrary([preset()]);
     fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
-    await waitFor(() => expect(run).toHaveBeenCalledWith("isha"));
+    // With the broadcast it was decided on, so the server refuses if the target moved.
+    await waitFor(() => expect(run).toHaveBeenCalledWith("isha", undefined, "b1"));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     await waitFor(() => expect(ok).toHaveBeenCalledWith("Applied “⁨صلاة العشاء⁩” to YouTube", expect.anything()));
   });
@@ -151,12 +152,21 @@ describe("Apply now", () => {
     await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   });
 
-  it("does not ask when the target is public already", async () => {
+  it("does not ask when the public broadcast on air is the target, read over live contact", async () => {
     const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
-    withLibrary([preset({ privacyStatus: "public" })], fakeDashboard({ state: fakeState({ status: { privacyStatus: "public" } }) }));
+    const onAir = fakeState({ status: { privacyStatus: "public", isLive: true }, target: { state: "live", label: "On air", title: "Jumuah" } as never });
+    withLibrary([preset({ privacyStatus: "public" })], fakeDashboard({ state: onAir }));
     fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
     await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("asks when a cached public target is not the one on air: the server resolves it at write time", async () => {
+    const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
+    withLibrary([preset({ privacyStatus: "public" })], fakeDashboard({ state: fakeState({ status: { privacyStatus: "public" } }) }));
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("reports a refusal in the server's words", async () => {

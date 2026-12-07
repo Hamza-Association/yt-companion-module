@@ -101,6 +101,8 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
   const answer = useRef<((go: boolean) => void) | null>(null);
   const stateRef = useRef(d.state);
   stateRef.current = d.state;
+  const livenessRef = useRef(d.liveness);
+  livenessRef.current = d.liveness;
 
   const settle = (go: boolean) => {
     answer.current?.(go);
@@ -119,7 +121,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
   const fromCompanion = session?.origin.kind === "request";
 
   const confirmApply = (p: Preset) => () => {
-    if (!makesPublic(p.privacyStatus, stateRef.current)) return Promise.resolve(true);
+    if (!makesPublic(p.privacyStatus, stateRef.current, livenessRef.current)) return Promise.resolve(true);
     return new Promise<boolean>((resolve) => {
       answer.current = resolve;
       setAsking(true);
@@ -127,7 +129,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
   };
 
   const apply = (p: Preset, request: boolean) => async (vars: Record<string, string>) => {
-    const outcome = await applyPresetVars(p.id, vars);
+    const outcome = await applyPresetVars(p.id, vars, stateRef.current?.status.broadcastId);
     if (outcome === "applied") {
       const title = resolvePresetText(p, vars).title || p.title;
       flash(request ? "Preset applied to YouTube" : `Applied “${isolate(title)}” to YouTube`);

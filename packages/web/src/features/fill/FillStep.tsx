@@ -101,9 +101,14 @@ export function TemplateText({ text }: { text: string }) {
  * Applies a preset with the values typed, and reads the answer. The action routes answer 200 with
  * `success: false` for a refusal, so a resolved request is not yet a success.
  */
-export async function applyPresetVars(presetId: string, vars: Record<string, string>): Promise<FillApplyOutcome> {
+export async function applyPresetVars(
+  presetId: string,
+  vars: Record<string, string>,
+  /** The broadcast the operator decided on; the server refuses if the target moved (dashboard only). */
+  expectTargetId?: string | null,
+): Promise<FillApplyOutcome> {
   try {
-    const res = await api.action.preset(presetId, vars);
+    const res = await api.action.preset(presetId, vars, expectTargetId);
     if (res.success) return "applied";
     return { error: res.error?.message ?? "The preset was not applied." };
   } catch (err) {

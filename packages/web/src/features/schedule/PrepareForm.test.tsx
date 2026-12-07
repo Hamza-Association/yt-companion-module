@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeDashboard, fakeState, WithDashboard } from "../../app/dashboard-fixture.js";
 import type { Dashboard } from "../../app/dashboard.js";
@@ -156,6 +156,22 @@ describe("from a preset", () => {
 });
 
 describe("creating", () => {
+  it("creates once from a double press", async () => {
+    let settle!: (v: unknown) => void;
+    const prepare = vi.spyOn(api.broadcasts, "prepare").mockReturnValue(new Promise((r) => (settle = r)) as never);
+    show();
+    fireEvent.change(titleInput(), { target: { value: "Friday service" } });
+    fireEvent.change(privacySelect(), { target: { value: "unlisted" } });
+    chooseStart();
+    const button = createButton();
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    await act(async () => settle({ prepared: record(), quotaUnits: 2, warning: null }));
+  });
+
   it("asks before creating a public broadcast, with Keep editing focused, and sends nothing until confirmed", async () => {
     const prepare = vi.spyOn(api.broadcasts, "prepare").mockResolvedValue({ prepared: record(), quotaUnits: 2, warning: null });
     show();

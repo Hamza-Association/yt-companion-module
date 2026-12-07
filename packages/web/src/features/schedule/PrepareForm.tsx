@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Ban, CirclePause, Plus, Power, TriangleAlert } from "lucide-react";
 import { canCreateBroadcasts, isolate } from "@app/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -73,6 +73,7 @@ export function PrepareForm({
   const [draft, setDraft] = useState<PrepareDraft>(EMPTY_DRAFT);
   const [startStatus, setStartStatus] = useState<FieldStatus>("empty");
   const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
   const [confirming, setConfirming] = useState(false);
   const [refusal, setRefusal] = useState<{ message: string; code: string | null } | null>(null);
   const [retiring, setRetiring] = useState(false);
@@ -109,6 +110,9 @@ export function PrepareForm({
   };
 
   const create = async () => {
+    // One create at a time: a double press would put two broadcasts on the key.
+    if (creatingRef.current) return;
+    creatingRef.current = true;
     setCreating(true);
     setRefusal(null);
     setRetireOutcome(null);
@@ -133,6 +137,7 @@ export function PrepareForm({
       setRefusal({ message, code: err instanceof ApiError ? err.code : null });
       announce(message, "polite");
     } finally {
+      creatingRef.current = false;
       setCreating(false);
     }
   };
@@ -375,7 +380,7 @@ export function PrepareForm({
         consequence="Anyone can find it on the channel and open its link as soon as it is created, and it airs publicly when OBS starts."
         keepLabel="Keep editing"
         confirmLabel="Create public broadcast"
-        onConfirm={() => void create()}
+        onConfirm={create}
       />
     </Card>
   );

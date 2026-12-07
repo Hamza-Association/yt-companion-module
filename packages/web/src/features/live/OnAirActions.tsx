@@ -42,8 +42,10 @@ export function OnAirActions() {
         : noTarget
           ? "No broadcast to change — prepare one on Schedule, or go live"
           : null;
-  // Toggle flips private <-> public; anything not already public becomes public, so it asks first.
-  const goesPublic = s?.status.privacyStatus !== "public";
+  // The privacy the press sets, decided here and sent as such: public becomes private, anything
+  // else (or not known) becomes public, which asks first. The server's own toggle is never used.
+  const privacyNow = s?.status.privacyStatus ?? null;
+  const goesPublic = privacyNow !== "public";
 
   const adHocReason = !s
     ? "Waiting for the connection…"
@@ -80,15 +82,17 @@ export function OnAirActions() {
           reason={privacyReason}
           hint={
             goesPublic
-              ? "Flip the live target between private and public. It is not public now, so this asks before making it public."
-              : "Flip the live target between private and public. It is public now, so this makes it private."
+              ? privacyNow
+                ? "Makes the target public. It is not public now, so this asks before making it public."
+                : "Makes the target public. Its privacy is not known yet, so this asks before making it public."
+              : "Makes the target private. It is public now."
           }
           button={
             <Button
               variant="outline"
               className="w-full"
               disabled={!!privacyReason || d.togglingPrivacy}
-              onClick={() => (goesPublic ? setConfirming(true) : void d.togglePrivacy())}
+              onClick={() => (goesPublic ? setConfirming(true) : void d.setPrivacy("private"))}
             >
               {d.togglingPrivacy ? <Spinner data-icon="inline-start" /> : <Eye data-icon="inline-start" aria-hidden />}
               {ACTION_GLOSSARY.privacyToggle.label}
@@ -112,7 +116,7 @@ export function OnAirActions() {
         open={confirming}
         onOpenChange={setConfirming}
         title={s?.target.title ?? s?.status.title ?? null}
-        onConfirm={() => void d.togglePrivacy()}
+        onConfirm={() => d.setPrivacy("public")}
       />
     </Card>
   );

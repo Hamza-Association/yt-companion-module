@@ -175,7 +175,7 @@ describe("applying from the step", () => {
     host(request("r1"));
     fireEvent.change(await screen.findByLabelText("lesson"), { target: { value: "12" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
-    await waitFor(() => expect(run).toHaveBeenCalledWith("fiqh", { lesson: "12" }));
+    await waitFor(() => expect(run).toHaveBeenCalledWith("fiqh", { lesson: "12" }, "b1"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(ok).toHaveBeenCalledWith("Preset applied to YouTube", expect.anything());
   });
@@ -196,7 +196,7 @@ describe("applying from the step", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
-    await waitFor(() => expect(run).toHaveBeenCalledWith("fiqh", { lesson: "12" }));
+    await waitFor(() => expect(run).toHaveBeenCalledWith("fiqh", { lesson: "12" }, "b1"));
   });
 
   it("is unavailable while the API is paused, and says why", async () => {

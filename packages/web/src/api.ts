@@ -561,10 +561,18 @@ export const api = {
     };
   },
   action: {
-    preset: (presetId: string, vars?: Record<string, string>) =>
+    /**
+     * `expectTargetId` is the broadcast the operator decided on: the server refuses with
+     * TARGET_CHANGED, writing nothing, when the target it resolves at write time is another one.
+     */
+    preset: (presetId: string, vars?: Record<string, string>, expectTargetId?: string | null) =>
       req<PresetActionResult>("/api/dashboard/action/preset", {
         method: "POST",
-        body: JSON.stringify(vars && Object.keys(vars).length > 0 ? { presetId, vars } : { presetId }),
+        body: JSON.stringify({
+          presetId,
+          ...(vars && Object.keys(vars).length > 0 ? { vars } : {}),
+          ...(expectTargetId ? { expectTargetId } : {}),
+        }),
       }),
     update: (payload: {
       title: string;
@@ -572,20 +580,24 @@ export const api = {
       privacyStatus?: PrivacyStatus;
       category?: string | null;
       streamBoundId?: string | null;
+      expectTargetId?: string;
     }) =>
       req<{ success: boolean; error?: { message: string } }>("/api/dashboard/action/update", {
         method: "POST",
         body: JSON.stringify(payload),
       }),
-    /** On success the reply carries the broadcast as it now stands, so the message can name the result. */
-    privacy: (status?: PrivacyStatus) =>
+    /**
+     * Sets an explicit privacy, never the server's toggle: the dashboard asks about the privacy it
+     * will set, so it sends that one. On success the reply carries the broadcast as it now stands.
+     */
+    privacy: (status: PrivacyStatus, expectTargetId?: string | null) =>
       req<{
         success: boolean;
         error?: { message: string };
         status?: { title: string | null; privacyStatus: string | null; isLive: boolean };
       }>("/api/dashboard/action/privacy", {
         method: "POST",
-        body: JSON.stringify(status ? { status } : { mode: "toggle" }),
+        body: JSON.stringify({ status, ...(expectTargetId ? { expectTargetId } : {}) }),
       }),
     undo: () =>
       req<{ success: boolean; error?: { message: string } }>("/api/dashboard/action/undo", {

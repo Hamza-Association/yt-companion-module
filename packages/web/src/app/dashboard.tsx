@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   api,
   type AppInfo,
@@ -54,7 +54,11 @@ export interface Dashboard {
   undoing: boolean;
   undo: () => Promise<void>;
   togglingPrivacy: boolean;
-  togglePrivacy: () => Promise<void>;
+  /**
+   * Sets the target's privacy to `status`, the one the operator was asked about. Sends the
+   * broadcast they decided on, so the server refuses rather than writing to another one.
+   */
+  setPrivacy: (status: PrivacyStatus) => Promise<boolean>;
   pushAdHoc: (payload: AdHocPayload) => Promise<boolean>;
 
   categories: Category[];
@@ -208,22 +212,58 @@ export function DashboardProvider({
     [apply],
   );
 
-  const undo = useCallback(async () => {
-    setUndoing(true);
-    await run(() => api.action.undo(), "Reverted to previous state");
-    setUndoing(false);
-  }, []);
+  // The broadcast the operator is looking at when they press: sent with each write so the server
+  // refuses one that would land somewhere else (the target can move between the read and the write).
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const expectTarget = () => stateRef.current?.status.broadcastId ?? null;
 
-  const togglePrivacy = useCallback(async () => {
-    setTogglingPrivacy(true);
-    // Say the result and the broadcast, not that something was toggled.
-    await run(() => api.action.privacy(), (res) => privacyChangedMessage(res.status ?? null));
-    setTogglingPrivacy(false);
-  }, []);
+  // A write already on its way is not sent again: a double press lands before React re-renders.
+  const inFlight = useRef({ undo: false, privacy: false, adHoc: false });
+  const once = useCallback(
+    async <T,>(key: keyof typeof inFlight.current, fallback: T, call: () => Promise<T>): Promise<T> => {
+      if (inFlight.current[key]) return fallback;
+      inFlight.current[key] = true;
+      try {
+        return await call();
+      } finally {
+        inFlight.current[key] = false;
+      }
+    },
+    [],
+  );
+
+  const undo = useCallback(
+    () =>
+      once("undo", undefined, async () => {
+        setUndoing(true);
+        await run(() => api.action.undo(), "Reverted to previous state");
+        setUndoing(false);
+      }),
+    [once],
+  );
+
+  const setPrivacy = useCallback(
+    (status: PrivacyStatus) =>
+      once("privacy", false, async () => {
+        setTogglingPrivacy(true);
+        try {
+          // Say the result and the broadcast, not that something was toggled.
+          return await run(() => api.action.privacy(status, expectTarget()), (res) => privacyChangedMessage(res.status ?? null));
+        } finally {
+          setTogglingPrivacy(false);
+        }
+      }),
+    [once],
+  );
 
   const pushAdHoc = useCallback(
-    (payload: AdHocPayload) => run(() => api.action.update(payload), "Ad-hoc update pushed"),
-    [],
+    (payload: AdHocPayload) =>
+      once("adHoc", false, () => {
+        const target = expectTarget();
+        return run(() => api.action.update({ ...payload, ...(target ? { expectTargetId: target } : {}) }), "Ad-hoc update pushed");
+      }),
+    [once],
   );
 
   // Keep the override honest: once the pushed value matches it, it has done its job.
@@ -250,7 +290,7 @@ export function DashboardProvider({
       undoing,
       undo,
       togglingPrivacy,
-      togglePrivacy,
+      setPrivacy,
       pushAdHoc,
       categories,
       streams,
@@ -277,7 +317,7 @@ export function DashboardProvider({
       undoing,
       undo,
       togglingPrivacy,
-      togglePrivacy,
+      setPrivacy,
       pushAdHoc,
       categories,
       streams,

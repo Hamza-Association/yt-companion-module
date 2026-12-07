@@ -2,6 +2,7 @@ import type { BaseUrlInfo } from "@app/shared";
 import type { Category, DashboardState, DefaultSettings, Preset, PresetInput, PrivacyStatus, StreamInfo } from "../api.js";
 import { buildFillUrl } from "./fillRoute.js";
 import { bindingLabel, isStaleBinding } from "./streamBinding.js";
+import type { Liveness } from "./liveness.js";
 
 /**
  * The preset library's small decisions (spec 4.10, 4.11, 7.2), out of the components so they can
@@ -167,11 +168,20 @@ export function presetInputOf(form: EditorForm): PresetInput {
 }
 
 /**
- * Applying a public preset to a target that is not public makes it public, so it asks first, as
- * every other way to go public does. A privacy the app does not know yet asks too.
+ * Whether sending `privacy` asks first. Anything that sets public asks, as every other way to go
+ * public does, unless the cache can vouch for where it lands: contact is live and the write goes to
+ * the broadcast on air, which is already public. The cached privacy alone is not enough: it can be a
+ * minute old (more while contact is lost), and the server resolves the target at write time.
  */
-export function makesPublic(privacy: PrivacyStatus, state: DashboardState | null): boolean {
-  return privacy === "public" && state?.status.privacyStatus !== "public";
+export function makesPublic(privacy: PrivacyStatus | undefined, state: DashboardState | null, liveness: Liveness): boolean {
+  if (privacy !== "public") return false;
+  const vouched =
+    liveness.kind === "live" &&
+    state !== null &&
+    state.target.state === "live" &&
+    state.status.isLive &&
+    state.status.privacyStatus === "public";
+  return !vouched;
 }
 
 /**

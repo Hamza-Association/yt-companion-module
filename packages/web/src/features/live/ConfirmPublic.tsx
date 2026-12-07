@@ -8,12 +8,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Spinner } from "@/components/ui/spinner";
 import { Bidi } from "@/components/bidi";
+import { useConfirmOnce } from "./useConfirmOnce.js";
 
 /**
  * The question asked before anything here makes a broadcast public. Public is the one change an
  * audience sees at once and that a later "undo" cannot take back from whoever already saw it, so
- * it is never one press. "Keep it as it is" has focus.
+ * it is never one press. "Keep it as it is" has focus. Once answered it stays open, disabled, until
+ * the change settles, so a second press cannot send it again.
  */
 export function ConfirmPublic({
   open,
@@ -25,10 +28,11 @@ export function ConfirmPublic({
   onOpenChange: (open: boolean) => void;
   /** The broadcast it acts on, when the app knows it. */
   title: string | null;
-  onConfirm: () => void;
+  onConfirm: () => unknown;
 }) {
+  const { busy, guardOpenChange, confirm } = useConfirmOnce(onConfirm, onOpenChange);
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={guardOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
@@ -45,8 +49,11 @@ export function ConfirmPublic({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Keep it as it is</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>Make public</AlertDialogAction>
+          <AlertDialogCancel disabled={busy}>Keep it as it is</AlertDialogCancel>
+          <AlertDialogAction disabled={busy} onClick={confirm}>
+            {busy && <Spinner data-icon="inline-start" />}
+            Make public
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

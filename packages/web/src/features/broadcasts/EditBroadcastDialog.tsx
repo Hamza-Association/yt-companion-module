@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useId, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Lock, RotateCw, TriangleAlert } from "lucide-react";
 import { isolate, setupLock, type BroadcastListEntry } from "@app/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -172,6 +172,7 @@ function EditForm({
   const [startStatus, setStartStatus] = useState<FieldStatus>(view.scheduledStartTime ? "complete" : "empty");
   const [endStatus, setEndStatus] = useState<FieldStatus>(view.scheduledEndTime ? "complete" : "empty");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -190,6 +191,9 @@ function EditForm({
   };
 
   const save = async () => {
+    // One save at a time: a double press lands before React re-renders.
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     onBusy(true);
     setError(null);
@@ -206,6 +210,7 @@ function EditForm({
       // again and keep what the operator typed, so only what did not land still reads as changed.
       await reread();
     } finally {
+      savingRef.current = false;
       setSaving(false);
       onBusy(false);
       // Either way the channel may have changed: the list reads it again.
@@ -412,7 +417,7 @@ function EditForm({
         consequence="Anyone can find and watch it on YouTube as soon as this is saved."
         keepLabel="Keep it as it is"
         confirmLabel="Save and make public"
-        onConfirm={() => void save()}
+        onConfirm={save}
       />
     </form>
   );
