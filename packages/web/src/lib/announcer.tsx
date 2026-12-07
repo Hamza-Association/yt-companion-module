@@ -62,6 +62,12 @@ function pump() {
 export function announce(message: string, politeness: Politeness = "polite", key?: string): void {
   if (!message) return;
   const queue = queues[politeness];
+  // A status that moved to the other region (a step that became a refusal) leaves nothing unread
+  // behind there: its old wording is stale, and would be read after the new one.
+  if (key !== undefined) {
+    const other = politeness === "polite" ? "assertive" : "polite";
+    queues[other] = queues[other].filter((w) => w.key !== key);
+  }
   // A status that changed again before it was read is read as it now stands, in its place.
   const own = key === undefined ? undefined : queue.find((w) => w.key === key);
   if (own) own.message = message;

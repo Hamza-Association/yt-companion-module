@@ -85,6 +85,25 @@ describe("announce", () => {
     expect(polite()).toBe("Applied “Jumuah”");
   });
 
+  it("drops a status's unread wording from the other region when it changes politeness", () => {
+    function Phase({ text, urgent }: { text: string; urgent: boolean }) {
+      useAnnouncement(text, urgent ? "assertive" : "polite");
+      return null;
+    }
+    act(() => announce("Preset saved"));
+    const { rerender } = render(<Phase text="Applying “Jumuah”…" urgent={false} />);
+    rerender(<Phase text="The preset was not applied" urgent />);
+    advance(60);
+    expect(polite()).toBe("Preset saved");
+    advance(1_600);
+    expect(assertive()).toBe("The preset was not applied");
+    // "Applying…" was never read and is stale: it is not read after the refusal.
+    advance(1_600);
+    expect(polite()).toBe("Preset saved");
+    advance(10_000);
+    expect(polite()).toBe("");
+  });
+
   it("clears a sentence a while after it was read, so old news is not found there later", () => {
     act(() => announce("Preset saved"));
     advance(60);
