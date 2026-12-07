@@ -300,7 +300,7 @@ describe("ActionRunner target precondition (expectTargetId)", () => {
     const cache = new StateCache(yt, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
     const logger = new Logger();
     const runner = new ActionRunner(yt, store, cache, undefined, logger);
-    return { current, writes, runner, logger };
+    return { current, writes, runner, logger, cache };
   }
 
   const preset: Preset = {
@@ -383,6 +383,42 @@ describe("ActionRunner target precondition (expectTargetId)", () => {
     );
     await vi.waitFor(() => expect(store.get().cache.status.broadcastId).toBe("bc2"));
     expect(c.writes).toEqual([]);
+  });
+
+  it("starts one refresh for refusals in a row while it is in flight, and a new one after it", async () => {
+    // A forced refresh chains a fresh run behind any in flight, so each refusal used to queue one
+    // more: a few quick presses on a stale dashboard meant a run of full channel reads.
+    const c = channel();
+    let finish: () => void = () => {};
+    const refresh = vi.spyOn(c.cache, "refresh").mockImplementation(
+      () => new Promise<void>((r) => (finish = r)),
+    );
+    for (let i = 0; i < 3; i++) {
+      await expect(
+        c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc1" }),
+      ).rejects.toMatchObject(refused);
+    }
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledWith({ force: true });
+
+    finish();
+    await vi.waitFor(async () => {
+      await expect(
+        c.runner.runPrivacy({ status: "private", expectTargetId: "bc1" }),
+      ).rejects.toMatchObject(refused);
+      expect(refresh).toHaveBeenCalledTimes(2);
+    });
+    expect(c.writes).toEqual([]);
+  });
+
+  it("starts the next refresh after a refusal's refresh has failed", async () => {
+    const c = channel();
+    const refresh = vi.spyOn(c.cache, "refresh").mockRejectedValueOnce(new Error("offline"));
+    await expect(c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc1" })).rejects.toThrow();
+    await vi.waitFor(async () => {
+      await expect(c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc1" })).rejects.toThrow();
+      expect(refresh).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("says on the activity feed that the press was refused, as a warning", async () => {

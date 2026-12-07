@@ -148,6 +148,13 @@ export class ActionRunner {
    * newer one.
    */
   private lastAppliedAt: number | null = null;
+  /**
+   * The forced refresh a TARGET_CHANGED refusal started, while it runs. A forced refresh chains a
+   * fresh run behind any in flight, so without this each refusal in a quick run of presses would
+   * queue one more full channel read. A refusal while it runs joins it: it was started after the
+   * target moved, so it already reads what the next push needs.
+   */
+  private refusalRefresh: Promise<void> | null = null;
 
   constructor(
     private readonly yt: youtube_v3.Youtube,
@@ -417,8 +424,13 @@ export class ActionRunner {
       if (opts.expectTargetId !== undefined && target.id !== opts.expectTargetId) {
         // The caller's picture is stale, and until a refresh lands it would send the same id and
         // be refused again. Not awaited: a refresh can queue a replay behind this very action,
-        // which holds the queue until it returns.
-        void this.cache.refresh({ force: true }).catch(() => {});
+        // which holds the queue until it returns. One at a time (see refusalRefresh).
+        this.refusalRefresh ??= this.cache
+          .refresh({ force: true })
+          .catch(() => {})
+          .finally(() => {
+            this.refusalRefresh = null;
+          });
         throw new AppError("TARGET_CHANGED");
       }
       const current = await getBroadcast(this.yt, target.id);
