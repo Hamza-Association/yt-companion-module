@@ -12,6 +12,7 @@ export type ErrorCode =
   | "BUSY_TRY_AGAIN"
   | "NO_UNDO_AVAILABLE"
   | "TARGET_CHANGED"
+  | "UNDO_TARGET_CHANGED"
   | "SERVICE_DISABLED"
   | "YOUTUBE_ERROR"
   | "NETWORK_ERROR"
@@ -50,6 +51,11 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   // which shows it as it is: the operator looks at the new target and presses again if it is
   // right.
   TARGET_CHANGED: "The target changed — check and press again.",
+
+  // The undo point belongs to a broadcast that is no longer the target. Refused rather than
+  // applied to whatever resolves now: the point holds that broadcast's privacy, and a show's
+  // "public" written onto a private test broadcast is exactly what must never happen.
+  UNDO_TARGET_CHANGED: "Undo was for a broadcast that is no longer the target — nothing changed",
   SERVICE_DISABLED: "The YouTube API is switched off from the dashboard — re-enable it to run actions",
   YOUTUBE_ERROR: "YouTube API request failed",
   NETWORK_ERROR:

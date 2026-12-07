@@ -68,6 +68,10 @@ describe("snapshotOf (undo capture)", () => {
   it("captures no category when the change leaves it alone — undo then never writes one", () => {
     expect(snapshotOf(broadcast).payload).not.toHaveProperty("category");
   });
+
+  it("names the broadcast it was read from, so undo can only ever land back there", () => {
+    expect(snapshotOf(broadcast).targetId).toBe("v1");
+  });
 });
 
 describe("mergePending (latch accumulation while idle)", () => {
@@ -429,10 +433,13 @@ describe("ActionRunner target precondition (expectTargetId)", () => {
   });
 
   /** An undo point as a press on the live broadcast would have left it. */
+  // Saved on bc2, the channel's live broadcast, so the point's own check (#87) passes and only
+  // the caller's expectTargetId is under test here.
   const undoPoint = {
     payload: { title: "Before", description: "", privacyStatus: "public" as const },
     label: "Before",
     capturedAt: "2026-12-07T10:00:00.000Z",
+    targetId: "bc2",
   };
 
   it("refuses an undo aimed at another broadcast, writing nothing and keeping the undo point", async () => {
@@ -774,5 +781,171 @@ describe("ActionRunner.runUndo — the category", () => {
 
     expect(undo.calls).not.toContain("videos.update");
     expect(undo.units).toBe(3);
+  });
+});
+
+/**
+ * Undo is tied to the broadcast its point was saved on. Before, the point carried no broadcast
+ * and undo wrote it onto whatever resolved next — so a title fix on a public show, undone after
+ * the show ended, made the private test broadcast behind it public.
+ */
+describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", () => {
+  let store: JsonStore;
+  let dir: string;
+  let broadcasts: Record<string, youtube_v3.Schema$LiveBroadcast>;
+  /** Every broadcast write YouTube received, in order. */
+  let writes: youtube_v3.Schema$LiveBroadcast[];
+  /** Every YouTube call of any kind, so "refused before YouTube" can be checked. */
+  let calls: number;
+
+  const UPCOMING = new Set(["created", "ready", "testing"]);
+
+  function yt(): youtube_v3.Youtube {
+    return {
+      liveBroadcasts: {
+        list: async (p: youtube_v3.Params$Resource$Livebroadcasts$List) => {
+          calls++;
+          const all = Object.values(broadcasts);
+          const items = p.id
+            ? all.filter((b) => (p.id as string[]).includes(b.id!))
+            : p.broadcastStatus === "active"
+              ? all.filter((b) => b.status?.lifeCycleStatus === "live")
+              : p.broadcastStatus === "upcoming"
+                ? all.filter((b) => UPCOMING.has(b.status?.lifeCycleStatus ?? ""))
+                : [];
+          return { data: { items: structuredClone(items) } };
+        },
+        update: async (p: youtube_v3.Params$Resource$Livebroadcasts$Update) => {
+          calls++;
+          const body = p.requestBody as youtube_v3.Schema$LiveBroadcast;
+          writes.push(body);
+          broadcasts[body.id!] = structuredClone(body);
+          return { data: body };
+        },
+        bind: async () => {
+          calls++;
+          return { data: {} };
+        },
+      },
+    } as unknown as youtube_v3.Youtube;
+  }
+
+  let logger: Logger;
+
+  function runner(): ActionRunner {
+    const client = yt();
+    const cache = new StateCache(client, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    return new ActionRunner(client, store, cache, undefined, logger);
+  }
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "runner-undo-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    writes = [];
+    calls = 0;
+    logger = new Logger();
+    broadcasts = {
+      bc1: {
+        id: "bc1",
+        snippet: { title: "Jumu'ah Khutbah", description: "Live from the masjid" },
+        status: { lifeCycleStatus: "live", privacyStatus: "public" },
+        contentDetails: { boundStreamId: "stream-main" },
+      },
+      bc2: {
+        id: "bc2",
+        snippet: {
+          title: "Test stream",
+          description: "Checking the encoder",
+          scheduledStartTime: new Date(Date.now() + 2 * 3600_000).toISOString(),
+        },
+        status: { lifeCycleStatus: "ready", privacyStatus: "private" },
+        contentDetails: { boundStreamId: "stream-main" },
+      },
+    };
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it("refuses to write a public show's undo point onto the private test broadcast that follows it", async () => {
+    const r = runner();
+    await r.runUpdate({ title: "Jumu'ah Khutbah — the imam's name fixed" });
+    expect(store.get().cache.undoSnapshot?.payload.privacyStatus).toBe("public");
+    // The show ends; the private test broadcast is what resolves now.
+    broadcasts.bc1.status!.lifeCycleStatus = "complete";
+    const before = writes.length;
+
+    const err = await r.runUndo().catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(AppError);
+    expect((err as AppError).code).toBe("UNDO_TARGET_CHANGED");
+    expect((err as AppError).message).toContain("Jumu'ah Khutbah");
+    expect((err as AppError).message).toContain("nothing changed");
+    expect(writes.length).toBe(before);
+    expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+    expect(broadcasts.bc2.snippet?.title).toBe("Test stream");
+    // Said on the activity feed as the safety check it is — a warning, not a red failure.
+    expect(logger.list()[0]).toMatchObject({ level: "warn", code: "UNDO_TARGET_CHANGED" });
+  });
+
+  it("keeps the refused point, which can still only ever land on its own broadcast", async () => {
+    const r = runner();
+    await r.runUpdate({ title: "Changed on the show" });
+    broadcasts.bc1.status!.lifeCycleStatus = "complete";
+    await r.runUndo().catch(() => undefined);
+
+    expect(store.get().cache.undoSnapshot?.targetId).toBe("bc1");
+  });
+
+  it("still undoes on the broadcast the change was made to", async () => {
+    const r = runner();
+    await r.runUpdate({ title: "Mistake", privacyStatus: "unlisted" });
+
+    const result = await r.runUndo();
+
+    expect(result.target.id).toBe("bc1");
+    expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+    expect(broadcasts.bc1.status?.privacyStatus).toBe("public");
+    expect(writes.every((w) => w.id === "bc1")).toBe(true);
+    // Undo saves its own point on the same broadcast, so pressing it again still lands there.
+    expect(store.get().cache.undoSnapshot?.targetId).toBe("bc1");
+  });
+
+  it("treats a point saved before points named their broadcast as nothing to undo, before asking YouTube", async () => {
+    await store.update((s) => {
+      s.cache.undoSnapshot = {
+        payload: { title: "Jumu'ah Khutbah", privacyStatus: "public" },
+        label: "Jumu'ah Khutbah",
+        capturedAt: new Date().toISOString(),
+      };
+    });
+
+    const err = await runner().runUndo().catch((e: unknown) => e);
+
+    expect((err as AppError).code).toBe("NO_UNDO_AVAILABLE");
+    expect(calls).toBe(0);
+    expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+  });
+
+  it("still loads a store holding a point saved before points named their broadcast", async () => {
+    const file = path.join(dir, "old-store.json");
+    const old = {
+      cache: {
+        undoSnapshot: {
+          payload: { title: "Old", privacyStatus: "public" },
+          label: "Old",
+          capturedAt: "2026-11-01T18:00:00.000Z",
+        },
+      },
+    };
+    await fs.writeFile(file, JSON.stringify(old));
+    const loaded = new JsonStore(file);
+
+    await loaded.init();
+
+    expect(loaded.get().cache.undoSnapshot?.label).toBe("Old");
+    expect(loaded.get().cache.undoSnapshot?.targetId).toBeUndefined();
   });
 });

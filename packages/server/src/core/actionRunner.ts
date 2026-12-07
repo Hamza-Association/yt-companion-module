@@ -40,6 +40,10 @@ const PRIVACY_VALUES: readonly string[] = ["public", "unlisted", "private"];
  * rest, with `videos.update` as the fallback (PRD-18). Absent when the change leaves the category
  * as it is, so undoing that change never writes a category — which on a channel where the
  * fallback is needed would be 51 units for nothing.
+ *
+ * `targetId` is the broadcast these were read from. applyPayload GETs exactly the target it
+ * resolved and writes back to it, so this is also the broadcast the change lands on — and the
+ * only one undo will ever write this point to.
  */
 export function snapshotOf(current: BroadcastResource, replacedCategory?: string): UndoSnapshot {
   const privacy = current.status?.privacyStatus;
@@ -57,12 +61,25 @@ export function snapshotOf(current: BroadcastResource, replacedCategory?: string
     },
     label: (current.snippet?.title as string | undefined) ?? null,
     capturedAt: new Date().toISOString(),
+    ...(typeof current.id === "string" ? { targetId: current.id } : {}),
   };
 }
 
 /** The category undo must put back when `before` is overwritten by `categoryId`, if any. */
 export function replacedBy(before: string, categoryId: string): string | undefined {
   return before !== categoryId ? before : undefined;
+}
+
+/**
+ * The refusal for an undo whose broadcast is no longer the target. Named by the title the point
+ * holds — the one the change replaced, which is what Undo would have put back.
+ */
+function undoTargetChanged(label: string | null): AppError {
+  const which = label ? `“${isolate(label)}”` : "another broadcast";
+  return new AppError(
+    "UNDO_TARGET_CHANGED",
+    `Undo was for ${which}, which is no longer the target — nothing changed.`,
+  );
 }
 
 /**
@@ -263,34 +280,41 @@ export class ActionRunner {
    * Recovers a misfired ad-hoc update or preset on a live stream. Throws NO_UNDO_AVAILABLE
    * if nothing has been changed yet. Clears the active preset since state now diverges.
    *
+   * Only ever onto the broadcast the point was saved on. When another broadcast is the target
+   * now it refuses with UNDO_TARGET_CHANGED and writes nothing — the point holds that broadcast's
+   * privacy, and written onto a private test broadcast it would make it public. A point saved
+   * before points named their broadcast cannot be checked, so it counts as nothing to undo.
+   *
+   * A refused point is kept, not dropped: it can only ever land on its own broadcast, so keeping
+   * it is safe, and it is still the right undo if that broadcast becomes the target again (a pin
+   * put back, a target that flipped for one refresh). The next change replaces it anyway.
+   *
    * The category goes through the same write as any other category change — on the broadcast,
    * `videos.update` as the fallback — so it costs what it costs there: nothing extra where the
    * broadcast takes it, 51 units (`videos.list` + `videos.update`) where it does not. An undo
    * whose change left the category alone writes none. One whose change replaced a category
    * nobody could read restores the rest and says on the activity feed that the category stayed.
    *
-   * Takes the same target precondition as the other actions: undo can put a broadcast back to
-   * public, so one the dashboard asked about must not land on the broadcast that replaced it.
-   * Refused, it writes nothing and the undo point stays.
+   * Also takes the same target precondition as the other actions (`expectTargetId`): undo can
+   * put a broadcast back to public, so one the dashboard asked about must not land on the
+   * broadcast that replaced it. Refused, it writes nothing and the undo point stays.
    */
   async runUndo(opts: ActionOptions = {}): Promise<ActionResult> {
     this.assertEnabled();
-    // Cheap answer first: with nothing saved there is nothing to wait for, so an Undo pressed
-    // with nothing to undo neither flashes busy nor comes back BUSY_TRY_AGAIN.
-    if (!this.store.get().cache.undoSnapshot) throw new AppError("NO_UNDO_AVAILABLE");
+    // Refused before queueing: nothing to undo is no reason to flash busy.
+    this.undoablePoint();
     return this.enqueue(async () => {
-      // Read when its turn comes, not when it was pressed: an undo queued behind a running
-      // action must undo that action, whose undo point is only saved once its write lands.
-      const snapshot = this.store.get().cache.undoSnapshot;
-      if (!snapshot) throw new AppError("NO_UNDO_AVAILABLE");
+      // Read when its turn comes: an undo queued behind an action must undo that action.
+      const point = this.undoablePoint();
       // skipDefaults so undo restores exactly the captured values and doesn't re-inject
       // the app-default category/stream.
-      const result = await this.applyPayload(snapshot.payload, {
+      const result = await this.applyPayload(point.payload, {
         skipDefaults: true,
         expectTargetId: opts.expectTargetId,
+        onlyOnto: { id: point.targetId, refusal: () => undoTargetChanged(point.label) },
       });
       await this.cache.setActivePreset(null);
-      if (snapshot.categoryUnknown) {
+      if (point.categoryUnknown) {
         this.logger?.push({
           level: "warn",
           category: "action",
@@ -301,6 +325,19 @@ export class ActionRunner {
       }
       return result;
     });
+  }
+
+  /** The saved undo point, if it can be undone at all — else NO_UNDO_AVAILABLE. */
+  private undoablePoint(): UndoSnapshot & { targetId: string } {
+    const point = this.store.get().cache.undoSnapshot;
+    if (!point) throw new AppError("NO_UNDO_AVAILABLE");
+    if (!point.targetId) {
+      throw new AppError(
+        "NO_UNDO_AVAILABLE",
+        "Nothing to undo — the last change was saved by an earlier version that did not record which broadcast it was made to, so it cannot be undone safely.",
+      );
+    }
+    return { ...point, targetId: point.targetId };
   }
 
   /**
@@ -408,7 +445,16 @@ export class ActionRunner {
   /** The GET -> merge -> PUT pipeline (PRD §3.3, §6). */
   private async applyPayload(
     input: PayloadInput,
-    opts: { skipDefaults?: boolean; replay?: boolean } & ActionOptions = {},
+    opts: {
+      skipDefaults?: boolean;
+      replay?: boolean;
+      /**
+       * Write only if the target resolves to this broadcast; otherwise throw `refusal()` before
+       * the GET, the undo point and the write — so a refusal costs only the target lookup and
+       * changes nothing.
+       */
+      onlyOnto?: { id: string; refusal: () => AppError };
+    } & ActionOptions = {},
   ): Promise<ActionResult> {
     try {
       // autoStartMint is a refresh-time signal (see stateCache.driftConflict); dropped here so
@@ -433,6 +479,7 @@ export class ActionRunner {
           });
         throw new AppError("TARGET_CHANGED");
       }
+      if (opts.onlyOnto && target.id !== opts.onlyOnto.id) throw opts.onlyOnto.refusal();
       const current = await getBroadcast(this.yt, target.id);
       const payload = typeof input === "function" ? input(current as BroadcastResource) : input;
       // skipDefaults suppresses the app-default fallback for category/stream binding (an

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDashboardState, changeSignature, resolveDisplayLabel, type DashboardState } from "./snapshot.js";
+import { buildDashboardState, changeSignature, resolveDisplayLabel, undoReadout, type DashboardState } from "./snapshot.js";
 import type { JsonStore } from "../storage/jsonStore.js";
 import {
   cacheSchema,
@@ -378,6 +378,7 @@ describe("buildDashboardState and what undo would restore", () => {
         payload: { title: "Before", ...payload },
         label: "Before",
         capturedAt: "2026-12-07T10:00:00.000Z",
+        targetId: "bc1",
       },
     });
 
@@ -417,5 +418,45 @@ describe("buildDashboardState and what undo would restore", () => {
   it("stays null as a whole when there is nothing to undo", () => {
     const cache = cacheSchema.parse({ status: { title: null, privacyStatus: null, isLive: false } });
     expect(build(cache).undo).toBeNull();
+  });
+});
+
+describe("undoReadout", () => {
+  const point = (targetId?: string) => ({
+    payload: { title: "Jumu'ah Khutbah", privacyStatus: "public" as const },
+    label: "Jumu'ah Khutbah",
+    capturedAt: "2026-12-05T12:30:00.000Z",
+    ...(targetId !== undefined ? { targetId } : {}),
+  });
+  const on = (broadcastId: string | null) => ({
+    broadcastId,
+    title: null,
+    privacyStatus: null,
+    isLive: false,
+    noTarget: broadcastId === null,
+  });
+
+  it("offers Undo while the point belongs to the current target", () => {
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on("bc1") })).toEqual({
+      label: "Jumu'ah Khutbah",
+      capturedAt: "2026-12-05T12:30:00.000Z",
+      privacy: "public",
+    });
+  });
+
+  it("hides Undo once another broadcast is the target, so no key offers a refused undo", () => {
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on("bc2") })).toBeNull();
+  });
+
+  it("hides Undo when nothing is the target", () => {
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on(null) })).toBeNull();
+  });
+
+  it("hides Undo for a point saved before points named their broadcast", () => {
+    expect(undoReadout({ undoSnapshot: point(), status: on("bc1") })).toBeNull();
+  });
+
+  it("hides Undo when there is no point at all", () => {
+    expect(undoReadout({ undoSnapshot: null, status: on("bc1") })).toBeNull();
   });
 });

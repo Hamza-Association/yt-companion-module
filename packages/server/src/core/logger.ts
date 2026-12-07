@@ -77,11 +77,13 @@ export function categoryForCode(code: string | null): LogCategory {
 export function levelForCode(code: string | null): LogLevel {
   // Riding mode is a standing fact about the channel, not a fault: logging it as an error would
   // put a red line in the panel every time preparation is attempted on a channel YouTube will
-  // never let create one (issue 061). A press refused on a changed target is the guard doing its
-  // job, with nothing written, so it is not a fault either.
+  // never let create one (issue 061). A press refused on a changed target, or an undo refused
+  // because its point belongs to another broadcast, is the guard doing its job with nothing
+  // written, so neither is a fault.
   return code === "YOUTUBE_QUOTA_EXCEEDED" ||
     code === "LIVE_NOT_ELIGIBLE" ||
-    code === "TARGET_CHANGED"
+    code === "TARGET_CHANGED" ||
+    code === "UNDO_TARGET_CHANGED"
     ? "warn"
     : "error";
 }

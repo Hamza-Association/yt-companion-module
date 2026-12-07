@@ -126,10 +126,12 @@
             </div>
             <div class="ep__body">
               <p>
-                Revert the last action: title, description, privacy and stream
-                key as they were, and the category too when that action changed
-                it. Empty body, or just the optional target check. Returns
-                <code>NO_UNDO_AVAILABLE</code> when there's nothing to undo.
+                Revert the last action, on the broadcast it was made to: title,
+                description, privacy and stream key as they were, and the
+                category too when that action changed it. Empty body, or just
+                the optional target check. Returns <code>NO_UNDO_AVAILABLE</code>
+                when there's nothing to undo, and <code>UNDO_TARGET_CHANGED</code>
+                (nothing written) when another broadcast is the target now.
               </p>
               <pre>{ <span class="p">"expectTargetId"</span>: <span class="s">"abcd1234"</span> }  <span class="c">// optional</span></pre>
             </div>
@@ -598,7 +600,18 @@
                 </tr>
                 <tr>
                   <td><code>NO_UNDO_AVAILABLE</code></td>
-                  <td>Nothing to undo.</td>
+                  <td>
+                    Nothing to undo — including a change saved by an older
+                    version, which did not record its broadcast.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>UNDO_TARGET_CHANGED</code></td>
+                  <td>
+                    The last change was made to a broadcast that is no longer
+                    the target, so undo refused and nothing changed. Undo only
+                    ever lands on the broadcast the change was made to.
+                  </td>
                 </tr>
                 <tr>
                   <td><code>TARGET_CHANGED</code></td>

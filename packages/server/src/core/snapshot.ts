@@ -7,8 +7,8 @@ import { renderTextPng } from "./titleImage.js";
 // DashboardState is the shared API contract for the dashboard state / SSE / webhook payloads.
 export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
-import { summarizePrepared, type IngestionSnapshot, type UndoSnapshot } from "@app/shared";
-import { describeAir } from "@app/shared";
+import { summarizePrepared, type IngestionSnapshot } from "@app/shared";
+import { describeAir, type CacheState } from "@app/shared";
 
 /** Assembles the current state from its sources — the single source of truth for the state
  *  route, the SSE stream, and webhook payloads. */
@@ -32,7 +32,7 @@ export function buildDashboardState(
     lastRefreshedAt: c.lastRefreshedAt,
     busy: runner.isBusy(),
     quota: quota.snapshot(),
-    undo: undoReadout(c.undoSnapshot),
+    undo: undoReadout(c),
     apiEnabled: store.get().service.apiEnabled,
     fillRequest: fills.pending(),
     targetConflict: c.targetConflict,
@@ -61,26 +61,31 @@ export function buildDashboardState(
 }
 
 /**
- * The undo affordance's readout: the stored undo point, and the privacy it will write.
+ * The Undo affordance, or null whenever pressing it would be refused: nothing saved, a point
+ * saved before points named their broadcast, or a point for a broadcast that is no longer the
+ * target. Hidden rather than offered and refused, so neither the dashboard's button nor a
+ * Companion key's `undo_label` promises an undo that would do nothing.
  *
- * Undo restores privacy with the rest of the owned fields (core/actionRunner.ts snapshotOf), so
- * on a broadcast that is private now it can make it public. `privacy` lets the dashboard say so
- * before the press (review item 4). It is the point's captured privacy, null only when the point
- * captured none (an out-of-enum value is dropped at capture). It is not compared with the cached
- * current privacy: that can be stale, and a null meaning both "the same as now" and "none
- * captured" left the dashboard unable to tell an undo that writes public from one that writes
- * nothing (second review of #85).
+ * Judged against the target the cache last resolved; the runner checks again against a fresh
+ * resolve when Undo is pressed, so a readout one refresh behind can never write to the wrong one.
+ *
+ * `privacy` is the privacy the point will write: undo restores privacy with the rest of the owned
+ * fields (core/actionRunner.ts snapshotOf), so on a broadcast that is private now it can make it
+ * public, and the dashboard says so before the press (review item 4). It is the point's captured
+ * privacy, null only when the point captured none (an out-of-enum value is dropped at capture).
+ * It is not compared with the cached current privacy: that can be stale, and a null meaning both
+ * "the same as now" and "none captured" left the dashboard unable to tell an undo that writes
+ * public from one that writes nothing (second review of #85).
  *
  * No entry in changeSignature: it is a pure function of the undo point, which `capturedAt`
- * identifies.
+ * identifies, and of the target id, which the signature already carries.
  */
-export function undoReadout(point: UndoSnapshot | null): DashboardState["undo"] {
-  if (!point) return null;
-  return {
-    label: point.label,
-    capturedAt: point.capturedAt,
-    privacy: point.payload.privacyStatus ?? null,
-  };
+export function undoReadout(
+  c: Pick<CacheState, "undoSnapshot" | "status">,
+): DashboardState["undo"] {
+  const point = c.undoSnapshot;
+  if (!point?.targetId || point.targetId !== c.status.broadcastId) return null;
+  return { label: point.label, capturedAt: point.capturedAt, privacy: point.payload.privacyStatus ?? null };
 }
 
 /**

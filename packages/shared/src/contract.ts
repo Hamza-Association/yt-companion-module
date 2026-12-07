@@ -151,7 +151,9 @@ export interface DashboardState {
   busy: boolean;
   quota: QuotaSnapshot;
   /**
-   * The undo point, or null when there is nothing to undo. `label` is the title it would put back.
+   * What Undo would revert, or null when pressing it would be refused: nothing to undo, or the
+   * change was made to a broadcast that is no longer the target (undo only lands there).
+   * `label` is the title it would put back.
    *
    * `privacy` is the privacy the undo point will write, so the dashboard can say before the press
    * that undoing makes the broadcast public (review item 4). Null only when the undo point
