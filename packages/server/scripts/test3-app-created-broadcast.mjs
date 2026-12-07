@@ -24,6 +24,7 @@ import { writeFileSync, readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { google } from "googleapis";
 import { config as loadEnv } from "dotenv";
+import { keyHint } from "@app/shared";
 
 // .env lives at the monorepo root, so this runs from either the repo root or packages/server.
 // fileURLToPath, not .pathname: a checkout path with a space would arrive percent-encoded.
@@ -95,11 +96,12 @@ async function cmdStreams() {
   for (const s of items) {
     console.log(
       `  - id=${s.id}\n      title=${JSON.stringify(s.snippet?.title)}` +
-        `\n      streamName=${s.cdn?.ingestionInfo?.streamName}` +
+        // Never the key itself: it is a credential, and a terminal is screenshotted and shared.
+        `\n      key ends ${keyHint(s.cdn?.ingestionInfo?.streamName) ?? "(hidden — too short to hint at)"}` +
         `\n      isDefaultStream=${s.snippet?.isDefaultStream ?? "?"}  status=${s.status?.streamStatus}`,
     );
   }
-  console.log("\nPick the key OBS already holds (match streamName against OBS's stream key),");
+  console.log("\nPick the key OBS already holds (match the last four characters of OBS's stream key),");
   console.log("then: node scripts/test3-app-created-broadcast.mjs prepare --stream <id>");
 }
 

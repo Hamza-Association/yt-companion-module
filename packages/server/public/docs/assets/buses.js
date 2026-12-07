@@ -125,7 +125,7 @@ window.BUSES = [
       { m:"GET", path:"/api/dashboard/categories", cost:"live", auth:true,
         desc:"Assignable YouTube video categories for the configured region. Cached for the process lifetime." },
       { m:"GET", path:"/api/dashboard/streams", cost:"live", auth:true,
-        desc:"The channel's live streams (ingestion keys), used to validate a preset's stream binding. 30s cache." },
+        desc:"The channel's live streams (ingestion keys), used to validate a preset's stream binding: <code>[{ id, title, keyHint }]</code>. <code>keyHint</code> is the last four characters of the stream key (<code>…mnop</code>), or null for a short or missing key; the key itself is a credential and is never sent. 30s cache." },
       { m:"SSE", path:"/api/dashboard/stream", cost:"local", auth:true, sse:true,
         desc:"SSE push of dashboard state — the dashboard's fallback transport. Behind the session guard, like the rest of this bus." },
       { m:"WS", path:"/api/dashboard/ws", cost:"local", auth:true, ws:true,

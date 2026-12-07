@@ -618,7 +618,7 @@ describe("dashboard routes", () => {
     expect(bad.body.error.code).toBe("INVALID_REQUEST");
   });
 
-  it("lists the channel's streams, and 502s a YouTube failure", async () => {
+  it("lists the channel's streams with a key hint, never a key, and 502s a YouTube failure", async () => {
     // Error first: a failed list is never cached, so the success below still hits YouTube. The
     // reverse order would be served from the router's 30s cache and prove nothing.
     h.state.error = httpError(401);
@@ -626,17 +626,34 @@ describe("dashboard routes", () => {
     expect(failed.status).toBe(502);
     expect(failed.body.error.code).toBe("YOUTUBE_AUTH_ERROR");
 
+    // The stream key is a credential: anyone who reads it off a screen, a screenshot or a screen
+    // share can push their own video onto the channel. Only a hint of its last characters leaves.
+    const KEYS = ["abcd-efgh-ijkl-mnop-qrst", "wxyz-1234-5678-9abc-defg", "short-key"];
     h.state.error = undefined;
-    h.state.streams = [
-      {
-        id: "s1",
-        snippet: { title: "Main" },
-        cdn: { ingestionInfo: { streamName: "key-1" } },
+    h.state.streams = KEYS.map((key, i) => ({
+      id: `s${i}`,
+      snippet: { title: `Key ${i}` },
+      cdn: {
+        ingestionInfo: {
+          streamName: key,
+          ingestionAddress: "rtmp://a.rtmp.youtube.com/live2",
+          rtmpsIngestionAddress: "rtmps://a.rtmps.youtube.com:443/live2",
+        },
       },
-    ];
+    }));
     const ok = await call("GET", "/api/dashboard/streams");
     expect(ok.status).toBe(200);
-    expect(ok.body).toEqual([{ id: "s1", title: "Main", streamName: "key-1" }]);
+    expect(ok.body).toEqual([
+      { id: "s0", title: "Key 0", keyHint: "…qrst" },
+      { id: "s1", title: "Key 1", keyHint: "…defg" },
+      // Too short for four characters to be only a hint.
+      { id: "s2", title: "Key 2", keyHint: null },
+    ]);
+
+    const raw = JSON.stringify(ok.body);
+    for (const key of KEYS) expect(raw).not.toContain(key);
+    expect(raw).not.toContain("streamName");
+    expect(raw).not.toContain("rtmp");
   });
 
   it("records actions on the activity feed", async () => {
