@@ -143,6 +143,46 @@ describe("reachableBaseUrl", () => {
       ).toEqual({ url: null, source: null });
     });
 
+    // Second review of #85. A dashboard opened over the phone's route (the Tailscale name reached
+    // directly) arrives with that name as its host. Offering it to Companion is the same mistake
+    // as offering the Public base URL itself, so it is treated as loopback is: the LAN address.
+    it("gives Companion the LAN address when the request came in on the Public base URL's host", () => {
+      expect(
+        reachableBaseUrl({ ...base, publicBaseUrl: tailscale, host: "studio.tail1234.ts.net:8080" }, lan),
+      ).toEqual({
+        url: "https://studio.tail1234.ts.net",
+        source: "public-base-url",
+        companion: { url: "http://192.168.1.50:8080", source: "lan-address" },
+      });
+    });
+
+    it("matches that host whatever its case, and with no port", () => {
+      expect(
+        reachableBaseUrl({ ...base, publicBaseUrl: tailscale, host: "Studio.Tail1234.TS.net:8080" }, lan)
+          .companion,
+      ).toEqual({ url: "http://192.168.1.50:8080", source: "lan-address" });
+      expect(
+        reachableBaseUrl({ ...base, publicBaseUrl: tailscale, host: "studio.tail1234.ts.net" }, lan).companion,
+      ).toEqual({ url: "http://192.168.1.50", source: "lan-address" });
+    });
+
+    it("offers Companion nothing, not the phone's route, when there is no LAN address", () => {
+      expect(
+        reachableBaseUrl({ ...base, publicBaseUrl: tailscale, host: "studio.tail1234.ts.net:8080" }, () => null)
+          .companion,
+      ).toEqual({ url: null, source: null });
+    });
+
+    it("keeps any other request host for Companion, and copes with a Public base URL that is not a URL", () => {
+      expect(
+        reachableBaseUrl({ ...base, publicBaseUrl: tailscale, host: "other.tail1234.ts.net:8080" }, lan)
+          .companion,
+      ).toEqual({ url: "http://other.tail1234.ts.net:8080", source: "request-host" });
+      expect(
+        reachableBaseUrl({ ...base, publicBaseUrl: "not a url", host: "192.168.1.20:8080" }, lan).companion,
+      ).toEqual({ url: "http://192.168.1.20:8080", source: "request-host" });
+    });
+
     it("is the same address as the phone's when no Public base URL is set", () => {
       const info = reachableBaseUrl({ ...base, host: "192.168.1.20:8080" }, lan);
       expect(info.companion).toEqual({ url: info.url, source: info.source });

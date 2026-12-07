@@ -68,7 +68,9 @@ export function phoneBaseUrl(
  * `companion` is what the dashboard shows for Companion's "Middleware base URL" (review item 16):
  * the same ranking without the Public base URL. That setting exists for a phone that cannot reach
  * the LAN address (a Tailscale name, a proxy); Companion sits beside the server, and pointing it
- * at the phone's route sends every key press the long way round, or nowhere.
+ * at the phone's route sends every key press the long way round, or nowhere. For the same reason a
+ * request that came in on the Public base URL's host (the dashboard opened over the Tailscale name
+ * itself) is treated as loopback is: Companion gets the LAN address, keeping the port.
  *
  * Never rewrites the scheme: a LAN install is plain `http://`, and an `https://` link would not
  * open. Either `url` is null when nothing but loopback answers; a `localhost` link would point
@@ -80,14 +82,31 @@ export function reachableBaseUrl(
 ): BaseUrlInfo {
   return {
     ...rankBaseUrl(opts, lookup),
-    companion: rankBaseUrl({ ...opts, publicBaseUrl: "" }, lookup),
+    companion: rankBaseUrl({ ...opts, publicBaseUrl: "" }, lookup, hostnameOf(opts.publicBaseUrl)),
   };
 }
 
-/** The ranking itself: Public base URL, `PUBLIC_ORIGIN`, the request host, the LAN address. */
+/** The lower-cased hostname of a URL, or null when it is blank or not a URL. */
+function hostnameOf(url: string): string | null {
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed).hostname.toLowerCase() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The ranking itself: Public base URL, `PUBLIC_ORIGIN`, the request host, the LAN address.
+ *
+ * `phoneHost` is a hostname that, as the request host, is swapped for the LAN address the way
+ * loopback is: the phone's own route, which the Companion-facing ranking must not hand out.
+ */
 function rankBaseUrl(
   opts: { publicBaseUrl: string; publicOrigin: string; protocol: string; host: string | undefined },
   lookup: () => string | null,
+  phoneHost: string | null = null,
 ): BaseUrlChoice {
   const explicit = opts.publicBaseUrl.trim();
   if (explicit) return { url: explicit.replace(/\/$/, ""), source: "public-base-url" };
@@ -101,7 +120,7 @@ function rankBaseUrl(
   }
 
   const { hostname, port } = splitHostPort(host);
-  if (LOOPBACK.has(hostname)) {
+  if (LOOPBACK.has(hostname) || (phoneHost !== null && hostname.toLowerCase() === phoneHost)) {
     const ip = lookup();
     if (!ip) return NONE;
     return { url: `${opts.protocol}://${ip}${port ? `:${port}` : ""}`, source: "lan-address" };

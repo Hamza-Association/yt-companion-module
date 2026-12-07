@@ -250,7 +250,9 @@ export interface BaseUrlInfo {
    * The address for Companion's "Middleware base URL" (review item 16). Ranked the same way but
    * never `public-base-url`: that is a phone's route in (a Tailscale name, a proxy), and Companion
    * sits on the desk beside the server. So `public-origin` on a hosted install, else the request
-   * host or the LAN address. Both null when only loopback answers.
+   * host or the LAN address. A request host that is loopback, or the Public base URL's own host
+   * (the dashboard opened over that route), gives the LAN address. Both null when only loopback
+   * answers.
    */
   companion: { url: string | null; source: BaseUrlSource | null };
 }
