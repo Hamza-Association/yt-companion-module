@@ -5,10 +5,11 @@ export type { BroadcastListEntry, BroadcastListing } from "@app/shared";
 import { isolate, type AirLeftover, type AirSnapshot, type BroadcastListEntry, type BroadcastListing, type StreamInfo } from "@app/shared";
 
 /**
- * The listing minus what only the caller can know: the quota it cost. Keeping that out of the
- * pure function is what lets the whole ranking be tested without a clock or an API client.
+ * The listing minus what only the caller can know: the quota it cost and when its reads came
+ * back. Keeping those out of the pure function is what lets the whole ranking be tested without a
+ * clock or an API client.
  */
-export type WillAirResult = Omit<BroadcastListing, "quotaUnits">;
+export type WillAirResult = Omit<BroadcastListing, "quotaUnits" | "readAt">;
 
 export interface WillAirInput {
   /** Broadcasts YouTube reports as `active` — already on air. */

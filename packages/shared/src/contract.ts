@@ -707,6 +707,13 @@ export interface BroadcastListing {
    * interval, and the cost of doing that should be visible before someone does.
    */
   quotaUnits: number;
+  /**
+   * When this listing's YouTube reads came back: ISO 8601, on the server's clock. Stamped after
+   * the reads, as `DashboardState.lastRefreshedAt` is, so the dashboard can compare the two on the
+   * server's clock alone (never the browser's) and tell whether a pushed `air` answer is newer
+   * than the one this listing carries.
+   */
+  readAt: string;
 }
 
 

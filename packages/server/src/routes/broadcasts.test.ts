@@ -136,6 +136,51 @@ describe("GET /api/dashboard/broadcasts", () => {
     expect(body.verdict).toContain("This channel has 7 ingestion keys");
   });
 
+  it("says when its reads came back, on the server's clock", async () => {
+    // The dashboard compares this with the state's refresh time to tell whether a pushed air
+    // answer is newer than the listing, so both have to be server times stamped the same way:
+    // after the reads, as `lastRefreshedAt` is.
+    const fake: Fake = { calls: [], streamCalls: [], units: 0 };
+    const inner = fakeYt(fake, [], [{ id: "stream-A", snippet: { title: "OBS key" } }]);
+    const answeredAt: number[] = [];
+    type List = (params: unknown) => Promise<unknown>;
+    const slow =
+      (fn: List): List =>
+      async (params) => {
+        const result = await fn(params);
+        await new Promise((r) => setTimeout(r, 20));
+        answeredAt.push(Date.now());
+        return result;
+      };
+    const yt = {
+      liveBroadcasts: { list: slow(inner.liveBroadcasts.list as unknown as List) },
+      liveStreams: { list: slow(inner.liveStreams.list as unknown as List) },
+    } as unknown as youtube_v3.Youtube;
+    const m = await mount({
+      yt,
+      store: {
+        get: () => ({
+          preparedBroadcasts: [],
+          defaults: { defaultStreamBoundId: "stream-A" },
+          service: { apiEnabled: true },
+        }),
+      },
+      quota: { snapshot: () => ({ used: fake.units }) },
+    } as unknown as Partial<AppContext>);
+    close = m.close;
+
+    const before = Date.now();
+    const body = (await (await fetch(m.url)).json()) as { readAt: string };
+    const after = Date.now();
+
+    expect(body.readAt).toBe(new Date(Date.parse(body.readAt)).toISOString());
+    const readAt = Date.parse(body.readAt);
+    expect(answeredAt.length).toBeGreaterThan(0);
+    expect(readAt).toBeGreaterThanOrEqual(Math.max(...answeredAt));
+    expect(readAt).toBeGreaterThanOrEqual(before);
+    expect(readAt).toBeLessThanOrEqual(after);
+  });
+
   it("spends nothing while the YouTube API is paused, however the call arrives", async () => {
     // The panel hides itself when the switch is off; this is the half that holds for a stale tab.
     const fake: Fake = { calls: [], streamCalls: [], units: 0 };
