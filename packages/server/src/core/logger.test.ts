@@ -48,7 +48,7 @@ describe("categoryForCode", () => {
   });
 
   it("files the refusals with the actions, as warnings: they are safety checks, not faults", () => {
-    for (const code of ["TARGET_CHANGED", "UNDO_TARGET_CHANGED", "NO_UNDO_AVAILABLE"]) {
+    for (const code of ["TARGET_CHANGED", "UNDO_TARGET_CHANGED", "UNDO_CHANGED", "NO_UNDO_AVAILABLE"]) {
       expect(categoryForCode(code)).toBe("action");
       expect(levelForCode(code)).toBe("warn");
       expect(isRefusal(code)).toBe(true);

@@ -129,7 +129,7 @@
                 Revert the last action, on the broadcast it was made to: title,
                 description, privacy and stream key as they were, and the
                 category too when that action changed it. Empty body, or just
-                the optional target check. Returns <code>NO_UNDO_AVAILABLE</code>
+                the optional checks below. Returns <code>NO_UNDO_AVAILABLE</code>
                 when there's nothing to undo, and <code>UNDO_TARGET_CHANGED</code>
                 (nothing written) when another broadcast is the target now. If
                 <code>expectTargetId</code> is not the target either, the answer
@@ -139,7 +139,15 @@
                 what the undone change would have re-applied to a broadcast
                 YouTube starts by itself, and adds nothing of its own there.
               </p>
-              <pre>{ <span class="p">"expectTargetId"</span>: <span class="s">"abcd1234"</span> }  <span class="c">// optional</span></pre>
+              <p>
+                <code>expectUndoAt</code> is the <code>capturedAt</code> of the
+                undo point you showed (the state's <code>undo.capturedAt</code>).
+                If another change has landed since, so Undo would revert that
+                one instead, nothing is written and the answer is
+                <code>UNDO_CHANGED</code>. It is checked before anything else
+                is looked up.
+              </p>
+              <pre>{ <span class="p">"expectTargetId"</span>: <span class="s">"abcd1234"</span>, <span class="p">"expectUndoAt"</span>: <span class="s">"2026-12-07T18:00:00.000Z"</span> }  <span class="c">// both optional</span></pre>
             </div>
           </div>
 
@@ -617,6 +625,15 @@
                     The last change was made to a broadcast that is no longer
                     the target, so undo refused and nothing changed. Undo only
                     ever lands on the broadcast the change was made to.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>UNDO_CHANGED</code></td>
+                  <td>
+                    <code>expectUndoAt</code> named an undo point that is no
+                    longer the current one: another change landed since. Undo
+                    refused and nothing changed; check what it would undo and
+                    press again.
                   </td>
                 </tr>
                 <tr>

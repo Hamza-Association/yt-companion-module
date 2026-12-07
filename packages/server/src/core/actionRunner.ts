@@ -168,6 +168,19 @@ export interface ActionOptions {
 }
 
 /**
+ * What a caller can ask of Undo beyond the target check.
+ *
+ * `expectUndoAt` is the `capturedAt` of the undo point the caller showed — the change it means to
+ * undo. A press that lands while the Undo waits its turn replaces the point, and undoing that
+ * press instead can put a live show back to public with nobody asked (recheck of #85). Given, and
+ * the point is another or gone, Undo refuses with UNDO_CHANGED before it looks anything up.
+ * Absent, Undo undoes whatever point is current, as it always has: Companion never sends it.
+ */
+export interface UndoOptions extends ActionOptions {
+  expectUndoAt?: string;
+}
+
+/**
  * A broadcast a write may land on, and the refusal when the target resolves to another.
  *
  * Both target checks are guards: the caller's `expectTargetId` (TARGET_CHANGED) and an undo
@@ -343,14 +356,17 @@ export class ActionRunner {
    * the dashboard re-reads, sees the new target, and its Undo readout goes null on its own, which
    * says the rest. The point's refusal would name a broadcast the dashboard was not showing.
    */
-  async runUndo(opts: ActionOptions = {}): Promise<ActionResult> {
+  async runUndo(opts: UndoOptions = {}): Promise<ActionResult> {
     this.assertEnabled();
-    // Refused before queueing: nothing to undo is no reason to flash busy.
-    this.undoablePoint();
+    // Refused before queueing: nothing to undo, or not the point the caller saw, is no reason to
+    // flash busy.
+    this.undoablePoint(opts.expectUndoAt);
     return this.enqueue(async () => {
       // Read when its turn comes: an undo queued behind an action must undo that action — and
       // a point is only saved once a write lands, so one YouTube refused has not replaced it.
-      const point = this.undoablePoint();
+      // Unless the caller named the point it saw: then a press that landed meanwhile refuses it
+      // here, before the target is resolved, so it costs no YouTube call and writes nothing.
+      const point = this.undoablePoint(opts.expectUndoAt);
       // skipDefaults so undo restores exactly the captured values and doesn't re-inject
       // the app-default category/stream.
       const result = await this.applyPayload(point.payload, {
@@ -373,9 +389,19 @@ export class ActionRunner {
     });
   }
 
-  /** The saved undo point, if it can be undone at all — else NO_UNDO_AVAILABLE. */
-  private undoablePoint(): UndoSnapshot & { targetId: string } {
+  /**
+   * The saved undo point, if it can be undone at all — else NO_UNDO_AVAILABLE. With `expectUndoAt`
+   * it must also be the point the caller saw, else UNDO_CHANGED (see {@link UndoOptions}).
+   */
+  private undoablePoint(expectUndoAt?: string): UndoSnapshot & { targetId: string } {
     const point = this.store.get().cache.undoSnapshot;
+    if (expectUndoAt !== undefined && point?.capturedAt !== expectUndoAt) {
+      throw this.refused(
+        point
+          ? new AppError("UNDO_CHANGED")
+          : new AppError("UNDO_CHANGED", "The change you saw is no longer there to undo — nothing changed."),
+      );
+    }
     if (!point) throw new AppError("NO_UNDO_AVAILABLE");
     if (!point.targetId) {
       throw new AppError(
@@ -652,6 +678,20 @@ export class ActionRunner {
       });
       throw err;
     }
+  }
+
+  /**
+   * Says a refusal raised outside applyPayload on the activity feed, as applyPayload says its own:
+   * a warning in the action lane, in its own words (see logger.isRefusal). Returns it to throw.
+   */
+  private refused(err: AppError): AppError {
+    this.logger?.push({
+      level: levelForCode(err.code),
+      category: categoryForCode(err.code),
+      code: err.code,
+      message: err.message,
+    });
+    return err;
   }
 
   /** Says that part of a failed press landed but its undo point could not be saved. */

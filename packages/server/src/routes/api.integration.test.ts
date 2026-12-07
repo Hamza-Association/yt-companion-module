@@ -584,6 +584,42 @@ describe("action routes: the target precondition (expectTargetId)", () => {
     }
   });
 
+  it("refuses an undo whose point is not the one the caller saw, on both bases, writing nothing", async () => {
+    // expectUndoAt is the `capturedAt` of the point the dashboard showed (recheck of #85).
+    const undoChanged = {
+      success: false,
+      error: {
+        code: "UNDO_CHANGED",
+        message: "Undo now points at a newer change — check what it would undo and press again.",
+      },
+    };
+    await call("POST", "/api/dashboard/action/update", { title: "Landed" });
+    const shown = (await call("GET", "/api/dashboard/state")).body.undo.capturedAt as string;
+    const before = structuredClone(h.state.broadcast);
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      const res = await call("POST", `${base}/undo`, { expectUndoAt: "2026-01-01T00:00:00.000Z" });
+      expect(res.status, base).toBe(200);
+      expect(res.body, base).toEqual(undoChanged);
+    }
+    expect(h.state.broadcast).toEqual(before);
+
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      await call("POST", "/api/dashboard/action/update", { title: `Landed via ${base}` });
+      const current = (await call("GET", "/api/dashboard/state")).body.undo.capturedAt as string;
+      expect(current, base).not.toBe(shown);
+      const res = await call("POST", `${base}/undo`, { expectTargetId: "bc1", expectUndoAt: current });
+      expect(res.body, base).toMatchObject({ success: true, target: { id: "bc1" } });
+    }
+  });
+
+  it("rejects an empty undo point expectation as a malformed body", async () => {
+    await call("POST", "/api/dashboard/action/update", { title: "Landed" });
+    const res = await call("POST", "/api/dashboard/action/undo", { expectUndoAt: "" });
+    expect(res.status).toBe(200);
+    expect(res.body.error.code).toBe("INVALID_REQUEST");
+    expect(h.state.broadcast?.snippet?.title).toBe("Landed");
+  });
+
   it("rejects an empty undo expectation as a malformed body", async () => {
     await call("POST", "/api/dashboard/action/update", { title: "Landed" });
     const res = await call("POST", "/api/dashboard/action/undo", { expectTargetId: "" });

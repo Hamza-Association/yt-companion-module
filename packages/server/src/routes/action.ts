@@ -35,9 +35,14 @@ const privacyBody = z.object({
   expectTargetId,
 });
 
-// Undo takes nothing but the precondition: it can put a broadcast back to public, so the dashboard
-// names the broadcast it asked about. An empty body (Companion's) is still a valid one.
-const undoBody = z.object({ expectTargetId });
+// Undo takes nothing but preconditions: it can put a broadcast back to public, so the dashboard
+// names the broadcast it asked about, and the undo point it showed — `expectUndoAt`, that point's
+// `capturedAt` — so a press landing in between is not what gets undone (UNDO_CHANGED). An empty
+// body (Companion's) is still a valid one.
+const undoBody = z.object({
+  expectTargetId,
+  expectUndoAt: z.string().min(1).optional(),
+});
 
 /**
  * Action endpoints (PRD §5.3). All ALWAYS return HTTP 200 with success/error in the body
@@ -83,8 +88,8 @@ export function actionRouter(ctx: AppContext): Router {
 
   router.post("/undo", async (req, res) => {
     try {
-      const { expectTargetId } = undoBody.parse(req.body ?? {});
-      const result = await ctx.runner.runUndo({ expectTargetId });
+      const { expectTargetId, expectUndoAt } = undoBody.parse(req.body ?? {});
+      const result = await ctx.runner.runUndo({ expectTargetId, expectUndoAt });
       res.json({ success: true, ...result });
     } catch (err) {
       res.json(handle(err));
