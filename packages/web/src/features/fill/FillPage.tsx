@@ -87,6 +87,8 @@ export function FillPage({
   const [asked, setAsked] = useState(target);
   const answer = useRef<((go: boolean) => void) | null>(null);
   const started = useRef(false);
+  // An at-once apply is out, or asking: a second press before the page redraws does nothing.
+  const inFlight = useRef(false);
   const address = useRef<Promise<CompanionAddressSetting> | null>(null);
   // The newest navigate, so a parent re-rendering with a new function mid-apply is still obeyed.
   const leave = useRef(navigate);
@@ -148,7 +150,7 @@ export function FillPage({
   /** Holds Apply until the page can name the broadcast the next press would change. */
   const lookAgain = async (refused: string | null, before: Promise<DashboardState | null>) => {
     setChecking(true);
-    const found = await freshTarget({ refused, before, read: api.state, timeoutMs: targetTimeoutMs });
+    const found = await freshTarget({ refused, before, read: api.state, alive: () => alive.current, timeoutMs: targetTimeoutMs });
     if (!alive.current) return;
     if (found) setTarget(found);
     setChecking(false);
@@ -159,6 +161,15 @@ export function FillPage({
 
   /** Applies a preset that needs no values to the broadcast on the page, asking first if it is public. */
   const applyAtOnce = async (preset: Preset) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      await askAndApply(preset);
+    } finally {
+      inFlight.current = false;
+    }
+  };
+  const askAndApply = async (preset: Preset) => {
     const to = targetRef.current;
     if (preset.privacyStatus === "public" && !(await ask(to))) return;
     setPhase({ kind: "applying", title: preset.title });

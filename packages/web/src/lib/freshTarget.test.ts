@@ -61,6 +61,26 @@ describe("freshTarget: the target after a TARGET_CHANGED refusal", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("stops reading once the page has gone", async () => {
+    let alive = true;
+    const read = vi.fn(() => Promise.resolve(state("b1", OLD)));
+    const answer = freshTarget({
+      refused: "b1",
+      before: Promise.resolve(state("b1", OLD)),
+      read,
+      alive: () => alive,
+      everyMs: 500,
+      timeoutMs: 10_000,
+    });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(read).toHaveBeenCalledTimes(2);
+    alive = false;
+    await vi.advanceTimersByTimeAsync(500);
+    await answer;
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("at the time limit, takes the last broadcast it read", async () => {
     // The refresh had landed before the first stamp was read, so no stamp ever looks newer.
     expect((await run([state("b2", NEW)], state("b2", NEW))).found?.id).toBe("b2");

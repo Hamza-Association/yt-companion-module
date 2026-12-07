@@ -20,6 +20,7 @@ export async function freshTarget({
   refused,
   before,
   read,
+  alive = () => true,
   timeoutMs,
   everyMs = 500,
 }: {
@@ -28,6 +29,8 @@ export async function freshTarget({
   /** The state as it was when the write was sent; null when it could not be read. */
   before: Promise<DashboardState | null>;
   read: () => Promise<DashboardState>;
+  /** False once the page has gone: it stops reading. */
+  alive?: () => boolean;
   timeoutMs: number;
   everyMs?: number;
 }): Promise<DecidedTarget | null> {
@@ -43,7 +46,7 @@ export async function freshTarget({
 
   const poll = async (): Promise<DecidedTarget | null> => {
     const old = await before;
-    while (!over) {
+    while (!over && alive()) {
       const state = await read().catch(() => null);
       if (over) break;
       if (state) {

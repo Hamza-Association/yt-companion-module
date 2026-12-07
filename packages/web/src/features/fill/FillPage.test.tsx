@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { COMPANION_ADDRESS_HELP } from "@app/shared";
 import type { DashboardState, Preset, PresetActionResult } from "../../api.js";
 import { Announcer } from "../../lib/announcer.js";
@@ -631,6 +631,29 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
     fireEvent.click(await screen.findByRole("button", { name: "Apply now" }));
     expect(await applied("خطبة الجمعة: الصبر عند البلاء")).toBeTruthy();
     expect(apply.mock.calls.map((c) => c[2])).toEqual(["b1", "b1"]);
+  });
+
+  it("sends once when Apply now is pressed twice before the page has redrawn", async () => {
+    apply.mockRejectedValueOnce(new Error("Could not reach the app."));
+    show({ presetId: "khutbah", redirect: null });
+    const button = await screen.findByRole("button", { name: "Apply now" });
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(await applied("خطبة الجمعة: الصبر عند البلاء")).toBeTruthy();
+    // The one that failed, and one more.
+    expect(apply).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops reading the target once the page has gone", async () => {
+    apply.mockResolvedValueOnce({ success: false, error: { code: "TARGET_CHANGED", message: "The target changed." } } as PresetActionResult);
+    const { unmount } = show({ presetId: "khutbah", redirect: null });
+    await waitFor(() => expect(readState.mock.calls.length).toBeGreaterThan(2));
+    unmount();
+    const reads = readState.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 1_200));
+    expect(readState.mock.calls.length).toBe(reads);
   });
 
   it("puts no quote marks round the preset's name in the heading: they part from a right-to-left title", async () => {
