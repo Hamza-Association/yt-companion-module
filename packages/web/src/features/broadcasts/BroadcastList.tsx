@@ -30,6 +30,8 @@ import {
 import { ensureBroadcasts, readBroadcasts, useBroadcasts } from "../../lib/broadcastStore.js";
 import { messageOf } from "../../lib/flash.js";
 import { isOutOfDate } from "../../lib/liveness.js";
+import { asOfLabel, verdictAsOf } from "../../lib/lastKnown.js";
+import { LastKnownIcon } from "../status/tone.js";
 import { RowActions } from "./RowActions.js";
 
 /** Spec 4.2, exact. */
@@ -68,6 +70,8 @@ function useBroadcastList() {
     firstRead: store.reading && !store.listing && !store.error,
     riding: d.state ? !canCreateBroadcasts(d.state.liveEligibility) : false,
     stale: isOutOfDate(d.liveness),
+    /** While contact is lost, when the verdict shown was read; else null. */
+    verdictAt: verdictAsOf(store.readAt, d.liveness),
   };
 }
 
@@ -211,16 +215,20 @@ function Verdict({ m }: { m: ListModel }) {
   const listing = m.listing;
   const tone = listing ? verdictTone(listing) : null;
   const landing = listing ? whereActionsLand(m.entries, m.pin) : null;
+  // Kept through lost contact, the verdict keeps its words but not its green or amber.
+  const asOf = m.verdictAt;
   return (
     <>
       {listing && tone && (
         <div
           className={cn(
             "flex gap-2.5 rounded-lg border px-3.5 py-3 text-sm",
-            tone === "warning" ? "border-warning/50 bg-warning/5 dark:bg-warning/10" : "bg-muted/40",
+            asOf == null && tone === "warning" ? "border-warning/50 bg-warning/5 dark:bg-warning/10" : "bg-muted/40",
           )}
         >
-          {tone === "warning" ? (
+          {asOf != null ? (
+            <LastKnownIcon className="mt-0.5" />
+          ) : tone === "warning" ? (
             <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
           ) : (
             <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-success" />
@@ -228,11 +236,12 @@ function Verdict({ m }: { m: ListModel }) {
           <div className="grid gap-1">
             <p className="font-medium">{listing.verdict}</p>
             {onlyKeyNote(listing) && <p className="text-muted-foreground">{onlyKeyNote(listing)}</p>}
+            {asOf != null && <p className="text-xs text-muted-foreground">Last known, {asOfLabel(asOf)}.</p>}
           </div>
         </div>
       )}
       <div role="status" className="text-sm empty:hidden">
-        {landing && <p className="font-medium text-foreground">{landing}</p>}
+        {landing && <p className={cn("font-medium", asOf != null ? "text-muted-foreground" : "text-foreground")}>{landing}</p>}
       </div>
     </>
   );

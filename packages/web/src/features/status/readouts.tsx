@@ -2,14 +2,24 @@ import { describeBroadcastState, type DashboardState } from "@app/shared";
 import { Badge } from "@/components/ui/badge";
 import { Bidi } from "@/components/bidi";
 import { cn } from "@/lib/utils";
+import { asOfLabel } from "../../lib/lastKnown.js";
 import { airSuffix, nothingWillAirUrgent } from "../../lib/statusSummary.js";
-import { AIR_LOOK, TARGET_LOOK, TONE_TEXT, ToneIcon } from "./tone.js";
+import { AIR_LOOK, LastKnownIcon, TARGET_LOOK, TONE_TEXT, ToneIcon } from "./tone.js";
 
 /**
  * The on-air tally: "LIVE" or "IDLE". The live colour is reserved for this and nothing else, so it
- * means one thing anywhere on the page (spec 3.2).
+ * means one thing anywhere on the page (spec 3.2). While the state is only last known (`asOf`),
+ * it keeps its word but not its colour, and says its time.
  */
-export function OnAirTally({ state, className }: { state: DashboardState | null; className?: string }) {
+export function OnAirTally({
+  state,
+  asOf = null,
+  className,
+}: {
+  state: DashboardState | null;
+  asOf?: number | null;
+  className?: string;
+}) {
   if (!state) {
     return (
       <Badge variant="outline" className={cn("text-muted-foreground", className)}>
@@ -18,7 +28,7 @@ export function OnAirTally({ state, className }: { state: DashboardState | null;
     );
   }
   const term = describeBroadcastState(state.status);
-  const live = state.status.isLive;
+  const live = state.status.isLive && asOf == null;
   return (
     <Badge
       variant="outline"
@@ -27,23 +37,40 @@ export function OnAirTally({ state, className }: { state: DashboardState | null;
         live ? "border-transparent bg-live text-live-foreground" : "text-muted-foreground",
         className,
       )}
-      aria-label={term.label}
+      aria-label={asOf == null ? term.label : `${term.label}, last known ${asOfLabel(asOf)}`}
     >
-      <span
-        aria-hidden
-        className={cn("size-1.5 rounded-full", live ? "animate-pulse bg-live-foreground" : "bg-muted-foreground/60")}
-      />
+      {asOf == null ? (
+        <span
+          aria-hidden
+          className={cn("size-1.5 rounded-full", live ? "animate-pulse bg-live-foreground" : "bg-muted-foreground/60")}
+        />
+      ) : (
+        <LastKnownIcon className="size-3" />
+      )}
       {term.badge}
+      {asOf != null && <span className="font-normal tracking-normal">· {asOfLabel(asOf)}</span>}
     </Badge>
   );
 }
 
 /** "If OBS starts: Will air · “title”". Compact enough for the header on every page. */
-export function AirGlance({ state, now, className }: { state: DashboardState; now: number; className?: string }) {
+export function AirGlance({
+  state,
+  now,
+  asOf = null,
+  className,
+}: {
+  state: DashboardState;
+  now: number;
+  asOf?: number | null;
+  className?: string;
+}) {
   const air = state.air;
   if (!air) return null;
   const look = AIR_LOOK[air.state];
-  const urgent = nothingWillAirUrgent(state, now) !== null;
+  const known = asOf != null;
+  // An alarm raised on a reading the dashboard cannot vouch for would be a guess in red.
+  const urgent = !known && nothingWillAirUrgent(state, now) !== null;
   const suffix = airSuffix(state);
   return (
     <div
@@ -54,28 +81,48 @@ export function AirGlance({ state, now, className }: { state: DashboardState; no
       )}
     >
       <span className={cn("shrink-0", urgent ? "text-urgent-foreground/85" : "text-muted-foreground")}>If OBS starts</span>
-      <ToneIcon icon={look.icon} tone={look.tone} className={urgent ? "text-urgent-foreground" : undefined} />
-      <span className={cn("shrink-0 font-medium", urgent ? "text-urgent-foreground" : TONE_TEXT[look.tone === "muted" ? "neutral" : look.tone])}>
+      {known ? (
+        <LastKnownIcon />
+      ) : (
+        <ToneIcon icon={look.icon} tone={look.tone} className={urgent ? "text-urgent-foreground" : undefined} />
+      )}
+      <span
+        className={cn(
+          "shrink-0 font-medium",
+          urgent ? "text-urgent-foreground" : known ? "text-foreground" : TONE_TEXT[look.tone === "muted" ? "neutral" : look.tone],
+        )}
+      >
         {air.label}
       </span>
       {air.title && (air.state === "on-air" || air.state === "will-air") && <GlanceTitle title={air.title} />}
-      {suffix && <span className={cn("shrink-0", urgent ? "text-urgent-foreground/85" : "text-warning")}>· {suffix}</span>}
+      {suffix && (
+        <span className={cn("shrink-0", urgent ? "text-urgent-foreground/85" : known ? "text-muted-foreground" : "text-warning")}>
+          · {suffix}
+        </span>
+      )}
+      {known && <AsOf at={asOf} />}
     </div>
   );
 }
 
 /** "Target: Best guess · “title”". */
-export function TargetGlance({ state, className }: { state: DashboardState; className?: string }) {
+export function TargetGlance({ state, asOf = null, className }: { state: DashboardState; asOf?: number | null; className?: string }) {
   const t = state.target;
   const look = TARGET_LOOK[t.state];
   return (
     <div className={cn("flex min-w-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 py-1 text-sm", className)}>
       <span className="shrink-0 text-muted-foreground">Target</span>
-      <ToneIcon icon={look.icon} tone={look.tone} />
+      {asOf != null ? <LastKnownIcon /> : <ToneIcon icon={look.icon} tone={look.tone} />}
       <span className="shrink-0 font-medium">{t.label}</span>
       {t.title && <GlanceTitle title={t.title} />}
+      {asOf != null && <AsOf at={asOf} />}
     </div>
   );
+}
+
+/** "· as of 03:34:47", kept whole while the title beside it gives way. */
+export function AsOf({ at, className }: { at: number; className?: string }) {
+  return <span className={cn("shrink-0 text-xs whitespace-nowrap text-muted-foreground", className)}>· {asOfLabel(at)}</span>;
 }
 
 /**

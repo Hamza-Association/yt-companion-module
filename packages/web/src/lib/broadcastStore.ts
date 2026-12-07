@@ -17,9 +17,11 @@ export interface BroadcastStoreState {
   error: string | null;
   /** True once any read has been attempted this session. */
   attempted: boolean;
+  /** When the listing shown was read (ms), so a verdict kept through lost contact can say so. */
+  readAt: number | null;
 }
 
-const EMPTY: BroadcastStoreState = { listing: null, reading: false, error: null, attempted: false };
+const EMPTY: BroadcastStoreState = { listing: null, reading: false, error: null, attempted: false, readAt: null };
 
 let current: BroadcastStoreState = EMPTY;
 let inFlight: Promise<void> | null = null;
@@ -45,7 +47,7 @@ export function readBroadcasts(): Promise<void> {
     .list()
     .then(
       (listing) => {
-        if (mine === generation) set({ listing, error: null });
+        if (mine === generation) set({ listing, error: null, readAt: Date.now() });
       },
       (err: unknown) => {
         if (mine === generation) set({ error: messageOf(err) });

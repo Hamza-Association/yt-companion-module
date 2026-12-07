@@ -50,6 +50,13 @@ const panelState = (over: Record<string, unknown> = {}) =>
     ...over,
   });
 
+/**
+ * Text on screen outside the announcer's live regions, which repeat a notice's words for a screen
+ * reader a moment later: a plain lookup would find the notice twice once the announcer catches up.
+ */
+const onScreen = (text: string | RegExp) =>
+  screen.queryAllByText(text).filter((el) => !el.closest('[data-testid^="announce-"]'));
+
 function show(ui: React.ReactNode, value: Dashboard) {
   return render(<WithDashboard value={value}>{ui}</WithDashboard>);
 }
@@ -115,19 +122,19 @@ describe("notices (ported from SessionNotice, RidingModeNotice and the reconnect
 
   it("warns how long a session near its cap has left, and says nothing while it is healthy", () => {
     show(<Notices />, fakeDashboard({ state: panelState(), session: expiring(3) }));
-    expect(screen.getByText(/Your sign-in expires in 3 days/)).toBeTruthy();
+    expect(onScreen(/Your sign-in expires in 3 days/)).toHaveLength(1);
     cleanup();
     show(<Notices />, fakeDashboard({ state: panelState() }));
-    expect(screen.queryByText(/Your sign-in expires/)).toBeNull();
+    expect(onScreen(/Your sign-in expires/)).toHaveLength(0);
   });
 
   it("renews without asking for the password again", async () => {
     const reauth = vi.spyOn(api.auth, "reauth").mockResolvedValue(undefined as never);
     vi.spyOn(api.auth, "me").mockResolvedValue({ authenticated: true, authRequired: true, expiringSoon: false } as never);
     show(<Notices />, fakeDashboard({ state: panelState(), session: expiring(1) }));
-    expect(screen.getByText(/expires tomorrow/)).toBeTruthy();
+    expect(onScreen(/expires tomorrow/)).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
-    await waitFor(() => expect(screen.queryByText(/expires tomorrow/)).toBeNull());
+    await waitFor(() => expect(onScreen(/expires tomorrow/)).toHaveLength(0));
     expect(reauth).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("textbox")).toBeNull();
   });
@@ -136,8 +143,8 @@ describe("notices (ported from SessionNotice, RidingModeNotice and the reconnect
     vi.spyOn(api.auth, "reauth").mockRejectedValue(new Error("The server refused the renewal."));
     show(<Notices />, fakeDashboard({ state: panelState(), session: expiring(0) }));
     fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
-    expect(await screen.findByText("The server refused the renewal.")).toBeTruthy();
-    expect(screen.getByText(/expires today/)).toBeTruthy();
+    await waitFor(() => expect(onScreen("The server refused the renewal.")).toHaveLength(1));
+    expect(onScreen(/expires today/)).toHaveLength(1);
   });
 
   it("says nothing about riding while the app may create broadcasts", () => {
@@ -166,13 +173,13 @@ describe("notices (ported from SessionNotice, RidingModeNotice and the reconnect
 
   it("shows Connection lost only on an auth error: Reconnect for an admin, who can fix it for a user", () => {
     show(<Notices />, fakeDashboard({ state: panelState({ health: "offline" }) }));
-    expect(screen.queryByText(/The saved sign-in stopped working/)).toBeNull();
+    expect(onScreen(/The saved sign-in stopped working/)).toHaveLength(0);
     cleanup();
     show(<Notices />, fakeDashboard({ state: panelState({ health: "auth_error" }) }));
-    expect(screen.getByText(/Reconnect to resume actions and status/)).toBeTruthy();
+    expect(onScreen(/Reconnect to resume actions and status/)).toHaveLength(1);
     cleanup();
     show(<Notices />, fakeDashboard({ state: panelState({ health: "auth_error" }), admin: false }));
-    expect(screen.getByText(/An admin has to reconnect the channel/)).toBeTruthy();
+    expect(onScreen(/An admin has to reconnect the channel/)).toHaveLength(1);
     expect(screen.queryByRole("button", { name: /Reconnect/ })).toBeNull();
   });
 });

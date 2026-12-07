@@ -40,6 +40,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { api } from "../../api.js";
 import { NAV_PAGES } from "../../lib/nav.js";
+import { isOutOfDate } from "../../lib/liveness.js";
+import { cn } from "@/lib/utils";
 import { flash, messageOf } from "../../lib/flash.js";
 import { useDashboard } from "../dashboard.js";
 import { WhatsNewDialog } from "../../features/updates/WhatsNewDialog.js";
@@ -64,6 +66,7 @@ export function AppSidebar() {
   const { isMobile, setOpenMobile } = useSidebar();
   const [whatsNew, setWhatsNew] = useState(false);
   const onAir = d.state?.status.isLive === true;
+  const lastKnown = isOutOfDate(d.liveness);
   const version = d.appInfo?.version;
 
   // Opens by itself once after the running version changes, never on a fresh install (spec 4.17).
@@ -120,7 +123,15 @@ export function AppSidebar() {
                         </NavLink>
                       </SidebarMenuButton>
                       {page.path === "/" && onAir && (
-                        <SidebarMenuBadge className="bg-live font-semibold text-live-foreground">LIVE</SidebarMenuBadge>
+                        // Last known only while contact is lost: the word stays, the live colour goes.
+                        <SidebarMenuBadge
+                          className={cn(
+                            "font-semibold",
+                            lastKnown ? "border border-border text-muted-foreground" : "bg-live text-live-foreground",
+                          )}
+                        >
+                          LIVE{lastKnown && <span className="sr-only"> (last known)</span>}
+                        </SidebarMenuBadge>
                       )}
                     </SidebarMenuItem>
                   );

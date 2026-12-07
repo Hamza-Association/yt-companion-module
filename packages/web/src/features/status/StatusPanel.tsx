@@ -13,9 +13,10 @@ import { useDashboard } from "../../app/dashboard.js";
 import { useNow } from "../../hooks/use-now.js";
 import { explainHealth } from "../../lib/healthExplainer.js";
 import { clockTime, isOutOfDate } from "../../lib/liveness.js";
+import { airAsOf, asOfLabel, stateAsOf } from "../../lib/lastKnown.js";
 import { QUOTA_LEVEL_WORD, airSuffix, nothingWillAirUrgent, quotaReadout } from "../../lib/statusSummary.js";
 import { stamp } from "../../lib/broadcastList.js";
-import { AIR_LOOK, HEALTH_LOOK, TARGET_LOOK, TONE_TEXT, ToneIcon } from "./tone.js";
+import { AIR_LOOK, HEALTH_LOOK, LastKnownIcon, TARGET_LOOK, TONE_TEXT, ToneIcon } from "./tone.js";
 import { OnAirTally } from "./readouts.js";
 
 /**
@@ -26,24 +27,30 @@ import { OnAirTally } from "./readouts.js";
 export function StatusPanel({ className }: { className?: string }) {
   const d = useDashboard();
   const stale = isOutOfDate(d.liveness);
+  const asOf = stateAsOf(d.liveness);
   return (
     <div className={cn("flex flex-col gap-5 text-sm", className)}>
       {stale && (
         <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-foreground">
-          Last known values — the app has not confirmed them recently.
+          Last known values{asOf != null ? `, ${asOfLabel(asOf)}` : ""} — the app has not confirmed them recently.
         </p>
       )}
-      {d.state ? <Readouts state={d.state} stale={stale} /> : <p className="text-muted-foreground">Awaiting first refresh…</p>}
+      {d.state ? (
+        <Readouts state={d.state} asOf={asOf} airAt={airAsOf(d.state, d.liveness)} />
+      ) : (
+        <p className="text-muted-foreground">Awaiting first refresh…</p>
+      )}
       <Separator />
       <Controls />
     </div>
   );
 }
 
-function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
+function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number | null; airAt: number | null }) {
   const now = useNow();
   const air = state.air;
-  const urgent = nothingWillAirUrgent(state, now) !== null;
+  // No alarm raised on a reading the dashboard cannot vouch for.
+  const urgent = airAt == null && nothingWillAirUrgent(state, now) !== null;
   const health = explainHealth(state.health);
   const quota = quotaReadout(state.quota.used, state.quota.limit);
   const suffix = airSuffix(state);
@@ -51,10 +58,10 @@ function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
   return (
     <>
       {/* Idle names nothing: a title under "Idle" reads as if that broadcast were on air. */}
-      <Readout label="On air" stale={stale}>
+      <Readout label="On air" asOf={asOf}>
         {state.status.isLive ? (
           <>
-            <OnAirTally state={state} />
+            <OnAirTally state={state} asOf={asOf} />
             <p className="mt-1.5">
               {state.status.title ? <Bidi className="block">{state.status.title}</Bidi> : "Title not read yet"}
             </p>
@@ -71,10 +78,14 @@ function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
       </Readout>
 
       {air && (
-        <Readout label="If OBS starts" stale={stale} explain={air.meaning}>
+        <Readout label="If OBS starts" asOf={airAt} explain={air.meaning}>
           <p className={cn("flex items-center gap-1.5 font-medium", urgent && "text-destructive")}>
-            <ToneIcon {...AIR_LOOK[air.state]} />
-            <span className={TONE_TEXT[AIR_LOOK[air.state].tone === "muted" ? "neutral" : AIR_LOOK[air.state].tone]}>
+            {airAt != null ? <LastKnownIcon /> : <ToneIcon {...AIR_LOOK[air.state]} />}
+            <span
+              className={
+                airAt != null ? "text-foreground" : TONE_TEXT[AIR_LOOK[air.state].tone === "muted" ? "neutral" : AIR_LOOK[air.state].tone]
+              }
+            >
               {air.label}
             </span>
           </p>
@@ -83,13 +94,13 @@ function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
               <Bidi className="block">{air.title}</Bidi>
             </p>
           )}
-          {suffix && <p className="mt-1 text-warning">{suffix}</p>}
+          {suffix && <p className={cn("mt-1", airAt != null ? "text-muted-foreground" : "text-warning")}>{suffix}</p>}
         </Readout>
       )}
 
-      <Readout label="Target" stale={stale} explain={state.target.state === "unknown" ? undefined : state.target.meaning}>
+      <Readout label="Target" asOf={asOf} explain={state.target.state === "unknown" ? undefined : state.target.meaning}>
         <p className="flex items-center gap-1.5 font-medium">
-          <ToneIcon {...TARGET_LOOK[state.target.state]} />
+          {asOf != null ? <LastKnownIcon /> : <ToneIcon {...TARGET_LOOK[state.target.state]} />}
           {state.target.label}
         </p>
         {state.target.title && (
@@ -101,7 +112,7 @@ function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
         {state.target.state === "unknown" && <p className="mt-1 text-muted-foreground">{state.target.meaning}</p>}
       </Readout>
 
-      <Readout label="Prepared" stale={stale} explain={`${state.prepared.meaning} ${state.prepared.remedy}`}>
+      <Readout label="Prepared" asOf={asOf} explain={`${state.prepared.meaning} ${state.prepared.remedy}`}>
         <p className="font-medium">{state.prepared.label}</p>
         {state.prepared.title && (
           <p className="mt-1">
@@ -123,9 +134,9 @@ function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
         )}
       </Readout>
 
-      <Readout label="Health" stale={stale} explain={health.meaning} explainLabel="What this means">
+      <Readout label="Health" asOf={asOf} explain={health.meaning} explainLabel="What this means">
         <p className="flex items-center gap-1.5 font-medium">
-          <ToneIcon {...HEALTH_LOOK[state.health]} />
+          {asOf != null ? <LastKnownIcon /> : <ToneIcon {...HEALTH_LOOK[state.health]} />}
           {health.label}
         </p>
         {state.healthMessage && <p className="mt-1 text-muted-foreground">{state.healthMessage}</p>}
@@ -137,13 +148,13 @@ function Readouts({ state, stale }: { state: DashboardState; stale: boolean }) {
       </Readout>
 
       <div className="grid grid-cols-2 gap-4">
-        <Readout label="Pipeline" stale={stale}>
+        <Readout label="Pipeline" asOf={asOf}>
           <p className="flex items-center gap-1.5 font-medium">
             {state.busy && <Spinner aria-hidden className="size-3.5" />}
             {state.busy ? "Processing" : "Ready"}
           </p>
         </Readout>
-        <Readout label="Quota today" stale={stale}>
+        <Readout label="Quota today" asOf={asOf}>
           <p className="font-medium tabular-nums">{quota.text}</p>
         </Readout>
       </div>
@@ -225,13 +236,14 @@ function privacyLabel(p: string | null): string {
  */
 function Readout({
   label,
-  stale,
+  asOf,
   explain,
   explainLabel,
   children,
 }: {
   label: string;
-  stale: boolean;
+  /** While the value is only last known, the time it was true; else null. */
+  asOf: number | null;
   explain?: string;
   explainLabel?: string;
   children: React.ReactNode;
@@ -240,7 +252,7 @@ function Readout({
   const heading = (
     <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
       {label}
-      {stale && <span className="ml-1 normal-case tracking-normal text-warning">· last known</span>}
+      {asOf != null && <span className="ml-1 normal-case tracking-normal text-warning">· last known, {asOfLabel(asOf)}</span>}
     </h3>
   );
   if (!explain) {
