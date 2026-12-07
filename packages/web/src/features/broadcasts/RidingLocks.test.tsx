@@ -7,6 +7,7 @@ import { api } from "../../api.js";
 import { resetBroadcasts } from "../../lib/broadcastStore.js";
 import { CHANGES_REFUSED_NOTE, CHANGES_REFUSED_REASON, RIDING_CAN_CHANGE, STRAYS_IN_STUDIO } from "../../lib/studioCopy.js";
 import { Notices } from "../notices/Notices.js";
+import { MadeHere } from "../schedule/MadeHere.js";
 import { BroadcastList } from "./BroadcastList.js";
 
 /**
@@ -143,5 +144,48 @@ describe("a target conflict whose remedy is a delete", () => {
     );
     expect(onScreen(TARGET_CONFLICT_GLOSSARY.MULTIPLE_UPCOMING.remedy)).toHaveLength(1);
     expect(onScreen(STRAYS_IN_STUDIO)).toHaveLength(0);
+  });
+});
+
+describe("Made here's Delete, by YouTube's reason", () => {
+  const made = {
+    records: [
+      {
+        id: "yt1",
+        title: "خطبة الجمعة",
+        privacyStatus: "unlisted",
+        scheduledStartTime: new Date(Date.now() + 86_400_000).toISOString(),
+        streamId: "stream-main",
+        watchUrl: "https://www.youtube.com/watch?v=yt1",
+        createdAt: new Date().toISOString(),
+        presetId: null,
+        airedAt: null,
+        retiredAt: null,
+        retiredReason: null,
+      },
+    ],
+    error: null,
+    reading: false,
+    reread: vi.fn().mockResolvedValue(undefined),
+  } as never;
+
+  it("is off with the reason while YouTube refuses this channel's deletes", () => {
+    render(
+      <WithDashboard value={riding("insufficientLivePermissions")}>
+        <MadeHere made={made} />
+      </WithDashboard>,
+    );
+    const del = screen.getByRole("button", { name: /Delete/ });
+    expect((del as HTMLButtonElement).disabled).toBe(true);
+    expect(reasonOf(del)).toContain(CHANGES_REFUSED_REASON);
+  });
+
+  it("stays for livePermissionBlocked", () => {
+    render(
+      <WithDashboard value={riding("livePermissionBlocked")}>
+        <MadeHere made={made} />
+      </WithDashboard>,
+    );
+    expect((screen.getByRole("button", { name: /Delete/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

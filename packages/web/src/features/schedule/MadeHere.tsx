@@ -27,6 +27,7 @@ import { invalidateBroadcasts, readBroadcasts } from "../../lib/broadcastStore.j
 import { copyText } from "../../lib/clipboard.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { canCopyPrepared, canDeletePrepared, preparedStatus } from "../../lib/preparedList.js";
+import { CHANGES_REFUSED_REASON, changesRefused } from "../../lib/studioCopy.js";
 import { useCopied } from "../../lib/useCopied.js";
 import { DeleteWarning } from "../broadcasts/DeleteWarning.js";
 
@@ -82,7 +83,9 @@ export function MadeHere({ made }: { made: MadeHereRecord }) {
     ? "Waiting for the connection…"
     : !d.apiEnabled
       ? "The YouTube API is paused, so nothing can be deleted until it is resumed."
-      : null;
+      : d.state && changesRefused(d.state.liveEligibility)
+        ? CHANGES_REFUSED_REASON
+        : null;
   const [copied, markCopied] = useCopied();
   const [fallback, setFallback] = useState<string | null>(null);
   const [aftermath, setAftermath] = useState<string | null>(null);
