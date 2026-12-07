@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { describeEditCost, editDiff, formFrom, type EditFormValues } from "./broadcastEditForm.js";
+import {
+  RUN_SETTINGS,
+  describeEditCost,
+  editCostLine,
+  editDiff,
+  formFrom,
+  makesPublic,
+  saveBlocker,
+  type EditFormValues,
+} from "./broadcastEditForm.js";
 import type { BroadcastEditView } from "../api.js";
 
 const view: BroadcastEditView = {
@@ -72,5 +81,58 @@ describe("describeEditCost", () => {
 
   it("adds 1 for a rebind", () => {
     expect(describeEditCost({ streamId: "s2" })).toContain("Costs 2 of");
+  });
+});
+
+describe("editCostLine", () => {
+  it("says nothing has changed before anything has, and the cost after", () => {
+    expect(editCostLine({})).toBe("Nothing has changed yet.");
+    expect(editCostLine({ title: "x" })).toBe(describeEditCost({ title: "x" }));
+  });
+});
+
+describe("RUN_SETTINGS", () => {
+  it("names the seven yes/no settings in the operator's words, one per flag", () => {
+    expect(RUN_SETTINGS.map((s) => s.label)).toEqual([
+      "Start when the encoder starts",
+      "Stop when the encoder stops",
+      "Record from the start",
+      "Let viewers rewind (DVR)",
+      "Accept closed captions",
+      "Allow embedding on other sites",
+      "Preview in Studio before it airs",
+    ]);
+    expect(new Set(RUN_SETTINGS.map((s) => s.flag)).size).toBe(7);
+  });
+});
+
+describe("makesPublic", () => {
+  it("is true only for an edit that turns a broadcast public, which asks first", () => {
+    expect(makesPublic({ privacyStatus: "public" })).toBe(true);
+    expect(makesPublic({ privacyStatus: "unlisted" })).toBe(false);
+    expect(makesPublic({ title: "x" })).toBe(false);
+  });
+});
+
+describe("saveBlocker", () => {
+  const ok = { saving: false, startStatus: "complete" as const, endStatus: "empty" as const };
+
+  it("keeps Save unavailable until something changes", () => {
+    expect(saveBlocker({ ...ok, diff: {}, form: form() })).toBe("Nothing has changed yet.");
+    expect(saveBlocker({ ...ok, diff: { title: "x" }, form: form({ title: "x" }) })).toBeNull();
+  });
+
+  it("refuses an empty title, and half a time rather than reading it as cleared", () => {
+    expect(saveBlocker({ ...ok, diff: { title: "" }, form: form({ title: "  " }) })).toBe("A broadcast needs a title.");
+    expect(saveBlocker({ ...ok, startStatus: "partial", diff: { title: "x" }, form: form({ title: "x" }) })).toBe(
+      "Finish the start: it needs a day and a time.",
+    );
+    expect(saveBlocker({ ...ok, endStatus: "partial", diff: { title: "x" }, form: form({ title: "x" }) })).toBe(
+      "Finish the end time, or clear it.",
+    );
+  });
+
+  it("waits while a save is in flight", () => {
+    expect(saveBlocker({ ...ok, saving: true, diff: { title: "x" }, form: form({ title: "x" }) })).toBe("Saving…");
   });
 });

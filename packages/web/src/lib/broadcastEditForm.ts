@@ -8,6 +8,7 @@
  * Sending only what moved is what keeps the cost line honest.
  */
 import type { BroadcastEditRequest, BroadcastEditView, PrivacyStatus } from "../api.js";
+import type { FieldStatus } from "./dateTimeField.js";
 import { isoToLocalInput, localInputToIso } from "./prepareForm.js";
 
 /** The form's own state — strings and booleans, in the shapes the controls hold them in. */
@@ -127,4 +128,44 @@ export function describeEditCost(edit: BroadcastEditRequest): string {
   }
   const fallback = withCategory ? " (51 more if YouTube needs the category set on the video instead)" : "";
   return `Costs ${units} of the day's 10,000 quota units — ${parts.join(", ")}${fallback}.`;
+}
+
+/** The line before the press: nothing yet, or what Save will spend (spec 4.4, exact). */
+export function editCostLine(edit: BroadcastEditRequest): string {
+  return Object.keys(edit).length === 0 ? "Nothing has changed yet." : describeEditCost(edit);
+}
+
+/** The seven yes/no settings of "How it runs" (spec 4.4), in order, in the operator's words. */
+export const RUN_SETTINGS: ReadonlyArray<{ flag: (typeof FLAGS)[number]; label: string }> = [
+  { flag: "enableAutoStart", label: "Start when the encoder starts" },
+  { flag: "enableAutoStop", label: "Stop when the encoder stops" },
+  { flag: "recordFromStart", label: "Record from the start" },
+  { flag: "enableDvr", label: "Let viewers rewind (DVR)" },
+  { flag: "enableClosedCaptions", label: "Accept closed captions" },
+  { flag: "enableEmbed", label: "Allow embedding on other sites" },
+  { flag: "enableMonitorStream", label: "Preview in Studio before it airs" },
+];
+
+/** An edit that turns a broadcast public: the dashboard asks before it goes. */
+export function makesPublic(edit: BroadcastEditRequest): boolean {
+  return edit.privacyStatus === "public";
+}
+
+/**
+ * Why Save cannot be pressed yet, or null (spec 4.4). Half a time is refused rather than read as
+ * "no time": an end left half-typed would otherwise be sent as a removed end.
+ */
+export function saveBlocker(s: {
+  diff: BroadcastEditRequest;
+  form: EditFormValues;
+  saving: boolean;
+  startStatus: FieldStatus;
+  endStatus: FieldStatus;
+}): string | null {
+  if (s.saving) return "Saving…";
+  if (s.form.title.trim() === "") return "A broadcast needs a title.";
+  if (s.startStatus === "partial") return "Finish the start: it needs a day and a time.";
+  if (s.endStatus === "partial") return "Finish the end time, or clear it.";
+  if (Object.keys(s.diff).length === 0) return "Nothing has changed yet.";
+  return null;
 }

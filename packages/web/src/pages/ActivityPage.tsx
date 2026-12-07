@@ -1,6 +1,10 @@
-import { PendingPage } from "./PendingPage.js";
+import { ActivityFeed } from "../features/activity/ActivityFeed.js";
 
-/** Interim: replaced at checkpoint 2. */
+/** Activity (spec 4.15): a live feed of what this app did. Separate from the audit log in Settings. */
 export function ActivityPage() {
-  return <PendingPage />;
+  return (
+    <div className="flex flex-col gap-4">
+      <ActivityFeed />
+    </div>
+  );
 }

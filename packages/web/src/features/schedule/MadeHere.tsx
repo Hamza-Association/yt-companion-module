@@ -1,0 +1,278 @@
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Check, Copy, Trash2 } from "lucide-react";
+import { deleteConfirmation, subjectOf } from "@app/shared";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { Bidi } from "@/components/bidi";
+import { cn } from "@/lib/utils";
+import { api, type PreparedBroadcast } from "../../api.js";
+import { useDashboard } from "../../app/dashboard.js";
+import { useNow } from "../../hooks/use-now.js";
+import { useAnnouncement } from "../../lib/announcer.js";
+import { pinClearedLine } from "../../lib/broadcastList.js";
+import { invalidateBroadcasts, readBroadcasts } from "../../lib/broadcastStore.js";
+import { copyText } from "../../lib/clipboard.js";
+import { flash, messageOf } from "../../lib/flash.js";
+import { canCopyPrepared, canDeletePrepared, preparedStatus } from "../../lib/preparedList.js";
+import { useCopied } from "../../lib/useCopied.js";
+
+export interface MadeHereRecord {
+  records: PreparedBroadcast[] | null;
+  error: string | null;
+  reading: boolean;
+  reread: () => Promise<void>;
+}
+
+/** The ownership record (spec 4.7): read on load, and again after a create, a cleanup or a delete. */
+export function useMadeHere(): MadeHereRecord {
+  const [records, setRecords] = useState<PreparedBroadcast[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reading, setReading] = useState(true);
+  const live = useRef(true);
+
+  const reread = useCallback(async () => {
+    setReading(true);
+    try {
+      const next = await api.broadcasts.prepared();
+      if (!live.current) return;
+      setRecords(next);
+      setError(null);
+    } catch (err) {
+      if (live.current) setError(messageOf(err));
+    } finally {
+      if (live.current) setReading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    live.current = true;
+    void reread();
+    return () => {
+      live.current = false;
+    };
+  }, [reread]);
+
+  return { records, error, reading, reread };
+}
+
+/**
+ * "Made here" (spec 4.7): what this app has created, newest first. Free — an ownership record, not
+ * a YouTube read. Removed entries stay listed with their reason; aired ones offer no delete. Empty,
+ * it shows nothing at all.
+ */
+export function MadeHere({ made }: { made: MadeHereRecord }) {
+  const d = useDashboard();
+  const id = useId();
+  const now = useNow(30_000);
+  const deleteReason = !d.apiKnown
+    ? "Waiting for the connection…"
+    : !d.apiEnabled
+      ? "The YouTube API is paused, so nothing can be deleted until it is resumed."
+      : null;
+  const [copied, markCopied] = useCopied();
+  const [fallback, setFallback] = useState<string | null>(null);
+  const [aftermath, setAftermath] = useState<string | null>(null);
+  const firstRead = made.reading && made.records === null && made.error === null;
+  useAnnouncement(firstRead ? "Reading what this app has made…" : null, "polite");
+  useAnnouncement(aftermath, "polite");
+
+  if (!firstRead && made.error === null && (made.records?.length ?? 0) === 0) return null;
+
+  const copy = async (record: PreparedBroadcast) => {
+    if (await copyText(record.watchUrl)) {
+      setFallback(null);
+      markCopied(record.id);
+    } else {
+      markCopied(null);
+      setFallback(record.id);
+    }
+  };
+
+  return (
+    <Card aria-labelledby={`${id}-heading`}>
+      <CardHeader>
+        <CardTitle>
+          <h2 id={`${id}-heading`} className="text-base font-semibold">
+            Made here
+          </h2>
+        </CardTitle>
+        <CardDescription>
+          What this app has created, newest first. Read from the app's own record, so it costs no quota.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {aftermath && <p className="text-sm font-medium">{aftermath}</p>}
+        {deleteReason && made.records?.some(canDeletePrepared) && (
+          <p id={`${id}-delete-reason`} className="text-xs text-muted-foreground">
+            {deleteReason}
+          </p>
+        )}
+        {firstRead ? (
+          <div aria-hidden className="grid gap-2" data-testid="made-here-skeleton">
+            {[0, 1].map((i) => (
+              <div key={i} className="grid gap-2 rounded-lg border px-3 py-2.5">
+                <Skeleton className="h-4 w-2/3" />
+                <Skeleton className="h-3 w-1/3" />
+              </div>
+            ))}
+          </div>
+        ) : made.error !== null && made.records === null ? (
+          <p className="text-sm text-destructive">
+            Could not read what this app has made. The form still works; reload to try again.
+          </p>
+        ) : (
+          <ul className="grid gap-2" aria-labelledby={`${id}-heading`}>
+            {made.records!.map((record) => (
+              <MadeHereRow
+                key={record.id}
+                record={record}
+                now={now}
+                copied={copied === record.id}
+                copyFailed={fallback === record.id}
+                deleteReasonId={deleteReason ? `${id}-delete-reason` : null}
+                onCopy={() => void copy(record)}
+                onDeleted={(line) => {
+                  setAftermath(line);
+                  void made.reread();
+                }}
+              />
+            ))}
+          </ul>
+        )}
+        {made.error !== null && made.records !== null && (
+          <p className="text-xs text-destructive">Could not read the record again; this is what it held before.</p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function MadeHereRow({
+  record,
+  now,
+  copied,
+  copyFailed,
+  deleteReasonId,
+  onCopy,
+  onDeleted,
+}: {
+  record: PreparedBroadcast;
+  now: number;
+  copied: boolean;
+  copyFailed: boolean;
+  /** The id of the line saying why Delete is off, or null while it is on. */
+  deleteReasonId: string | null;
+  onCopy: () => void;
+  onDeleted: (aftermath: string | null) => void;
+}) {
+  const d = useDashboard();
+  const [asking, setAsking] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const removed = record.retiredAt !== null;
+  const aired = record.airedAt !== null;
+  const confirm = deleteConfirmation(subjectOf(record));
+
+  const remove = async () => {
+    setDeleting(true);
+    try {
+      const res = await api.broadcasts.remove(record.id);
+      setAsking(false);
+      flash("Deleted from YouTube");
+      onDeleted(res.pinCleared ? pinClearedLine(record.title) : null);
+      if (res.pinCleared) api.state().then(d.applyState, () => {});
+      invalidateBroadcasts();
+      void readBroadcasts();
+    } catch (err) {
+      setAsking(false);
+      onDeleted(null);
+      flash(messageOf(err), "err");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <li className={cn("grid gap-2 rounded-lg border px-3 py-2.5", removed && "bg-muted/30")}>
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+        <div className="grid min-w-0 flex-[1_1_14rem] gap-0.5 text-sm">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <Bidi className={cn("min-w-0 leading-snug font-medium break-words", removed && "text-muted-foreground")}>
+              {record.title}
+            </Bidi>
+            {removed && <Badge variant="outline">Removed</Badge>}
+            {aired && !removed && <Badge variant="outline">Aired</Badge>}
+          </span>
+          <span className="text-muted-foreground">{preparedStatus(record, now)}</span>
+        </div>
+        {(canCopyPrepared(record) || canDeletePrepared(record)) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {canCopyPrepared(record) && (
+              <Button size="sm" variant="outline" onClick={onCopy} aria-label={copied ? "Copied" : `Copy link: ${record.title}`}>
+                {copied ? <Check data-icon="inline-start" aria-hidden /> : <Copy data-icon="inline-start" aria-hidden />}
+                {copied ? "Copied" : "Copy link"}
+              </Button>
+            )}
+            {canDeletePrepared(record) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-destructive hover:text-destructive"
+                disabled={deleteReasonId !== null}
+                aria-describedby={deleteReasonId ?? undefined}
+                aria-label={`Delete: ${record.title}`}
+                onClick={() => setAsking(true)}
+              >
+                <Trash2 data-icon="inline-start" aria-hidden />
+                Delete
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+      {copyFailed && (
+        <p className="text-sm text-destructive">
+          Could not reach the clipboard — here is the link, copy it by hand:{" "}
+          <span className="font-mono break-all text-foreground select-all">{record.watchUrl}</span>
+        </p>
+      )}
+      <AlertDialog open={asking} onOpenChange={(o) => !deleting && setAsking(o)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="break-words">
+              Delete “<Bidi>{record.title}</Bidi>” from YouTube?
+            </AlertDialogTitle>
+            {/* The shared warning, word for word: the server refuses an unconfirmed delete with the same. */}
+            <AlertDialogDescription className="break-words">{confirm.warning}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>Keep it</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={deleting}
+              onClick={(e) => {
+                e.preventDefault();
+                void remove();
+              }}
+            >
+              {deleting && <Spinner data-icon="inline-start" />}
+              {deleting ? "Deleting…" : "Delete from YouTube"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </li>
+  );
+}
