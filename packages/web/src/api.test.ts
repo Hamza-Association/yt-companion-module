@@ -46,3 +46,40 @@ describe("the API client on a reply that is not JSON", () => {
     });
   });
 });
+
+describe("the partial-update calls", () => {
+  /** Answers every request with `body` and keeps what was sent, so the request can be read back. */
+  function capture(body: unknown) {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(body),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("sends only the fields given to the settings, as a PATCH", async () => {
+    const saved = { defaultCategory: "22", defaultStreamBoundId: "s1" };
+    const fetchMock = capture(saved);
+
+    await expect(api.settings.patch({ defaultCategory: "22" })).resolves.toEqual(saved);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/dashboard/settings");
+    expect(init?.method).toBe("PATCH");
+    expect(JSON.parse(String(init?.body))).toEqual({ defaultCategory: "22" });
+  });
+
+  it("sends only the fields given to the phone push, as a PATCH", async () => {
+    const saved = { ntfyServer: "https://ntfy.sh", ntfyTopic: "masjid-fill", publicBaseUrl: "" };
+    const fetchMock = capture(saved);
+
+    await expect(api.notify.patch({ publicBaseUrl: "" })).resolves.toEqual(saved);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/dashboard/notify");
+    expect(init?.method).toBe("PATCH");
+    expect(JSON.parse(String(init?.body))).toEqual({ publicBaseUrl: "" });
+  });
+});

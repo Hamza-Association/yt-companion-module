@@ -321,8 +321,16 @@ export const api = {
   },
   settings: {
     get: () => req<DefaultSettings>("/api/dashboard/settings"),
+    /** Replaces the whole record, writing back every field — prefer {@link patch}. */
     save: (s: DefaultSettings) =>
       req<DefaultSettings>("/api/dashboard/settings", { method: "PUT", body: JSON.stringify(s) }),
+    /**
+     * Changes only the fields given (`null` clears one) and answers with the full record. Send
+     * just what the operator edited: a field left out keeps its value, so another tab's save is
+     * never written over with this tab's stale copy.
+     */
+    patch: (fields: Partial<DefaultSettings>) =>
+      req<DefaultSettings>("/api/dashboard/settings", { method: "PATCH", body: JSON.stringify(fields) }),
   },
   categories: {
     list: () => req<Category[]>("/api/dashboard/categories"),
@@ -408,8 +416,16 @@ export const api = {
   logs: () => req<LogEntry[]>("/api/dashboard/logs"),
   notify: {
     get: () => req<NotifyState>("/api/dashboard/notify"),
+    /** Replaces the whole record, writing back every field — prefer {@link patch}. */
     save: (n: NotifyState) =>
       req<NotifyState>("/api/dashboard/notify", { method: "PUT", body: JSON.stringify(n) }),
+    /**
+     * Changes only the fields given and answers with the full record. Send just what the operator
+     * edited: a field left out keeps its value, so a card whose read failed cannot blank the topic
+     * and silence the phone push.
+     */
+    patch: (fields: Partial<NotifyState>) =>
+      req<NotifyState>("/api/dashboard/notify", { method: "PATCH", body: JSON.stringify(fields) }),
   },
   webhook: {
     get: () => req<{ url: string | null }>("/api/dashboard/webhook"),

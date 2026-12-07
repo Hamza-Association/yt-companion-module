@@ -37,6 +37,11 @@ export interface AuditNote {
   action: string;
   notable: boolean;
   target?: string | null;
+  /**
+   * What to record in place of the request body, when what was sent is not what happened — a
+   * PATCH that resends fields already set records only the ones that moved. Redacted the same way.
+   */
+  body?: unknown;
 }
 
 /**

@@ -455,10 +455,26 @@
                 <tr>
                   <td>
                     <span class="m get">GET</span> /
-                    <span class="m put">PUT</span>
+                    <span class="m put">PUT</span> /
+                    <span class="m put">PATCH</span>
                   </td>
                   <td><code>/api/dashboard/settings</code></td>
-                  <td>Read / write app-level defaults.</td>
+                  <td>
+                    Read / write app-level defaults. PUT replaces the whole record; prefer PATCH,
+                    which changes only the fields sent.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <span class="m get">GET</span> /
+                    <span class="m put">PUT</span> /
+                    <span class="m put">PATCH</span>
+                  </td>
+                  <td><code>/api/dashboard/notify</code></td>
+                  <td>
+                    Read / write the phone push (ntfy) config. PUT replaces the whole record;
+                    prefer PATCH, which changes only the fields sent.
+                  </td>
                 </tr>
                 <tr>
                   <td><span class="m get">GET</span></td>

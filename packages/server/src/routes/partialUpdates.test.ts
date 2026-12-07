@@ -1,0 +1,276 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import express from "express";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { AuditEntry } from "@app/shared";
+import { JsonStore } from "../storage/jsonStore.js";
+import { Auth } from "../auth/actor.js";
+import { AuditLog } from "../audit/log.js";
+import { mountAuditTrail } from "../app.js";
+import { settingsRouter } from "./settings.js";
+import { notifyRouter } from "./fillRequest.js";
+import type { AppContext } from "./context.js";
+
+/**
+ * PATCH on the two config records a dashboard card edits: the defaults and the phone push.
+ *
+ * The PUTs replace the whole record, and a card sends back the copy it read at load. Two tabs, or
+ * two operators, and saving one field writes a stale value over everything else; a card whose
+ * read failed writes blanks, which for the phone push means the topic and with it the push. The
+ * PATCH changes only the fields sent, so that write has nothing stale to carry.
+ *
+ * Mounted behind the real audit trail, because "only the fields that changed are recorded" is
+ * half of what is under test.
+ */
+
+let dir: string;
+let store: JsonStore;
+let audit: AuditLog;
+let server: http.Server;
+let base: string;
+
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), "partial-updates-"));
+  store = new JsonStore(path.join(dir, "store.json"));
+  await store.init();
+  // No admin seeded: authentication is dormant, as on a desktop install. Who may reach these
+  // routes is the guard audit's business; this file asks what a write does.
+  const auth = new Auth(store);
+  audit = new AuditLog(path.join(dir, "audit.log"));
+
+  const app = express();
+  app.use(express.json());
+  mountAuditTrail(app, { audit, auth });
+  const ctx = { store } as unknown as AppContext;
+  app.use("/api/dashboard/settings", settingsRouter(ctx));
+  app.use("/api/dashboard/notify", notifyRouter(ctx));
+  server = http.createServer(app);
+  await new Promise<void>((r) => server.listen(0, r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterEach(async () => {
+  await new Promise<void>((r) => server.close(() => r()));
+  await audit.settled();
+  await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
+
+async function send(
+  method: "GET" | "PUT" | "PATCH",
+  route: string,
+  body?: unknown,
+): Promise<{ status: number; body: any }> {
+  const res = await fetch(`${base}${route}`, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, body: text ? JSON.parse(text) : null };
+}
+
+/**
+ * The newest audit entry, once `count` have landed. The trail records from a response that has
+ * already been sent, so the request returning is not the entry existing.
+ */
+async function newestAuditEntry(count: number): Promise<AuditEntry> {
+  return vi.waitFor(
+    async () => {
+      await audit.settled();
+      const entries = await audit.list();
+      expect(entries).toHaveLength(count);
+      return entries[0];
+    },
+    { timeout: 5000, interval: 10 },
+  );
+}
+
+const SETTINGS = "/api/dashboard/settings";
+const NOTIFY = "/api/dashboard/notify";
+
+describe("PATCH /api/dashboard/settings", () => {
+  it("keeps both fields when two saves each change a different one", async () => {
+    // Two tabs, each holding the record it read at load and each changing one field.
+    const first = await send("PATCH", SETTINGS, { defaultCategory: "22" });
+    expect(first.status).toBe(200);
+    const second = await send("PATCH", SETTINGS, { defaultStreamBoundId: "s1" });
+    expect(second.status).toBe(200);
+
+    const both = { defaultCategory: "22", defaultStreamBoundId: "s1" };
+    expect(store.get().defaults).toEqual(both);
+    // The full record comes back, not just the field sent.
+    expect(second.body).toEqual(both);
+  });
+
+  it("changes nothing on an empty PATCH", async () => {
+    await send("PUT", SETTINGS, { defaultCategory: "22", defaultStreamBoundId: "s1" });
+
+    const res = await send("PATCH", SETTINGS, {});
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ defaultCategory: "22", defaultStreamBoundId: "s1" });
+    expect(store.get().defaults).toEqual({ defaultCategory: "22", defaultStreamBoundId: "s1" });
+  });
+
+  it("clears a field sent as null, and only that field", async () => {
+    await send("PUT", SETTINGS, { defaultCategory: "22", defaultStreamBoundId: "s1" });
+
+    const res = await send("PATCH", SETTINGS, { defaultStreamBoundId: null });
+
+    expect(res.status).toBe(200);
+    expect(store.get().defaults).toEqual({ defaultCategory: "22", defaultStreamBoundId: null });
+  });
+
+  it("refuses an invalid field with a 400 and saves none of the request", async () => {
+    await send("PUT", SETTINGS, { defaultCategory: "22", defaultStreamBoundId: "s1" });
+
+    // The valid half must not land on its own: a save is all of it or none of it.
+    const res = await send("PATCH", SETTINGS, { defaultCategory: "10", defaultStreamBoundId: "" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("INVALID_REQUEST");
+    expect(store.get().defaults).toEqual({ defaultCategory: "22", defaultStreamBoundId: "s1" });
+  });
+
+  it("refuses a field it does not know, rather than answering 200 for a save that did nothing", async () => {
+    const res = await send("PATCH", SETTINGS, { defaultCategry: "22" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("INVALID_REQUEST");
+    expect(store.get().defaults).toEqual({ defaultCategory: null, defaultStreamBoundId: null });
+  });
+
+  it("records only the fields that changed", async () => {
+    await send("PUT", SETTINGS, { defaultCategory: "22", defaultStreamBoundId: "s1" });
+
+    // The card sends its whole copy; only the category actually moves.
+    await send("PATCH", SETTINGS, { defaultCategory: "10", defaultStreamBoundId: "s1" });
+
+    const entry = await newestAuditEntry(2);
+    expect(entry.method).toBe("PATCH");
+    expect(entry.action).toBe("changed the settings");
+    expect(entry.detail).toEqual({ defaultCategory: "10" });
+  });
+
+  it("does not record a save that changed nothing as a change", async () => {
+    await send("PUT", SETTINGS, { defaultCategory: "22", defaultStreamBoundId: null });
+
+    await send("PATCH", SETTINGS, { defaultCategory: "22" });
+
+    const entry = await newestAuditEntry(2);
+    expect(entry.action).toBe("saved the settings with no changes");
+    expect(entry.detail).toBeNull();
+  });
+
+  it("leaves the PUT replacing the whole record, as existing callers expect", async () => {
+    await send("PUT", SETTINGS, { defaultCategory: "22", defaultStreamBoundId: "s1" });
+
+    const res = await send("PUT", SETTINGS, { defaultCategory: "10" });
+
+    expect(res.status).toBe(200);
+    expect(store.get().defaults).toEqual({ defaultCategory: "10", defaultStreamBoundId: null });
+  });
+});
+
+describe("PATCH /api/dashboard/notify", () => {
+  const configured = {
+    ntfyServer: "https://ntfy.example.org",
+    ntfyTopic: "masjid-fill",
+    publicBaseUrl: "http://studio.tail1234.ts.net:8080",
+  };
+
+  it("keeps both fields when two saves each change a different one", async () => {
+    await send("PATCH", NOTIFY, { ntfyTopic: "masjid-fill" });
+    const second = await send("PATCH", NOTIFY, { publicBaseUrl: "http://studio.tail1234.ts.net:8080" });
+
+    expect(second.status).toBe(200);
+    expect(second.body).toEqual({
+      ntfyServer: "https://ntfy.sh",
+      ntfyTopic: "masjid-fill",
+      publicBaseUrl: "http://studio.tail1234.ts.net:8080",
+    });
+    expect(store.get().notify).toEqual(second.body);
+  });
+
+  it("cannot turn the phone push off by saving another field", async () => {
+    await send("PUT", NOTIFY, configured);
+
+    // What a card whose read failed still sends: the one field the operator typed into. Through
+    // the PUT this was a full record with the topic blank, and the push went quiet.
+    const res = await send("PATCH", NOTIFY, { publicBaseUrl: "http://192.168.1.20:8080" });
+
+    expect(res.status).toBe(200);
+    expect(store.get().notify).toEqual({ ...configured, publicBaseUrl: "http://192.168.1.20:8080" });
+    expect(store.get().notify.ntfyTopic).toBe("masjid-fill");
+  });
+
+  it("changes nothing on an empty PATCH", async () => {
+    await send("PUT", NOTIFY, configured);
+
+    const res = await send("PATCH", NOTIFY, {});
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(configured);
+    expect(store.get().notify).toEqual(configured);
+  });
+
+  it("validates each field by the PUT's rules", async () => {
+    await send("PUT", NOTIFY, configured);
+
+    // An empty server still means the public default, and a topic is still trimmed.
+    const res = await send("PATCH", NOTIFY, { ntfyServer: "", ntfyTopic: "  new-topic  " });
+
+    expect(res.status).toBe(200);
+    expect(store.get().notify).toEqual({ ...configured, ntfyServer: "https://ntfy.sh", ntfyTopic: "new-topic" });
+  });
+
+  it("still lets an operator turn the push off on purpose", async () => {
+    await send("PUT", NOTIFY, configured);
+
+    const res = await send("PATCH", NOTIFY, { ntfyTopic: "" });
+
+    expect(res.status).toBe(200);
+    expect(store.get().notify).toEqual({ ...configured, ntfyTopic: "" });
+  });
+
+  it("refuses an invalid field with a 400 and saves none of the request", async () => {
+    await send("PUT", NOTIFY, configured);
+
+    const res = await send("PATCH", NOTIFY, { ntfyTopic: "other", ntfyServer: "not a url" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("INVALID_REQUEST");
+    expect(store.get().notify).toEqual(configured);
+  });
+
+  it("refuses a field it does not know", async () => {
+    const res = await send("PATCH", NOTIFY, { topic: "masjid-fill" });
+
+    expect(res.status).toBe(400);
+    expect(store.get().notify.ntfyTopic).toBe("");
+  });
+
+  it("records only the fields that changed, under its own name", async () => {
+    await send("PUT", NOTIFY, configured);
+
+    await send("PATCH", NOTIFY, { ...configured, publicBaseUrl: "http://192.168.1.20:8080" });
+
+    const entry = await newestAuditEntry(2);
+    expect(entry.action).toBe("changed the phone push settings");
+    // Masked to scheme and host by the trail's redaction, as every URL-shaped value is.
+    expect(entry.detail).toEqual({ publicBaseUrl: "http://192.168.1.20:8080" });
+  });
+
+  it("does not record a save that changed nothing as a change", async () => {
+    await send("PUT", NOTIFY, configured);
+
+    await send("PATCH", NOTIFY, configured);
+
+    const entry = await newestAuditEntry(2);
+    expect(entry.action).toBe("saved the phone push settings with no changes");
+    expect(entry.detail).toBeNull();
+  });
+});
