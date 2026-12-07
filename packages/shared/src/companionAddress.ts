@@ -100,7 +100,13 @@ export function isCompanionShorthand(value: string): boolean {
   return value.trim().toLowerCase() === COMPANION_REDIRECT;
 }
 
-const SETTING = "Settings → Companion address";
+/**
+ * Where an admin sets the Companion address, as every refusal names it. One constant, so the
+ * dashboard's Settings card can take over in one place once it ships ("Settings → Companion
+ * address"); until then the guide section explains the API console's PUT.
+ */
+export const COMPANION_ADDRESS_HELP =
+  "the fill-flow guide, “Where the fill page may return” (/guide/fill-flow.html#companion-address)";
 
 /**
  * Decides whether the fill page may follow `redirect` after applying. Allowed:
@@ -132,13 +138,13 @@ export function checkFillRedirect(raw: string, ctx: FillRedirectContext): FillRe
   const saved = parsedSaved.ok ? parsedSaved.value : null;
   const refuse = (reason: string): FillRedirectVerdict => ({ ok: false, target: raw, reason });
   const notAllowed = saved
-    ? `It is not the saved Companion address or a local address, so the fill page will not go there. An admin can allow it in ${SETTING}.`
-    : `No Companion address is saved and this is not a local address, so the fill page will not go there. An admin can set one in ${SETTING}.`;
+    ? `It is not the saved Companion address or a local address, so the fill page will not go there. To allow it, an admin can save it as the Companion address: see ${COMPANION_ADDRESS_HELP}.`
+    : `No Companion address is saved and this is not a local address, so the fill page will not go there. An admin can set one: see ${COMPANION_ADDRESS_HELP}.`;
 
   if (isCompanionShorthand(raw)) {
     if (!saved) {
       return refuse(
-        `The link asks to return to Companion, but no Companion address is saved. An admin can set one in ${SETTING}.`,
+        `The link asks to return to Companion, but no Companion address is saved. An admin can set one: see ${COMPANION_ADDRESS_HELP}.`,
       );
     }
     return { ok: true, url: new URL(saved).href, companion: true };
@@ -157,7 +163,7 @@ export function checkFillRedirect(raw: string, ctx: FillRedirectContext): FillRe
     ownOrigin = null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    return refuse(`Only an http or https address can be returned to. An admin can allow Companion's address in ${SETTING}.`);
+    return refuse(`Only an http or https address can be returned to. To allow Companion's address, see ${COMPANION_ADDRESS_HELP}.`);
   }
   if (url.origin === ownOrigin || url.origin === saved || isLocalHostname(url.hostname)) {
     return { ok: true, url: url.href, companion: url.origin === saved };
@@ -171,7 +177,14 @@ export function checkFillRedirect(raw: string, ctx: FillRedirectContext): FillRe
  * and compressed — which is what `URL.hostname` gives.
  */
 function isLocalHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/, "");
+  const lower = hostname.toLowerCase();
+  // One label, no dot (`stream-pc`): only local DNS, mDNS or a hosts file can answer for it, never
+  // the public internet, so links written that way before this rule existed keep working. Tested
+  // before the trailing dot is dropped: `ai.` is fully qualified — the public top-level domain —
+  // not a machine name. IPv4 is always dotted once the URL parser has written it out, and IPv6
+  // keeps its colons inside brackets, so neither can pass for one.
+  if (lower !== "" && !lower.includes(".") && !lower.startsWith("[")) return true;
+  const host = lower.replace(/\.$/, "");
   if (host === "localhost") return true;
   if (host.length > ".local".length && host.endsWith(".local")) return true;
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
@@ -194,9 +207,5 @@ function isLocalHostname(hostname: string): boolean {
     // fc00::/7 is a first group of fc00–fdff, which the canonical form always writes in full.
     return v6 === "::1" || /^f[cd][0-9a-f]{2}:/.test(v6);
   }
-  // One label, no dot (`stream-pc`): only local DNS, mDNS or a hosts file can answer for it, never
-  // the public internet, so links written that way before this rule existed keep working. IPv4 is
-  // always dotted once the URL parser has written it out, and IPv6 is bracketed: both are above.
-  if (host !== "" && !host.includes(".")) return true;
   return false;
 }

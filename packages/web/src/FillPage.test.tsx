@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { COMPANION_ADDRESS_HELP } from "@app/shared";
 import type { Preset } from "./api.js";
 import { FillPage } from "./FillPage.js";
 
@@ -53,7 +54,7 @@ describe("FillPage — where it returns after applying", () => {
     await waitFor(() => {
       const status = screen.getByRole("status").textContent ?? "";
       expect(status).toContain("https://evil.example/");
-      expect(status).toContain("Settings → Companion address");
+      expect(status).toContain(COMPANION_ADDRESS_HELP);
     });
     expect(navigate).not.toHaveBeenCalled();
   });
@@ -76,6 +77,40 @@ describe("FillPage — where it returns after applying", () => {
     await waitFor(() =>
       expect(screen.getByRole("status").textContent).toMatch(/could not read the saved Companion address/i),
     );
+    expect(screen.getByRole("status").textContent).toContain(COMPANION_ADDRESS_HELP);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("says it is checking where to return while the verdict is pending, not just that it applied", async () => {
+    readAddress.mockReturnValue(new Promise(() => {}));
+    render(
+      <FillPage
+        route={{ presetId: "jumuah", redirect: "https://elsewhere.example/" }}
+        navigate={vi.fn()}
+        redirectTimeoutMs={60_000}
+      />,
+    );
+
+    expect(await screen.findByText("Applied “Jumu'ah”")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("Checking where to return…");
+  });
+
+  it("does not leave for the return after the page has gone, on the fill path", async () => {
+    let answer!: (v: { companionAddress: string | null }) => void;
+    readAddress.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    list.mockResolvedValue([{ ...preset, title: "Friday — {topic}" }]);
+    const navigate = vi.fn();
+    const { unmount } = render(
+      <FillPage route={{ presetId: "jumuah", redirect: "companion" }} navigate={navigate} />,
+    );
+    fireEvent.change(await screen.findByLabelText(/topic/, { selector: "input" }), { target: { value: "Patience" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+
+    unmount();
+    answer({ companionAddress: "http://companion.hamzacami.org:8000" });
+    await new Promise((r) => setTimeout(r, 20));
+
     expect(navigate).not.toHaveBeenCalled();
   });
 
@@ -128,7 +163,7 @@ describe("FillPage — where it returns after applying", () => {
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("https://elsewhere.example/"));
     const status = screen.getByRole("status").textContent ?? "";
     expect(status).toMatch(/not a local address/i);
-    expect(status).not.toContain("Settings → Companion address");
+    expect(status).not.toContain(COMPANION_ADDRESS_HELP);
   });
 
   it("still finishes when the page is re-rendered with a new navigate while the preset applies", async () => {

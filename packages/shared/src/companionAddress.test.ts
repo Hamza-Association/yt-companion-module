@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { checkFillRedirect, isCompanionShorthand, parseCompanionAddress } from "./companionAddress.js";
+import {
+  checkFillRedirect,
+  COMPANION_ADDRESS_HELP,
+  isCompanionShorthand,
+  parseCompanionAddress,
+} from "./companionAddress.js";
 
 /**
  * The "Companion address" setting: where the fill page may send the operator back to. An origin
@@ -78,7 +83,7 @@ describe("checkFillRedirect", () => {
     expect(verdict.ok).toBe(false);
     if (!verdict.ok) {
       expect(verdict.reason).toMatch(/no Companion address is saved/i);
-      expect(verdict.reason).toContain("Settings → Companion address");
+      expect(verdict.reason).toContain(COMPANION_ADDRESS_HELP);
     }
   });
 
@@ -158,13 +163,21 @@ describe("checkFillRedirect", () => {
     // Dotted names stay names, whatever they resolve to: these need the Companion address saved.
     "http://companion.example.org:8000/",
     "http://stream-pc.lan:8000",
+    // A trailing dot makes a name fully qualified: `ai.` is the public top-level domain.
+    "http://ai./",
+    "http://stream-pc./",
   ])("refuses %s, naming it and pointing at the setting", (raw) => {
     const verdict = checkFillRedirect(raw, SAVED);
     expect(verdict.ok).toBe(false);
     if (!verdict.ok) {
       expect(verdict.target).toBe(raw);
-      expect(verdict.reason).toContain("Settings → Companion address");
+      expect(verdict.reason).toContain(COMPANION_ADDRESS_HELP);
     }
+  });
+
+  it("sends an admin to the guide section that sets the address, not to a Settings card that has not shipped", () => {
+    expect(COMPANION_ADDRESS_HELP).toContain("/guide/fill-flow.html#companion-address");
+    expect(COMPANION_ADDRESS_HELP).not.toMatch(/Settings →/);
   });
 
   it("refuses the Companion host by name while no address is saved — DNS is never asked", () => {

@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { checkFillRedirect, isCompanionShorthand, type FillRedirectVerdict } from "@app/shared";
+import {
+  checkFillRedirect,
+  COMPANION_ADDRESS_HELP,
+  isCompanionShorthand,
+  type FillRedirectVerdict,
+} from "@app/shared";
 import { api, type Preset } from "./api.js";
 import { PresetFillModal } from "./components/PresetFillModal.js";
 import { extractVars } from "./lib/template.js";
@@ -75,7 +80,7 @@ async function judgeRedirect(
     return {
       ...unaided,
       reason: isCompanionShorthand(redirect)
-        ? `Could not read the saved Companion address (${why}), so the fill page will not return to Companion. Check Settings → Companion address.`
+        ? `Could not read the saved Companion address (${why}), so the fill page will not return to Companion. Check ${COMPANION_ADDRESS_HELP}.`
         : `It is not a local address, and the saved Companion address could not be read (${why}) to check it against, so the fill page will not go there.`,
     };
   }
@@ -93,8 +98,12 @@ export function FillPage({ route, navigate = goTo, redirectTimeoutMs = REDIRECT_
   const fired = useRef(false);
   // Set when a fill actually applied, so the popup's close is read as success, not cancel.
   const applied = useRef(false);
-  // Where to go after applying. Judged beside the apply, and shown once it is known.
-  const [verdict, setVerdict] = useState<FillRedirectVerdict | null>(null);
+  // Where to go after applying. Judged beside the apply, and shown once it is known: undefined
+  // while it is still being judged, null when the link carries no redirect.
+  const [verdict, setVerdict] = useState<FillRedirectVerdict | null | undefined>(undefined);
+  // The effect run now in charge. A run ends when the page unmounts or the route changes, and
+  // nothing started under it — the popup's fire included — may navigate after that.
+  const liveRun = useRef<{ active: boolean }>({ active: false });
   const judging = useRef<Promise<FillRedirectVerdict | null>>(Promise.resolve(null));
   // Read through refs, so a parent passing a new function or number on each render cannot re-run
   // the effect below: a re-run would orphan the fire already in flight (fired.current blocks a
@@ -105,28 +114,30 @@ export function FillPage({ route, navigate = goTo, redirectTimeoutMs = REDIRECT_
   timeoutRef.current = redirectTimeoutMs;
 
   useEffect(() => {
-    let active = true;
+    const run = { active: true };
+    liveRun.current = run;
+    setVerdict(undefined);
     const judged = judgeRedirect(route.redirect, timeoutRef.current);
     judging.current = judged;
     void judged.then((v) => {
-      if (active) setVerdict(v);
+      if (run.active) setVerdict(v);
     });
 
     const fireVarless = async (preset: Preset) => {
       try {
         const r = await api.action.preset(preset.id);
-        if (!active) return;
+        if (!run.active) return;
         if (r.success) {
           setPhase({ kind: "applied", preset });
           // Only a return the rule allows is followed; a refused one leaves the operator on the
           // applied state, which names it and says why.
           const v = await judged;
-          if (active && v?.ok) navigateRef.current(v.url);
+          if (run.active && v?.ok) navigateRef.current(v.url);
         } else {
           setPhase({ kind: "error", message: r.error?.message ?? "Action failed." });
         }
       } catch (e) {
-        if (active) setPhase({ kind: "error", message: (e as Error).message });
+        if (run.active) setPhase({ kind: "error", message: (e as Error).message });
       }
     };
 
@@ -134,7 +145,7 @@ export function FillPage({ route, navigate = goTo, redirectTimeoutMs = REDIRECT_
     api.presets
       .list()
       .then((presets) => {
-        if (!active) return;
+        if (!run.active) return;
         const preset = presets.find((p) => p.id === route.presetId);
         if (!preset) {
           setPhase({
@@ -154,22 +165,25 @@ export function FillPage({ route, navigate = goTo, redirectTimeoutMs = REDIRECT_
         }
       })
       .catch((e) => {
-        if (active) setPhase({ kind: "error", message: (e as Error).message });
+        if (run.active) setPhase({ kind: "error", message: (e as Error).message });
       });
 
     return () => {
-      active = false;
+      run.active = false;
     };
   }, [route.presetId, route.redirect]);
 
   // The popup fires the action and returns its result at once; on success we bounce to Companion
   // when the rule allows it. A refused return lands on the applied state once the popup closes.
   const fire = async (presetId: string, vars: Record<string, string>) => {
+    const run = liveRun.current;
+    const judged = judging.current;
     const r = await api.action.preset(presetId, vars);
     if (r.success) {
       applied.current = true;
-      void judging.current.then((v) => {
-        if (v?.ok) navigateRef.current(v.url);
+      // As fireVarless does: a page that has gone, or moved to another link, stays put.
+      void judged.then((v) => {
+        if (run.active && v?.ok) navigateRef.current(v.url);
       });
     }
     return r;
@@ -216,7 +230,9 @@ export function FillPage({ route, navigate = goTo, redirectTimeoutMs = REDIRECT_
           ? `Not returning to “${refused.target}”. ${refused.reason}`
           : verdict?.ok
             ? returningTo(verdict)
-            : "Live target updated on YouTube."
+            : route.redirect && verdict === undefined
+              ? "Checking where to return…"
+              : "Live target updated on YouTube."
         : "Firing the preset action.";
 
   return (
