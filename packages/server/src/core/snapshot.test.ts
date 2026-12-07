@@ -343,8 +343,10 @@ describe("buildDashboardState and the armed latch (spec 5.6)", () => {
 /**
  * Review item 4. Undo puts privacy back with everything else, so on a broadcast that is private
  * now, undoing can make it public. The dashboard has to be able to say so before the press — the
- * undo readout carries the privacy the undo point would restore, or null when it would leave
- * privacy as it is (or the point never captured one).
+ * undo readout carries the privacy the undo point will write, whatever the current one is, and
+ * null only when the point never captured one. It does not compare with the cached privacy: the
+ * cache can be stale, and a readout that is null for "the same as now" and for "none captured"
+ * cannot tell the dashboard which (second review of #85).
  */
 describe("buildDashboardState and what undo would restore", () => {
   const build = (cache: CacheState) =>
@@ -379,29 +381,37 @@ describe("buildDashboardState and what undo would restore", () => {
       },
     });
 
-  it("names the privacy undo would put back when it differs from the current one", () => {
+  it("names the privacy the undo point will write when it differs from the current one", () => {
     expect(build(withUndo("private", { privacyStatus: "public" })).undo).toEqual({
       label: "Before",
       capturedAt: "2026-12-07T10:00:00.000Z",
-      restoresPrivacy: "public",
+      privacy: "public",
     });
   });
 
-  it("is null when undo would leave privacy as it is", () => {
-    expect(build(withUndo("private", { privacyStatus: "private" })).undo?.restoresPrivacy).toBeNull();
+  it("names it too when it equals the cached current privacy, which may be stale", () => {
+    expect(build(withUndo("public", { privacyStatus: "public" })).undo?.privacy).toBe("public");
+    expect(build(withUndo("private", { privacyStatus: "private" })).undo?.privacy).toBe("private");
   });
 
-  it("is null when the undo point captured no privacy", () => {
-    expect(build(withUndo("private", {})).undo?.restoresPrivacy).toBeNull();
+  it("is null only when the undo point captured no privacy", () => {
+    expect(build(withUndo("private", {})).undo?.privacy).toBeNull();
+    expect(build(withUndo(null, {})).undo?.privacy).toBeNull();
   });
 
   it("follows the category-carrying undo point (#79) without being thrown by it", () => {
     const cache = withUndo("unlisted", { privacyStatus: "private", category: "27" });
-    expect(build(cache).undo?.restoresPrivacy).toBe("private");
+    expect(build(cache).undo?.privacy).toBe("private");
   });
 
-  it("names the restored privacy when the current one is not known, since it cannot be ruled out", () => {
-    expect(build(withUndo(null, { privacyStatus: "public" })).undo?.restoresPrivacy).toBe("public");
+  it("names the privacy when the current one is not known", () => {
+    expect(build(withUndo(null, { privacyStatus: "public" })).undo?.privacy).toBe("public");
+  });
+
+  it("no longer carries the old restoresPrivacy field", () => {
+    expect(build(withUndo("private", { privacyStatus: "public" })).undo).not.toHaveProperty(
+      "restoresPrivacy",
+    );
   });
 
   it("stays null as a whole when there is nothing to undo", () => {
