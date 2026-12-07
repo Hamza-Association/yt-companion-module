@@ -100,7 +100,7 @@ export type TargetConflict = z.infer<typeof targetConflictSchema>;
  *
  * Two limits keep the replay on the broadcast it is meant for. It lands only on a live broadcast
  * bound to the same stream key as the one written to (`boundStreamId`), so a test on another key
- * going live gets nothing. And it never makes a broadcast public: `privacyStatus: "public"` is
+ * going live gets nothing (and leaves this armed for the show). And it never makes a broadcast public: `privacyStatus: "public"` is
  * held here as the operator set it, but dropped when it replays (see `replayablePayload`).
  */
 export const pendingMetadataSchema = z.object({
@@ -114,7 +114,8 @@ export const pendingMetadataSchema = z.object({
   targetId: z.string(),
   capturedAt: z.string(),
   /**
-   * The stream key that broadcast was bound to once the write landed. The replay lands only on a
+   * The stream key that broadcast was bound to once the write landed, kept current by refreshes
+   * while it is the idle target. The replay lands only on a
    * live broadcast bound to this same key. Null (the broadcast had none) or absent (a latch saved
    * before this field) never replays: an unknown key matches nothing.
    */

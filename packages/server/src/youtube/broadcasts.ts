@@ -351,7 +351,10 @@ export async function getBroadcast(
  *   1. writeBroadcast — the one guarded liveBroadcasts.update path (issue 056), carrying
  *      snippet.categoryId when a category was resolved (PRD-18); `videos.update` only when
  *      YouTube's answer shows the category did not land on the broadcast.
- *   2. liveBroadcasts.bind — bind the stream, if a streamBoundId was resolved.
+ *   2. liveBroadcasts.bind — bind the stream, if a streamBoundId was resolved and the broadcast is
+ *      not on it already. YouTube refuses a bind by the broadcast's status
+ *      (`liveBroadcastBindingNotAllowed`), so re-binding a live one to its own key would fail a
+ *      change that had nothing left to do.
  *
  * `hooks` hear each write as it lands (see {@link CategoryWriteHooks}), so a caller keeping an
  * undo point learns what changed even when a later step — the bind — then fails.
@@ -367,7 +370,7 @@ export async function applyPlan(
 
   await writeBroadcastWithCategory(yt, plan.original, plan.broadcast, plan.categoryId, hooks);
 
-  if (plan.streamBoundId !== null) {
+  if (plan.streamBoundId !== null && plan.streamBoundId !== plan.original.contentDetails?.boundStreamId) {
     await bindStream(yt, broadcastId, plan.streamBoundId);
   }
 }

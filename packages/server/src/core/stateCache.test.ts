@@ -391,23 +391,37 @@ describe("StateCache pending-metadata replay", () => {
       return replayed;
     };
 
-    it("does not replay onto a broadcast on another stream key, and disarms", async () => {
-      const cache = cacheFor({ active: [onKey(live("test-stream", "Encoder test"), "stream-test")] });
+    it.each([
+      ["on another stream key", "stream-test"],
+      ["with no key", null],
+    ])("does not replay onto a broadcast %s, and stays armed for the show", async (_which, liveKey) => {
+      const cache = cacheFor({ active: [onKey(live("test-stream", "Encoder test"), liveKey)] });
       const replayed = replayedInto(cache);
       await arm("show", { payload: { title: "Tonight's show", privacyStatus: "public" } });
+      const armed = store.get().cache.pendingMetadata;
 
       await cache.refresh();
 
       expect(replayed).toHaveLength(0);
+      expect(store.get().cache.pendingMetadata).toEqual(armed);
+      expect(logger.list()).toEqual([]);
+    });
+
+    it("disarms past the limit, whatever key the live broadcast is on", async () => {
+      const cache = cacheFor({ active: [onKey(live("test-stream", "Encoder test"), "stream-test")] });
+      replayedInto(cache);
+      await arm("show", { capturedAt: new Date(Date.now() - 7 * 3600_000).toISOString() });
+
+      await cache.refresh();
+
       expect(store.get().cache.pendingMetadata).toBeNull();
     });
 
     it.each([
-      ["the latch was saved before latches named their key", { legacy: true }, KEY],
-      ["the latched broadcast had no key", { boundStreamId: null }, KEY],
-      ["the live broadcast has no key", {}, null],
-    ] as const)("does not replay when %s", async (_why, latch, liveKey) => {
-      const cache = cacheFor({ active: [onKey(live("new-one", "Live stream"), liveKey)] });
+      ["was saved before latches named their key", { legacy: true }],
+      ["is for a broadcast that had no key", { boundStreamId: null }],
+    ] as const)("drops a latch that %s, which can never match, and says so", async (_why, latch) => {
+      const cache = cacheFor({ active: [onKey(live("new-one", "Live stream"))] });
       const replayed = replayedInto(cache);
       await arm("ghost", latch);
 
@@ -415,6 +429,9 @@ describe("StateCache pending-metadata replay", () => {
 
       expect(replayed).toHaveLength(0);
       expect(store.get().cache.pendingMetadata).toBeNull();
+      expect(logger.list().map((e) => [e.level, e.message])).toEqual([
+        ["warn", expect.stringContaining("your metadata was not re-applied")],
+      ]);
     });
 
     it("re-applies the title on the same key but never makes the broadcast public, and says so", async () => {
@@ -681,6 +698,37 @@ describe("StateCache active-preset reconciliation", () => {
     await cache.refresh();
 
     expect(store.get().cache.activePresetId).toBe("p1");
+  });
+
+  describe("what is reported (activePresetId)", () => {
+    const presetOnGhost = async (cache: StateCache, latched: boolean) => {
+      cache.setReplayHandler(async () => undefined);
+      await cache.setActivePreset("p1", "Jumu'ah", "ghost-we-edited");
+      if (!latched) return;
+      await cache.setPendingMetadata({
+        payload: { title: "Jumu'ah" },
+        targetId: "ghost-we-edited",
+        capturedAt: new Date().toISOString(),
+        boundStreamId: KEY,
+      });
+    };
+
+    it.each([
+      ["lit on a broadcast minted on its key, with a replay coming", { upcoming: [onKey(mintedNow("new-one", "Live stream"))] }, true, "p1"],
+      ["dark on that broadcast when no replay is coming", { upcoming: [onKey(mintedNow("new-one", "Live stream"))] }, false, null],
+      ["dark on an idle broadcast on another key", { upcoming: [onKey(mintedNow("new-one", "Test"), "stream-test")] }, true, null],
+      ["lit while no broadcast is in sight, with a replay coming", {}, true, "p1"],
+      ["dark while no broadcast is in sight and no replay is coming", {}, false, null],
+    ] as const)("is %s", async (_case, broadcasts, latched, reported) => {
+      const cache = cacheFor(broadcasts as unknown as Record<string, youtube_v3.Schema$LiveBroadcast[]>);
+      await presetOnGhost(cache, latched);
+
+      await cache.refresh();
+
+      expect(cache.activePresetId()).toBe(reported);
+      // Only the report changes: the record is what a later replay or refresh needs.
+      expect(store.get().cache.activePresetId).toBe("p1");
+    });
   });
 
   it("keeps the active preset when the broadcast list is momentarily empty", async () => {

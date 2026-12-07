@@ -20,10 +20,11 @@ export function buildDashboardState(
   fills: FillRequests,
 ): DashboardState {
   const c = cache.snapshot();
-  const displayLabel = resolveDisplayLabel(store, c.activePresetId);
+  const activePresetId = cache.activePresetId();
+  const displayLabel = resolveDisplayLabel(store, activePresetId);
   return {
     status: c.status,
-    activePresetId: c.activePresetId,
+    activePresetId,
     displayLabel,
     slugPng: renderTextPng(displayLabel, "slug"),
     titlePng: c.status.title ? renderTextPng(c.status.title, "title") : null,

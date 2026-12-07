@@ -165,14 +165,21 @@
               <strong>Same stream key only.</strong> It is re-applied only to a
               broadcast bound to the same stream key as the one you changed. A
               broadcast on another key going live (a test on a spare key, say)
-              gets nothing, and the remembered change is dropped. So does one
-              whose key is unknown.
+              gets nothing, and the change stays remembered for the show. If
+              the broadcast you changed had no stream key, the change cannot be
+              re-applied; the activity log says so.
             </li>
             <li>
               <strong>Never made public.</strong> Private and unlisted are
               re-applied; public is not. The new broadcast keeps the privacy
               YouTube gave it, and the activity log tells you to make it public
               from the dashboard if you meant to.
+            </li>
+            <li>
+              <strong>Newer changes win.</strong> Changing the live show yourself
+              forgets the remembered change. So does a newer change that only
+              partly lands: nothing is re-applied, and the activity log tells
+              you to make the change again.
             </li>
           </ul>
         </section>
@@ -284,8 +291,10 @@
                 <code>/busy</code> and <code>/health</code> separately. Note
                 the top-level <code>title</code> is the <em>live broadcast</em>
                 title (what's on air now); <code>activePreset.title</code> is
-                the preset's configured template. The narrow endpoints stay for
-                buttons that need just one field.
+                the preset's configured template. No preset is active while the
+                target is a broadcast it was not applied to (a test on another
+                key, say). The narrow endpoints stay for buttons that need just
+                one field.
               </p>
             </div>
           </div>
