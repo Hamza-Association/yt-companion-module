@@ -101,12 +101,10 @@ export function isCompanionShorthand(value: string): boolean {
 }
 
 /**
- * Where an admin sets the Companion address, as every refusal names it. One constant, so the
- * dashboard's Settings card can take over in one place once it ships ("Settings → Companion
- * address"); until then the guide section explains the API console's PUT.
+ * Where an admin sets the Companion address, as every refusal names it: the dashboard's Settings
+ * card, by its name and its address. One constant, so every refusal leads to the same real field.
  */
-export const COMPANION_ADDRESS_HELP =
-  "the fill-flow guide, “Where the fill page may return” (/guide/fill-flow.html#companion-address)";
+export const COMPANION_ADDRESS_HELP = "Settings → Companion address (/settings#companion-address)";
 
 /**
  * Decides whether the fill page may follow `redirect` after applying. Allowed:

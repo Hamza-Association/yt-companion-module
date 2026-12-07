@@ -1,4 +1,10 @@
-import { checkFillRedirect, type CompanionAddressSetting, type FillRedirectVerdict } from "@app/shared";
+import {
+  COMPANION_ADDRESS_HELP,
+  checkFillRedirect,
+  isCompanionShorthand,
+  type CompanionAddressSetting,
+  type FillRedirectVerdict,
+} from "@app/shared";
 
 /**
  * The fill page's return trip (spec 6.1–6.2, PR #79). Whether a target is allowed is decided by
@@ -13,8 +19,25 @@ import { checkFillRedirect, type CompanionAddressSetting, type FillRedirectVerdi
 export const ADDRESS_TIMEOUT_MS = 3000;
 
 /** Why the page stayed when it needed the saved address and could not get it. */
-export const ADDRESS_UNREADABLE =
-  "The fill page could not read the saved Companion address, so it did not return there. Press the button again, or check Settings → Companion address.";
+export const ADDRESS_UNREADABLE = `The fill page could not read the saved Companion address, so it did not return there. Press the button again, or check ${COMPANION_ADDRESS_HELP}.`;
+
+/**
+ * Why the page stayed when the link named some other address that is not local, and the saved
+ * address could not be read to check it against. The link did not ask for Companion by name, so
+ * the page does not send anyone to the Companion address setting over it.
+ */
+export const NOT_LOCAL_UNREADABLE =
+  "It is not a local address, and the saved Companion address could not be read to check it against, so the fill page did not go there. Press the button again.";
+
+/** What the page is returning to: "Companion" for Companion's own address, else the host. */
+export function returnLabel(verdict: Extract<FillRedirectVerdict, { ok: true }>): string {
+  if (verdict.companion) return "Companion";
+  try {
+    return new URL(verdict.url).host;
+  } catch {
+    return verdict.url;
+  }
+}
 
 /**
  * True when only the saved address could allow this target: the shorthand, or a host that is not
@@ -43,7 +66,8 @@ export async function decideReturn(redirect: string, ctx: ReturnContext): Promis
     const { companionAddress } = await withTimeout(pending, ctx.timeoutMs ?? ADDRESS_TIMEOUT_MS);
     return checkFillRedirect(redirect, { companionAddress, origin: ctx.origin });
   } catch {
-    return { ok: false, target: redirect, reason: ADDRESS_UNREADABLE };
+    const reason = isCompanionShorthand(redirect) ? ADDRESS_UNREADABLE : NOT_LOCAL_UNREADABLE;
+    return { ok: false, target: redirect, reason };
   }
 }
 

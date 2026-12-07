@@ -11,7 +11,7 @@ import { api, type Preset } from "../../api.js";
 import { useAnnouncement, type Politeness } from "../../lib/announcer.js";
 import { messageOf } from "../../lib/flash.js";
 import { claimFill, fillOnceKey, navigationKind, releaseFill, sessionStore } from "../../lib/fillOnce.js";
-import { decideReturn, needsSavedAddress } from "../../lib/fillReturn.js";
+import { decideReturn, needsSavedAddress, returnLabel } from "../../lib/fillReturn.js";
 import type { FillRoute } from "../../lib/fillRoute.js";
 import { plainTemplate } from "../../lib/fillStep.js";
 import { extractVars, resolvePresetText } from "../../lib/template.js";
@@ -34,7 +34,7 @@ type Phase =
   | { kind: "fill"; preset: Preset }
   | { kind: "applying"; title: string }
   | { kind: "applied"; title: string; checking: boolean; refused: Refusal | null; again: boolean }
-  | { kind: "returning"; title: string }
+  | { kind: "returning"; title: string; to: string }
   | { kind: "failed"; title: string | null; message: string };
 
 export interface FillPageProps {
@@ -65,6 +65,17 @@ export function FillPage({
   const [phase, setPhase] = useState<Phase>(route ? { kind: "loading" } : { kind: "no-preset" });
   const started = useRef(false);
   const address = useRef<Promise<CompanionAddressSetting> | null>(null);
+  // The newest navigate, so a parent re-rendering with a new function mid-apply is still obeyed.
+  const leave = useRef(navigate);
+  leave.current = navigate;
+  // A page that has gone never navigates: an answer arriving after unmount is dropped.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   /** After a successful apply: return if the link asks and the rule allows, otherwise stay and say. */
   const afterApply = async (title: string) => {
@@ -79,9 +90,10 @@ export function FillPage({
       address: address.current ?? (() => api.companionAddress.get()),
       timeoutMs: redirectTimeoutMs,
     });
+    if (!alive.current) return;
     if (verdict.ok) {
-      setPhase({ kind: "returning", title });
-      navigate(verdict.url);
+      setPhase({ kind: "returning", title, to: returnLabel(verdict) });
+      leave.current(verdict.url);
     } else {
       setPhase({ kind: "applied", title, checking: false, refused: { target: verdict.target, reason: verdict.reason }, again: false });
     }
@@ -140,7 +152,7 @@ export function FillPage({
       <Card>
         <FillCard
           phase={phase}
-          onCancel={() => navigate("/")}
+          onCancel={() => leave.current("/")}
           apply={async (preset, vars) => {
             const outcome: FillApplyOutcome = await applyPresetVars(preset.id, vars);
             // Say what went out: the title as filled in, not the template it came from.
@@ -170,7 +182,7 @@ function phaseAnnouncement(phase: Phase): [string, Politeness] {
     case "applying":
       return [`Applying “${spoken(phase.title)}”…`, "polite"];
     case "returning":
-      return ["Returning to Companion…", "polite"];
+      return [`Returning to ${phase.to}…`, "polite"];
     case "applied": {
       const head = `Applied “${spoken(phase.title)}”. ${phase.again ? AGAIN_NOTE : APPLIED_NOTE}`;
       if (phase.refused) {
@@ -179,7 +191,7 @@ function phaseAnnouncement(phase: Phase): [string, Politeness] {
           "polite",
         ];
       }
-      return [head, "polite"];
+      return [phase.checking ? `${head} Checking where to return…` : head, "polite"];
     }
     case "failed":
       return [`Can’t apply. ${phase.message}`, "assertive"];
@@ -262,16 +274,11 @@ function FillCard({
     case "returning":
       return (
         <>
-          <Heading icon={<CornerDownLeft aria-hidden />} tone="muted" status="Returning to Companion…" />
+          <Heading icon={<CircleCheck aria-hidden />} tone="success" status="Applied" quoted={phase.title} />
           <CardContent className="flex items-center gap-2 text-sm text-muted-foreground">
+            <CornerDownLeft aria-hidden className="size-4 shrink-0" />
+            <span>Returning to {phase.to}…</span>
             <Spinner aria-hidden role={undefined} />
-            <span>
-              Applied “
-              <Bidi>
-                <TemplateText text={phase.title} />
-              </Bidi>
-              ”.
-            </span>
           </CardContent>
         </>
       );

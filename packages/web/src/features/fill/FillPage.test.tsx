@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { COMPANION_ADDRESS_HELP } from "@app/shared";
 import type { Preset, PresetActionResult } from "../../api.js";
 import { Announcer } from "../../lib/announcer.js";
 import { fillOnceKey } from "../../lib/fillOnce.js";
@@ -185,9 +186,93 @@ describe("FillPage — a refused return, on screen", () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith(`${ORIGIN}/presets`));
   });
 
-  it("says it is returning while it goes", async () => {
+  it("says where it is returning while it goes", async () => {
     show({ presetId: "jumuah", redirect: "http://192.168.1.20:8000/tablet" }, { navigate: vi.fn() });
-    expect(await screen.findByRole("heading", { name: "Returning to Companion…" })).toBeTruthy();
+    expect(await screen.findByText("Returning to 192.168.1.20:8000…")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Applied “Jumu'ah”" })).toBeTruthy();
+  });
+});
+
+describe("FillPage — the return, as PR #79 finally has it (ported)", () => {
+  it("names the setting through the one shared constant", async () => {
+    show({ presetId: "jumuah", redirect: "https://evil.example/" }, { navigate: vi.fn() });
+    await waitFor(() => expect(status()).toContain(COMPANION_ADDRESS_HELP));
+  });
+
+  it("says it is checking where to return while the verdict is pending, not just that it applied", async () => {
+    readAddress.mockReturnValue(new Promise(() => {}));
+    show({ presetId: "jumuah", redirect: "https://elsewhere.example/" }, { navigate: vi.fn(), redirectTimeoutMs: 60_000 });
+    expect(await applied("Jumu'ah")).toBeTruthy();
+    await waitFor(() => expect(status()).toContain("Checking where to return…"));
+  });
+
+  it("does not leave for the return after the page has gone, on the fill path", async () => {
+    let answer!: (v: { companionAddress: string | null }) => void;
+    readAddress.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const navigate = vi.fn();
+    const { unmount } = show({ presetId: "lesson", redirect: "companion" }, { navigate });
+    fireEvent.change(await screen.findByLabelText("topic"), { target: { value: "Patience" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+
+    unmount();
+    answer({ companionAddress: "http://companion.hamzacami.org:8000" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("says it is returning to Companion only for Companion's own address", async () => {
+    show({ presetId: "jumuah", redirect: "companion" }, { navigate: vi.fn() });
+    await waitFor(() => expect(status()).toContain("Returning to Companion…"));
+    cleanup();
+
+    show({ presetId: "jumuah", redirect: "http://192.168.1.20:8000/tablet" }, { navigate: vi.fn() });
+    await waitFor(() => expect(status()).toContain("Returning to 192.168.1.20:8000…"));
+    expect(status()).not.toContain("Companion…");
+  });
+
+  it("follows a one-word local host name, but not a fully qualified one like ai.", async () => {
+    const navigate = vi.fn();
+    show({ presetId: "jumuah", redirect: "http://stream-pc:8000/" }, { navigate });
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("http://stream-pc:8000/"));
+    cleanup();
+
+    readAddress.mockResolvedValue({ companionAddress: null });
+    const elsewhere = vi.fn();
+    show({ presetId: "jumuah", redirect: "http://ai./" }, { navigate: elsewhere });
+    await waitFor(() => expect(status()).toMatch(/not a local address/i));
+    expect(elsewhere).not.toHaveBeenCalled();
+  });
+
+  it("points at the setting on a failed read only when the link asked for Companion by name", async () => {
+    readAddress.mockRejectedValue(new Error("Request failed (500)"));
+    show({ presetId: "jumuah", redirect: "https://elsewhere.example/" }, { navigate: vi.fn() });
+    await waitFor(() => expect(status()).toContain("https://elsewhere.example/"));
+    expect(status()).toMatch(/not a local address/i);
+    expect(status()).not.toContain(COMPANION_ADDRESS_HELP);
+  });
+
+  it("still finishes when the page is re-rendered with a new navigate while the preset applies", async () => {
+    let finish!: (r: PresetActionResult) => void;
+    apply.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const first = vi.fn();
+    const second = vi.fn();
+    const route = { presetId: "jumuah", redirect: "http://192.168.1.20:8000/tablet" };
+    const { rerender } = show(route, { navigate: first });
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+
+    rerender(
+      <>
+        <FillPage route={route} origin={ORIGIN} navigate={second} />
+        <Announcer />
+      </>,
+    );
+    finish({ success: true });
+
+    expect(await applied("Jumu'ah")).toBeTruthy();
+    await waitFor(() => expect(second).toHaveBeenCalledWith("http://192.168.1.20:8000/tablet"));
+    expect(first).not.toHaveBeenCalled();
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 });
 

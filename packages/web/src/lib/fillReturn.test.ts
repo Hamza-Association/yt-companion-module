@@ -1,5 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
-import { ADDRESS_UNREADABLE, decideReturn, needsSavedAddress, withTimeout } from "./fillReturn.js";
+import { COMPANION_ADDRESS_HELP } from "@app/shared";
+import {
+  ADDRESS_UNREADABLE,
+  NOT_LOCAL_UNREADABLE,
+  decideReturn,
+  needsSavedAddress,
+  returnLabel,
+  withTimeout,
+} from "./fillReturn.js";
+
+describe("returnLabel", () => {
+  it("names Companion only for Companion's own address, else the host it goes to", () => {
+    expect(returnLabel({ ok: true, url: "http://companion.hamzacami.org:8000/", companion: true })).toBe("Companion");
+    expect(returnLabel({ ok: true, url: "http://192.168.1.20:8000/tablet", companion: false })).toBe("192.168.1.20:8000");
+  });
+});
 
 const origin = "http://192.168.1.9:8080";
 
@@ -23,7 +38,7 @@ describe("decideReturn", () => {
   it("allows a local return without reading the saved address", async () => {
     const read = vi.fn();
     const verdict = await decideReturn("http://192.168.1.20:8000/tablet", { origin, address: read, timeoutMs: 50 });
-    expect(verdict).toEqual({ ok: true, url: "http://192.168.1.20:8000/tablet" });
+    expect(verdict).toEqual({ ok: true, url: "http://192.168.1.20:8000/tablet", companion: false });
     expect(read).not.toHaveBeenCalled();
   });
 
@@ -33,7 +48,7 @@ describe("decideReturn", () => {
       address: () => Promise.resolve({ companionAddress: "http://companion.hamzacami.org:8000" }),
       timeoutMs: 50,
     });
-    expect(verdict).toEqual({ ok: true, url: "http://companion.hamzacami.org:8000/" });
+    expect(verdict).toEqual({ ok: true, url: "http://companion.hamzacami.org:8000/", companion: true });
   });
 
   it("refuses another domain, naming it, with where to fix it", async () => {
@@ -66,6 +81,17 @@ describe("decideReturn", () => {
       timeoutMs: 20,
     });
     expect(verdict).toEqual({ ok: false, target: "companion", reason: ADDRESS_UNREADABLE });
+  });
+
+  it("points at the setting on a failed read only when the link asked for Companion by name", async () => {
+    const verdict = await decideReturn("https://elsewhere.example/", {
+      origin,
+      address: () => Promise.reject(new Error("Request failed (500)")),
+      timeoutMs: 50,
+    });
+    expect(verdict).toEqual({ ok: false, target: "https://elsewhere.example/", reason: NOT_LOCAL_UNREADABLE });
+    expect(NOT_LOCAL_UNREADABLE).toMatch(/not a local address/i);
+    expect(NOT_LOCAL_UNREADABLE).not.toContain(COMPANION_ADDRESS_HELP);
   });
 
   it("accepts a request already under way, so it can start beside the apply", async () => {
