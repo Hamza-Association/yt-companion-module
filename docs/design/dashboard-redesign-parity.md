@@ -6,7 +6,7 @@ Status: **Done**; **Done, tested** (a component or unit test asserts it); **Chan
 
 Items the old app tested (`[T]`) are tested here too, most by porting the old component tests' assertions (files named `*.ported.test.tsx`). Three are not: 115 and 272 rest on Radix dialog behaviour that jsdom does not model, and 339 is two separately labelled buttons.
 
-Totals: Done, tested 254, Done 58, Changed 13, Server 12, Superseded 4, Out of scope 1 (342 in all).
+Totals: Done, tested 261, Done 50, Changed 14, Server 12, Superseded 4, Out of scope 1 (342 in all).
 
 ## Decisions that change the spec
 
@@ -14,7 +14,9 @@ Totals: Done, tested 254, Done 58, Changed 13, Server 12, Superseded 4, Out of s
 - **Live leads with the show.** What will air, On-air actions, Signal in, Where edits land, Audience view. Management stays on Broadcasts (owner, checkpoint 1).
 - **Compact rows.** Title, badges and one facts line; the reason shows on the target and live rows and under "Why?" on others, and screen readers always get it (owner, checkpoint 1).
 - **No Studio remedy for strays.** The MULTIPLE_UPCOMING glossary remedy points at this app's Delete on Broadcasts. Only the web reads that text; Companion reads the code and message (grepped). While YouTube refuses this channel's deletes, the dashboard says instead to make the strays private or delete them in Studio under Content.
-- **Going public always asks first.** Toggle privacy, Ad-hoc, Apply now, the fill dialog, Prepare and Edit, with the safe choice focused. The `/fill` page does not ask: spec 6 has none, and it is the Companion key's own surface.
+- **Going public always asks first.** Toggle privacy, Undo, Ad-hoc, Apply now, the fill dialog, Prepare and Edit, with the safe choice focused. A payload that sets public asks unless the cache can vouch for where it lands: live contact, the broadcast on air as the target, and it already public. Each question acts once and stays open until the write settles, and every dashboard write sends `expectTargetId`, so the server refuses one the target moved away from (review of #85). The `/fill` page does not ask: spec 6 has none, and it is the Companion key's own surface.
+- **Companion has its own address.** Companion setup and Presets give Companion `BaseUrlInfo.companion`, never the Public base URL, which is the phones' way in (review of #85).
+- **The default category saves when left** (item 267), like every other Settings field, and each Settings save sends only the field edited (#86).
 - **Fill refusals lead to the real field.** `COMPANION_ADDRESS_HELP` in `@app/shared` now reads "Settings → Companion address (/settings#companion-address)".
 - **Network faults in words.** `messageOf` puts `NETWORK_ERROR` in a sentence instead of the system's text (item 338).
 - **A needed value says Required once**, under its box, and is marked invalid once left empty or Apply is pressed (item 215). **Apply with a value missing sends nothing** and says once what is missing (item 218).
@@ -43,16 +45,16 @@ Totals: Done, tested 254, Done 58, Changed 13, Server 12, Superseded 4, Out of s
 | 12 | The on-air state is perceivable from every page through the page list. [T] | Done, tested | LIVE badge on the Live entry (`AppSidebar.tsx`) and the tally in the top bar on every page (`SiteHeader.tsx`); `features/status/StatusShell.ported.test.tsx` (old NavBar and StatusRail assertions) |  |
 | 13 | Unknown paths go to Live, replacing the URL. | Done | `app/routes.tsx` (`<Navigate to="/" replace/>`) |  |
 | 14 | A new page starts at its beginning; back and forward restore scroll. | Done | `<ScrollRestoration/>` in `app/shell/AppShell.tsx` |  |
-| 15 | State is seeded on load, then arrives by WebSocket, then SSE, then a 5 s poll. | Done | `app/live-state.ts` |  |
+| 15 | State is seeded on load, then arrives by WebSocket, then SSE, then a 5 s poll. | Done, tested | `app/live-state.ts`; `app/live-state.test.ts` | A stream quiet past the stale mark also starts the 5 s read and is opened again; its first frame stops the reads (review of #85). |
 | 16 | App info is read on load and every 60 s. | Done | `app/dashboard.tsx` (60 s) |  |
 | 17 | Presets, defaults, webhook, phone push, categories and keys are read once on load. A failed defaults or webhook read leaves "none" without an error. [PR #70] | Done | `app/dashboard.tsx`; presets by `lib/presetStore.ts` | A cross-site refusal (#71) of the category or key list raises a notice with the server's words. |
 | 18 | Transient messages last 3.2 s; a new one replaces the old with its own full time. [PR #70] | Done | `lib/flash.ts` (`FLASH_MS`, replaces the previous one) |  |
-| 19 | Transient messages are announced from a region that stays present. [PR #70] | Done | sonner's always-present live region (`main.tsx`) |  |
+| 19 | Transient messages are announced from a region that stays present. [PR #70] | Done, tested | `lib/announcer.tsx` (and sonner's region); `lib/announcer.test.tsx` | Sentences queue per region, at least 1.5 s apart, urgent first, so a second one never replaces the first unread. A status that changes again before it is read is read as it now stands (review of #85). |
 | 20 | Error messages use the server's text, or "Request failed ({status})", or the non-data-reply sentence. [T] | Done, tested | `api.ts` `req`; `lib/flash.ts` `messageOf`; `lib/flash.test.ts` | A network fault (`NETWORK_ERROR`) is put in words instead of the system's text (item 338). |
 | 21 | Titles inside server sentences are isolated, so an Arabic title cannot reorder the sentence around it. [PR #76] | Done | server sentences shown as sent |  |
 | 22 | Titles inside sentences the dashboard builds itself are isolated the same way (`isolate()`). [REDESIGN] | Done, tested | `isolate()` throughout; `lib/broadcastList.test.ts` |  |
 | 23 | Losing the server, or no state for 60 s, is told plainly as an alert. It is never a silent display of old state. [REDESIGN] | Done, tested | `lib/liveness.ts`, `LostAppNotice` in `features/notices/Notices.tsx`; `features/safety.test.tsx` |  |
-| 24 | While the server is lost or stale, every pushed readout is marked out of date, with the time of the last state. [REDESIGN] | Done, tested | `lib/lastKnown.ts`, `features/status/readouts.tsx`, `StatusPanel.tsx`, `app/shell/SiteHeader.tsx`, `AppSidebar.tsx`, `BroadcastList.tsx` (verdict), `features/live/SignalIn.tsx`; `features/status/LastKnown.test.tsx`, `lib/lastKnown.test.ts` | Checkpoint 2 review: last-known values keep their words but lose the live, green and red colour (one neutral icon) and say "as of HH:MM:SS": the top-bar tally and chips, the Status panel (the time once, in its banner), the verdict, Signal in and the sidebar LIVE. "If OBS starts" is also dated from #80's `air.refreshedAt` while health is not ok. Restored when contact returns. |
+| 24 | While the server is lost or stale, every pushed readout is marked out of date, with the time of the last state. [REDESIGN] | Done, tested | `lib/lastKnown.ts`, `features/status/readouts.tsx`, `StatusPanel.tsx`, `app/shell/SiteHeader.tsx`, `AppSidebar.tsx`, `BroadcastList.tsx` (verdict), `features/live/SignalIn.tsx`; `features/status/LastKnown.test.tsx`, `lib/lastKnown.test.ts` | Checkpoint 2 review: last-known values keep their words but lose the live, green and red colour (one neutral icon) and say "as of HH:MM:SS": the top-bar tally and chips, the Status panel (the time once, in its banner), the verdict, Signal in and the sidebar LIVE. "If OBS starts" is also dated while health is not ok: from #80's `air.refreshedAt`, or until #80 lands from the state's `lastRefreshedAt`. Restored when contact returns. |
 | 25 | Recovery is automatic and announced as status. Refresh from YouTube is never offered as the fix. [REDESIGN] | Done | `LostAppNotice` (polite recovery line) |  |
 
 ## Persistent status summary
@@ -93,8 +95,8 @@ Totals: Done, tested 254, Done 58, Changed 13, Server 12, Superseded 4, Out of s
 | 52 | Live shows the read-only broadcast list, the on-air actions, Signal in and Audience view, in that order. | Changed | `pages/LivePage.tsx` | Owner, checkpoint 1: What will air (verdict), On-air actions, Signal in, Where edits land (rows), Audience view. |
 | 53 | On-air actions note: "These write straight to the broadcast above, without a preset. Undo reverts the last change this app made." | Done | `features/live/OnAirActions.tsx` |  |
 | 54 | Undo is unavailable while busy, paused or with nothing to undo, and names the change it would revert. | Done, tested | `OnAirActions.tsx` (reason via `aria-describedby`); `features/safety.test.tsx` |  |
-| 55 | Undo restores the category too, through the guarded broadcast update, with the `videos.update` fallback. [REDESIGN] | Server | PR #79 (server) |  |
-| 56 | Toggle privacy is unavailable while busy, paused or with no target, and says why. | Done | `OnAirActions.tsx` |  |
+| 55 | Undo restores the category too, through the guarded broadcast update, with the `videos.update` fallback. [REDESIGN] | Server | PR #79 (server); `OnAirActions.tsx`, `features/PublicOnce.test.tsx` | An Undo that would put the broadcast back to public asks first, from the server's `undo.restoresPrivacy`; its hint names any other privacy it puts back (review of #85). |
+| 56 | Toggle privacy is unavailable while busy, paused or with no target, and says why. | Done, tested | `OnAirActions.tsx`, `app/dashboard.tsx` (`setPrivacy`); `features/PublicOnce.test.tsx`, `features/safety.test.tsx` | Toggle privacy sends the privacy it asked about (public becomes private, anything else public, which asks), never the server's toggle, with the target it was decided on (review of #85). |
 | 57 | Ad-hoc update is unavailable while paused, and with no target. [PR #70] [T] | Done, tested | `OnAirActions.tsx`; `features/status/StatusShell.ported.test.tsx` (old AdHocModal assertions) |  |
 | 58 | The Live list offers no per-broadcast actions (copy, edit, delete). [T] | Done, tested | `TargetList` in `features/broadcasts/BroadcastList.tsx` (no row actions); `features/broadcasts/BroadcastList.ported.test.tsx` (old BroadcastList assertions) |  |
 
@@ -112,7 +114,7 @@ Totals: Done, tested 254, Done 58, Changed 13, Server 12, Superseded 4, Out of s
 | 66 | A refresh keeps the broadcasts shown; a failure keeps them and shows the error. [T] | Done, tested | `features/broadcasts/BroadcastList.tsx` (`ListState`, `RefreshButton`); `features/broadcasts/BroadcastList.ported.test.tsx` (old BroadcastList assertions) |  |
 | 67 | The placeholder gives way to the failure, and never returns after a later press. [T] | Done, tested | `features/broadcasts/BroadcastList.tsx` (`ListState`, `RefreshButton`); `features/broadcasts/BroadcastList.ported.test.tsx` (old BroadcastList assertions) |  |
 | 68 | The session copy is dropped after a create, retire or delete elsewhere. [PR #70] [T] | Done, tested | `invalidateBroadcasts()` after delete, prepare, edit and retire; `features/broadcasts/BroadcastList.ported.test.tsx` | Tested for a delete; create and retire call the same `invalidateBroadcasts()`. |
-| 69 | The verdict comes first, in the server's words, with a warning tone when contested, unknown, dangling or nothing airs. [T] | Done, tested | `Verdict`, `verdictTone` (calm while one broadcast is on air uncontested); `lib/broadcastList.test.ts` |  |
+| 69 | The verdict comes first, in the server's words, with a warning tone when contested, unknown, dangling or nothing airs. [T] | Done, tested | `Verdict`, `verdictTone` (calm while one broadcast is on air uncontested); `lib/broadcastList.test.ts`; `BroadcastList.test.tsx` | Always says "Read at HH:MM:SS". Marked out of date, pointing to Refresh list, when the pushed state's own answer differs from the one read (review of #85). |
 | 70 | Verdict for no default key: "No default ingestion key is set, so the app cannot say which broadcast will air. Set the default stream in Settings to the key OBS pushes to." [PR #76] | Done | server text, shown verbatim |  |
 | 71 | Verdict for nothing bound: "Nothing will air. No upcoming broadcast is both attached to “{key}” and set to auto-start, …. Prepare one first." [PR #76] | Done | server text, shown verbatim |  |
 | 72 | Exactly the broadcast that will air is marked, and says so in its own entry. [T] | Done, tested | "Will air" / "On air" badges; reason on target and live rows; `features/broadcasts/BroadcastList.ported.test.tsx` (old BroadcastList assertions) |  |
@@ -235,19 +237,19 @@ Totals: Done, tested 254, Done 58, Changed 13, Server 12, Superseded 4, Out of s
 
 | # | Item | Status | Where | Note |
 |---|---|---|---|---|
-| 162 | Lists app-created broadcasts, newest first, free. [T] | Done, tested | `features/schedule/MadeHere.tsx`, `lib/preparedList.ts`; `MadeHere.test.tsx` |  |
-| 163 | First-read placeholder; nothing at all when empty; a failure sentence when it cannot be read. [T] | Done, tested | `features/schedule/MadeHere.tsx`, `lib/preparedList.ts`; `MadeHere.test.tsx` |  |
-| 164 | Removed entries stay with their reason. [T] | Done, tested | `features/schedule/MadeHere.tsx`, `lib/preparedList.ts`; `MadeHere.test.tsx` |  |
-| 165 | Aired entries say "Aired {stamp}" and offer no delete. [T] | Done, tested | `features/schedule/MadeHere.tsx`, `lib/preparedList.ts`; `MadeHere.test.tsx` |  |
-| 166 | Copy link on each entry that is not removed. [T] | Done, tested | `features/schedule/MadeHere.tsx`, `lib/preparedList.ts`; `MadeHere.test.tsx` |  |
-| 167 | Delete uses the same confirmation; Escape cancels. [T] | Done, tested | `features/schedule/MadeHere.tsx`, `lib/preparedList.ts`; `MadeHere.test.tsx` |  |
-| 168 | Titles have direction from content. [PR #70] | Done | `Bidi` |  |
+| 162 | Lists app-created broadcasts, newest first, free. [T] | Done, tested | `features/schedule/MadeHere.tsx`, `lib/preparedList.ts`; `MadeHere.test.tsx`, `features/broadcasts/RidingLocks.test.tsx` | Delete is off, with the reason, while YouTube refuses this channel's changes (review of #85). |
+| 163 | First-read placeholder; nothing at all when empty; a failure sentence when it cannot be read. [T] | Done, tested | `features/schedule/MadeHere.tsx`, `lib/preparedList.ts`; `MadeHere.test.tsx`, `features/broadcasts/RidingLocks.test.tsx` |  |
+| 164 | Removed entries stay with their reason. [T] | Done, tested | `features/schedule/MadeHere.tsx`, `lib/preparedList.ts`; `MadeHere.test.tsx`, `features/broadcasts/RidingLocks.test.tsx` |  |
+| 165 | Aired entries say "Aired {stamp}" and offer no delete. [T] | Done, tested | `features/schedule/MadeHere.tsx`, `lib/preparedList.ts`; `MadeHere.test.tsx`, `features/broadcasts/RidingLocks.test.tsx` |  |
+| 166 | Copy link on each entry that is not removed. [T] | Done, tested | `features/schedule/MadeHere.tsx`, `lib/preparedList.ts`; `MadeHere.test.tsx`, `features/broadcasts/RidingLocks.test.tsx` |  |
+| 167 | Delete uses the same confirmation; Escape cancels. [T] | Done, tested | `features/schedule/MadeHere.tsx`, `lib/preparedList.ts`; `MadeHere.test.tsx`, `features/broadcasts/RidingLocks.test.tsx` |  |
+| 168 | Titles have direction from content. [PR #70] | Done, tested | `Bidi`, `features/broadcasts/RidingLocks.test.tsx` |  |
 
 ## Signal in
 
 | # | Item | Status | Where | Note |
 |---|---|---|---|---|
-| 169 | States what YouTube is seeing, and on which key. [T] | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
+| 169 | States what YouTube is seeing, and on which key. [T] | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) | A check's explanation yields only to a push the server read later: server times only (review of #85). |
 | 170 | The three live states are told apart at a glance. [T] | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
 | 171 | YouTube's own issues are shown when video arrives badly. [T] | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
 | 172 | The reading's age is stated. [T] | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
@@ -282,10 +284,10 @@ Totals: Done, tested 254, Done 58, Changed 13, Server 12, Superseded 4, Out of s
 | 191 | Export to `presets-YYYY-MM-DD.json`; unavailable when empty. | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
 | 192 | Import accepts `{presets}` or a bare array; rejects others. | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
 | 193 | Import today asks replace or merge when presets exist; cancelling means merge. | Superseded | — | Replaced by 194. |
-| 194 | Import offers three separate answers: Replace, Merge and Cancel. Cancel, Escape or a press outside imports nothing. [REDESIGN] | Done, tested | `PresetBackup.tsx` (Cancel focused); `PresetsPage.test.tsx` |  |
+| 194 | Import offers three separate answers: Replace, Merge and Cancel. Cancel, Escape or a press outside imports nothing. [REDESIGN] | Done, tested | `PresetBackup.tsx` (Cancel focused); `PresetsPage.test.tsx` | Reads the library again before deciding; when it cannot, the file is added as copies, so nothing is replaced unseen (review of #85). |
 | 195 | Each preset shows title, description, privacy, category source and key source. | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
 | 196 | Fill URL with Copy URL. | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
-| 197 | The fill URL is built from the server's reachable base URL, never from the address the dashboard is open at. [REDESIGN] | Done, tested | `CompanionDetails.tsx`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
+| 197 | The fill URL is built from the server's reachable base URL, never from the address the dashboard is open at. [REDESIGN] | Done, tested | `CompanionDetails.tsx`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` | Fill links stay on the phones' address; Companion's own address (`BaseUrlInfo.companion`) is shown apart when it differs (review of #85). |
 | 198 | API body with Copy JSON. | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
 | 199 | Copy works over plain HTTP, and failure says so. [PR #70] | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
 | 200 | Apply now is unavailable while busy or paused. | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
@@ -336,7 +338,7 @@ Totals: Done, tested 254, Done 58, Changed 13, Server 12, Superseded 4, Out of s
 |---|---|---|---|---|
 | 231 | States where it lands: on air, next upcoming, or nothing to edit. [T] | Done, tested | `features/live/AdHocDialog.tsx`; `features/status/StatusShell.ported.test.tsx` (old AdHocModal assertions) | Making it public asks first (dashboard rule). |
 | 232 | Title required, description, privacy, category and key with stale warning. | Done | `features/live/AdHocDialog.tsx` | Making it public asks first (dashboard rule). |
-| 233 | Push update; success closes; failure reports. | Done | `features/live/AdHocDialog.tsx` | Making it public asks first (dashboard rule). |
+| 233 | Push update; success closes; failure reports. | Done, tested | `features/live/AdHocDialog.tsx`; `features/PublicOnce.test.tsx` | Pushes once while in flight, with the target it was decided on (review of #85). |
 | 234 | A named dialog with focus kept inside. [PR #70] | Done | Radix Dialog |  |
 
 ## Activity
@@ -379,8 +381,8 @@ Totals: Done, tested 254, Done 58, Changed 13, Server 12, Superseded 4, Out of s
 | 263 | Revoked keys stay listed; Revoke asks first and drops the live connection. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx` |  |
 | 264 | Cross-site protection: state, evidence, off asks first, on is one press. [PR #71] | Done, tested | `CrossSiteCard.tsx`; `CrossSiteCard.test.tsx` (#71's assertions) | Two counts (refused, let through while off), last one as refused or let through, read every 15 s and on focus with the read time; CROSS_SITE_GUARD=off disables the switch and says why. |
 | 265 | Audit log: admin only, "Account changes" default, widen to "Everything", empty text, read-only. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `features/settings/DevicesAudit.ported.test.tsx` (old SettingsPanel assertions) |  |
-| 266 | App defaults for both roles. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx` |  |
-| 267 | Default category saves on change. | Done | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts` |  |
+| 266 | App defaults for both roles. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx` | A save sends only the field edited (PATCH, #86), and the saved or re-read record reaches every page at once (review of #85). |
+| 267 | Default category saves on change. | Changed | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts` | Saves when the field is left, not on each pick (review of #85, nit 20). |
 | 268 | Default binding asks before saving, with From and To and the reason. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx`; `features/settings/DefaultBindingField.ported.test.tsx` (old StreamBindingField assertions) |  |
 | 269 | Clearing and first-time setting the binding are confirmed too. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx`; `features/settings/DefaultBindingField.ported.test.tsx` (old StreamBindingField assertions) |  |
 | 270 | Stale key id warning on the binding. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `features/settings/DefaultBindingField.ported.test.tsx` (old StreamBindingField assertions) |  |
@@ -389,8 +391,8 @@ Totals: Done, tested 254, Done 58, Changed 13, Server 12, Superseded 4, Out of s
 | 273 | The binding follows the saved value when it changes elsewhere, and shows it again if a save fails. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `features/settings/DefaultBindingField.ported.test.tsx` (old StreamBindingField assertions) |  |
 | 274 | State webhook: saved on leaving, trimmed, empty clears; a non-http(s) URL is refused with its message. | Done | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts` |  |
 | 275 | This app's reachable address is shown with Copy in Settings, for Companion setup and phones; no `localhost` link is offered as if it worked elsewhere. [REDESIGN] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx` |  |
-| 276 | The same address is shown beside the fill links on Presets. [REDESIGN] | Done | `features/presets/CompanionDetails.tsx` |  |
-| 277 | Phone push: topic, server (default ntfy.sh), public base URL; each saved on leaving. | Done | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts` |  |
+| 276 | The same address is shown beside the fill links on Presets. [REDESIGN] | Done, tested | `features/presets/CompanionDetails.tsx`; `PresetsPage.test.tsx` | Companion's address and the phones' are shown apart when a Public base URL makes them differ (review of #85). |
+| 277 | Phone push: topic, server (default ntfy.sh), public base URL; each saved on leaving. | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts` | Each field sends only itself (PATCH, #86), so a field whose read failed is never blanked (review of #85). Companion setup gives Companion its own address; the Public base URL is for phones only. |
 | 278 | Companion address (admin): optional `http(s)` origin only, trimmed, empty clears, refused otherwise with a reason; readable by any session. [REDESIGN] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx` |  |
 
 ## What's New and updates
