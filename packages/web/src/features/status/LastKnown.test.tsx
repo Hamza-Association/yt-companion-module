@@ -160,3 +160,18 @@ describe("Signal in, last known", () => {
     expect(screen.queryByText(/last known/)).toBeNull();
   });
 });
+
+describe("“If OBS starts” before the app has an answer", () => {
+  it("says Not known in the top bar instead of leaving the readout out", () => {
+    render(<AirGlance state={onAir({ air: null })} now={AT} />);
+    expect(screen.getByText("If OBS starts")).toBeTruthy();
+    expect(screen.getByText("Not known")).toBeTruthy();
+  });
+
+  it("says Not known in the Status panel too", () => {
+    show(<StatusPanel />, fakeDashboard({ state: onAir({ air: null }) }));
+    expect(screen.getByText("If OBS starts")).toBeTruthy();
+    expect(screen.getByText("Not known")).toBeTruthy();
+  });
+});
+

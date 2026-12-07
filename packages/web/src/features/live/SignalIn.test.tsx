@@ -147,6 +147,30 @@ describe("Signal in, freshness (ported)", () => {
     expect(screen.getByText("Receiving video")).toBeTruthy();
   });
 
+  it("compares the server's times only: a newer push wins even when the server's clock is behind this one", async () => {
+    // The server's clock runs ten minutes behind the browser's.
+    const serverNow = () => Date.now() - 600_000;
+    read.mockResolvedValue({ readout: null, unavailable: "No key set.", quotaUnits: 0 });
+    const before = readout({ state: "no-data", label: "Nothing arriving", checkedAt: new Date(serverNow() - 30_000).toISOString() });
+    const { rerender } = show(withPush(before));
+    fireEvent.click(checkNow());
+    await waitFor(() => expect(screen.getByText("No key set.")).toBeTruthy());
+    // The same push again changes nothing: it is not newer than what the check replaced.
+    rerender(
+      <WithDashboard value={withPush(before)}>
+        <SignalIn />
+      </WithDashboard>,
+    );
+    expect(screen.getByText("No key set.")).toBeTruthy();
+    // A push the server read after that one wins, though by the browser's clock it is "old".
+    rerender(
+      <WithDashboard value={withPush(readout({ checkedAt: new Date(serverNow() + 5_000).toISOString() }))}>
+        <SignalIn />
+      </WithDashboard>,
+    );
+    expect(screen.getByText("Receiving video")).toBeTruthy();
+  });
+
   it("keeps the newer reading when a push and an on-demand check disagree", async () => {
     const pushed = readout({
       state: "no-data",

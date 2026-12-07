@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Ported from the old SettingsPanel.test.tsx (spec checklist 253 and 265): a person's devices and
 // the audit log, against the redesigned People and Audit log cards.
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditEntry } from "@app/shared";
 import { AuditCard } from "./AuditCard.js";
@@ -95,6 +95,23 @@ describe("the audit log (ported)", () => {
     expect(api.audit.mock.calls[0][0]).toMatchObject({ notable: true });
     fireEvent.click(screen.getByRole("radio", { name: "Everything" }));
     await waitFor(() => expect(api.audit.mock.calls.some((c) => c[0]?.notable === false)).toBe(true));
+  });
+
+  it("ignores a reply for a filter that is no longer chosen, however late it arrives", async () => {
+    let answerNotable!: (v: { entries: AuditEntry[] }) => void;
+    api.audit.mockImplementation((q) =>
+      q?.notable
+        ? new Promise((r) => (answerNotable = r))
+        : Promise.resolve({ entries: [entry({ id: "e9", action: "ran a preset", notable: false } as Partial<AuditEntry>)] }),
+    );
+    showAudit();
+    await waitFor(() => expect(api.audit).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("radio", { name: "Everything" }));
+    expect(await screen.findByText(/ran a preset/)).toBeTruthy();
+    // The account-changes reply lands last; Everything is still what is chosen.
+    await act(async () => answerNotable({ entries: [entry()] }));
+    expect(screen.getByText(/ran a preset/)).toBeTruthy();
+    expect(screen.queryByText(/changed a role/)).toBeNull();
   });
 
   it("says the log is empty rather than showing an empty box", async () => {

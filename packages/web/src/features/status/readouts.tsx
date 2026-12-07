@@ -69,7 +69,17 @@ export function AirGlance({
   className?: string;
 }) {
   const air = state.air;
-  if (!air) return null;
+  // No answer yet: said, not left out, so the bar never looks as if the question did not apply.
+  if (!air) {
+    return (
+      <div className={cn("flex min-w-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 py-1 text-sm", className)}>
+        <span className="shrink-0 text-muted-foreground">If OBS starts</span>
+        <ToneIcon {...AIR_LOOK.unknown} />
+        <span className="shrink-0 font-medium">Not known</span>
+        {asOf != null && <AsOf at={asOf} />}
+      </div>
+    );
+  }
   const look = AIR_LOOK[air.state];
   const known = asOf != null;
   // An alarm raised on a reading the dashboard cannot vouch for would be a guess in red.

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Activity } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,15 +25,23 @@ export function SignalIn() {
   const d = useDashboard();
   const now = useNow(30_000);
   const [checking, setChecking] = useState(false);
-  const [checked, setChecked] = useState<{ readout: IngestionReadout | null; unavailable: string | null; at: number } | null>(
-    null,
-  );
+  const [checked, setChecked] = useState<{
+    readout: IngestionReadout | null;
+    unavailable: string | null;
+    /** The server's time on the push this check replaced, or null when there was none. */
+    replaced: string | null;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const pushed = d.state?.ingestion ?? null;
-  // An explanation from a check stands until a push genuinely newer than it arrives.
+  const pushedRef = useRef(pushed);
+  pushedRef.current = pushed;
+  // An explanation from a check stands until a push genuinely newer than it arrives: one the server
+  // read after the push the check replaced. Server times only, so a skewed browser clock cannot
+  // hold an explanation up or let an old push through.
   const explanationStands =
-    checked?.unavailable != null && !(pushed && Date.parse(pushed.checkedAt) > checked.at);
+    checked?.unavailable != null &&
+    !(pushed && (checked.replaced === null || Date.parse(pushed.checkedAt) > Date.parse(checked.replaced)));
   const reading = explanationStands ? null : newerOf(pushed, checked?.readout ?? null);
   const firstCheck = checking && !reading && !explanationStands;
   useAnnouncement(firstCheck ? "Reading the ingestion key…" : null, "polite");
@@ -43,7 +51,7 @@ export function SignalIn() {
     setError(null);
     try {
       const report = await api.ingestion.read();
-      setChecked({ readout: report.readout, unavailable: report.unavailable, at: Date.now() });
+      setChecked({ readout: report.readout, unavailable: report.unavailable, replaced: pushedRef.current?.checkedAt ?? null });
     } catch (err) {
       setError(messageOf(err));
     } finally {

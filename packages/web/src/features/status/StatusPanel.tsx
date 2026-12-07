@@ -77,6 +77,15 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
         )}
       </Readout>
 
+      {!air && (
+        <Readout label="If OBS starts" asOf={airAt} bannerAt={asOf}>
+          <p className="flex items-center gap-1.5 font-medium">
+            <ToneIcon {...AIR_LOOK.unknown} />
+            Not known
+          </p>
+          <p className="mt-1 text-muted-foreground">The app has not worked out what would air yet.</p>
+        </Readout>
+      )}
       {air && (
         <Readout label="If OBS starts" asOf={airAt} bannerAt={asOf} explain={air.meaning}>
           <p className={cn("flex items-center gap-1.5 font-medium", urgent && "text-destructive")}>

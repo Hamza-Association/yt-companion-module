@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Ban, Bot, CircleX, RefreshCw, UserRound } from "lucide-react";
 import type { AuditEntry } from "@app/shared";
 import { Button } from "@/components/ui/button";
@@ -29,16 +29,21 @@ export function AuditCard() {
   const [error, setError] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
 
+  // Only the latest read is shown: a reply for a filter switched away from can land after the
+  // one now chosen, and would put the wrong entries under it.
+  const latest = useRef(0);
   const read = useCallback(async (which: Filter) => {
+    const mine = ++latest.current;
     setReading(true);
     try {
       const res = await api.audit.list({ limit: AUDIT_LIMIT, notable: which === "notable" });
+      if (mine !== latest.current) return;
       setEntries(res.entries);
       setError(null);
     } catch (err) {
-      setError(messageOf(err));
+      if (mine === latest.current) setError(messageOf(err));
     } finally {
-      setReading(false);
+      if (mine === latest.current) setReading(false);
     }
   }, []);
 
