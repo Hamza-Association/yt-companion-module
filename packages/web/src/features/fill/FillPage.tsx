@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleAlert, CircleCheck, CornerDownLeft, SearchX, TriangleAlert } from "lucide-react";
+import { CircleAlert, CircleCheck, CornerDownLeft, SearchX, TriangleAlert, Tv } from "lucide-react";
 import { isolate, type CompanionAddressSetting } from "@app/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Bidi } from "@/components/bidi";
 import { cn } from "@/lib/utils";
 import { api, type Preset } from "../../api.js";
 import { useAnnouncement, type Politeness } from "../../lib/announcer.js";
+import { decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
 import { messageOf } from "../../lib/flash.js";
 import { claimFill, fillOnceKey, navigationKind, releaseFill, sessionStore } from "../../lib/fillOnce.js";
 import { decideReturn, needsSavedAddress, returnLabel } from "../../lib/fillReturn.js";
@@ -16,6 +17,7 @@ import type { FillRoute } from "../../lib/fillRoute.js";
 import { plainTemplate } from "../../lib/fillStep.js";
 import { extractVars, resolvePresetText } from "../../lib/template.js";
 import { GateFrame } from "../../boot/GateFrame.js";
+import { ConfirmPublic } from "../live/ConfirmPublic.js";
 import { FillStep, TemplateText, applyPresetVars, type FillApplyOutcome } from "./FillStep.js";
 
 /** Where the refusal sends an admin to allow a return address (spec 4.16.9). */
@@ -31,7 +33,9 @@ type Phase =
   | { kind: "loading" }
   | { kind: "no-preset" }
   | { kind: "unknown"; id: string }
+  | { kind: "no-target" }
   | { kind: "fill"; preset: Preset }
+  | { kind: "confirm"; preset: Preset }
   | { kind: "applying"; title: string }
   | { kind: "applied"; title: string; checking: boolean; refused: Refusal | null; again: boolean }
   | { kind: "returning"; title: string; to: string }
@@ -63,6 +67,19 @@ export function FillPage({
   origin = window.location.origin,
 }: FillPageProps) {
   const [phase, setPhase] = useState<Phase>(route ? { kind: "loading" } : { kind: "no-preset" });
+  // The broadcast this page writes to, read on open and shown before anything is applied. Its id
+  // goes with the apply, so the server refuses if the target moved meanwhile (recheck, item 3).
+  const [target, setTarget] = useState<DecidedTarget>({ id: null, title: null });
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  // The public question. This page has no live contact to vouch for a public target, so a public
+  // preset always asks. `answer` settles the fill step's question; the applied-at-once path asks
+  // from its own card.
+  const [asking, setAsking] = useState(false);
+  const answer = useRef<((go: boolean) => void) | null>(null);
+  const claimed = useRef(false);
+  // Make public was pressed: the question's closing is not a "keep it as it is".
+  const confirmed = useRef(false);
   const started = useRef(false);
   const address = useRef<Promise<CompanionAddressSetting> | null>(null);
   // The newest navigate, so a parent re-rendering with a new function mid-apply is still obeyed.
@@ -99,6 +116,39 @@ export function FillPage({
     }
   };
 
+  /**
+   * Applies a preset that needs no values, holding this tab's once-per-tab claim. Settles once the
+   * apply has; the return trip after it runs on its own, so a question waiting on this closes.
+   */
+  const applyAtOnce = async (preset: Preset) => {
+    setPhase({ kind: "applying", title: preset.title });
+    const outcome = await applyPresetVars(preset.id, {}, targetRef.current.id);
+    if (outcome !== "applied") {
+      if (route) releaseFill(fillOnceKey(route), sessionStore());
+      claimed.current = false;
+      setPhase({ kind: "failed", title: preset.title, message: outcome === "cancelled" ? "Nothing was sent." : outcome.error });
+      return;
+    }
+    void afterApply(preset.title);
+  };
+
+  /** Claims this tab's one apply; false (and the "applied already" card) when it was used. */
+  const claim = (preset: Preset): boolean => {
+    if (claimed.current || !route) return true;
+    if (!claimFill(fillOnceKey(route), navigationKind(), sessionStore())) {
+      setPhase({ kind: "applied", title: preset.title, checking: false, refused: null, again: true });
+      return false;
+    }
+    claimed.current = true;
+    return true;
+  };
+
+  /** "Keep it as it is" on the applied-at-once question: nothing sent, the claim given back. */
+  const keep = () => {
+    if (route && claimed.current) releaseFill(fillOnceKey(route), sessionStore());
+    claimed.current = false;
+  };
+
   useEffect(() => {
     // Once per page: StrictMode's second effect run, and any re-render, must not apply again.
     if (started.current || !route) return;
@@ -111,8 +161,13 @@ export function FillPage({
     }
     void (async () => {
       let presets: Preset[];
+      let decided: DecidedTarget;
       try {
-        presets = await api.presets.list();
+        // The broadcast is read with the presets: nothing is applied before the page can say which
+        // broadcast it would change.
+        const [list, state] = await Promise.all([api.presets.list(), api.state()]);
+        presets = list;
+        decided = state.status.noTarget ? { id: null, title: null } : decidedTarget(state);
       } catch (err) {
         setPhase({ kind: "failed", title: null, message: messageOf(err) });
         return;
@@ -122,24 +177,25 @@ export function FillPage({
         setPhase({ kind: "unknown", id: route.presetId });
         return;
       }
+      setTarget(decided);
+      targetRef.current = decided;
+      // No broadcast: nothing is applied. Sent without an id, the server would pick whatever
+      // resolves by then.
+      if (!decided.id) {
+        setPhase({ kind: "no-target" });
+        return;
+      }
       if (extractVars(preset).length > 0) {
         setPhase({ kind: "fill", preset });
         return;
       }
-      const key = fillOnceKey(route);
-      const store = sessionStore();
-      if (!claimFill(key, navigationKind(), store)) {
-        setPhase({ kind: "applied", title: preset.title, checking: false, refused: null, again: true });
+      if (!claim(preset)) return;
+      if (preset.privacyStatus === "public") {
+        setPhase({ kind: "confirm", preset });
+        setAsking(true);
         return;
       }
-      setPhase({ kind: "applying", title: preset.title });
-      const outcome = await applyPresetVars(preset.id, {});
-      if (outcome !== "applied") {
-        releaseFill(key, store);
-        setPhase({ kind: "failed", title: preset.title, message: outcome === "cancelled" ? "Nothing was sent." : outcome.error });
-        return;
-      }
-      await afterApply(preset.title);
+      await applyAtOnce(preset);
     })();
     // The route is fixed for the life of the page.
   }, []);
@@ -152,15 +208,67 @@ export function FillPage({
       <Card>
         <FillCard
           phase={phase}
+          target={target}
           onCancel={() => leave.current("/")}
+          onAsk={(preset) => {
+            if (claim(preset)) setAsking(true);
+          }}
+          confirmApply={(preset) =>
+            preset.privacyStatus === "public"
+              ? () =>
+                  new Promise<boolean>((resolve) => {
+                    answer.current = resolve;
+                    setAsking(true);
+                  })
+              : undefined
+          }
           apply={async (preset, vars) => {
-            const outcome: FillApplyOutcome = await applyPresetVars(preset.id, vars);
+            const outcome: FillApplyOutcome = await applyPresetVars(preset.id, vars, targetRef.current.id);
             // Say what went out: the title as filled in, not the template it came from.
             if (outcome === "applied") void afterApply(resolvePresetText(preset, vars).title || preset.title);
+            // Refused (the target moved, say): read it again, so the step names the broadcast the
+            // next press would change, or says there is none.
+            else if (outcome !== "cancelled") {
+              api.state().then(
+                (state) => setTarget(state.status.noTarget ? { id: null, title: null } : decidedTarget(state)),
+                () => {},
+              );
+            }
             return outcome;
           }}
         />
       </Card>
+      <ConfirmPublic
+        open={asking}
+        onOpenChange={(open) => {
+          setAsking(open);
+          if (!open) {
+            if (confirmed.current) {
+              // Closing after Make public: the apply has its claim.
+              confirmed.current = false;
+            } else if (answer.current) {
+              // Closed without Make public: the fill step's question is a "no"...
+              answer.current(false);
+              answer.current = null;
+            } else {
+              // ...and the at-once path gives its claim back, so a reload asks again.
+              keep();
+            }
+          }
+        }}
+        title={target.title}
+        actsOn="It acts on the broadcast named on this page."
+        onConfirm={async () => {
+          confirmed.current = true;
+          if (answer.current) {
+            const go = answer.current;
+            answer.current = null;
+            go(true);
+          } else if (phase.kind === "confirm") {
+            await applyAtOnce(phase.preset);
+          }
+        }}
+      />
     </GateFrame>
   );
 }
@@ -177,8 +285,12 @@ function phaseAnnouncement(phase: Phase): [string, Politeness] {
       return [`${NO_PRESET_TITLE}. ${NO_PRESET_HINT}`, "assertive"];
     case "unknown":
       return [`No preset matches “${isolate(phase.id)}”. Check the button’s preset id.`, "assertive"];
+    case "no-target":
+      return [`Can’t apply. ${NO_TARGET_TITLE}. ${NO_TARGET_HINT}`, "assertive"];
     case "fill":
       return [`Fill “${spoken(phase.preset.title)}”`, "polite"];
+    case "confirm":
+      return [`Apply “${spoken(phase.preset.title)}”? It makes the broadcast public, so it asks first.`, "polite"];
     case "applying":
       return [`Applying “${spoken(phase.title)}”…`, "polite"];
     case "returning":
@@ -203,13 +315,28 @@ const AGAIN_NOTE = "This tab applied it already, so reloading did not apply it a
 const NO_PRESET_TITLE = "This link names no preset";
 const NO_PRESET_HINT = "Copy the button’s URL again from Copy URL on the Presets page. It ends with ?preset= and the preset id.";
 
+/** `Will update “{title}”`, the title isolated: where the apply lands, said before it is pressed. */
+function landingOf(target: DecidedTarget): string {
+  return target.title ? `Will update “${isolate(target.title)}”` : "Will update the target broadcast";
+}
+
+const NO_TARGET_TITLE = "No broadcast to change";
+const NO_TARGET_HINT = "Nothing was applied. Prepare a broadcast on Schedule, or go live, then press the button again.";
+
 function FillCard({
   phase,
+  target,
   onCancel,
+  onAsk,
+  confirmApply,
   apply,
 }: {
   phase: Phase;
+  target: DecidedTarget;
   onCancel: () => void;
+  /** Opens the public question again, for a preset applied at once. */
+  onAsk: (preset: Preset) => void;
+  confirmApply: (preset: Preset) => (() => Promise<boolean>) | undefined;
   apply: (preset: Preset, vars: Record<string, string>) => Promise<FillApplyOutcome>;
 }) {
   switch (phase.kind) {
@@ -251,13 +378,53 @@ function FillCard({
         </>
       );
 
+    case "no-target":
+      return (
+        <>
+          <Heading icon={<Tv aria-hidden />} tone="destructive" status="Can’t apply" title={NO_TARGET_TITLE} />
+          <CardContent>
+            <p className="text-sm text-muted-foreground">{NO_TARGET_HINT}</p>
+          </CardContent>
+          <DashboardFooter />
+        </>
+      );
+
     case "fill":
       return (
         <>
           <Heading status="Fill" quoted={phase.preset.title} />
           <CardContent>
-            <FillStep preset={phase.preset} roomy onCancel={onCancel} apply={(vars) => apply(phase.preset, vars)} />
+            <FillStep
+              preset={phase.preset}
+              roomy
+              landing={landingOf(target)}
+              unavailable={target.id ? null : "No broadcast to change — prepare one on Schedule, or go live"}
+              onCancel={onCancel}
+              confirmApply={confirmApply(phase.preset)}
+              apply={(vars) => apply(phase.preset, vars)}
+            />
           </CardContent>
+        </>
+      );
+
+    case "confirm":
+      return (
+        <>
+          <Heading status="Apply" quoted={phase.preset.title} />
+          <CardContent className="grid gap-2">
+            <p className="text-sm font-medium">{landingOf(target)}</p>
+            <p className="text-sm text-muted-foreground">
+              This preset makes the broadcast public, so it asks first. Nothing has been applied yet.
+            </p>
+          </CardContent>
+          <CardFooter className="flex flex-wrap gap-2">
+            <Button size="lg" className="w-full sm:w-auto" onClick={() => onAsk(phase.preset)}>
+              Apply now
+            </Button>
+            <Button size="lg" variant="outline" className="w-full sm:w-auto" onClick={onCancel}>
+              Cancel
+            </Button>
+          </CardFooter>
         </>
       );
 

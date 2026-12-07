@@ -150,15 +150,16 @@ describe("the dashboard sends the id it is given, and says the server's refusal"
   it.each([
     ["TARGET_CHANGED", "The target changed — check and press again."],
     ["UNDO_TARGET_CHANGED", "Undo was for a broadcast that is no longer the target — nothing changed"],
-  ])("Undo sends the decided id and shows %s in the server's words", async (code, message) => {
+    ["UNDO_CHANGED", "Undo now points at a newer change — check what it would undo and press again."],
+  ])("Undo sends the decided id and undo point, and shows %s in the server's words", async (code, message) => {
     const undo = vi.spyOn(api.action, "undo").mockResolvedValue({ success: false, error: { code, message } });
     const ok = vi.spyOn(toast, "success");
     const err = vi.spyOn(toast, "error");
     const dash = await movedProvider();
     await act(async () => {
-      await dash().undo("b-A");
+      await dash().undo({ targetId: "b-A", undoAt: "2026-12-07T10:00:00.000Z" });
     });
-    expect(undo).toHaveBeenCalledWith("b-A");
+    expect(undo).toHaveBeenCalledWith("b-A", "2026-12-07T10:00:00.000Z");
     expect(err).toHaveBeenCalledWith(message, expect.anything());
     expect(ok).not.toHaveBeenCalled();
     expect(dash().undoing).toBe(false);

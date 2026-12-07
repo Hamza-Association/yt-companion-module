@@ -64,9 +64,13 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   // Pushing "public" asks first, by the same rule as Apply now (lib/presetLibrary.ts).
   const asks = makesPublic(privacy, d.state, d.liveness);
 
+  // No broadcast (known, or not read yet): nothing to push to, so Push is off and says why. The
+  // dialog can be open when the target goes away; it stays, values kept, without offering a write.
+  const noBroadcast = !d.state?.status.broadcastId || d.state.status.noTarget;
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || noBroadcast) return;
     const target = decidedTarget(d.state);
     setDecided(target);
     if (asks) setConfirming(true);
@@ -173,11 +177,20 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               )}
             </Field>
           </FieldGroup>
+          {noBroadcast && (
+            <p id={`${id}-no-broadcast`} className="text-sm text-muted-foreground">
+              No broadcast to update — prepare one on Schedule, or go live. Nothing will be pushed.
+            </p>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={pushing || !title.trim()}>
+            <Button
+              type="submit"
+              disabled={pushing || !title.trim() || noBroadcast}
+              aria-describedby={noBroadcast ? `${id}-no-broadcast` : undefined}
+            >
               {pushing && <Spinner data-icon="inline-start" />}
               {pushing ? "Pushing…" : "Push update"}
             </Button>

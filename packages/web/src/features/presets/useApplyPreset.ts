@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { isolate } from "@app/shared";
 import { api, type Preset } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
-import { decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
+import { decidedTarget, NO_BROADCAST, type DecidedTarget } from "../../lib/decidedTarget.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { openFill } from "../../lib/presetFill.js";
 import { makesPublic } from "../../lib/presetLibrary.js";
@@ -31,6 +31,11 @@ export function useApplyPreset() {
   const sending = useRef<string | null>(null);
 
   const send = async (preset: Preset, target: DecidedTarget) => {
+    // No broadcast decided on: nothing is sent, or the server would pick whatever resolves.
+    if (!target.id) {
+      flash(NO_BROADCAST, "err");
+      return;
+    }
     if (sending.current !== null) {
       if (sending.current !== preset.id) flash("Another preset is still being applied — press again when it has finished.", "err");
       return;
@@ -38,7 +43,7 @@ export function useApplyPreset() {
     sending.current = preset.id;
     setApplyingId(preset.id);
     try {
-      const res = await api.action.preset(preset.id, undefined, target.id ?? undefined);
+      const res = await api.action.preset(preset.id, undefined, target.id);
       if (res.success) flash(`Applied “${isolate(preset.title)}” to YouTube`);
       else flash(res.error?.message ?? "The preset was not applied.", "err");
     } catch (err) {

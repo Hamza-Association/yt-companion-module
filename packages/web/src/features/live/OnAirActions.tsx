@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { useDashboard } from "../../app/dashboard.js";
-import { decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
+import { decidedTarget, decidedUndo, type DecidedTarget, type DecidedUndo } from "../../lib/decidedTarget.js";
 import { makesPublic } from "../../lib/presetLibrary.js";
 import { AdHocDialog } from "./AdHocDialog.js";
 import { ConfirmPublic } from "./ConfirmPublic.js";
@@ -21,11 +21,12 @@ export function OnAirActions() {
   // Each question keeps the broadcast it was opened about: its title stays and its answer carries
   // that id, so a target that moves while it is open is refused rather than written to.
   const [privacyQuestion, setPrivacyQuestion] = useState<Question>(CLOSED);
-  const [undoQuestion, setUndoQuestion] = useState<Question>(CLOSED);
+  const [undoQuestion, setUndoQuestion] = useState<Question & { undo: DecidedUndo }>({ ...CLOSED, undo: { targetId: null, undoAt: null } });
   const s = d.state;
   const paused = d.apiKnown && !d.apiEnabled;
   const busy = s?.busy ?? false;
-  const noTarget = s?.status.noTarget ?? false;
+  // No id is "no broadcast" too, known or not yet read (the cache before its first refresh).
+  const noTarget = !s?.status.broadcastId || s.status.noTarget;
 
   const undoReason = !s
     ? "Waiting for the connection…"
@@ -49,10 +50,13 @@ export function OnAirActions() {
           ? ` It also sets the privacy back to ${undoPrivacy}.`
           : "")
     : "Nothing to undo on this broadcast";
+  // The undo point shown is the one undone: its capturedAt is sent with the broadcast, so an undo
+  // queued behind another change is refused rather than undoing that change (recheck, item 1).
   const pressUndo = () => {
     const target = decidedTarget(s);
-    if (undoGoesPublic) setUndoQuestion({ open: true, target });
-    else void d.undo(target.id);
+    const undo = decidedUndo(s);
+    if (undoGoesPublic) setUndoQuestion({ open: true, target, undo });
+    else void d.undo(undo);
   };
 
   const privacyReason = !s
@@ -150,7 +154,7 @@ export function OnAirActions() {
         onOpenChange={(open) => setUndoQuestion((q) => ({ ...q, open }))}
         title={undoQuestion.target.title}
         detail="Undo puts back the privacy it had before the last change, which was public."
-        onConfirm={() => d.undo(undoQuestion.target.id)}
+        onConfirm={() => d.undo(undoQuestion.undo)}
       />
     </Card>
   );

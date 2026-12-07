@@ -13,6 +13,7 @@ import {
 } from "../api.js";
 import type { BaseUrlInfo } from "@app/shared";
 import { privacyChangedMessage } from "../lib/broadcastList.js";
+import { decidedUndo, NO_BROADCAST, NO_UNDO_POINT, type DecidedUndo } from "../lib/decidedTarget.js";
 import { flash, messageOf } from "../lib/flash.js";
 import { canAdminister } from "../lib/session.js";
 import { refusalMessage } from "../lib/refusal.js";
@@ -53,15 +54,18 @@ export interface Dashboard {
   refreshFromYouTube: (opts?: { quiet?: boolean }) => Promise<DashboardState | null>;
   undoing: boolean;
   /**
-   * Restores the undo point. `expectTargetId` is the broadcast the operator decided on (when they
-   * pressed, or when the question about it opened); left out, the target as it is now.
+   * Restores the undo point the operator was shown, on the broadcast they decided on (`decided`,
+   * captured when they pressed or when the question about it opened; left out, the state as it is
+   * now). Both are sent, so the server refuses an undo whose point or broadcast has changed since.
+   * With no broadcast or no undo point decided on, nothing is sent.
    */
-  undo: (expectTargetId?: string | null) => Promise<void>;
+  undo: (decided?: DecidedUndo) => Promise<void>;
   togglingPrivacy: boolean;
   /**
    * Sets the target's privacy to `status`, the one the operator was asked about. Sends the
    * broadcast they decided on (`expectTargetId`, captured when the question opened; left out, the
-   * target as it is now), so the server refuses rather than writing to another one.
+   * target as it is now), so the server refuses rather than writing to another one. With no
+   * broadcast decided on (null), nothing is sent: the dashboard says there is none.
    */
   setPrivacy: (status: PrivacyStatus, expectTargetId?: string | null) => Promise<boolean>;
   /** Pushes an ad-hoc update to the broadcast the operator decided on; see `setPrivacy`. */
@@ -225,7 +229,8 @@ export function DashboardProvider({
   // The broadcast the operator decided on: sent with each write so the server refuses one that
   // would land somewhere else (the target can move between the read and the write). A caller that
   // asked a question passes the id it captured when the question opened; otherwise it is the
-  // target as the dashboard shows it at the press.
+  // target as the dashboard shows it at the press. None decided means no write: sent without an
+  // id, the server would pick whatever resolves by then (recheck of #85, item 2).
   const stateRef = useRef(state);
   stateRef.current = state;
   const expectTarget = (decided: string | null | undefined) =>
@@ -247,12 +252,14 @@ export function DashboardProvider({
   );
 
   const undo = useCallback(
-    (expectTargetId?: string | null) =>
+    (decided?: DecidedUndo) =>
       once("undo", undefined, async () => {
-        const target = expectTarget(expectTargetId);
+        const { targetId, undoAt } = decided ?? decidedUndo(stateRef.current);
+        if (!targetId) return void flash(NO_BROADCAST, "err");
+        if (!undoAt) return void flash(NO_UNDO_POINT, "err");
         setUndoing(true);
         try {
-          await run(() => api.action.undo(target), "Reverted to previous state");
+          await run(() => api.action.undo(targetId, undoAt), "Reverted to previous state");
         } finally {
           setUndoing(false);
         }
@@ -264,6 +271,10 @@ export function DashboardProvider({
     (status: PrivacyStatus, expectTargetId?: string | null) =>
       once("privacy", false, async () => {
         const target = expectTarget(expectTargetId);
+        if (!target) {
+          flash(NO_BROADCAST, "err");
+          return false;
+        }
         setTogglingPrivacy(true);
         try {
           // Say the result and the broadcast, not that something was toggled.
@@ -279,7 +290,11 @@ export function DashboardProvider({
     (payload: AdHocPayload, expectTargetId?: string | null) =>
       once("adHoc", false, () => {
         const target = expectTarget(expectTargetId);
-        return run(() => api.action.update({ ...payload, ...(target ? { expectTargetId: target } : {}) }), "Ad-hoc update pushed");
+        if (!target) {
+          flash(NO_BROADCAST, "err");
+          return Promise.resolve(false);
+        }
+        return run(() => api.action.update({ ...payload, expectTargetId: target }), "Ad-hoc update pushed");
       }),
     [once],
   );

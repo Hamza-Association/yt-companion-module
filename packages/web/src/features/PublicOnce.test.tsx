@@ -130,11 +130,13 @@ describe("the dashboard's writes", () => {
     await waitFor(() => expect(dash().state).not.toBeNull());
     const pending = deferred<{ success: boolean }>();
     const undo = vi.spyOn(api.action, "undo").mockReturnValue(pending.promise as never);
+    const point = { targetId: "b-1", undoAt: "2026-12-07T10:00:00.000Z" };
     await act(async () => {
-      void dash().undo();
-      void dash().undo();
+      void dash().undo(point);
+      void dash().undo(point);
     });
     expect(undo).toHaveBeenCalledTimes(1);
+    expect(undo).toHaveBeenCalledWith("b-1", "2026-12-07T10:00:00.000Z");
     await act(async () => pending.resolve({ success: true }));
   });
 });
@@ -241,7 +243,7 @@ describe("Undo that would make the target public asks first", () => {
     fireEvent.click(undoButton());
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
     await waitFor(() => expect(d.undo).toHaveBeenCalledTimes(1));
-    expect(d.undo).toHaveBeenCalledWith("b1");
+    expect(d.undo).toHaveBeenCalledWith({ targetId: "b1", undoAt: "2026-12-07T10:00:00.000Z" });
   });
 
   it("asks even when the cached privacy already says public: the cache can be stale", async () => {
@@ -261,7 +263,7 @@ describe("Undo that would make the target public asks first", () => {
     });
     fireEvent.click(undoButton());
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(d.undo).toHaveBeenCalledWith("b1");
+    expect(d.undo).toHaveBeenCalledWith({ targetId: "b1", undoAt: "2026-12-07T10:00:00.000Z" });
   });
 
   it("undoes the broadcast the question named, even if the target moved while it was open", async () => {
@@ -284,7 +286,30 @@ describe("Undo that would make the target public asks first", () => {
     const open = await screen.findByRole("alertdialog");
     expect(within(open).getByRole("heading").textContent).not.toContain("Stray");
     fireEvent.click(within(open).getByRole("button", { name: "Make public" }));
-    await waitFor(() => expect(d.undo).toHaveBeenCalledWith("b1"));
+    await waitFor(() => expect(d.undo).toHaveBeenCalledWith({ targetId: "b1", undoAt: "2026-12-07T10:00:00.000Z" }));
+  });
+
+  it("undoes the undo point the question named, even if a newer one replaced it while it was open", async () => {
+    // A Companion press lands while the question is open: the point it names is no longer the
+    // latest. The undo carries the one the operator was asked about, so the server refuses it
+    // (UNDO_CHANGED) rather than undoing the newer change (recheck of #85, item 1).
+    const d = show("public");
+    fireEvent.click(undoButton());
+    await screen.findByRole("alertdialog");
+    const newer = {
+      ...d,
+      state: fakeState({
+        status: { privacyStatus: "private", title: "Jumuah" },
+        undo: { label: "Jumuah", capturedAt: "2026-12-07T10:05:00.000Z", privacy: "public" },
+      }),
+    };
+    d.view.rerender(
+      <WithDashboard value={newer}>
+        <OnAirActions />
+      </WithDashboard>,
+    );
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
+    await waitFor(() => expect(d.undo).toHaveBeenCalledWith({ targetId: "b1", undoAt: "2026-12-07T10:00:00.000Z" }));
   });
 
   it("undoes in one press when it puts back a privacy that is not public, and says which", () => {
@@ -292,7 +317,7 @@ describe("Undo that would make the target public asks first", () => {
     expect(hintOf(undoButton())).toMatch(/sets the privacy back to unlisted/);
     fireEvent.click(undoButton());
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(d.undo).toHaveBeenCalledWith("b1");
+    expect(d.undo).toHaveBeenCalledWith({ targetId: "b1", undoAt: "2026-12-07T10:00:00.000Z" });
   });
 
   it("says there is nothing to undo on this broadcast when the server offers no undo", () => {

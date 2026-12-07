@@ -195,6 +195,7 @@ export function applyBlockedReason(
   if (!state || !api.apiKnown) return "Waiting for the connection…";
   if (!api.apiEnabled) return "YouTube API is paused";
   if (state.busy) return "Wait — a change is still being processed";
-  if (state.status.noTarget) return "No broadcast to update — prepare one on Schedule, or go live";
+  // No id is "no broadcast" too, known or not yet read (the cache before its first refresh).
+  if (state.status.noTarget || !state.status.broadcastId) return "No broadcast to update — prepare one on Schedule, or go live";
   return null;
 }

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { COMPANION_ADDRESS_HELP } from "@app/shared";
-import type { Preset, PresetActionResult } from "../../api.js";
+import type { DashboardState, Preset, PresetActionResult } from "../../api.js";
 import { Announcer } from "../../lib/announcer.js";
 import { fillOnceKey } from "../../lib/fillOnce.js";
 import type { FillRoute } from "../../lib/fillRoute.js";
@@ -14,7 +14,9 @@ import { COMPANION_ADDRESS_SETTING_URL, FillPage, type FillPageProps } from "./F
  * and the preset is applied either way, because a bad return address must never stop a title
  * change mid-show.
  *
- * The first six cases are ported from PR #79's FillPage test, assertion for assertion.
+ * The first six cases are ported from PR #79's FillPage test, assertion for assertion. Their
+ * preset is unlisted: they are about the return trip, and a public preset now always asks first
+ * (recheck of #85, item 3; see the last describe).
  */
 
 const preset: Preset = {
@@ -22,7 +24,7 @@ const preset: Preset = {
   title: "Jumu'ah",
   slug: "",
   description: "",
-  privacyStatus: "public",
+  privacyStatus: "unlisted",
   category: null,
   streamBoundId: null,
   titleFallback: null,
@@ -33,17 +35,28 @@ const arabic: Preset = { ...preset, id: "khutbah", title: "خطبة الجمعة
 const lesson: Preset = { ...preset, id: "lesson", title: "درس {topic}", description: "With {speaker|the imam}" };
 
 const list = vi.fn<() => Promise<Preset[]>>();
-const apply = vi.fn<(id: string, vars?: Record<string, string>) => Promise<PresetActionResult>>();
+const apply = vi.fn<(id: string, vars?: Record<string, string>, expectTargetId?: string | null) => Promise<PresetActionResult>>();
 const readAddress = vi.fn<() => Promise<{ companionAddress: string | null }>>();
+const readState = vi.fn<() => Promise<DashboardState>>();
 
 vi.mock("../../api.js", () => ({
   api: {
     presets: { list: () => list() },
-    action: { preset: (id: string, vars?: Record<string, string>) => apply(id, vars) },
+    state: () => readState(),
+    action: {
+      preset: (id: string, vars?: Record<string, string>, expectTargetId?: string | null) => apply(id, vars, expectTargetId),
+    },
     companionAddress: { get: () => readAddress() },
     auth: { logout: vi.fn() },
   },
 }));
+
+/** The state the page reads on open: just what it uses, the target. */
+const stateWith = (broadcastId: string | null, title: string | null = "Friday khutbah", noTarget = broadcastId === null) =>
+  ({
+    status: { broadcastId, title, privacyStatus: "private", isLive: false, noTarget },
+    target: { state: broadcastId ? "pinned" : "none", label: "Pinned", title },
+  }) as unknown as DashboardState;
 
 function memoryStorage(): Storage {
   const data = new Map<string, string>();
@@ -63,6 +76,7 @@ beforeEach(() => {
   list.mockReset().mockResolvedValue([preset, arabic, lesson]);
   apply.mockReset().mockResolvedValue({ success: true });
   readAddress.mockReset().mockResolvedValue({ companionAddress: "http://companion.hamzacami.org:8000" });
+  readState.mockReset().mockResolvedValue(stateWith("b1"));
   vi.stubGlobal("localStorage", memoryStorage());
   vi.stubGlobal("sessionStorage", memoryStorage());
 });
@@ -305,7 +319,7 @@ describe("FillPage — the rest of the flow (spec 6.2)", () => {
     show({ presetId: "khutbah", redirect: null });
     expect(await applied("خطبة الجمعة: الصبر عند البلاء")).toBeTruthy();
     expect(apply).toHaveBeenCalledTimes(1);
-    expect(apply).toHaveBeenCalledWith("khutbah", {});
+    expect(apply).toHaveBeenCalledWith("khutbah", {}, "b1");
   });
 
   it("does not apply again when the tab reloads", async () => {
@@ -333,7 +347,7 @@ describe("FillPage — the rest of the flow (spec 6.2)", () => {
     fireEvent.change(await screen.findByLabelText("topic"), { target: { value: "الصبر" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     expect(await applied("درس الصبر")).toBeTruthy();
-    expect(apply).toHaveBeenCalledWith("lesson", { topic: "الصبر" });
+    expect(apply).toHaveBeenCalledWith("lesson", { topic: "الصبر" }, "b1");
   });
 
   it("returns after the fill step too, when the rule allows", async () => {
@@ -373,5 +387,113 @@ describe("FillPage — the rest of the flow (spec 6.2)", () => {
     apply.mockReturnValue(new Promise(() => {}));
     show({ presetId: "jumuah", redirect: null });
     await waitFor(() => expect(status()).toMatch(/Applying “.*Jumu'ah.*”…/));
+  });
+});
+
+describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", () => {
+  const FSI = "\u2068";
+  const PDI = "\u2069";
+  const isha: Preset = { ...preset, id: "isha", title: "صلاة العشاء", privacyStatus: "public" };
+  const fiqh: Preset = { ...lesson, id: "fiqh", privacyStatus: "public" };
+  beforeEach(() => list.mockResolvedValue([preset, arabic, lesson, isha, fiqh]));
+
+  it("names the broadcast before the fill step applies, isolated, and sends its id", async () => {
+    show({ presetId: "lesson", redirect: null });
+    const landing = await screen.findByText(/Will update/);
+    expect(landing.textContent).toBe(`Will update “${FSI}Friday khutbah${PDI}”`);
+    fireEvent.change(await screen.findByLabelText("topic"), { target: { value: "الصبر" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    await waitFor(() => expect(apply).toHaveBeenCalledWith("lesson", { topic: "الصبر" }, "b1"));
+  });
+
+  it("sends the id it read on open for a preset applied at once", async () => {
+    show({ presetId: "khutbah", redirect: null });
+    expect(await applied("خطبة الجمعة: الصبر عند البلاء")).toBeTruthy();
+    expect(apply).toHaveBeenCalledWith("khutbah", {}, "b1");
+  });
+
+  it("always asks before a public preset, naming the broadcast, and applies only on Make public", async () => {
+    show({ presetId: "isha", redirect: null });
+    const question = await screen.findByRole("alertdialog");
+    expect(within(question).getByRole("heading").textContent).toContain("Friday khutbah");
+    expect(apply).not.toHaveBeenCalled();
+    fireEvent.click(within(question).getByRole("button", { name: "Make public" }));
+    expect(await applied("صلاة العشاء")).toBeTruthy();
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith("isha", {}, "b1");
+  });
+
+  it("keeps this tab's claim once a public preset is applied, so a reload does not apply it again", async () => {
+    const route = { presetId: "isha", redirect: null };
+    show(route);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
+    expect(await applied("صلاة العشاء")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(sessionStorage.getItem(fillOnceKey(route))).not.toBeNull();
+  });
+
+  it("closes the question once the apply has landed, before the return trip is decided", async () => {
+    readAddress.mockReturnValue(new Promise(() => {}));
+    show({ presetId: "isha", redirect: "companion" }, { redirectTimeoutMs: 60_000 });
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
+    expect(await applied("صلاة العشاء")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("gives the claim back on Keep it as it is, so a reload asks again", async () => {
+    const route = { presetId: "isha", redirect: null };
+    show(route);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Keep it as it is" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(sessionStorage.getItem(fillOnceKey(route))).toBeNull();
+  });
+
+  it("applies nothing on Keep it as it is, and offers to ask again", async () => {
+    show({ presetId: "isha", redirect: null });
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Keep it as it is" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(apply).not.toHaveBeenCalled();
+    expect(screen.getByText(/Nothing has been applied/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
+    await waitFor(() => expect(apply).toHaveBeenCalledWith("isha", {}, "b1"));
+  });
+
+  it("always asks before a public preset with values, after they are filled in", async () => {
+    show({ presetId: "fiqh", redirect: null });
+    fireEvent.change(await screen.findByLabelText("topic"), { target: { value: "الصبر" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    const question = await screen.findByRole("alertdialog");
+    expect(apply).not.toHaveBeenCalled();
+    fireEvent.click(within(question).getByRole("button", { name: "Make public" }));
+    await waitFor(() => expect(apply).toHaveBeenCalledWith("fiqh", { topic: "الصبر" }, "b1"));
+  });
+
+  it.each(["khutbah", "lesson", "isha"])("applies nothing when there is no broadcast, and says so (%s)", async (presetId) => {
+    readState.mockResolvedValue(stateWith(null, null));
+    show({ presetId, redirect: null });
+    expect(await screen.findByRole("heading", { name: /No broadcast to change/ })).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("applies nothing when it cannot read which broadcast it would change", async () => {
+    readState.mockRejectedValue(new Error("The app could not be reached."));
+    show({ presetId: "khutbah", redirect: null });
+    expect(await screen.findByRole("heading", { name: /Can’t apply/ })).toBeTruthy();
+    expect(screen.getByText(/could not be reached/)).toBeTruthy();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("reads the target again after a refused fill, so the next press names the broadcast it would change", async () => {
+    apply.mockResolvedValueOnce({ success: false, error: { code: "TARGET_CHANGED", message: "The target changed — check and press again." } } as PresetActionResult);
+    show({ presetId: "lesson", redirect: null });
+    fireEvent.change(await screen.findByLabelText("topic"), { target: { value: "الصبر" } });
+    readState.mockResolvedValue(stateWith("b2", "Stray"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    expect(await screen.findByText(/The target changed/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(/Will update/).textContent).toContain("Stray"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    await waitFor(() => expect(apply).toHaveBeenLastCalledWith("lesson", { topic: "الصبر" }, "b2"));
   });
 });

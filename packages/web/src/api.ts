@@ -600,13 +600,18 @@ export const api = {
         body: JSON.stringify({ status, ...(expectTargetId ? { expectTargetId } : {}) }),
       }),
     /**
-     * Restores the undo point. `expectTargetId` is the broadcast the operator decided on; the
-     * server refuses (`TARGET_CHANGED`) rather than restoring onto another one.
+     * Restores the undo point. `expectTargetId` is the broadcast the operator decided on and
+     * `expectUndoAt` the `capturedAt` of the undo point they were shown; the server refuses
+     * (`TARGET_CHANGED`, `UNDO_CHANGED`) rather than restoring onto another broadcast or
+     * restoring a newer point.
      */
-    undo: (expectTargetId?: string | null) =>
+    undo: (expectTargetId?: string | null, expectUndoAt?: string | null) =>
       req<{ success: boolean; error?: { code?: string; message: string } }>("/api/dashboard/action/undo", {
         method: "POST",
-        body: JSON.stringify(expectTargetId ? { expectTargetId } : {}),
+        body: JSON.stringify({
+          ...(expectTargetId ? { expectTargetId } : {}),
+          ...(expectUndoAt ? { expectUndoAt } : {}),
+        }),
       }),
     /** Force a live re-fetch of the YouTube session (title/status/etc.) into the cache. */
     refresh: () =>

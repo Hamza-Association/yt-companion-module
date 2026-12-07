@@ -9,6 +9,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Bidi, BidiLines } from "@/components/bidi";
 import { cn } from "@/lib/utils";
 import { api, type Preset } from "../../api.js";
+import { NO_BROADCAST } from "../../lib/decidedTarget.js";
 import { announce } from "../../lib/announcer.js";
 import { messageOf } from "../../lib/flash.js";
 import { readLastFill, rememberFill, typedValues } from "../../lib/fillMemory.js";
@@ -104,9 +105,13 @@ export function TemplateText({ text }: { text: string }) {
 export async function applyPresetVars(
   presetId: string,
   vars: Record<string, string>,
-  /** The broadcast the operator decided on; the server refuses if the target moved (dashboard only). */
-  expectTargetId?: string | null,
+  /**
+   * The broadcast the operator decided on; the server refuses if the target moved. Null means no
+   * broadcast was decided on, and nothing is sent (recheck of #85, item 2).
+   */
+  expectTargetId: string | null,
 ): Promise<FillApplyOutcome> {
+  if (!expectTargetId) return { error: NO_BROADCAST };
   try {
     const res = await api.action.preset(presetId, vars, expectTargetId);
     if (res.success) return "applied";

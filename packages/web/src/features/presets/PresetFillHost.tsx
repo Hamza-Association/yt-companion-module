@@ -137,7 +137,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
   };
 
   const apply = (p: Preset, request: boolean) => async (vars: Record<string, string>) => {
-    const outcome = await applyPresetVars(p.id, vars, decidedRef.current.id ?? undefined);
+    const outcome = await applyPresetVars(p.id, vars, decidedRef.current.id);
     if (outcome === "applied") {
       const title = resolvePresetText(p, vars).title || p.title;
       flash(request ? "Preset applied to YouTube" : `Applied “${isolate(title)}” to YouTube`);
