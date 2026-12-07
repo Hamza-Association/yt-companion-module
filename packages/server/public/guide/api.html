@@ -124,7 +124,8 @@
                 reverts: Undo reverts the change before it. Before anything is
                 live, Undo also forgets the change waiting to be re-applied for
                 that broadcast (see <a href="#before-live">Changes made before
-                going live</a>), and adds nothing of its own.
+                going live</a>), and adds nothing of its own. Pressed again
+                while an Undo is still running, it returns that Undo's result.
               </p>
             </div>
           </div>
@@ -165,9 +166,9 @@
               <strong>Same stream key only.</strong> It is re-applied only to a
               broadcast bound to the same stream key as the one you changed. A
               broadcast on another key going live (a test on a spare key, say)
-              gets nothing, and the change stays remembered for the show. If
-              the broadcast you changed had no stream key, the change cannot be
-              re-applied; the activity log says so.
+              gets nothing, and the remembered change is dropped. The same
+              happens when either stream key is unknown. The activity log tells
+              you to apply the preset again.
             </li>
             <li>
               <strong>Never made public.</strong> Private and unlisted are
@@ -176,8 +177,8 @@
               from the dashboard if you meant to.
             </li>
             <li>
-              <strong>Newer changes win.</strong> Changing the live show yourself
-              forgets the remembered change. So does a newer change that only
+              <strong>Newer changes win.</strong> Changing a live broadcast
+              yourself forgets the remembered change. So does a newer change that only
               partly lands: nothing is re-applied, and the activity log tells
               you to make the change again.
             </li>

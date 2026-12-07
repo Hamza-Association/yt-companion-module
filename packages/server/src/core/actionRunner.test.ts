@@ -553,6 +553,92 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
   });
 
+  /**
+   * Companion's Undo key has no busy guard. Check of bc389d8: the second press queued behind the
+   * first and read its point late — the state the first had just taken back — so a private test
+   * made public by a misfire went private, then public again.
+   */
+  describe("pressed twice", () => {
+    /** Holds the next write until released; `started` settles once YouTube has been asked. */
+    function holdWrite(): { started: Promise<void>; release: () => void } {
+      let release!: () => void;
+      let begin!: () => void;
+      const started = new Promise<void>((resolve) => (begin = resolve));
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      holdNextUpdate = { then: (...args: Parameters<Promise<void>["then"]>) => (begin(), gate.then(...args)) } as Promise<void>;
+      return { started, release };
+    }
+
+    beforeEach(() => {
+      broadcasts.bc1.status!.lifeCycleStatus = "complete";
+    });
+
+    it("undoes once when both presses come at once", async () => {
+      const r = runner();
+      await r.runPrivacy({ status: "public" });
+
+      const results = await Promise.all([r.runUndo(), r.runUndo()]);
+
+      expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+      expect(writes).toHaveLength(2);
+      expect(results[1]).toBe(results[0]);
+    });
+
+    it("undoes once when the second press comes during the first one's write", async () => {
+      const r = runner();
+      await r.runPrivacy({ status: "public" });
+      const { started, release } = holdWrite();
+      const first = r.runUndo();
+      await started;
+      const second = r.runUndo();
+      release();
+      await Promise.all([first, second]);
+
+      expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+      expect(writes).toHaveLength(2);
+    });
+
+    it("undoes the action once when both presses queue behind it", async () => {
+      const r = runner();
+      const { started, release } = holdWrite();
+      const misfire = r.runPrivacy({ status: "public" });
+      await started;
+      const presses = [r.runUndo(), r.runUndo()];
+      release();
+      await Promise.all([misfire, ...presses]);
+
+      expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+      expect(writes).toHaveLength(2);
+    });
+
+    it("is busy, not done, when a newer change is already waiting behind the first Undo", async () => {
+      // That second press is for the newer change. The first Undo's result would claim it undone.
+      const r = runner();
+      await r.runPrivacy({ status: "public" });
+      const { started, release } = holdWrite();
+      const first = r.runUndo();
+      await started;
+      const newer = r.runUpdate({ title: "Newer" });
+      await expect(r.runUndo()).rejects.toMatchObject({ code: "BUSY_TRY_AGAIN" });
+      release();
+      await Promise.all([first, newer]);
+
+      expect(broadcasts.bc2.snippet?.title).toBe("Newer");
+    });
+
+    it("gives both presses the failure, and the next press tries again", async () => {
+      const r = runner();
+      await r.runPrivacy({ status: "public" });
+      refuseNextUpdate = forbidden();
+      const results = await Promise.allSettled([r.runUndo(), r.runUndo()]);
+      expect(results.map((x) => x.status)).toEqual(["rejected", "rejected"]);
+
+      await r.runUndo();
+
+      expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+    });
+  });
+
   it("lets a partly landed change overtake an older latch, as a fully landed one does", async () => {
     // Review of 5d4025f: the title landed, the bind failed, and lastAppliedAt was not stamped — so
     // a queued replay of an older latch would have written over the operator's fix.
@@ -790,38 +876,50 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
       expect(broadcasts.bc4.snippet?.title).toBe("Encoder test");
     });
 
-    it("still gives the show its title after a test on another key went live and ended", async () => {
-      // Review of 02704a2: the test disarmed the latch, so the show aired under YouTube's title.
-      await addEidPreset({ privacyStatus: "public" });
-      const r = runner();
-      await r.runPreset("eid");
-      await startTest();
-      await cache.refresh();
-      await endTest();
+    /** Check of bc389d8: a latch kept armed past another broadcast renamed a later show. */
+    describe("never puts tonight's title on a later show on the same key", () => {
+      const dropped =
+        "The broadcast now live is not known to be on the stream key of the one you changed, so your change will not be re-applied — apply the preset again if the show needs it.";
 
-      await autoStart();
+      it("when the show aired on another key and was re-applied live", async () => {
+        const r = runner();
+        await r.runUpdate({ title: "Tonight", privacyStatus: "private" });
+        await startTest();
+        expect(store.get().cache.pendingMetadata).toBeNull();
+        expect(logger.list()).toContainEqual(expect.objectContaining({ level: "warn", message: dropped }));
+        await r.runUpdate({ title: "Tonight", privacyStatus: "public" });
+        await endTest();
 
-      expect(writes.filter((w) => w.id === "bc4")).toHaveLength(0);
-      expect(broadcasts.bc3.snippet?.title).toBe("Eid Khutbah");
-      expect(broadcasts.bc3.status?.privacyStatus).toBe("private");
-      expect(store.get().cache.pendingMetadata).toBeNull();
+        await autoStart("public");
+
+        expect(toBc3()).toHaveLength(0);
+        expect(broadcasts.bc3.snippet?.title).toBe("Live stream");
+        expect(broadcasts.bc3.status?.privacyStatus).toBe("public");
+      });
+
+      it("when the show aired while a later-started test was the target", async () => {
+        const r = runner();
+        await r.runUpdate({ title: "Tonight" });
+        broadcasts.bc2.status!.lifeCycleStatus = "live";
+        broadcasts.bc2.snippet!.actualStartTime = "2026-12-07T18:00:00Z";
+        broadcasts.bc4 = {
+          id: "bc4",
+          snippet: { title: "Encoder test", description: "", actualStartTime: "2026-12-07T18:00:20Z" },
+          status: { lifeCycleStatus: "live", privacyStatus: "private" },
+          contentDetails: { boundStreamId: "stream-test" },
+        };
+        await cache.refresh();
+        expect(store.get().cache.status.broadcastId).toBe("bc4");
+        broadcasts.bc2.status!.lifeCycleStatus = "complete";
+        await endTest();
+
+        await autoStart();
+
+        expect(toBc3()).toHaveLength(0);
+      });
     });
 
-    it("still gives the show its title when the live test on another key was edited meanwhile", async () => {
-      const r = runner();
-      await r.runUpdate({ title: "Tonight's show" });
-      await startTest();
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      await r.runUpdate({ title: "Encoder test 2" });
-      await endTest();
-
-      await autoStart();
-
-      expect(broadcasts.bc4.snippet?.title).toBe("Encoder test 2");
-      expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
-    });
-
-    it("lets a change made on the live show end the latch for its key", async () => {
+    it("lets a change made on the live show end the latch", async () => {
       const r = runner();
       await r.runUpdate({ title: "Tonight's show" });
       broadcasts.bc3 = {
@@ -912,6 +1010,46 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
         expect(logger.list().filter((e) => e.level !== "info")).toEqual([]);
         expect(logger.list().map((e) => e.message).join()).not.toContain("re-applied");
       });
+
+      it("gives up after 3 refusals with a warning, when YouTube's list and its GET keep disagreeing", async () => {
+        const r = runner();
+        await r.runUpdate({ title: "Tonight's show" });
+        readById.bc3 = {
+          id: "bc3",
+          snippet: { title: "Live stream", description: "" },
+          status: { lifeCycleStatus: "testing", privacyStatus: "private" },
+          contentDetails: { boundStreamId: "stream-main" },
+        };
+        await autoStart();
+        await cache.refresh();
+        expect(store.get().cache.pendingMetadata).not.toBeNull();
+
+        await cache.refresh();
+
+        expect(store.get().cache.pendingMetadata).toBeNull();
+        expect(toBc3()).toHaveLength(0);
+        expect(logger.list()).toContainEqual(
+          expect.objectContaining({ level: "warn", message: expect.stringContaining("could not confirm the new broadcast") }),
+        );
+      });
+
+      it("still replays after a brief disagreement at go-live", async () => {
+        const r = runner();
+        await r.runUpdate({ title: "Tonight's show" });
+        readById.bc3 = {
+          id: "bc3",
+          snippet: { title: "Live stream", description: "" },
+          status: { lifeCycleStatus: "testing", privacyStatus: "private" },
+          contentDetails: { boundStreamId: "stream-main" },
+        };
+        await autoStart();
+        await cache.refresh();
+        readById = {};
+
+        await cache.refresh();
+
+        expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+      });
     });
 
     /** A change whose title landed while its re-bind failed arms no latch, but outdates the old one. */
@@ -932,6 +1070,17 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
         expect(toBc3()).toHaveLength(0);
       });
 
+      it("leaves the latch when YouTube refused the whole change", async () => {
+        const r = runner();
+        await r.runUpdate({ title: "Tonight's show" });
+        refuseNextUpdate = forbidden();
+        await expect(r.runUpdate({ title: "Refused" })).rejects.toThrow();
+
+        await autoStart();
+
+        expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+      });
+
       it("leaves the latch when it changed no metadata, only tried to re-bind", async () => {
         const r = runner();
         await r.runUpdate({ title: "Tonight's show" });
@@ -947,7 +1096,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
 
     /** What Companion reads: the preset is lit only where it is, or where a replay is taking it. */
     describe("and the active preset Companion is told", () => {
-      it("goes dark while a test on another key is live, and comes back with the show", async () => {
+      it("goes dark while a test on another key is live, and comes back with its broadcast", async () => {
         await addEidPreset();
         const r = runner();
         await r.runPreset("eid");
@@ -958,10 +1107,6 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
 
         await endTest();
         expect(cache.activePresetId()).toBe("eid");
-
-        await autoStart();
-        expect(cache.activePresetId()).toBe("eid");
-        expect(store.get().cache.activePresetTargetId).toBe("bc3");
       });
 
       it("stays lit all through a replay", async () => {

@@ -81,9 +81,16 @@ function replaysOnto(pending: PendingMetadata, id: string | null, boundStreamId:
 
 /**
  * Thrown by the runner when the broadcast a replay was checked against is no longer the target,
- * live, or on the latch's key by the time it runs. Nothing was written, so the latch is kept.
+ * live, or on the latch's key by the time it runs. Nothing was written, so the latch is kept for
+ * another look, up to MAX_REPLAY_REFUSALS.
  */
 export class ReplayRefused extends Error {}
+
+/**
+ * How often one latch may be refused before it is dropped. At go-live YouTube's active list and its
+ * GET can briefly disagree about a broadcast; if they keep disagreeing, every refresh would retry.
+ */
+const MAX_REPLAY_REFUSALS = 3;
 
 /**
  * How long one refresh may take before it is abandoned as hung.
@@ -153,6 +160,8 @@ export class StateCache {
   private replay: ((pending: PendingMetadata, targetId: string) => Promise<unknown>) | null = null;
   /** The latch being replayed right now; it is off the cache by then. See activePresetId. */
   private replaying: PendingMetadata | null = null;
+  /** How often the latch captured at `capturedAt` has been refused (see MAX_REPLAY_REFUSALS). */
+  private refusals = { capturedAt: "", count: 0 };
   /**
    * No refresh has reached YouTube yet in this process. `lastTargetId` is persisted in the store,
    * so after a restart it names last session's target — comparing against it would raise a
@@ -548,33 +557,29 @@ export class StateCache {
    * whether it succeeds or fails — a stuck latch would re-fire every refresh for the rest of the
    * show, which is far worse than one missed title.
    *
-   * A live broadcast on another key (or on none) is not the show, so it leaves the latch armed: a
-   * test run before the show must not cost the show its title.
+   * A live broadcast the latch is not for drops it too, with a warning. Kept armed instead, it
+   * outlived a show that aired on another key and renamed the next show on its own.
    */
   private async replayPendingIfNeeded(previous: CacheState, target: OnAir): Promise<void> {
     const pending = previous.pendingMetadata;
     if (!pending || !this.replay) return;
     if (!target.isLive) return;
-    // Over, but still latched: disarm rather than leave it primed. Found in a live test — a latch
-    // left armed after the broadcast we wrote to aired would replay this show's title onto the
-    // next show started inside the TTL.
-    if (target.id === pending.targetId || !isFresh(pending)) {
+    // Not eligible, but still latched: disarm rather than leave it primed. Found in a live test —
+    // a latch left armed after the broadcast we wrote to aired would replay this show's title
+    // onto the next show started inside the TTL.
+    if (!this.replayEligible(previous, target)) {
       await this.writeCache({ pendingMetadata: null });
-      return;
-    }
-    // With no key on record it can never match, so waiting for the show would be no use.
-    if (!pending.boundStreamId) {
-      await this.writeCache({ pendingMetadata: null });
+      // Its own broadcast airing needs no replay, and an expired change is not one to apply again.
+      if (target.id === pending.targetId || !isFresh(pending)) return;
       this.logger?.push({
         level: "warn",
         category: "action",
         code: null,
         message:
-          "YouTube started a new broadcast — your metadata was not re-applied, because the broadcast you set it on had no stream key on record. Apply it again if you want it here.",
+          "The broadcast now live is not known to be on the stream key of the one you changed, so your change will not be re-applied — apply the preset again if the show needs it.",
       });
       return;
     }
-    if (!this.replayEligible(previous, target)) return;
     this.replaying = pending;
     try {
       await this.replayOnto(pending, target);
@@ -612,6 +617,16 @@ export class StateCache {
         message: `YouTube started a new broadcast — re-applied your metadata${payload.title ? ` (“${isolate(payload.title)}”)` : ""}${publicDropped ? `; ${PUBLIC_LEFT}` : ""}`,
       });
     } catch (err) {
+      if (err instanceof ReplayRefused && this.refusedTooOften(pending)) {
+        this.logger?.push({
+          level: "warn",
+          category: "action",
+          code: null,
+          message:
+            "Your change was not re-applied: the app could not confirm the new broadcast is live on the same stream key — apply the preset again if the show needs it.",
+        });
+        return;
+      }
       const mapped = mapYouTubeError(err);
       // The runner wrote nothing: the busy queue was full, the API is switched off, or this is no
       // longer the broadcast that was checked. Re-arm and let the next refresh look again; only a
@@ -630,6 +645,13 @@ export class StateCache {
         message: `Could not re-apply your metadata to the new broadcast: ${mapped.message}`,
       });
     }
+  }
+
+  /** Counts a refusal of this latch, and says whether it was the last one allowed. */
+  private refusedTooOften({ capturedAt }: PendingMetadata): boolean {
+    const count = this.refusals.capturedAt === capturedAt ? this.refusals.count + 1 : 1;
+    this.refusals = { capturedAt, count };
+    return count >= MAX_REPLAY_REFUSALS;
   }
 
   /**

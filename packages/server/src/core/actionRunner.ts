@@ -86,15 +86,6 @@ export function latchAfterUndo(existing: PendingMetadata | null, targetId: strin
 }
 
 /**
- * Whether metadata written to this broadcast ends the latch: it was set there, or waits for a
- * broadcast on that key. A change to any other broadcast (a test on another key) is no reason to
- * drop the title set for the show.
- */
-export function endsLatch(latch: PendingMetadata, targetId: string, boundStreamId: string | null): boolean {
-  return latch.targetId === targetId || (!!latch.boundStreamId && latch.boundStreamId === boundStreamId);
-}
-
-/**
  * Narrows a payload to the fields worth replaying onto a broadcast YouTube minted after the
  * fact. Stream binding is excluded (the encoder is already feeding the live broadcast by then);
  * a payload carrying none of these latches nothing.
@@ -167,13 +158,16 @@ export class ActionRunner {
   private busy = false;
   private queued: (() => void) | null = null;
   /**
-   * When an operator action last landed metadata on a broadcast, by the stream key it is on. Read
-   * only by replayPending, to tell "my latched payload is still the newest thing the operator
-   * asked for" from "they have edited since". By key because the latch is: an edit to a test on
-   * another key is not an edit to the show. Replays do not update it — a replay is the resolution
-   * of an older intent, never a newer one.
+   * When an operator action last landed metadata on YouTube. Read only by replayPending, to tell
+   * "my latched payload is still the newest thing the operator asked for" from "they have edited
+   * since". Replays do not update it — a replay is the resolution of an older intent, never a
+   * newer one. Nor does a bare re-bind: it leaves the latch standing (mergePending), and stamping
+   * it would silently stop that latch from ever replaying.
    */
-  private readonly lastAppliedAt = new Map<string, number>();
+  private lastAppliedAt: number | null = null;
+  /** The Undo running or queued, which a second press joins; `undoStarted` once its turn came. */
+  private undo: Promise<ActionResult> | null = null;
+  private undoStarted = false;
 
   constructor(
     private readonly yt: youtube_v3.Youtube,
@@ -288,13 +282,25 @@ export class ActionRunner {
    *
    * Nor does it reach another broadcast through the latch: it latches nothing it restores, and
    * it drops the latch standing for its broadcast (see latchAfterUndo).
+   *
+   * Pressed again while an Undo is running or queued, it joins that one and returns its result.
+   * Queued as a second Undo it would read the point the first one saves — the misfire just taken
+   * back — and put it on again; a double press on a Companion key did exactly that. Not when a
+   * newer action already waits behind the running Undo: that press is for the newer action, so it
+   * is told the queue is full like any other.
    */
   async runUndo(): Promise<ActionResult> {
     this.assertEnabled();
+    if (this.undo) {
+      if (this.undoStarted && this.queued) throw new AppError("BUSY_TRY_AGAIN");
+      return this.undo;
+    }
     // Refused before queueing when idle: nothing to undo is no reason to flash busy. Not while
     // busy, though — the running action may be about to save the very point this Undo is for.
     if (!this.busy) this.undoablePoint();
-    return this.enqueue(async () => {
+    this.undoStarted = false;
+    this.undo = this.enqueue(async () => {
+      this.undoStarted = true;
       // Read when its turn comes: an undo queued behind an action must undo that action — and
       // a point is only saved once a write lands, so one YouTube refused has not replaced it.
       const point = this.undoablePoint();
@@ -304,6 +310,11 @@ export class ActionRunner {
       await this.cache.setActivePreset(null);
       return result;
     });
+    try {
+      return await this.undo;
+    } finally {
+      this.undo = null;
+    }
   }
 
   /** The saved undo point, if it can be undone at all — else NO_UNDO_AVAILABLE. */
@@ -347,11 +358,11 @@ export class ActionRunner {
       // Writing the older latched payload on top would silently revert that edit — precisely when
       // the operator is fixing what is on screen. Their newer intent wins; the latch is already
       // cleared by the caller either way.
-      const boundStreamId = pending.boundStreamId ?? null;
-      if (boundStreamId && (this.lastAppliedAt.get(boundStreamId) ?? 0) > Date.parse(pending.capturedAt)) {
+      if (this.lastAppliedAt !== null && this.lastAppliedAt > Date.parse(pending.capturedAt)) {
         return null;
       }
-      return this.applyPayload(payload, { skipDefaults: true, replay: { targetId, boundStreamId } });
+      const replay = { targetId, boundStreamId: pending.boundStreamId ?? null };
+      return this.applyPayload(payload, { skipDefaults: true, replay });
     });
   }
 
@@ -413,7 +424,7 @@ export class ActionRunner {
         targetTitle: (plan.broadcast.snippet?.title as string | null | undefined) ?? null,
       };
       // The key the broadcast is on once the plan lands, and whether this press says anything a
-      // latch could carry. A bare re-bind does not, so it neither overtakes nor ends one.
+      // latch could carry. A bare re-bind does not, so it does not overtake one (see lastAppliedAt).
       const boundStreamId = plan.streamBoundId ?? currentKey;
       const editsMetadata = pendingFrom(payload, target.id, boundStreamId) !== null;
       let landed = false;
@@ -427,14 +438,13 @@ export class ActionRunner {
         // The press's own failure is what the caller must hear; failing to record the part that
         // landed is only said.
         if (landed) {
-          await this.recordPartial(point, { id: target.id, isLive: target.isLive, key: currentKey, editsMetadata }, opts)
-            .catch((e: unknown) => this.unrecorded(e));
+          await this.recordPartial(point, target, editsMetadata, opts).catch((e: unknown) => this.unrecorded(e));
         }
         throw err;
       }
       // Stamped before the latch is armed below, so the latch this very action creates always
       // carries the later timestamp and is never mistaken for superseded by its own action.
-      if (!opts.replay && editsMetadata) this.noteApplied(boundStreamId);
+      if (!opts.replay && editsMetadata) this.lastAppliedAt = Date.now();
       // Saved before the latch step, so a store failure there cannot cost the point of a write
       // that is already on YouTube.
       await this.cache.setUndoSnapshot(point);
@@ -447,8 +457,8 @@ export class ActionRunner {
       // drops the latch for its broadcast (latchAfterUndo). The latch records the key the
       // broadcast is bound to now — the plan's re-bind if there was one — since a replay only
       // lands on a broadcast bound to the same key.
-      const existing = this.store.get().cache.pendingMetadata ?? null;
       if (!target.isLive && !opts.replay) {
+        const existing = this.store.get().cache.pendingMetadata ?? null;
         const next = opts.undoing
           ? latchAfterUndo(existing, target.id)
           : mergePending(existing, payload, target.id, boundStreamId);
@@ -468,10 +478,8 @@ export class ActionRunner {
         // pressed a preset key — the stray broadcasts would still be there.
         targetConflict: conflict ?? this.keptDrift(),
         lastTargetId: target.id,
-        // Landing on the live broadcast it was for is the end of the road for a latched intent.
-        ...(target.isLive && existing && editsMetadata && endsLatch(existing, target.id, boundStreamId)
-          ? { pendingMetadata: null }
-          : {}),
+        // Landing on the live broadcast is the end of the road for any latched intent.
+        ...(target.isLive ? { pendingMetadata: null } : {}),
       });
       this.logger?.push({
         level: "info",
@@ -481,7 +489,7 @@ export class ActionRunner {
       });
       return { status, target };
     } catch (err) {
-      // Nothing went wrong and nothing was written: the cache keeps the latch and looks again.
+      // Nothing went wrong and nothing was written: the cache decides whether to look again.
       if (err instanceof ReplayRefused) throw err;
       // Surface the failure on the activity feed under the category that caused it (an auth/
       // network/quota write failure lands in that lane; anything else is a generic action error).
@@ -501,8 +509,8 @@ export class ActionRunner {
    * Records a press whose broadcast write landed before a later step (the bind, the category
    * fallback) failed. What landed is on YouTube, so it counts as a write: it is the newest
    * operator write a queued replay must not overtake, and it gets its undo point. It arms no latch
-   * — only a press that fully landed does — but it outdates the one standing for that broadcast or
-   * its key, so that goes, and the operator is told nothing will be re-applied.
+   * — only a press that fully landed does — but it outdates the one standing, so that goes, and
+   * the operator is told nothing will be re-applied.
    *
    * Undo keeps the point it was restoring instead: the state before it is the misfire being taken
    * back, and saved as the new point, pressing Undo again would put that back. The latch for its
@@ -510,19 +518,17 @@ export class ActionRunner {
    */
   private async recordPartial(
     point: UndoSnapshot,
-    target: { id: string; isLive: boolean; key: string | null; editsMetadata: boolean },
+    target: { id: string },
+    editsMetadata: boolean,
     opts: { replay?: object; undoing?: UndoSnapshot },
   ): Promise<void> {
-    if (!opts.replay && target.editsMetadata) this.noteApplied(target.key);
+    if (!opts.replay && editsMetadata) this.lastAppliedAt = Date.now();
     if (!opts.undoing) await this.cache.setUndoSnapshot(point);
     const existing = this.store.get().cache.pendingMetadata;
-    if (opts.replay || !target.editsMetadata || !existing) return;
-    if (opts.undoing) {
-      if (!latchAfterUndo(existing, target.id)) await this.cache.setPendingMetadata(null);
-      return;
-    }
-    if (!endsLatch(existing, target.id, target.key)) return;
+    if (opts.replay || !editsMetadata || !existing) return;
+    if (opts.undoing && latchAfterUndo(existing, target.id)) return;
     await this.cache.setPendingMetadata(null);
+    if (opts.undoing) return;
     this.logger?.push({
       level: "warn",
       category: "action",
@@ -530,11 +536,6 @@ export class ActionRunner {
       message:
         "Only part of the last change landed, so nothing will be re-applied if YouTube starts a new broadcast — make the change again.",
     });
-  }
-
-  /** Stamps an operator write on the key its broadcast is on (see lastAppliedAt). */
-  private noteApplied(boundStreamId: string | null): void {
-    if (boundStreamId) this.lastAppliedAt.set(boundStreamId, Date.now());
   }
 
   /** Says that part of a failed press landed but could not be recorded (see recordPartial). */

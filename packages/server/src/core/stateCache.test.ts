@@ -392,46 +392,36 @@ describe("StateCache pending-metadata replay", () => {
     };
 
     it.each([
-      ["on another stream key", "stream-test"],
-      ["with no key", null],
-    ])("does not replay onto a broadcast %s, and stays armed for the show", async (_which, liveKey) => {
-      const cache = cacheFor({ active: [onKey(live("test-stream", "Encoder test"), liveKey)] });
+      ["the live broadcast is on another key", {}, "stream-test"],
+      ["the live broadcast has no key", {}, null],
+      ["the latch was saved before latches named their key", { legacy: true }, KEY],
+      ["the latched broadcast had no key", { boundStreamId: null }, KEY],
+    ] as const)("drops the latch and says so when %s", async (_why, latch, liveKey) => {
+      const cache = cacheFor({ active: [onKey(live("new-one", "Live stream"), liveKey)] });
       const replayed = replayedInto(cache);
-      await arm("show", { payload: { title: "Tonight's show", privacyStatus: "public" } });
-      const armed = store.get().cache.pendingMetadata;
-
-      await cache.refresh();
-
-      expect(replayed).toHaveLength(0);
-      expect(store.get().cache.pendingMetadata).toEqual(armed);
-      expect(logger.list()).toEqual([]);
-    });
-
-    it("disarms past the limit, whatever key the live broadcast is on", async () => {
-      const cache = cacheFor({ active: [onKey(live("test-stream", "Encoder test"), "stream-test")] });
-      replayedInto(cache);
-      await arm("show", { capturedAt: new Date(Date.now() - 7 * 3600_000).toISOString() });
-
-      await cache.refresh();
-
-      expect(store.get().cache.pendingMetadata).toBeNull();
-    });
-
-    it.each([
-      ["was saved before latches named their key", { legacy: true }],
-      ["is for a broadcast that had no key", { boundStreamId: null }],
-    ] as const)("drops a latch that %s, which can never match, and says so", async (_why, latch) => {
-      const cache = cacheFor({ active: [onKey(live("new-one", "Live stream"))] });
-      const replayed = replayedInto(cache);
-      await arm("ghost", latch);
+      await arm("show", latch);
 
       await cache.refresh();
 
       expect(replayed).toHaveLength(0);
       expect(store.get().cache.pendingMetadata).toBeNull();
       expect(logger.list().map((e) => [e.level, e.message])).toEqual([
-        ["warn", expect.stringContaining("your metadata was not re-applied")],
+        ["warn", expect.stringContaining("your change will not be re-applied")],
       ]);
+    });
+
+    it.each([
+      ["its own broadcast airs", "new-one", 0],
+      ["it is past its limit", "show", 7 * 3600_000],
+    ])("drops the latch without a word when %s", async (_why, targetId, age) => {
+      const cache = cacheFor({ active: [onKey(live("new-one", "Live stream"), "stream-test")] });
+      replayedInto(cache);
+      await arm(targetId, { capturedAt: new Date(Date.now() - age).toISOString() });
+
+      await cache.refresh();
+
+      expect(store.get().cache.pendingMetadata).toBeNull();
+      expect(logger.list()).toEqual([]);
     });
 
     it("re-applies the title on the same key but never makes the broadcast public, and says so", async () => {
