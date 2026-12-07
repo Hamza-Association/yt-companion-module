@@ -85,7 +85,7 @@ function driftConflict(
   return {
     code: "TARGET_DRIFT",
     message:
-      "The broadcast being edited changed on its own — something else (usually YouTube Studio) is creating broadcasts. Close Studio's stream page, or check which one you are about to start.",
+      "The broadcast being edited changed on its own — something else is creating broadcasts, usually YouTube Studio's Stream tab, which makes a public one on the key while it is open. Close it, delete the broadcast it made on the Broadcasts page, and check which one you are about to start.",
     ids: [previous.lastTargetId, target.id],
   };
 }

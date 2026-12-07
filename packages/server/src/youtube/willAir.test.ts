@@ -420,7 +420,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
 
     expect(listing.contested).toBe(true);
     expect(listing.verdict).toBe(
-      "2 broadcasts are on air at once — “\u2068first\u2069”, “\u2068second\u2069”. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others in YouTube Studio.",
+      "2 broadcasts are on air at once — “\u2068first\u2069”, “\u2068second\u2069”. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others in YouTube Studio (End stream in Live Control Room), which this app cannot do. Opening Studio's Stream tab creates a public broadcast on that key; delete it on the Broadcasts page afterwards.",
     );
   });
 
@@ -455,7 +455,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
     });
 
     expect(listing.verdict).toBe(
-      "This channel has no ingestion keys, so there is nothing for an encoder to push to. Create a stream in YouTube Studio (Go live → Stream), then set it as the default in Settings.",
+      "This channel has no ingestion keys, so there is nothing for an encoder to push to. Create a stream key in YouTube Studio, which this app cannot do, then set it as the default in Settings. Opening Studio's Stream tab creates a public broadcast on that key; delete it on the Broadcasts page afterwards.",
     );
   });
 });

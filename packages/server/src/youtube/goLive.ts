@@ -79,7 +79,7 @@ export function decideGo(input: GoInput): GoDecision {
     return {
       kind: "refuse",
       reason: "public-leftover",
-      message: `Not going live: “${isolate(publicLeftover.title)}” is public, starts on its own, and is attached to the same key, and this app did not make it. YouTube decides which broadcast on a key airs, so starting OBS could put it on air publicly. Delete it on the Broadcasts page or make it private in Studio, then press again.`,
+      message: `Not going live: “${isolate(publicLeftover.title)}” is public, starts on its own, and is attached to the same key, and this app did not make it. YouTube decides which broadcast on a key airs, so starting OBS could put it on air publicly. Delete it on the Broadcasts page, or make it private there with Edit, then press again.`,
     };
   }
 

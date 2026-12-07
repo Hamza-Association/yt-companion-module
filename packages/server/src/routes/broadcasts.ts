@@ -563,7 +563,7 @@ function airedRefusal(title: string): AppError {
   return new AppError(
     "INVALID_REQUEST",
     `“${isolate(title)}” has been on air, so it is a recording now. ` +
-      `Delete it in YouTube Studio if that is really what you want.`,
+      `If that is really what you want, delete it in YouTube Studio under Content (Options, then Delete forever).`,
   );
 }
 

@@ -241,7 +241,7 @@ function verdictFor(v: {
 }): string {
   // Already airing settles it, whatever the app does or does not know about ingestion keys.
   if (v.live.length > 1)
-    return `${v.live.length} broadcasts are on air at once — ${v.live.map((w) => `“${isolate(w.title)}”`).join(", ")}. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others in YouTube Studio.`;
+    return `${v.live.length} broadcasts are on air at once — ${v.live.map((w) => `“${isolate(w.title)}”`).join(", ")}. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others in YouTube Studio (End stream in Live Control Room), which this app cannot do. Opening Studio's Stream tab creates a public broadcast on that key; delete it on the Broadcasts page afterwards.`;
   if (v.live.length === 1) {
     const live = v.live[0];
     // A live broadcast and an upcoming one both marked means they sit on different ingestion
@@ -255,7 +255,7 @@ function verdictFor(v: {
   // No ingestion key at all is a different problem from not knowing which key is the encoder's,
   // and the remedy for the latter — "set the default in Settings" — is impossible here.
   if (v.streamCount === 0)
-    return "This channel has no ingestion keys, so there is nothing for an encoder to push to. Create a stream in YouTube Studio (Go live → Stream), then set it as the default in Settings.";
+    return "This channel has no ingestion keys, so there is nothing for an encoder to push to. Create a stream key in YouTube Studio, which this app cannot do, then set it as the default in Settings. Opening Studio's Stream tab creates a public broadcast on that key; delete it on the Broadcasts page afterwards.";
   if (v.encoderSource === "dangling")
     return `The default ingestion key in Settings (“${isolate(v.danglingId)}”) is not one of this channel's ${v.streamCount} keys — it was deleted or belongs to another channel — so the app cannot say which broadcast will air. Pick the key the encoder pushes to in Settings.`;
   if (v.encoderSource === "unknown")

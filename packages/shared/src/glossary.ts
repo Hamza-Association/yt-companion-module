@@ -133,11 +133,11 @@ export const TARGET_CONFLICT_GLOSSARY: Record<TargetConflict["code"], TargetConf
   },
   MULTIPLE_UPCOMING: {
     label: "More than one broadcast is waiting",
-    remedy: "Delete the strays in YouTube Studio, then refresh.",
+    remedy: "Delete the strays on the Broadcasts page, then refresh.",
   },
   TARGET_DRIFT: {
     label: "The broadcast being edited changed on its own",
-    remedy: "Close Studio's stream page so it stops creating broadcasts, then refresh.",
+    remedy: "Close YouTube Studio's Stream tab so it stops creating broadcasts, delete the one it made on the Broadcasts page, then refresh.",
   },
   PINNED_TARGET_GONE: {
     label: "The broadcast you pinned no longer exists",
@@ -196,7 +196,7 @@ export const INGESTION_GLOSSARY: Record<IngestionState, IngestionTerm> = {
     label: "Not known",
     meaning: "YouTube has not said what it is seeing on this key — nothing has been read yet, or it answered with something this app does not recognise.",
     keyColor: "Grey",
-    remedy: "Re-check, and if it persists open YouTube Studio for the authoritative answer.",
+    remedy: "Re-check, and if it persists, check that OBS is sending. Opening Studio's Stream tab creates a public broadcast on that key; delete it on the Broadcasts page afterwards.",
   },
 };
 
@@ -435,7 +435,7 @@ export const LIVE_ELIGIBILITY_GLOSSARY: Record<LiveEligibilityMode, LiveEligibil
     meaning:
       "YouTube is refusing to let this channel create broadcasts. That is YouTube's decision about the channel, not a fault in this app or in your sign-in.",
     remedy:
-      "Create the broadcast in YouTube Studio. Everything else here still works — the list, the signal-in readout and the player all follow whatever Studio made.",
+      "Schedule the broadcast in YouTube Studio (Live Control Room, Manage tab, Schedule stream), with the privacy you want. Opening Studio's Stream tab creates a public broadcast on that key; delete it on the Broadcasts page afterwards. Everything else here still works — the list, the signal-in readout and the player all follow whatever Studio made.",
   },
 };
 
@@ -482,13 +482,13 @@ export const PREPARED_GLOSSARY: Record<PreparedState, PreparedTerm> = {
       "The broadcast exists and its link works, but no ingestion key is bound to it — so nothing the encoder sends will reach it.",
     keyColor: "Yellow",
     remedy:
-      "Bind the key to it in YouTube Studio, or delete it and prepare again. Do not prepare a second one on top: that puts two links in the world.",
+      "Attach the key to it with Edit on the Broadcasts page, or delete it there and prepare again. Do not prepare a second one on top: that puts two links in the world.",
   },
   none: {
     label: "Nothing prepared",
     meaning: "This app has not created a broadcast for the show ahead — there is nothing waiting on the channel.",
     keyColor: "Grey",
     remedy:
-      "Prepare one, or carry on without: this app can still ride along with a broadcast made in YouTube Studio.",
+      "Prepare one, or carry on without: this app still follows a broadcast made elsewhere.",
   },
 };

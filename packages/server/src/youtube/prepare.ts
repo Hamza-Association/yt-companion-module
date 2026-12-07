@@ -202,8 +202,8 @@ export async function prepareBroadcast(
       broadcast: record,
       warning:
         `The broadcast exists, but the ingestion key could not be bound to it ` +
-        `(${mapYouTubeError(err).message}). Bind it in YouTube Studio, or delete it and try ` +
-        `again — do not press create a second time, that makes a duplicate.`,
+        `(${mapYouTubeError(err).message}). Attach its key with Edit on the Broadcasts page, or ` +
+        `delete it there and try again — do not press create a second time, that makes a duplicate.`,
       quotaUnits,
     };
   }
@@ -221,7 +221,7 @@ export async function prepareBroadcast(
         broadcast: bound,
         warning:
           `The broadcast is created and bound, but its category could not be set ` +
-          `(${mapYouTubeError(err).message}). Set it in YouTube Studio — everything else is ready.`,
+          `(${mapYouTubeError(err).message}). Set it with Edit on the Broadcasts page — everything else is ready.`,
         quotaUnits,
       };
     }
