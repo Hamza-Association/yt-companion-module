@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { checkFillRedirect, isCompanionShorthand, parseCompanionAddress } from "./companionAddress.js";
+import {
+  checkFillRedirect,
+  COMPANION_ADDRESS_HELP,
+  isCompanionShorthand,
+  parseCompanionAddress,
+} from "./companionAddress.js";
 
 /**
  * The "Companion address" setting: where the fill page may send the operator back to. An origin
@@ -62,6 +67,7 @@ describe("checkFillRedirect", () => {
     expect(checkFillRedirect("companion", SAVED)).toEqual({
       ok: true,
       url: "http://companion.hamzacami.org:8000/",
+      companion: true,
     });
   });
 
@@ -77,7 +83,7 @@ describe("checkFillRedirect", () => {
     expect(verdict.ok).toBe(false);
     if (!verdict.ok) {
       expect(verdict.reason).toMatch(/no Companion address is saved/i);
-      expect(verdict.reason).toContain("Settings → Companion address");
+      expect(verdict.reason).toContain(COMPANION_ADDRESS_HELP);
     }
   });
 
@@ -103,9 +109,19 @@ describe("checkFillRedirect", () => {
     "http://100.101.102.103:8000/tablet",
     "http://100.127.255.254",
     "http://169.254.10.20:8000",
+    // One label, no dot: resolved only by local DNS, mDNS or a hosts file — never the internet.
+    "http://stream-pc:8000/tablet",
+    "http://STREAM-PC/",
+    "http://companion:8000",
   ])("allows %s", (raw) => {
     const verdict = checkFillRedirect(raw, SAVED);
-    expect(verdict).toEqual({ ok: true, url: new URL(raw).href });
+    expect(verdict).toMatchObject({ ok: true, url: new URL(raw).href });
+  });
+
+  it("says whether an allowed return is Companion's — the shorthand or the saved address — or just allowed", () => {
+    expect(checkFillRedirect("http://companion.hamzacami.org:8000/tablet", SAVED)).toMatchObject({ companion: true });
+    expect(checkFillRedirect("http://192.168.1.20:8000/tablet", SAVED)).toMatchObject({ companion: false });
+    expect(checkFillRedirect("/presets", SAVED)).toMatchObject({ companion: false });
   });
 
   it.each([
@@ -113,7 +129,7 @@ describe("checkFillRedirect", () => {
     ["/presets?tab=fill#top", "https://yt.example.org/presets?tab=fill#top"],
     ["https://yt.example.org/presets", "https://yt.example.org/presets"],
   ])("allows %s on the fill page's own origin", (raw, url) => {
-    expect(checkFillRedirect(raw, UNSET)).toEqual({ ok: true, url });
+    expect(checkFillRedirect(raw, UNSET)).toEqual({ ok: true, url, companion: false });
   });
 
   it.each([
@@ -144,13 +160,24 @@ describe("checkFillRedirect", () => {
     "http://localhost.evil.example",
     "http://127.0.0.1.nip.io",
     "http://companion.local.evil.example",
+    // Dotted names stay names, whatever they resolve to: these need the Companion address saved.
+    "http://companion.example.org:8000/",
+    "http://stream-pc.lan:8000",
+    // A trailing dot makes a name fully qualified: `ai.` is the public top-level domain.
+    "http://ai./",
+    "http://stream-pc./",
   ])("refuses %s, naming it and pointing at the setting", (raw) => {
     const verdict = checkFillRedirect(raw, SAVED);
     expect(verdict.ok).toBe(false);
     if (!verdict.ok) {
       expect(verdict.target).toBe(raw);
-      expect(verdict.reason).toContain("Settings → Companion address");
+      expect(verdict.reason).toContain(COMPANION_ADDRESS_HELP);
     }
+  });
+
+  it("sends an admin to the guide section that sets the address, not to a Settings card that has not shipped", () => {
+    expect(COMPANION_ADDRESS_HELP).toContain("/guide/fill-flow.html#companion-address");
+    expect(COMPANION_ADDRESS_HELP).not.toMatch(/Settings →/);
   });
 
   it("refuses the Companion host by name while no address is saved — DNS is never asked", () => {

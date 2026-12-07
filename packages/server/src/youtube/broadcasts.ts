@@ -2,7 +2,7 @@ import type { youtube_v3 } from "googleapis";
 import { AppError } from "../core/errors.js";
 import { mapYouTubeError } from "./client.js";
 import { BROADCAST_PARTS } from "./broadcastWrite.js";
-import { writeBroadcastWithCategory } from "./category.js";
+import { writeBroadcastWithCategory, type CategoryWriteHooks } from "./category.js";
 import type { BroadcastResource, ResolvedPlan } from "../core/resolve.js";
 
 // Dedupe noisy warnings across the 60s refresh loop — only log when the situation changes.
@@ -353,37 +353,23 @@ export async function getBroadcast(
  *      YouTube's answer shows the category did not land on the broadcast.
  *   2. liveBroadcasts.bind — bind the stream, if a streamBoundId was resolved.
  *
- * Reports what the video fallback found, for undo: see {@link AppliedPlan}.
+ * `hooks` hear each write as it lands (see {@link CategoryWriteHooks}), so a caller keeping an
+ * undo point learns what changed even when a later step — the bind — then fails.
  */
 export async function applyPlan(
   yt: youtube_v3.Youtube,
   plan: ResolvedPlan,
-): Promise<AppliedPlan> {
+  hooks: CategoryWriteHooks = {},
+): Promise<void> {
   const broadcastId = plan.broadcast.id;
   if (!broadcastId)
     throw new AppError("NO_TARGET_FOUND", "Resolved broadcast has no id");
 
-  let videoCategoryBefore: string | null = null;
-  await writeBroadcastWithCategory(yt, plan.original, plan.broadcast, plan.categoryId, {
-    onVideoCategoryReplaced: (before) => {
-      videoCategoryBefore = before;
-    },
-  });
+  await writeBroadcastWithCategory(yt, plan.original, plan.broadcast, plan.categoryId, hooks);
 
   if (plan.streamBoundId !== null) {
     await bindStream(yt, broadcastId, plan.streamBoundId);
   }
-  return { videoCategoryBefore };
-}
-
-/** What a landed plan learnt on the way that the plan itself could not say. */
-export interface AppliedPlan {
-  /**
-   * The category the video had just before the `videos.update` fallback replaced it. Null when
-   * no fallback ran (no category asked for, or it landed on the broadcast) or the video reported
-   * none.
-   */
-  videoCategoryBefore: string | null;
 }
 
 async function bindStream(

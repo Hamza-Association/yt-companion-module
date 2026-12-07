@@ -14,7 +14,7 @@ import type { StateCache } from "./stateCache.js";
 import type { StateEvents } from "./events.js";
 import { categoryForCode, levelForCode, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
-import { categoryOf } from "../youtube/category.js";
+import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
 import { isolate } from "@app/shared";
 
 /**
@@ -248,9 +248,14 @@ export class ActionRunner {
    */
   async runUndo(): Promise<ActionResult> {
     this.assertEnabled();
-    const snapshot = this.store.get().cache.undoSnapshot;
-    if (!snapshot) throw new AppError("NO_UNDO_AVAILABLE");
+    // Cheap answer first: with nothing saved there is nothing to wait for, so an Undo pressed
+    // with nothing to undo neither flashes busy nor comes back BUSY_TRY_AGAIN.
+    if (!this.store.get().cache.undoSnapshot) throw new AppError("NO_UNDO_AVAILABLE");
     return this.enqueue(async () => {
+      // Read when its turn comes, not when it was pressed: an undo queued behind a running
+      // action must undo that action, whose undo point is only saved once its write lands.
+      const snapshot = this.store.get().cache.undoSnapshot;
+      if (!snapshot) throw new AppError("NO_UNDO_AVAILABLE");
       // skipDefaults so undo restores exactly the captured values and doesn't re-inject
       // the app-default category/stream.
       const result = await this.applyPayload(snapshot.payload, { skipDefaults: true });
@@ -295,36 +300,73 @@ export class ActionRunner {
   }
 
   /**
-   * Finishes the undo snapshot's category once the write has landed, on a channel whose broadcast
-   * GET did not report one (the field is not yet exercised there — see youtube/category.ts).
+   * Builds the undo point of one press as its writes land, and saves it on request.
    *
-   * The `videos.update` fallback reads the video before writing it, and that read is what the
-   * category was: kept, it costs nothing of its own. When no fallback ran — the write landed on
-   * the broadcast — nothing ever said what the category was. That is recorded on the snapshot and
-   * said on the activity feed, so undo cannot quietly leave the new category standing.
+   * It starts from the GET: the owned fields, and the category when the GET reports one this
+   * press replaces. The write then finishes it:
+   * - **The broadcast write lands.** From here there is something to undo, so `save` writes it.
+   *   If the category landed with it on a broadcast whose GET reported none, nothing ever said
+   *   what the category was: the point records `categoryUnknown`.
+   * - **The video fallback lands.** Its read of the video is what the category was, and it
+   *   overrides the GET's: the fallback is the proof that the broadcast's value, if it gave one,
+   *   is not where the category lives. Kept, that read costs nothing of its own.
+   *
+   * "Undo will not put the category back" is said only when the press itself asked for a
+   * category. A press that only carried the app default would otherwise warn every time.
    */
-  private async learnReplacedCategory(
-    snapshot: UndoSnapshot,
-    categoryId: string,
-    videoCategoryBefore: string | null,
-  ): Promise<void> {
-    if (videoCategoryBefore !== null) {
-      const replaced = replacedBy(videoCategoryBefore, categoryId);
-      if (replaced === undefined) return;
-      await this.cache.setUndoSnapshot({
-        ...snapshot,
-        payload: { ...snapshot.payload, category: replaced },
-      });
-      return;
-    }
-    await this.cache.setUndoSnapshot({ ...snapshot, categoryUnknown: true });
-    this.logger?.push({
-      level: "warn",
-      category: "action",
-      code: null,
-      message:
-        "Category set, but YouTube did not say which one it replaced — Undo will not put the category back.",
-    });
+  private undoPointHooks(
+    current: BroadcastResource,
+    categoryId: string | null,
+    payload: MetadataPayload,
+  ): { hooks: CategoryWriteHooks; save: () => Promise<void> } {
+    const reported = categoryOf(current);
+    const asked = typeof payload.category === "string";
+    const base = snapshotOf(
+      current,
+      categoryId === null || reported === null ? undefined : replacedBy(reported, categoryId),
+    );
+    const { category: _fromGet, ...withoutCategory } = base.payload;
+    const landed: { point: UndoSnapshot | null; unknown: boolean } = { point: null, unknown: false };
+    const unknown = (): UndoSnapshot => {
+      landed.unknown = true;
+      return { ...base, payload: withoutCategory, categoryUnknown: true };
+    };
+    const hooks: CategoryWriteHooks = {
+      onBroadcastWritten: (categoryOnBroadcast) => {
+        if (categoryId !== null && !categoryOnBroadcast) {
+          // The video fallback is next, which proves the GET's value is not the real one. Until
+          // that fallback lands the category has not changed, so there is none to put back.
+          landed.point = { ...base, payload: withoutCategory };
+          return;
+        }
+        landed.point = categoryOnBroadcast && reported === null && asked ? unknown() : base;
+      },
+      onVideoCategoryReplaced: (before) => {
+        if (before === null) {
+          landed.point = asked ? unknown() : { ...base, payload: withoutCategory };
+          return;
+        }
+        const replaced = categoryId === null ? undefined : replacedBy(before, categoryId);
+        landed.point = {
+          ...base,
+          payload: { ...withoutCategory, ...(replaced !== undefined ? { category: replaced } : {}) },
+        };
+      },
+    };
+    const save = async () => {
+      if (landed.point === null) return;
+      await this.cache.setUndoSnapshot(landed.point);
+      if (landed.unknown) {
+        this.logger?.push({
+          level: "warn",
+          category: "action",
+          code: null,
+          message:
+            "Category set, but YouTube did not say which one it replaced — Undo will not put the category back.",
+        });
+      }
+    };
+    return { hooks, save };
   }
 
   /** A drift conflict already on the cache, which only a later refresh can clear. */
@@ -355,18 +397,27 @@ export class ActionRunner {
         ? { defaultCategory: null, defaultStreamBoundId: null }
         : this.store.get().defaults;
       const plan = resolve(current as BroadcastResource, payload, defaults);
-      // Capture the current owned fields so the last change can be undone (PRD feature: undo) —
-      // the category too, when the GET says this change is about to replace it.
-      const reported = categoryOf(current);
-      const snapshot = snapshotOf(
-        current as BroadcastResource,
-        plan.categoryId === null || reported === null ? undefined : replacedBy(reported, plan.categoryId),
-      );
-      await this.cache.setUndoSnapshot(snapshot);
-      const applied = await applyPlan(this.yt, plan);
-      if (plan.categoryId !== null && reported === null) {
-        await this.learnReplacedCategory(snapshot, plan.categoryId, applied.videoCategoryBefore);
+      // The undo point (PRD feature: undo): the owned fields as the GET returned them, finished
+      // by the write as it lands — see undoPointHooks. Saved only once the broadcast write has
+      // landed: a press YouTube refused changed nothing, and must not replace the undo point of
+      // the press before it. Saved even when a later step (the bind) then fails, because what
+      // already landed is on YouTube and undo must be able to take it back.
+      const undo = this.undoPointHooks(current as BroadcastResource, plan.categoryId, payload);
+      try {
+        await applyPlan(this.yt, plan, undo.hooks);
+      } catch (err) {
+        // The press's own failure is what the caller must hear; a failed save is only said.
+        await undo.save().catch((saveErr: unknown) => {
+          this.logger?.push({
+            level: "warn",
+            category: "action",
+            code: null,
+            message: `Part of the last change landed, but it could not be kept for Undo: ${(saveErr as Error).message}`,
+          });
+        });
+        throw err;
       }
+      await undo.save();
       // Stamped before the latch is armed below, so the latch this very action creates always
       // carries the later timestamp and is never mistaken for superseded by its own action.
       if (!opts.replay) this.lastAppliedAt = Date.now();

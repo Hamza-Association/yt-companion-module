@@ -156,16 +156,18 @@
               (<code>127.x</code>, <code>10.x</code>, <code>172.16–31.x</code>,
               <code>192.168.x</code>, <code>::1</code>, <code>fc00::/7</code>),
               a Tailscale IP (<code>100.64.x</code>–<code>100.127.x</code>), a
-              link-local IP (<code>169.254.x</code>), or a name ending in
-              <code>.local</code>;
+              link-local IP (<code>169.254.x</code>), a name ending in
+              <code>.local</code>, or a one-word machine name with no dot, such
+              as <code>http://stream-pc:8000</code>;
             </li>
             <li>a path on this app, such as <code>/presets</code>.</li>
           </ul>
           <p>
             Anything else is refused. <strong>The preset is still applied</strong>
             — only the return trip is skipped — and the fill page names the
-            address it refused and points to
-            <em>Settings → Companion address</em>.
+            address it refused and points to this section, which says how to
+            save the Companion address. While it is still deciding where to
+            return, the page shows <em>Checking where to return…</em>
           </p>
           <p>
             <strong>Reach Companion through a name like
@@ -175,9 +177,19 @@
             does this once): <code>http://companion.hamzacami.org:8000</code> —
             scheme, host and port, no path. Then link with
             <code>redirect=companion</code>, or keep the full URLs you already
-            use on that address. Links to a LAN IP, a Tailscale IP or
-            <code>localhost</code> keep working with no setting at all.
+            use on that address. Links to a LAN IP, a Tailscale IP, a one-word
+            machine name or <code>localhost</code> keep working with no setting
+            at all.
           </p>
+          <div class="callout warn">
+            <p>
+              <strong>Upgrading?</strong> A fill link that returns to a dotted name
+              such as <code>companion.hamzacami.org</code> stops returning after
+              the upgrade until an admin saves that address as the Companion
+              address. The preset still applies; only the trip back is skipped,
+              and the fill page says why.
+            </p>
+          </div>
           <p>
             <strong>Over Tailscale by name?</strong> A MagicDNS name such as
             <code>stream-pc.tail1234.ts.net</code> is a name like any other: save
