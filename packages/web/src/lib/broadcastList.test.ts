@@ -46,6 +46,7 @@ function listing(over: Partial<BroadcastListing> = {}): BroadcastListing {
     encoderSource: "setting",
     air: { state: "will-air" } as BroadcastListing["air"],
     quotaUnits: 3,
+    readAt: "2026-12-07T10:00:00.000Z",
     ...over,
   };
 }

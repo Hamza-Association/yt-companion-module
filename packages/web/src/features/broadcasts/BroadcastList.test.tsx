@@ -29,6 +29,9 @@ function entry(over: Partial<BroadcastListEntry>): BroadcastListEntry {
   };
 }
 
+/** When the server read the channel for the listing; the state's refresh is compared with it. */
+const LISTED_AT = "2026-12-07T10:00:00.000Z";
+
 const listing = (entries: BroadcastListEntry[]): BroadcastListing =>
   ({
     entries,
@@ -39,6 +42,7 @@ const listing = (entries: BroadcastListEntry[]): BroadcastListing =>
     encoderSource: "setting",
     air: { state: "will-air" },
     quotaUnits: 3,
+    readAt: LISTED_AT,
   }) as BroadcastListing;
 
 beforeEach(() => resetBroadcasts());
@@ -137,11 +141,27 @@ describe("the verdict's age", () => {
     expect(screen.queryByText(/out of date/i)).toBeNull();
   });
 
+  const onAir = { state: "on-air", label: "On air", title: "Friday khutbah", leftovers: null };
+
   it("is marked out of date when the app's live readout has moved on, and points to Refresh list", async () => {
-    showVerdict(fakeState({ air: { state: "on-air", label: "On air", title: "Friday khutbah", leftovers: null } }));
+    // Refreshed after the list was read, by the server's clock, and it says something else airs.
+    showVerdict(fakeState({ air: onAir, lastRefreshedAt: "2026-12-07T10:00:05.000Z" }));
     expect(await screen.findByText("“Friday khutbah” will air.")).toBeTruthy();
     const note = screen.getByText(/out of date/i);
     expect(note.textContent).toMatch(/Refresh list/);
     expect(note.textContent).toMatch(/Read at \d{2}:\d{2}:\d{2}/);
+  });
+
+  it("is not marked out of date when the list was read after the live readout last refreshed", async () => {
+    // The list is the newer answer: the readout's different air is the older one, not the list.
+    showVerdict(fakeState({ air: onAir, lastRefreshedAt: "2026-12-07T09:59:55.000Z" }));
+    expect(await screen.findByText("“Friday khutbah” will air.")).toBeTruthy();
+    expect(screen.queryByText(/out of date/i)).toBeNull();
+  });
+
+  it("is not marked out of date when the readout's refresh time is not known", async () => {
+    showVerdict(fakeState({ air: onAir, lastRefreshedAt: null }));
+    expect(await screen.findByText("“Friday khutbah” will air.")).toBeTruthy();
+    expect(screen.queryByText(/out of date/i)).toBeNull();
   });
 });

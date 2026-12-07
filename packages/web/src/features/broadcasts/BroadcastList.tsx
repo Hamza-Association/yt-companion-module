@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { Link } from "react-router";
 import { ChevronDown, CircleCheck, ExternalLink, RefreshCw, TriangleAlert } from "lucide-react";
-import { canCreateBroadcasts, type BroadcastListEntry, type BroadcastListing } from "@app/shared";
+import { canCreateBroadcasts, type BroadcastListEntry, type BroadcastListing, type DashboardState } from "@app/shared";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -81,11 +81,25 @@ function useBroadcastList() {
     /** When the channel was last read, shown always: the list is read on demand, never on a timer. */
     readAt: store.readAt,
     /**
-     * The pushed state's own "what airs" answer now differs from the one this read gave: the
+     * The pushed state refreshed after this list was read and its "what airs" answer differs: the
      * channel changed since, so the verdict is out of date until the list is read again.
      */
-    movedOn: Boolean(store.listing && d.state?.air && store.listing.air.state !== d.state.air.state),
+    movedOn: stateMovedOn(store.listing, d.state),
   };
+}
+
+/**
+ * Whether the dashboard state is the newer answer and says something else airs. Decided on the
+ * server's clock alone (the state's refresh time against the list's read time): a state refreshed
+ * before the list was read is the older answer, and the list is not called out of date by it.
+ * Not known (either time missing or unreadable) is not "out of date".
+ */
+export function stateMovedOn(listing: BroadcastListing | null, state: DashboardState | null): boolean {
+  if (!listing || !state?.air || !state.lastRefreshedAt) return false;
+  const refreshed = Date.parse(state.lastRefreshedAt);
+  const read = Date.parse(listing.readAt);
+  if (!Number.isFinite(refreshed) || !Number.isFinite(read) || refreshed <= read) return false;
+  return listing.air.state !== state.air.state;
 }
 
 type ListModel = ReturnType<typeof useBroadcastList>;
