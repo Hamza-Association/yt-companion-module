@@ -2,7 +2,9 @@ import { Router } from "express";
 import { z } from "zod";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
-import { notifySchema } from "../storage/schema.js";
+import { notifySchema, type NotifyState } from "../storage/schema.js";
+import { applyPatch } from "../core/applyPatch.js";
+import { noteAudit } from "../audit/middleware.js";
 import { pushFillNotification } from "../core/ntfy.js";
 import { phoneBaseUrl } from "../core/baseUrl.js";
 import { isolate } from "@app/shared";
@@ -78,7 +80,7 @@ export function fillRequestRouter(ctx: AppContext): Router {
 }
 
 // Empty topic disables the push; the server must stay a URL so the fill link builder can trust it.
-const notifyBody = z.object({
+const notifyFields = {
   ntfyServer: z
     .string()
     .trim()
@@ -91,7 +93,16 @@ const notifyBody = z.object({
     .refine((v) => v === "" || z.string().url().safeParse(v).success, {
       message: "publicBaseUrl must be empty or a valid URL",
     }),
-});
+};
+
+const notifyBody = z.object(notifyFields);
+
+/**
+ * The PATCH body: the PUT's rules, every field optional. None of them carries a default, so a
+ * field left out stays absent rather than arriving as a blank — the blank that, for the topic,
+ * turns the push off. Strict, so a misspelt field is a 400 rather than a save that did nothing.
+ */
+const notifyPatchBody = z.strictObject(notifyFields).partial();
 
 /** Phone-push (ntfy) config for the fill flow — same GET/PUT shape as the webhook route. */
 export function notifyRouter(ctx: AppContext): Router {
@@ -101,6 +112,11 @@ export function notifyRouter(ctx: AppContext): Router {
     res.json(ctx.store.get().notify);
   });
 
+  /**
+   * Replaces the whole record, so every field is required. Kept as it is for the callers that
+   * already use it — prefer PATCH: a card that sends its whole copy back here writes a stale or
+   * blank value over every field it did not mean to touch, and a blank topic silences the push.
+   */
   router.put("/", async (req, res) => {
     try {
       const notify = notifySchema.parse(notifyBody.parse(req.body));
@@ -108,6 +124,40 @@ export function notifyRouter(ctx: AppContext): Router {
         s.notify = notify;
       });
       res.json(ctx.store.get().notify);
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        res.status(400).json(toErrorBody(new AppError("INVALID_REQUEST", err.issues[0]?.message)));
+        return;
+      }
+      res.status(400).json(toErrorBody(err));
+    }
+  });
+
+  /**
+   * Changes only the fields sent; a field left out keeps its value. The whole request is
+   * validated before anything is written, so an invalid field saves nothing. Answers with the full
+   * record as saved.
+   */
+  router.patch("/", async (req, res) => {
+    try {
+      const patch = notifyPatchBody.parse(req.body);
+      let changed: Partial<NotifyState> = {};
+      // Merged inside the write, against the record as it stands then, so a save queued behind
+      // another tab's lands on top of it rather than instead of it.
+      const saved = await ctx.store.update((s) => {
+        const merged = applyPatch(s.notify, patch);
+        changed = merged.changed;
+        s.notify = notifySchema.parse(merged.next);
+      });
+      const moved = Object.keys(changed).length > 0;
+      noteAudit(req, {
+        action: moved
+          ? "changed the phone push settings"
+          : "saved the phone push settings with no changes",
+        notable: false,
+        body: changed,
+      });
+      res.json(saved.notify);
     } catch (err) {
       if (err instanceof z.ZodError) {
         res.status(400).json(toErrorBody(new AppError("INVALID_REQUEST", err.issues[0]?.message)));

@@ -1135,6 +1135,25 @@ describe("the guarded route", () => {
     expect(h.store.get().defaults.defaultCategory).toBe("20");
   });
 
+  it("guards the partial-update PATCHes exactly as their PUTs", async () => {
+    await h.auth.seed({ name: "operator", password: "a-long-enough-secret" });
+    const cookie = await signIn();
+    const patches = [
+      { route: "/api/dashboard/settings", body: { defaultCategory: "20" } },
+      { route: "/api/dashboard/notify", body: { ntfyTopic: "masjid-fill" } },
+    ];
+    for (const { route, body } of patches) {
+      const init = { method: "PATCH", body: JSON.stringify(body) };
+      const json = { "content-type": "application/json" };
+      const signedOut = await fetch(`${h.url}${route}`, { ...init, headers: json });
+      expect(`${route} signed out → ${signedOut.status}`).toBe(`${route} signed out → 401`);
+      const signedIn = await fetch(`${h.url}${route}`, { ...init, headers: { ...json, cookie } });
+      expect(`${route} signed in → ${signedIn.status}`).toBe(`${route} signed in → 200`);
+    }
+    expect(h.store.get().defaults.defaultCategory).toBe("20");
+    expect(h.store.get().notify.ntfyTopic).toBe("masjid-fill");
+  });
+
   it("leaves the Companion-facing routes open — the guard stops at /api/dashboard", async () => {
     await h.auth.seed({ name: "operator", password: "a-long-enough-secret" });
     for (const route of stillOpen) {
