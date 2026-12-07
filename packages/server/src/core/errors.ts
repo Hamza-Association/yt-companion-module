@@ -11,6 +11,7 @@ export type ErrorCode =
   | "MISSING_TEMPLATE_VARS"
   | "BUSY_TRY_AGAIN"
   | "NO_UNDO_AVAILABLE"
+  | "UNDO_TARGET_CHANGED"
   | "SERVICE_DISABLED"
   | "YOUTUBE_ERROR"
   | "NETWORK_ERROR"
@@ -41,6 +42,10 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   MISSING_TEMPLATE_VARS: "One or more template variables are unresolved and have no fallback",
   BUSY_TRY_AGAIN: "A request is already in flight and the queue slot is full",
   NO_UNDO_AVAILABLE: "No previous state to undo — no change has been made yet",
+  // The undo point belongs to a broadcast that is no longer the target. Refused rather than
+  // applied to whatever resolves now: the point holds that broadcast's privacy, and a show's
+  // "public" written onto a private test broadcast is exactly what must never happen.
+  UNDO_TARGET_CHANGED: "Undo was for a broadcast that is no longer the target — nothing changed",
   SERVICE_DISABLED: "The YouTube API is switched off from the dashboard — re-enable it to run actions",
   YOUTUBE_ERROR: "YouTube API request failed",
   NETWORK_ERROR:

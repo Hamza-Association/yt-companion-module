@@ -74,5 +74,10 @@ export function levelForCode(code: string | null): LogLevel {
   // Riding mode is a standing fact about the channel, not a fault: logging it as an error would
   // put a red line in the panel every time preparation is attempted on a channel YouTube will
   // never let create one (issue 061).
-  return code === "YOUTUBE_QUOTA_EXCEEDED" || code === "LIVE_NOT_ELIGIBLE" ? "warn" : "error";
+  // A refused undo is the safety check doing its job, not a fault (it wrote nothing).
+  return code === "YOUTUBE_QUOTA_EXCEEDED" ||
+    code === "LIVE_NOT_ELIGIBLE" ||
+    code === "UNDO_TARGET_CHANGED"
+    ? "warn"
+    : "error";
 }

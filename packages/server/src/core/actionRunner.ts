@@ -34,6 +34,10 @@ const PRIVACY_VALUES: readonly string[] = ["public", "unlisted", "private"];
  * Extracts the owned metadata fields from a live broadcast into an undo payload. Category
  * lives on the video resource (not fetched here), so undo restores title/description/
  * privacy/stream-binding and leaves category untouched.
+ *
+ * `targetId` is the broadcast these were read from. applyPayload GETs exactly the target it
+ * resolved and writes back to it, so this is also the broadcast the change lands on — and the
+ * only one undo will ever write this point to.
  */
 export function snapshotOf(current: BroadcastResource): UndoSnapshot {
   const privacy = current.status?.privacyStatus;
@@ -50,7 +54,20 @@ export function snapshotOf(current: BroadcastResource): UndoSnapshot {
     },
     label: (current.snippet?.title as string | undefined) ?? null,
     capturedAt: new Date().toISOString(),
+    ...(typeof current.id === "string" ? { targetId: current.id } : {}),
   };
+}
+
+/**
+ * The refusal for an undo whose broadcast is no longer the target. Named by the title the point
+ * holds — the one the change replaced, which is what Undo would have put back.
+ */
+function undoTargetChanged(label: string | null): AppError {
+  const which = label ? `“${isolate(label)}”` : "another broadcast";
+  return new AppError(
+    "UNDO_TARGET_CHANGED",
+    `Undo was for ${which}, which is no longer the target — nothing changed.`,
+  );
 }
 
 /**
@@ -226,18 +243,45 @@ export class ActionRunner {
    * Restores the metadata captured before the most recent change (PRD feature: undo).
    * Recovers a misfired ad-hoc update or preset on a live stream. Throws NO_UNDO_AVAILABLE
    * if nothing has been changed yet. Clears the active preset since state now diverges.
+   *
+   * Only ever onto the broadcast the point was saved on. When another broadcast is the target
+   * now it refuses with UNDO_TARGET_CHANGED and writes nothing — the point holds that broadcast's
+   * privacy, and written onto a private test broadcast it would make it public. A point saved
+   * before points named their broadcast cannot be checked, so it counts as nothing to undo.
+   *
+   * A refused point is kept, not dropped: it can only ever land on its own broadcast, so keeping
+   * it is safe, and it is still the right undo if that broadcast becomes the target again (a pin
+   * put back, a target that flipped for one refresh). The next change replaces it anyway.
    */
   async runUndo(): Promise<ActionResult> {
     this.assertEnabled();
-    const snapshot = this.store.get().cache.undoSnapshot;
-    if (!snapshot) throw new AppError("NO_UNDO_AVAILABLE");
+    // Refused before queueing: nothing to undo is no reason to flash busy.
+    this.undoablePoint();
     return this.enqueue(async () => {
+      // Read when its turn comes: an undo queued behind an action must undo that action.
+      const point = this.undoablePoint();
       // skipDefaults so undo restores exactly the captured values and doesn't re-inject
       // the app-default category/stream.
-      const result = await this.applyPayload(snapshot.payload, { skipDefaults: true });
+      const result = await this.applyPayload(point.payload, {
+        skipDefaults: true,
+        onlyOnto: { id: point.targetId, refusal: () => undoTargetChanged(point.label) },
+      });
       await this.cache.setActivePreset(null);
       return result;
     });
+  }
+
+  /** The saved undo point, if it can be undone at all — else NO_UNDO_AVAILABLE. */
+  private undoablePoint(): UndoSnapshot & { targetId: string } {
+    const point = this.store.get().cache.undoSnapshot;
+    if (!point) throw new AppError("NO_UNDO_AVAILABLE");
+    if (!point.targetId) {
+      throw new AppError(
+        "NO_UNDO_AVAILABLE",
+        "Nothing to undo — the last change was saved by an earlier version that did not record which broadcast it was made to, so it cannot be undone safely.",
+      );
+    }
+    return { ...point, targetId: point.targetId };
   }
 
   /**
@@ -275,7 +319,16 @@ export class ActionRunner {
   /** The GET -> merge -> PUT pipeline (PRD §3.3, §6). */
   private async applyPayload(
     input: PayloadInput,
-    opts: { skipDefaults?: boolean; replay?: boolean } = {},
+    opts: {
+      skipDefaults?: boolean;
+      replay?: boolean;
+      /**
+       * Write only if the target resolves to this broadcast; otherwise throw `refusal()` before
+       * the GET, the undo point and the write — so a refusal costs only the target lookup and
+       * changes nothing.
+       */
+      onlyOnto?: { id: string; refusal: () => AppError };
+    } = {},
   ): Promise<ActionResult> {
     try {
       // autoStartMint is a refresh-time signal (see stateCache.driftConflict); dropped here so
@@ -285,6 +338,7 @@ export class ActionRunner {
         Date.now(),
         this.store.get().targetPin?.id ?? null,
       );
+      if (opts.onlyOnto && target.id !== opts.onlyOnto.id) throw opts.onlyOnto.refusal();
       const current = await getBroadcast(this.yt, target.id);
       const payload = typeof input === "function" ? input(current as BroadcastResource) : input;
       // Capture the current owned fields so the last change can be undone (PRD feature: undo).

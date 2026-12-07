@@ -52,6 +52,13 @@ export const undoSnapshotSchema = z.object({
   /** Title of the state being replaced — shown on the dashboard's undo affordance. */
   label: z.string().nullable().default(null),
   capturedAt: z.string(),
+  /**
+   * The broadcast this was read from — the one the change then wrote to. Undo lands only there:
+   * once something else is the target the point is refused, never applied to whatever resolves
+   * next (that turned a private test broadcast public with a show's privacy). Optional only so a
+   * store saved before this field still loads; a point without it is not undoable.
+   */
+  targetId: z.string().optional(),
 });
 export type UndoSnapshot = z.infer<typeof undoSnapshotSchema>;
 

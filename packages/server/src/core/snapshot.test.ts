@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeSignature, resolveDisplayLabel, type DashboardState } from "./snapshot.js";
+import { changeSignature, resolveDisplayLabel, undoReadout, type DashboardState } from "./snapshot.js";
 import type { JsonStore } from "../storage/jsonStore.js";
 import type { Preset, PreparedBroadcast, Store } from "../storage/schema.js";
 import { describeAir, describeTargetState, summarizePrepared, type AirSnapshot } from "@app/shared";
@@ -258,5 +258,44 @@ describe("changeSignature and the air readout (PRD-18)", () => {
     expect(changeSignature(state({ air: air({ state: "contested" }) }))).not.toBe(
       changeSignature(state({ air: air({ state: "contested", leftovers: [leftover] }) })),
     );
+  });
+});
+
+describe("undoReadout", () => {
+  const point = (targetId?: string) => ({
+    payload: { title: "Jumu'ah Khutbah", privacyStatus: "public" as const },
+    label: "Jumu'ah Khutbah",
+    capturedAt: "2026-12-05T12:30:00.000Z",
+    ...(targetId !== undefined ? { targetId } : {}),
+  });
+  const on = (broadcastId: string | null) => ({
+    broadcastId,
+    title: null,
+    privacyStatus: null,
+    isLive: false,
+    noTarget: broadcastId === null,
+  });
+
+  it("offers Undo while the point belongs to the current target", () => {
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on("bc1") })).toEqual({
+      label: "Jumu'ah Khutbah",
+      capturedAt: "2026-12-05T12:30:00.000Z",
+    });
+  });
+
+  it("hides Undo once another broadcast is the target, so no key offers a refused undo", () => {
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on("bc2") })).toBeNull();
+  });
+
+  it("hides Undo when nothing is the target", () => {
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on(null) })).toBeNull();
+  });
+
+  it("hides Undo for a point saved before points named their broadcast", () => {
+    expect(undoReadout({ undoSnapshot: point(), status: on("bc1") })).toBeNull();
+  });
+
+  it("hides Undo when there is no point at all", () => {
+    expect(undoReadout({ undoSnapshot: null, status: on("bc1") })).toBeNull();
   });
 });

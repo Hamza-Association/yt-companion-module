@@ -309,6 +309,41 @@ describe("action routes: always 200, success/error in the body (PRD-01 §7)", ()
     });
   });
 
+  it("refuses Companion's Undo once the show it was saved on has ended, and hides it", async () => {
+    h.state.broadcast = {
+      ...liveBroadcast(),
+      snippet: { title: "Jumu'ah Khutbah", description: "desc" },
+      status: { privacyStatus: "public", lifeCycleStatus: "live" },
+    };
+    await call("POST", "/api/action/update", { title: "Jumu'ah Khutbah — name fixed" });
+    expect((await call("GET", "/api/dashboard/state")).body.undo).not.toBeNull();
+    // The show ends; a private test broadcast is next.
+    const test = {
+      id: "bc2",
+      snippet: {
+        title: "Test stream",
+        description: "",
+        scheduledStartTime: new Date(Date.now() + 3600_000).toISOString(),
+      },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    };
+    h.state.broadcast = null;
+    h.state.upcoming = [test];
+    await call("POST", "/api/action/refresh");
+
+    // The Companion base: no confirmation step stands in front of this key.
+    const res = await call("POST", "/api/action/undo");
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      success: false,
+      error: { code: "UNDO_TARGET_CHANGED", message: expect.stringContaining("nothing changed") },
+    });
+    expect(h.state.upcoming[0]).toEqual(test);
+    expect((await call("GET", "/api/dashboard/state")).body.undo).toBeNull();
+  });
+
   it("refreshes the cache from YouTube", async () => {
     const res = await call("POST", "/api/action/refresh");
     expect(res.status).toBe(200);
