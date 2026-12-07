@@ -189,8 +189,9 @@ words rather than the press quietly doing nothing.
 
 **Prepare and go** — makes sure the show will air, without opening Studio. It reuses a broadcast
 this app already prepared that is on OBS's key with auto-start on. One of its own on the key with
-auto-start off is used too when the press is within 3 hours of its start: auto-start is turned back
-on, and the link stays the same. Only when there is none does it create one from the chosen preset
+auto-start off is used too when the press is within 3 hours of its start, and, if the button names
+a preset, was made from that preset: auto-start is turned back on, and the link stays the same.
+Only when there is none does it create one from the chosen preset
 (start `now` by default) and attach it to the key. Pressing
 twice never makes two, and a press with different options while one is running waits for it and
 then gets its own answer. It **refuses**, and `go_state` reads `refused`, when something public

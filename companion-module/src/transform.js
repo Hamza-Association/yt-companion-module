@@ -66,11 +66,18 @@ export function airVariables(state) {
 const BIDI_ISOLATES = /[⁦-⁩]/g;
 
 /**
- * Variable values with the bidi isolates taken out (PRD-18 review). The server wraps every title
- * it embeds in a sentence in U+2068…U+2069, so an Arabic title keeps its quotes in place in a
- * browser. A Companion key is not a browser: it can draw those invisible characters as boxes, and
- * a variable compared against plain text would never match. Applied to every value the module
- * sets, so no message path can forget it.
+ * The variables worded by the server: sentences into which it embeds titles wrapped in
+ * U+2068…U+2069, so an Arabic title keeps its quotes in place in a browser. The prepare-and-go
+ * answer, action errors, the health message and the target-pick explanation.
+ */
+const SERVER_SENTENCE_VARIABLES = new Set(['go_message', 'last_error', 'health_message', 'target_conflict_message']);
+
+/**
+ * Variable values with the server's bidi isolates taken out of its sentences (PRD-18 review). A
+ * Companion key is not a browser: it can draw those invisible characters as boxes, and a message
+ * compared against plain text would never match. Only the server-worded messages are touched.
+ * Titles and every other value pass through as they came, because an isolate in a title was
+ * typed there by an operator, and may be there on purpose.
  * @param {Record<string, any>} values
  * @returns {Record<string, any>}
  */
@@ -78,7 +85,7 @@ export function plainVariables(values) {
   /** @type {Record<string, any>} */
   const out = {};
   for (const [key, value] of Object.entries(values)) {
-    out[key] = typeof value === 'string' ? value.replace(BIDI_ISOLATES, '') : value;
+    out[key] = SERVER_SENTENCE_VARIABLES.has(key) && typeof value === 'string' ? value.replace(BIDI_ISOLATES, '') : value;
   }
   return out;
 }

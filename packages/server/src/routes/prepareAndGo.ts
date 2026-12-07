@@ -1,4 +1,5 @@
 import { Router } from "express";
+import type { youtube_v3 } from "googleapis";
 import { z } from "zod";
 import { isolate, type AirLeftover } from "@app/shared";
 import type { AppContext } from "./context.js";
@@ -9,7 +10,7 @@ import { applyBroadcastEdit, lockOf } from "../youtube/broadcastEdit.js";
 import { writeBroadcastWithCategory } from "../youtube/category.js";
 import type { BroadcastResource } from "../core/resolve.js";
 import { prepareBroadcast, watchUrlFor, type PrepareInput } from "../youtube/prepare.js";
-import { decideGo, type GoBroadcast } from "../youtube/goLive.js";
+import { decideGo, publicUnasked, type GoBroadcast } from "../youtube/goLive.js";
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
 import { prepareBody, resolvePrepareInput, sweepQuietly } from "./broadcasts.js";
 
@@ -187,7 +188,7 @@ async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
         `Going live on “${isolate(decision.broadcast.title)}”, prepared earlier. Starting OBS airs it.${decision.warning ? ` ${decision.warning}` : ""}`,
       );
     case "wake":
-      return wakeAndGo(ctx, decision.broadcast, decision.leftovers);
+      return wakeAndGo(ctx, decision.broadcast, decision.leftovers, streamId, askedPublic);
     case "insert":
       return insertAndBind(ctx, body, streamId, askedPublic, decision.leftovers);
   }
@@ -198,10 +199,34 @@ async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
  * same broadcast and link the operator kept by parking it. The write is the dashboard edit's own:
  * a fresh read, YouTube's setup lock checked first, and the guarded `liveBroadcasts.update` that
  * re-sends every other field as it was and refuses rather than drop one. No category is sent.
+ *
+ * The decision was made on the list; the fresh read is what gets written back, so the two checks
+ * that make waking safe are asked again of it: still on this key (else it would not air from
+ * here, and `ready` would be false), and not public unless public was asked for or prepared.
  */
-async function wakeAndGo(ctx: AppContext, broadcast: GoBroadcast, leftovers: AirLeftover[]): Promise<Outcome> {
+async function wakeAndGo(
+  ctx: AppContext,
+  broadcast: GoBroadcast,
+  leftovers: AirLeftover[],
+  streamId: string,
+  askedPublic: boolean,
+): Promise<Outcome> {
   try {
     const current = (await getBroadcast(ctx.yt, broadcast.id)) as BroadcastResource;
+    const read = current as youtube_v3.Schema$LiveBroadcast;
+    if (read.contentDetails?.boundStreamId !== streamId) {
+      return refused(
+        409,
+        new AppError(
+          "GO_REFUSED",
+          `Not going live: “${isolate(broadcast.title)}” was just moved off this key, so it would not air from here. Check it on the Broadcasts page, then press again.`,
+        ),
+        ctx,
+      );
+    }
+    const record = ctx.store.get().preparedBroadcasts.find((p) => p.id === broadcast.id);
+    const unasked = publicUnasked(read, { privacyStatus: record?.privacyStatus ?? null }, askedPublic);
+    if (unasked) return refused(409, new AppError("GO_REFUSED", unasked.message), ctx);
     const lock = lockOf(current);
     if (lock.locked) {
       return failed(

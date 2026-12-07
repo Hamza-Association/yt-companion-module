@@ -8,7 +8,7 @@ import { renderTextPng } from "./titleImage.js";
 export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
 import { summarizePrepared, type IngestionSnapshot } from "@app/shared";
-import { describeAir, type AirReadout, type AirSnapshot, type HealthStatus } from "@app/shared";
+import { describeAir, type AirReadout, type AirSnapshot } from "@app/shared";
 
 /** Assembles the current state from its sources — the single source of truth for the state
  *  route, the SSE stream, and webhook payloads. */
@@ -47,7 +47,7 @@ export function buildDashboardState(
     // Read from the ownership record, not from YouTube: it is free, so the answer to "is tonight
     // ready?" can ride every push instead of being a button somebody has to remember to press.
     prepared: summarizePrepared(store.get().preparedBroadcasts, Date.now()),
-    air: airReadout(c.air, store.get().service.apiEnabled, c.health),
+    air: airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt),
   };
 }
 
@@ -55,18 +55,21 @@ export function buildDashboardState(
  * The air readout as the surfaces show it (PRD-18). Cached by the refresh, worded here.
  *
  * Not shown while the switch is off: the app has stopped reading the channel, so the last answer
- * would be presented as if current. For the same reason it reads "Not known" while refreshes are
- * failing (quota spent, network down, sign-in broken): the answer is from the last refresh that
- * reached YouTube, and "Will air" from before an outage is not a fact about now.
+ * would be presented as if current. It reads "Not known" once refreshes have kept failing
+ * (`failurePersists`: offline, sign-in broken, or a run of failures past the threshold): "Will
+ * air" from before an outage is not a fact about now. Through a single failed refresh it keeps
+ * the last answer, as health does with the buttons, so one YouTube 5xx does not clear a red
+ * "Nothing will air". Either way it carries when the channel was last read, for its age.
  */
 export function airReadout(
   air: AirSnapshot | null,
   apiEnabled: boolean,
-  health: HealthStatus,
+  failurePersisted: boolean,
+  refreshedAt: string | null,
 ): AirReadout | null {
   if (!apiEnabled || !air) return null;
-  if (health !== "ok") return describeAir({ state: "unknown", id: null, title: null, leftovers: null });
-  return describeAir(air);
+  if (failurePersisted) return describeAir({ state: "unknown", id: null, title: null, leftovers: null }, refreshedAt);
+  return describeAir(air, refreshedAt);
 }
 
 /**

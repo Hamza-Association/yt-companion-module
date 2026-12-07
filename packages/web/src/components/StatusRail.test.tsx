@@ -165,6 +165,21 @@ describe("StatusRail", () => {
       expect(airReadout()!.textContent).toContain("1 not made here");
     });
 
+    it("shows how old the answer is while refreshes are failing, and not while they work", () => {
+      // A single failed refresh keeps the last answer (the server's call); its age says how far
+      // to trust it.
+      const at = "2026-12-07T18:57:00.000Z";
+      const air = describeAir({ state: "nothing", id: null, title: null, leftovers: [] }, at);
+      const time = new Date(at).toLocaleTimeString();
+
+      const { unmount } = render(<StatusRail {...props} state={state({ air, health: "degraded" })} />);
+      expect(airReadout()!.textContent).toContain(`as of ${time}`);
+      unmount();
+
+      render(<StatusRail {...props} state={state({ air, health: "ok" })} />);
+      expect(airReadout()!.textContent).not.toContain("as of");
+    });
+
     it("is absent until the server has an answer", () => {
       render(<StatusRail {...props} state={state({ air: null })} />);
 

@@ -85,8 +85,11 @@ export const AIR_GLOSSARY: Record<AirState, AirTerm> = {
 };
 
 /** The readout with its words attached: what the dashboard state carries. */
-export interface AirReadout extends AirSnapshot, AirTerm {}
+export interface AirReadout extends AirSnapshot, AirTerm {
+  /** When the channel was last read for it, so a surface can show its age; null if unknown. */
+  refreshedAt: string | null;
+}
 
-export function describeAir(snapshot: AirSnapshot): AirReadout {
-  return { ...snapshot, ...AIR_GLOSSARY[snapshot.state] };
+export function describeAir(snapshot: AirSnapshot, refreshedAt: string | null = null): AirReadout {
+  return { ...snapshot, ...AIR_GLOSSARY[snapshot.state], refreshedAt };
 }

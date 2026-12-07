@@ -625,6 +625,11 @@ export interface BroadcastEditView {
   boundStreamId: string | null;
   /** `videos.update snippet.categoryId` on the video resource, or null when none is set. */
   category: string | null;
+  /**
+   * Why `category` may not be the real one, for the form to show beside it; null when it was read
+   * off the video. Set when the video read failed and the broadcast's own field stood in.
+   */
+  categoryNote: string | null;
   enableAutoStart: boolean;
   enableAutoStop: boolean;
   enableDvr: boolean;

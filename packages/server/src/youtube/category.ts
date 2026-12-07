@@ -57,7 +57,17 @@ export function isCategoryRefusal(err: unknown): boolean {
   return mapped.code === "YOUTUBE_ERROR" && /categor/i.test(mapped.message);
 }
 
-/** The resource without `snippet.categoryId`. */
+/**
+ * The resource without `snippet.categoryId`, taken out of both sides of a write so the guard
+ * (which refuses any field `current` has and `next` lacks) does not stop it.
+ *
+ * Safe to omit, which most fields are not: the `liveBroadcasts.update` reference
+ * (developers.google.com/youtube/v3/live/docs/liveBroadcasts/update, request body, `snippet`)
+ * says, word for word: "Requires snippet.scheduledStartTime; omitted title, description,
+ * categoryId, and scheduledEndTime values preserve their existing values." The field arrived in
+ * the 2026-08-17 revision: "The liveBroadcast resource's new snippet.categoryId property lets you
+ * set, update, and retrieve the video category associated with a live broadcast."
+ */
 function withoutCategory(resource: BroadcastResource): BroadcastResource {
   const { categoryId: _dropped, ...snippet } = (resource.snippet ?? {}) as SnippetWithCategory;
   return { ...resource, snippet };
@@ -97,8 +107,8 @@ export async function writeBroadcastWithCategory(
     // No category asked for, so none is sent. The GET's value is not trusted yet: a broadcast
     // made before PRD-18 may report YouTube's default while the video holds the real category,
     // and echoing it back could overwrite that. An omitted `snippet.categoryId` keeps its existing
-    // value (liveBroadcasts.update reference); the guard compares against `current`, so the field
-    // leaves both sides of the check, exactly as the retry below does.
+    // value (the reference's words are quoted at `withoutCategory`). The guard compares against
+    // `current`, so the field leaves both sides of the check, exactly as the retry below does.
     await writeBroadcast(yt, withoutCategory(current), withoutCategory(next), update);
     hooks.onBroadcastWritten?.();
     return null;
@@ -112,7 +122,7 @@ export async function writeBroadcastWithCategory(
     // The refused write changed nothing. The retry carries no category field at all: `next`
     // still holds the one the GET returned, and sending the field YouTube just refused would be
     // refused the same way, taking the title down with it. An omitted `snippet.categoryId` keeps
-    // its existing value (liveBroadcasts.update reference), and the video write below sets it.
+    // its existing value (quoted at `withoutCategory`), and the video write below sets it.
     // The guard compares against `current`, so the field leaves both sides of the check.
     await writeBroadcast(yt, withoutCategory(current), withoutCategory(next), update);
     answer = null;

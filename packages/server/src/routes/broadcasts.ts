@@ -542,9 +542,20 @@ export function broadcastsRouter(ctx: AppContext): Router {
     }
     try {
       const current = await getBroadcast(ctx.yt, req.params.id);
-      const category = (await readCategory(ctx.yt, req.params.id)) ?? categoryOf(current);
+      // The category is one field of a dozen, so a failed video read does not keep the form shut.
+      // The broadcast's own field stands in, said to be possibly YouTube's default. The form only
+      // sends fields the operator changed, so saving without touching it writes no category.
+      let category: string | null;
+      let categoryNote: string | null = null;
+      try {
+        category = (await readCategory(ctx.yt, req.params.id)) ?? categoryOf(current);
+      } catch {
+        category = categoryOf(current);
+        categoryNote =
+          "YouTube did not answer for this video's category, so this is the broadcast's own, which may be YouTube's default rather than the one set in Studio. Saving without changing it leaves the category as it is.";
+      }
       const quotaUnits = QUOTA_COST["liveBroadcasts.list"] + QUOTA_COST["videos.list"];
-      res.json({ ...editViewOf(current), category, quotaUnits });
+      res.json({ ...editViewOf(current), category, categoryNote, quotaUnits });
     } catch (err) {
       const mapped = mapYouTubeError(err);
       res.status(mapped.code === "NO_TARGET_FOUND" ? 404 : 502).json(toErrorBody(mapped));
@@ -857,7 +868,7 @@ async function readCategory(yt: youtube_v3.Youtube, videoId: string): Promise<st
  * might send back — the merge that decides what gets written happens on the server, against the
  * resource read in the same request as the write.
  */
-function editViewOf(b: youtube_v3.Schema$LiveBroadcast): Omit<BroadcastEditView, "category" | "quotaUnits"> {
+function editViewOf(b: youtube_v3.Schema$LiveBroadcast): Omit<BroadcastEditView, "category" | "categoryNote" | "quotaUnits"> {
   const details = b.contentDetails ?? {};
   return {
     id: b.id ?? null,

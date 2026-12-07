@@ -274,8 +274,9 @@ describe("changeSignature and the air readout (PRD-18)", () => {
   });
 });
 
-// PRD-18 review: the readout is the answer from the last refresh that reached YouTube. While
-// refreshes fail, that answer is not current, and "Will air" must not be shown as if it were.
+// PRD-18 review: the readout is the answer from the last refresh that reached YouTube. Through a
+// blip it is still the best answer there is, so it stays, with its age. Once failures persist it
+// is not a fact about now, and "Will air" must not be shown as if it were.
 describe("airReadout", () => {
   const willAir: AirSnapshot = {
     state: "will-air",
@@ -283,19 +284,34 @@ describe("airReadout", () => {
     title: "Tonight",
     leftovers: [{ id: "studio", title: "Last week", privacyStatus: "private", autoStart: true }],
   };
+  const AT = "2026-12-07T18:57:00.000Z";
 
-  it("passes the cached answer through while the app is healthy", () => {
-    expect(airReadout(willAir, true, "ok")).toMatchObject({ state: "will-air", title: "Tonight", label: "Will air" });
+  it("passes the cached answer through, with when it was read", () => {
+    expect(airReadout(willAir, true, false, AT)).toMatchObject({
+      state: "will-air",
+      title: "Tonight",
+      label: "Will air",
+      refreshedAt: AT,
+    });
   });
 
-  it("says not known, with no leftovers, while refreshes are failing", () => {
-    for (const health of ["degraded", "offline", "auth_error"] as const) {
-      expect(airReadout(willAir, true, health)).toMatchObject({ state: "unknown", id: null, title: null, leftovers: null });
-    }
+  it("keeps a red nothing-will-air through a single failed refresh", () => {
+    const nothing: AirSnapshot = { state: "nothing", id: null, title: null, leftovers: [] };
+    expect(airReadout(nothing, true, false, AT)).toMatchObject({ state: "nothing", refreshedAt: AT });
+  });
+
+  it("says not known, with no leftovers, once failures persist", () => {
+    expect(airReadout(willAir, true, true, AT)).toMatchObject({
+      state: "unknown",
+      id: null,
+      title: null,
+      leftovers: null,
+      refreshedAt: AT,
+    });
   });
 
   it("shows nothing while the API switch is off, or before the first answer", () => {
-    expect(airReadout(willAir, false, "ok")).toBeNull();
-    expect(airReadout(null, true, "ok")).toBeNull();
+    expect(airReadout(willAir, false, false, AT)).toBeNull();
+    expect(airReadout(null, true, false, null)).toBeNull();
   });
 });

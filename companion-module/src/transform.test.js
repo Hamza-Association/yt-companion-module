@@ -768,8 +768,22 @@ describe('plainVariables (PRD-18 review)', () => {
     });
   });
 
-  it('strips every isolate (LRI, RLI, FSI, PDI) and leaves everything else alone', () => {
-    expect(plainVariables({ t: '⁦a⁩ ⁧b⁩ ⁨c⁩' }).t).toBe('a b c');
+  it('strips every isolate (LRI, RLI, FSI, PDI) from the server-worded messages', () => {
+    for (const key of ['go_message', 'last_error', 'health_message', 'target_conflict_message']) {
+      expect(plainVariables({ [key]: '⁦a⁩ ⁧b⁩ ⁨c⁩' })[key]).toBe('a b c');
+    }
+  });
+
+  it('leaves titles and every other variable exactly as they came: an operator may type an isolate on purpose', () => {
+    const titles = {
+      live_title: '⁧صلاة العشاء⁩ — Friday',
+      prepared_title: '⁨Eid⁩',
+      air_title: '⁦x⁩',
+      studio_leftover_title: '⁨Last week⁩',
+      target_title: '⁧t⁩',
+      active_preset_title: '⁨p⁩',
+    };
+    expect(plainVariables(titles)).toEqual(titles);
     expect(plainVariables({ n: 3, b: true, s: 'plain', u: undefined })).toEqual({ n: 3, b: true, s: 'plain', u: undefined });
   });
 });

@@ -22,6 +22,8 @@ interface Channel {
   inserts: any[];
   binds: any[];
   updates: any[];
+  /** What a read by id returns, when it should differ from the lists (it changed in between). */
+  byId?: Record<string, youtube_v3.Schema$LiveBroadcast>;
   /** Resolves the in-flight insert, so a test can hold it open and press again. */
   holdInsert?: Promise<void>;
   insertError?: unknown;
@@ -36,6 +38,8 @@ function fakeYt(ch: Channel): youtube_v3.Youtube {
         if (params.broadcastStatus === "upcoming") return { data: { items: ch.upcoming } };
         if (params.id) {
           const ids = ([] as string[]).concat(params.id);
+          const changed = ids.map((id) => ch.byId?.[id]).filter((b) => b !== undefined);
+          if (changed.length > 0) return { data: { items: changed } };
           return { data: { items: [...ch.active, ...ch.upcoming].filter((b) => ids.includes(b.id ?? "")) } };
         }
         return { data: { items: [] } };
@@ -293,6 +297,23 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
 
       expect(status).toBe(409);
       expect(body.go.state).toBe("refused");
+      expect(ch.updates).toHaveLength(0);
+      expect(ch.inserts).toHaveLength(0);
+    });
+
+    it.each([
+      ["turned public", { status: { lifeCycleStatus: "ready", privacyStatus: "public" } }],
+      ["moved to another key", { contentDetails: { boundStreamId: "stream-other", enableAutoStart: false } }],
+    ])("is not woken when the fresh read shows it %s since the list: refused, nothing written", async (_what, change) => {
+      await ours();
+      const ch = channel({ upcoming: [parked()], byId: { sun: { ...parked(), ...change } } });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(409);
+      expect(body.go.state).toBe("refused");
+      expect(body.go.message).toContain("Sunday");
       expect(ch.updates).toHaveLength(0);
       expect(ch.inserts).toHaveLength(0);
     });

@@ -3,7 +3,7 @@ import type { JsonStore } from "../storage/jsonStore.js";
 import type { CacheState, PendingMetadata, TargetConflict } from "../storage/schema.js";
 import { getBroadcast, listBroadcasts, resolveTarget, toStatus } from "../youtube/broadcasts.js";
 import { isAuthError, isNetworkError, mapYouTubeError } from "../youtube/client.js";
-import { initialHealth, onFailure, onSuccess, type HealthState } from "./health.js";
+import { failurePersists, initialHealth, onFailure, onSuccess, type HealthState } from "./health.js";
 import type { StateEvents } from "./events.js";
 import { categoryForCode, levelForCode, type Logger } from "./logger.js";
 import { isFastWindow, pollIntervalMs, type CadenceInput } from "./pollCadence.js";
@@ -183,6 +183,11 @@ export class StateCache {
   /** Current cache snapshot from the store. */
   snapshot(): CacheState {
     return this.store.get().cache;
+  }
+
+  /** Whether refreshes have been failing long enough that cached readings are stale (`health.ts`). */
+  failurePersists(): boolean {
+    return failurePersists(this.health, this.opts.healthFailureThreshold);
   }
 
   /**

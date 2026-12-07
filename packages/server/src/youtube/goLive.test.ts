@@ -248,7 +248,7 @@ describe("decideGo", () => {
       expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "tonight" } });
     });
 
-    it("prefers the one made from the press's own preset, else the soonest", () => {
+    it("wakes the one made from the press's own preset; with no preset named, the soonest", () => {
       const early = at("early", "Early", "2026-12-08T18:30:00Z", { autoStart: false });
       const decision = (presetId: string | null) =>
         decideGo({
@@ -260,6 +260,27 @@ describe("decideGo", () => {
         });
       expect(decision("sunday")).toMatchObject({ kind: "wake", broadcast: { id: "sun" } });
       expect(decision(null)).toMatchObject({ kind: "wake", broadcast: { id: "early" } });
+    });
+
+    it("never wakes another show's broadcast for a press that names its preset: it makes its own", () => {
+      // The parked one is near, but made from another preset (or from none). Waking it would air
+      // this press's show on that show's link.
+      const decision = decideGo({
+        ...base,
+        nowMs: SUNDAY_PRESS,
+        presetId: "friday",
+        upcoming: [sundayParked],
+        records: [record("sun", { presetId: "sunday" })],
+      });
+      expect(decision).toMatchObject({ kind: "insert" });
+      const noPreset = decideGo({
+        ...base,
+        nowMs: SUNDAY_PRESS,
+        presetId: "friday",
+        upcoming: [sundayParked],
+        records: [record("sun", { presetId: null })],
+      });
+      expect(noPreset).toMatchObject({ kind: "insert" });
     });
   });
 

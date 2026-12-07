@@ -739,5 +739,30 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
 
     const view = (await (await fetch(`${m.url}/b1/edit`)).json()) as BroadcastEditView;
     expect(view.category).toBe("27");
+    expect(view.categoryNote).toBeNull();
+  });
+
+  it("still opens when the video read fails, on the broadcast's category, saying it may be the default", async () => {
+    // The category is one field of a dozen. A failed second read must not keep the operator out
+    // of the title, the times and the flags with a 502.
+    const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
+    const yt = editableYt(edited, {
+      id: "b1",
+      snippet: { title: "Sunday service", categoryId: "24" } as youtube_v3.Schema$LiveBroadcastSnippet,
+      status: { privacyStatus: "unlisted", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    });
+    (yt.videos as unknown as { list: () => Promise<unknown> }).list = async () => {
+      throw Object.assign(new Error("Backend Error"), { response: { status: 503, data: { error: { errors: [{ reason: "backendError" }] } } } });
+    };
+    const m = await mount(ctxFor(yt));
+    close = m.close;
+
+    const res = await fetch(`${m.url}/b1/edit`);
+    expect(res.status).toBe(200);
+    const view = (await res.json()) as BroadcastEditView;
+    expect(view.title).toBe("Sunday service");
+    expect(view.category).toBe("24");
+    expect(view.categoryNote).toMatch(/YouTube's default/);
   });
 });

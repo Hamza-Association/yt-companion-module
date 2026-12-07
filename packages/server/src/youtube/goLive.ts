@@ -159,13 +159,18 @@ export function decideGo(input: GoInput): GoDecision {
   // operator to park the other one so its link survives. As it is, it airs nothing. Only reached
   // when nothing of ours with auto-start on is there (that one is reused, or contested, above).
   // Near its start (WAKE_WINDOW_MS) it is this show's broadcast: the press wakes it rather than
-  // make a new one, which would leave its shared link dead. The press's own preset is preferred,
-  // else the soonest. Waking it makes it air, so it passes the same public check as the rest.
+  // make a new one, which would leave its shared link dead. A press that names a preset wakes only
+  // one made from that preset: another preset's (or one made without a preset) is another show's,
+  // and waking it would air this show on that link, so the press makes its own as before. Only a
+  // press that names no preset takes the soonest. Waking it makes it air, so it passes the same
+  // public check as the rest.
   const parked = input.upcoming
     .filter((b) => onKey(b) && !autoStart(b) && standing.has(b.id ?? "") && nearStart(b, input.nowMs))
     .sort((a, b) => startKey(a).localeCompare(startKey(b)));
   const toWake =
-    parked.find((b) => input.presetId != null && standing.get(b.id!)!.presetId === input.presetId) ?? parked[0];
+    input.presetId != null
+      ? parked.find((b) => standing.get(b.id!)!.presetId === input.presetId)
+      : parked[0];
   if (toWake) {
     const record = standing.get(toWake.id!)!;
     const unasked = publicUnasked(toWake, record, input.askedPublic);
@@ -215,13 +220,14 @@ export function judgeContest(listed: youtube_v3.Schema$LiveBroadcast[], _nowMs: 
 
 /**
  * Public is fine when public is what it was prepared as, or what this press asked for. It is not
- * fine when it turned public somewhere else after the app made it.
+ * fine when it turned public somewhere else after the app made it. Exported so a wake can ask it
+ * again of its fresh read, just before turning auto-start on.
  */
-function publicUnasked(
+export function publicUnasked(
   b: youtube_v3.Schema$LiveBroadcast,
-  record: PreparedBroadcast,
+  record: Pick<PreparedBroadcast, "privacyStatus">,
   askedPublic: boolean,
-): GoDecision | null {
+): Extract<GoDecision, { kind: "refuse" }> | null {
   if (b.status?.privacyStatus !== "public" || askedPublic || record.privacyStatus === "public") return null;
   return {
     kind: "refuse",
