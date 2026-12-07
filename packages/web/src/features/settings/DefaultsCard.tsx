@@ -40,6 +40,9 @@ export function DefaultsCard() {
   const save = async (fields: Partial<DefaultSettings>): Promise<boolean> => {
     try {
       const value = await api.settings.patch(fields);
+      // Handed on here, not only by the effect above: leaving the field by clicking another page's
+      // link saves it and unmounts this card before the answer arrives.
+      applySettings(value);
       setAnswer({ value, at: Date.now() });
       flash("Defaults saved");
       return true;

@@ -193,6 +193,25 @@ describe("the default category", () => {
     await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null }));
   });
 
+  it("hands the saved category on even when the page is left before the save answers", async () => {
+    // Leaving the field by clicking another page's link saves it and unmounts this card at once.
+    let answer!: (v: { defaultCategory: string | null; defaultStreamBoundId: string | null }) => void;
+    api.patchSettings.mockReturnValue(new Promise((r) => (answer = r)));
+    const d = settingsDashboard("no-accounts", { categories });
+    const view = render(
+      <AtSettings value={d}>
+        <SettingsPage />
+      </AtSettings>,
+    );
+    const select = (await screen.findByLabelText("Default category")) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "27" } });
+    fireEvent.blur(select);
+    await waitFor(() => expect(api.patchSettings).toHaveBeenCalledTimes(1));
+    view.unmount();
+    await act(async () => answer({ defaultCategory: "27", defaultStreamBoundId: null }));
+    expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null });
+  });
+
   it("sends nothing when it is left unchanged", async () => {
     page("no-accounts", "/settings", { categories });
     const select = (await screen.findByLabelText("Default category")) as HTMLSelectElement;
