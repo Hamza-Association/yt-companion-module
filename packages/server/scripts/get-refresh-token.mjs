@@ -106,6 +106,21 @@ const portBusy = (err) => {
   process.exitCode = 1;
 };
 
+/**
+ * A listener that was up and then failed: not a port it could not take. IPv4 is the one the
+ * redirect must reach, so losing it ends the run; losing ::1 leaves IPv4 to carry on, as the app's
+ * own catcher does.
+ */
+const stoppedWhileRunning = (family) => (err) => {
+  if (family === "IPv6") {
+    console.error(`The IPv6 sign-in listener stopped (${err.message}); carrying on with IPv4.`);
+    return;
+  }
+  console.error(`The sign-in listener stopped: ${err.message}. Run this again.`);
+  closeAll();
+  process.exitCode = 1;
+};
+
 // Loopback only: the redirect comes from a browser on this machine, never from the network. Both
 // families, as in src/youtube/oauthFlow.ts: the redirect URI says `localhost`, which a browser may
 // resolve to ::1, and a code sent there with nothing listening is lost.
@@ -113,6 +128,8 @@ const v4 = http.createServer(onRequest);
 v4.on("error", portBusy);
 v4.listen(PORT, "127.0.0.1", () => {
   servers.push(v4);
+  v4.removeListener("error", portBusy);
+  v4.on("error", stoppedWhileRunning("IPv4"));
   const v6 = http.createServer(onRequest);
   v6.on("error", (err) => {
     // Only the port taken on ::1 is fatal: whatever holds it would swallow a redirect to
@@ -123,6 +140,9 @@ v4.listen(PORT, "127.0.0.1", () => {
   });
   v6.listen(PORT, "::1", () => {
     servers.push(v6);
+    // From here on an error on ::1 is not a listen refusal, and must not print the URL again.
+    v6.removeAllListeners("error");
+    v6.on("error", stoppedWhileRunning("IPv6"));
     printUrl();
   });
 });

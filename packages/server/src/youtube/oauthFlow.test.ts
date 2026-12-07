@@ -412,6 +412,90 @@ describe("runOAuthFlow protections", () => {
     }
   });
 
+  it("lets the 504 reach the tab before letting go of its connection", async () => {
+    // Closing every connection the moment the 504 was written could cut the tab off before the
+    // answer left, leaving it on a reset instead of "Google did not answer in time".
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const realWriteHead = http.ServerResponse.prototype.writeHead;
+    const realCloseAll = http.Server.prototype.closeAllConnections;
+    let timeoutAnswer: http.ServerResponse | null = null;
+    const finishedWhenClosed: boolean[] = [];
+    vi.spyOn(http.ServerResponse.prototype, "writeHead").mockImplementation(function (
+      this: http.ServerResponse,
+      ...args: unknown[]
+    ) {
+      if (args[0] === 504) timeoutAnswer = this;
+      return (realWriteHead as (...a: unknown[]) => http.ServerResponse).apply(this, args);
+    } as typeof realWriteHead);
+    vi.spyOn(http.Server.prototype, "closeAllConnections").mockImplementation(function (this: http.Server) {
+      if (timeoutAnswer) finishedWhenClosed.push(timeoutAnswer.writableFinished);
+      return realCloseAll.call(this);
+    });
+    try {
+      const { factory } = fakeOAuth("rt");
+      let exchangeStarted: () => void = () => {};
+      const started = new Promise<void>((r) => (exchangeStarted = r));
+      const silent: OAuthClientFactory = (clientId, clientSecret, redirect) => ({
+        ...factory(clientId, clientSecret, redirect),
+        getToken: () => {
+          exchangeStarted();
+          return new Promise(() => {});
+        },
+      });
+      let browser: Promise<{ status: number }> = Promise.resolve({ status: 0 });
+      const flow = runOAuthFlow({
+        ...base,
+        oauthFactory: silent,
+        openBrowser: (url) => {
+          browser = callback({ code: "c", state: stateOf(url) }).catch(() => ({ status: -1 }));
+        },
+      }).catch((e) => e);
+      await started;
+
+      vi.advanceTimersByTime(OAUTH_EXCHANGE_TIMEOUT_MS);
+      await flow;
+
+      expect(await browser).toEqual({ status: 504 });
+      expect(finishedWhenClosed.length).toBeGreaterThan(0);
+      expect(finishedWhenClosed.every(Boolean)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+    expect(await reachable("127.0.0.1", TEST_PORT)).toBe(false);
+  });
+
+  it("reports a failure of the running catcher as such, not as a port it could not take", async () => {
+    // Once listening, an error on the IPv4 server is the catcher failing at run time. Read by the
+    // listen handler it came out as "could not start", or a port in use that never was.
+    const real = http.createServer.bind(http);
+    const made: http.Server[] = [];
+    const servers = vi.spyOn(http, "createServer").mockImplementation(((...args: unknown[]) => {
+      const server = (real as (...a: unknown[]) => http.Server)(...args);
+      made.push(server);
+      return server;
+    }) as unknown as typeof http.createServer);
+    try {
+      const { factory } = fakeOAuth("rt");
+      const err = await runOAuthFlow({
+        ...base,
+        oauthFactory: factory,
+        openBrowser: () => {
+          made[0].emit("error", Object.assign(new Error("accept EMFILE"), { code: "EMFILE" }));
+        },
+      }).catch((e) => e);
+
+      expect(err).toBeInstanceOf(AppError);
+      expect(err.code).toBe("OAUTH_FAILED");
+      expect(err.message).not.toMatch(/could not start|in use|still waiting/i);
+      expect(err.message).toMatch(/stopped/i);
+      expect(err.message).toContain("accept EMFILE");
+    } finally {
+      servers.mockRestore();
+    }
+    expect(await reachable("127.0.0.1", TEST_PORT)).toBe(false);
+  });
+
   it.each(["EACCES", "EPERM", "EINVAL", "EADDRNOTAVAIL", "EAFNOSUPPORT"])(
     "falls back to IPv4 alone when ::1 answers %s — only a taken port is fatal",
     async (code) => {

@@ -201,6 +201,9 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
   return await new Promise<{ refreshToken: string }>((resolve, reject) => {
     let done = false;
     let exchanging = false;
+    // Set when Google ran out of time: the outcome is reported, the 504 is on its way to the tab,
+    // and close() waits for it to leave. Nothing else may answer or close in the meantime.
+    let timedOut = false;
     let holdingPort = false;
     const servers: http.Server[] = [];
     let timer: NodeJS.Timeout | null = null;
@@ -221,6 +224,19 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
     const failToListen = (err: NodeJS.ErrnoException) => {
       close();
       reject(new AppError("OAUTH_FAILED", listenFailure(err, port)));
+    };
+
+    /** The catcher was listening and then failed: not a port it could not take. */
+    const failWhileRunning = (err: Error) => {
+      if (done || timedOut) return;
+      console.error("[oauth] the loopback catcher failed:", err);
+      close();
+      reject(
+        new AppError(
+          "OAUTH_FAILED",
+          `The YouTube sign-in catcher stopped: ${err.message}. Press Connect to try again.`,
+        ),
+      );
     };
 
     const onRequest: http.RequestListener = (req, res) => {
@@ -264,9 +280,15 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
       // without one, an exchange that never settled kept the port bound until the app restarted.
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
+        timedOut = true;
+        requests.abort();
+        // Closed once the 504 has left: close() drops every connection, and doing that the moment
+        // the answer was written could cut the tab off before it arrived. `close` too, for a tab
+        // that hung up first, so the port is let go either way.
+        res.once("finish", close);
+        res.once("close", close);
         res.writeHead(504, { "Content-Type": "text/plain" });
         res.end("Google did not answer in time. Return to the app and press Connect again.");
-        close();
         reject(
           new AppError(
             "OAUTH_FAILED",
@@ -278,7 +300,7 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
         try {
           const { tokens } = await oauth.getToken(code, pkce.verifier);
           // Given up on already: the tab has had its answer and the request was called off.
-          if (done) return;
+          if (done || timedOut) return;
           if (!tokens.refresh_token) {
             res.writeHead(200, { "Content-Type": "text/plain" });
             res.end("Connected, but no refresh token was returned — see the app.");
@@ -290,7 +312,7 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
           resolve({ refreshToken: tokens.refresh_token });
         } catch (err) {
           // The abort that follows giving up lands here; that outcome is already reported.
-          if (done) return;
+          if (done || timedOut) return;
           res.writeHead(500).end("Token exchange failed. Return to the app.");
           reject(
             new AppError(
@@ -299,7 +321,8 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
             ),
           );
         } finally {
-          close();
+          // After a timeout, close() waits for the 504 to leave (see the timer above).
+          if (!timedOut) close();
         }
       })();
     };
@@ -338,6 +361,9 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
     v4.listen(port, "127.0.0.1", () => {
       holdingPort = true;
       portsHeldHere.add(port);
+      // Listening now: a later error is the running catcher failing, not a port it could not take.
+      v4.removeListener("error", failToListen);
+      v4.on("error", failWhileRunning);
       const v6 = http.createServer(onRequest);
       v6.on("error", (err: NodeJS.ErrnoException) => {
         if (err.code === "EADDRINUSE") {
