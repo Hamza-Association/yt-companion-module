@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { connectYouTube } from "./connect.js";
+import { applySavedCredentials, connectYouTube, SAVED_NOT_APPLIED } from "./connect.js";
 import { AppError } from "../core/errors.js";
 import type { CredentialsState } from "../storage/schema.js";
 
@@ -151,6 +151,32 @@ describe("connectYouTube and channel eligibility (issue 061)", () => {
     expect(store.get().credentials.refreshToken).toBe("rt");
     expect(logged).toHaveBeenCalled();
     logged.mockRestore();
+  });
+
+  it("keeps what an AppError from the apply says, beside the saved-and-restart line", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const err = await applySavedCredentials(
+      () => {
+        throw new AppError("SERVER_ERROR", "The YouTube client secret is missing from the saved credentials.");
+      },
+      EMPTY,
+    ).catch((e) => e);
+
+    expect(err).toBeInstanceOf(AppError);
+    expect(err.code).toBe("SERVER_ERROR");
+    expect(err.message).toContain(SAVED_NOT_APPLIED);
+    expect(err.message).toContain("The YouTube client secret is missing from the saved credentials.");
+    vi.restoreAllMocks();
+  });
+
+  it("says only the saved-and-restart line for a failure that is not an AppError", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const err = await applySavedCredentials(() => {
+      throw new Error("ENOENT /srv/data/secret-path");
+    }, EMPTY).catch((e) => e);
+
+    expect(err.message).toBe(SAVED_NOT_APPLIED);
+    vi.restoreAllMocks();
   });
 
   it("writes the new credentials and the forgotten eligibility as one store write", async () => {

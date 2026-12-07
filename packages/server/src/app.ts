@@ -358,8 +358,11 @@ export function mountErrorHandler(app: Express): void {
   app.use(handler);
 }
 
-/** `/api`, `/api/…` and `/api?…` — not a page whose path merely starts the same, like `/apiary`. */
-const API_PATH = /^\/api(\/|$|\?)/;
+/**
+ * `/api`, `/api/…` and `/api?…` — not a page whose path merely starts the same, like `/apiary`.
+ * Case-insensitive, as express routes: `/API/x` reaches the `/api/x` handler, so it answers alike.
+ */
+const API_PATH = /^\/api(\/|$|\?)/i;
 
 /** What a client error passed to `next()` says: see {@link mountErrorHandler}. */
 function clientError(err: unknown, status: number): AppError {
@@ -389,11 +392,14 @@ const BODY_PARSER_REFUSALS = new Map<string, string>([
   ["charset.unsupported", "The request body's character set is not supported."],
 ]);
 
-/** The status an error carries (`status` or `statusCode`, as http-errors sets both), else 500. */
+/**
+ * The status an error carries (`status` or `statusCode`, as http-errors sets both), else 500. Each
+ * is judged on its own, so a `status` that is no error status cannot hide a valid `statusCode`.
+ */
 function errorStatus(err: unknown): number {
   const { status, statusCode } = (err ?? {}) as { status?: unknown; statusCode?: unknown };
-  const given = typeof status === "number" ? status : statusCode;
-  return typeof given === "number" && Number.isInteger(given) && given >= 400 && given <= 599
-    ? given
-    : 500;
+  for (const given of [status, statusCode]) {
+    if (typeof given === "number" && Number.isInteger(given) && given >= 400 && given <= 599) return given;
+  }
+  return 500;
 }

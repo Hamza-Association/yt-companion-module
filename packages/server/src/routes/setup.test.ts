@@ -8,6 +8,7 @@ import { JsonStore } from "../storage/jsonStore.js";
 import { setupRouter } from "./setup.js";
 import { AppError } from "../core/errors.js";
 import { OAUTH_REDIRECT } from "../youtube/oauthFlow.js";
+import { SAVED_NOT_APPLIED } from "../youtube/connect.js";
 
 /** Boots the setup router on an ephemeral port and returns its base URL + a teardown. */
 async function mount(deps: Parameters<typeof setupRouter>[0]) {
@@ -231,7 +232,7 @@ describe("setup route", () => {
       expect(await refused.json()).toMatchObject({ error: { code: "OAUTH_FAILED" } });
 
       // Saved but not applied: the server's failure, said in the connect flow's own words.
-      const message = "YouTube is connected and the new credentials are saved. Restart the app to use them.";
+      const message = SAVED_NOT_APPLIED;
       failure = new AppError("SERVER_ERROR", message);
       const unapplied = await postJson(`${url}/api/setup/oauth/start`, {});
       expect(unapplied.status).toBe(500);

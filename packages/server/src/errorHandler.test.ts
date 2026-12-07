@@ -171,6 +171,33 @@ describe("the last-resort error handler", () => {
     expect(page.headers.get("content-type")).toMatch(/text\/plain/);
   });
 
+  it("treats /API as /api, the way express routes it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const boom = (_req: unknown, _res: unknown, next: (err: unknown) => void) => next(new Error("boom"));
+    // Express matches routes case-insensitively, so `/API/x` reaches the `/api/x` handler.
+    const url = await serve((app) => app.get("/api/x", boom));
+    for (const path of ["/API/x", "/Api/x?y=1"]) {
+      const res = await fetch(`${url}${path}`);
+      expect(res.status, path).toBe(500);
+      expect(res.headers.get("content-type"), path).toMatch(/application\/json/);
+    }
+  });
+
+  it.each([
+    ["a status that is not an error, with a valid statusCode", { status: 200, statusCode: 404 }, 404],
+    ["a fractional status, with a valid statusCode", { status: 404.5, statusCode: 409 }, 409],
+    ["a status out of range, with a valid statusCode", { status: 600, statusCode: 418 }, 418],
+    ["a valid status, with a statusCode that is not", { status: 404, statusCode: 99 }, 404],
+    ["neither valid", { status: 302, statusCode: "404" }, 500],
+  ])("judges status and statusCode each on its own: %s", async (_name, fields, expected) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const url = await serve((app) =>
+      app.get("/api/x", (_req, _res, next) => next(Object.assign(new Error("x"), fields))),
+    );
+    const res = await fetch(`${url}/api/x`);
+    expect(res.status).toBe(expected);
+  });
+
   it("answers off /api/ in plain text, so a missing dashboard build is not a JSON body", async () => {
     const url = await serve((app) =>
       app.get("/", (_req, res) => res.sendFile("/no/such/build/index.html")),

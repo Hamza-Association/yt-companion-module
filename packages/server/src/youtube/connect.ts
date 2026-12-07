@@ -83,6 +83,9 @@ export const SAVED_NOT_APPLIED =
  * only after the store write has landed. A failure here is not a failed connect: answering it as
  * one ("connect failed", "the sign-in did not complete") would send the operator round the
  * consent screen again for nothing. It is this server's failure, logged, with the way out.
+ *
+ * An AppError's message is written for the operator, so it is kept beside that line rather than
+ * swallowed. Anything else may quote a path or a stack, so it stays in the log only.
  */
 export async function applySavedCredentials(
   apply: ConnectDeps["applyCredentials"],
@@ -92,6 +95,9 @@ export async function applySavedCredentials(
     await apply(creds);
   } catch (err) {
     console.error("[connect] the new credentials are saved but could not be applied:", err);
-    throw new AppError("SERVER_ERROR", SAVED_NOT_APPLIED);
+    throw new AppError(
+      "SERVER_ERROR",
+      err instanceof AppError ? `${SAVED_NOT_APPLIED} Reason: ${err.message}` : SAVED_NOT_APPLIED,
+    );
   }
 }
