@@ -110,40 +110,16 @@ describe("mergePending (latch accumulation while idle)", () => {
 });
 
 describe("latchAfterUndo (the latch Undo leaves)", () => {
-  const before = {
-    payload: { title: "Tonight's lesson" },
-    targetId: "bc2",
-    capturedAt: "2026-12-01T17:00:00.000Z",
-  };
-  const left = {
-    payload: { title: "Eid Khutbah", privacyStatus: "unlisted" as const },
-    targetId: "bc2",
-    capturedAt: "2026-12-01T17:05:00.000Z",
-  };
+  const forBc2 = { payload: { title: "Eid Khutbah" }, targetId: "bc2", capturedAt: "2026-12-01T17:05:00.000Z" };
+  const forBcX = { payload: { title: "Old show" }, targetId: "bcX", capturedAt: "2026-12-01T09:00:00.000Z" };
 
-  it("leaves the latch alone when the undone change did not move it", () => {
-    expect(latchAfterUndo(left, undefined)).toBe(left);
-    expect(latchAfterUndo(null, undefined)).toBeNull();
+  it("drops the latch standing for the broadcast it restored", () => {
+    expect(latchAfterUndo(forBc2, "bc2")).toBeNull();
   });
 
-  it("takes back what the undone change latched when nothing was latched before it", () => {
-    expect(latchAfterUndo(left, { before: null, left: left.capturedAt })).toBeNull();
-  });
-
-  it("puts back what was latched before the undone change, stamped now so its replay is not taken as overtaken", () => {
-    const undoneAt = Date.now();
-    const restored = latchAfterUndo(left, { before, left: left.capturedAt });
-    expect(restored).toMatchObject({ payload: before.payload, targetId: "bc2" });
-    expect(Date.parse(restored!.capturedAt)).toBeGreaterThanOrEqual(undoneAt);
-  });
-
-  it("leaves a latch that was settled since — replayed or disarmed — as it is", () => {
-    expect(latchAfterUndo(null, { before, left: left.capturedAt })).toBeNull();
-  });
-
-  it("re-arms what an undone Undo took back", () => {
-    // Undo took the preset's latch away and left none; undoing that Undo brings it back.
-    expect(latchAfterUndo(null, { before: left, left: null })?.payload).toEqual(left.payload);
+  it("leaves a latch for another broadcast as it is, and arms none", () => {
+    expect(latchAfterUndo(forBcX, "bc2")).toBe(forBcX);
+    expect(latchAfterUndo(null, "bc2")).toBeNull();
   });
 });
 
@@ -302,6 +278,8 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
   /** When set, YouTube refuses the next broadcast write (or bind) with it, once. */
   let refuseNextUpdate: unknown;
   let refuseNextBind: unknown;
+  /** When set, the next broadcast write waits for it — an action still running. */
+  let holdNextUpdate: Promise<void> | null;
 
   const UPCOMING = new Set(["created", "ready", "testing"]);
   /** The shape of YouTube refusing a write: a 403. */
@@ -327,6 +305,11 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
         },
         update: async (p: youtube_v3.Params$Resource$Livebroadcasts$Update) => {
           calls++;
+          if (holdNextUpdate) {
+            const hold = holdNextUpdate;
+            holdNextUpdate = null;
+            await hold;
+          }
           if (refuseNextUpdate) {
             const err = refuseNextUpdate;
             refuseNextUpdate = null;
@@ -357,7 +340,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
 
   function runner(): ActionRunner {
     const client = yt();
-    cache = new StateCache(client, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    cache = new StateCache(client, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 }, undefined, logger);
     const r = new ActionRunner(client, store, cache, undefined, logger);
     // Wired as server.ts wires it, so a refresh that sees an auto-started broadcast replays the latch.
     cache.setReplayHandler((pending) => r.replayPending(pending));
@@ -400,6 +383,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     calls = 0;
     refuseNextUpdate = null;
     refuseNextBind = null;
+    holdNextUpdate = null;
     logger = new Logger();
     broadcasts = {
       bc1: {
@@ -511,6 +495,37 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     await r.runUndo();
 
     expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+  });
+
+  it("queues an Undo pressed while the first change is still running, instead of refusing it", async () => {
+    // No point yet when Undo is pressed — the running change is about to save the one it is for.
+    const r = runner();
+    let release!: () => void;
+    holdNextUpdate = new Promise<void>((resolve) => (release = resolve));
+
+    const update = r.runUpdate({ title: "Changed" });
+    const undo = r.runUndo();
+    release();
+    await update;
+    await undo;
+
+    expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+  });
+
+  it("lets a partly landed change overtake an older latch, as a fully landed one does", async () => {
+    // Review of 5d4025f: the title landed, the bind failed, and lastAppliedAt was not stamped — so
+    // a queued replay of an older latch would have written over the operator's fix.
+    const r = runner();
+    const latchedEarlier = {
+      payload: { title: "Latched earlier" },
+      targetId: "ghost",
+      capturedAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+    refuseNextBind = new Error("bind refused");
+    await expect(r.runUpdate({ title: "Operator's fix", streamBoundId: "stream-backup" })).rejects.toThrow();
+
+    expect(await r.replayPending(latchedEarlier)).toBeNull();
+    expect(broadcasts.bc1.snippet?.title).toBe("Operator's fix");
   });
 
   it("keeps the refused point, which can still only ever land on its own broadcast", async () => {
@@ -630,31 +645,71 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
       expect(broadcasts.bc3.status?.privacyStatus).toBe("private");
     });
 
-    it("puts back what was latched before the undone change, which still replays", async () => {
+    it("drops the latch for that broadcast entirely, with the earlier change merged into it", async () => {
+      // Undo puts no older latch back: it could belong to another broadcast or have outlived its
+      // TTL. The title set first is still on bc2; it just no longer replays.
       await addEidPreset();
       const r = runner();
       await r.runUpdate({ title: "Tonight's lesson" });
       await r.runPreset("eid");
 
       await r.runUndo();
-      expect(store.get().cache.pendingMetadata?.payload).toEqual({ title: "Tonight's lesson" });
+      expect(store.get().cache.pendingMetadata).toBeNull();
       await autoStart();
 
-      expect(toBc3()).toHaveLength(1);
-      expect(broadcasts.bc3.snippet?.title).toBe("Tonight's lesson");
-      expect(broadcasts.bc3.status?.privacyStatus).toBe("private");
+      expect(toBc3()).toHaveLength(0);
     });
 
-    it("latches the preset again when the Undo is itself undone", async () => {
+    it("never brings back another broadcast's old latch as fresh", async () => {
+      // Review of 5d4025f: a stale latch for bcX stood; an edit to idle bc2 replaced it, and Undo
+      // put it back stamped now — so when bc2 went live it got bcX's title (and public).
+      await store.update((s) => {
+        s.cache.pendingMetadata = {
+          payload: { title: "Last week's show", privacyStatus: "public" },
+          targetId: "bcX",
+          capturedAt: new Date(Date.now() - 5 * 3600_000).toISOString(),
+        };
+      });
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's lesson" });
+
+      await r.runUndo();
+      expect(store.get().cache.pendingMetadata).toBeNull();
+      const before = writes.length;
+      broadcasts.bc2.status!.lifeCycleStatus = "live";
+      await cache.refresh();
+
+      expect(writes.length).toBe(before);
+      expect(broadcasts.bc2.snippet?.title).toBe("Test stream");
+      expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+    });
+
+    it("takes back the undone preset's latch even when Undo's re-bind fails after its write landed", async () => {
+      // Review of 5d4025f: Undo re-binds whenever the point holds a stream. When that bind failed,
+      // the latch step never ran, and the Eid latch replayed onto the auto-started broadcast.
       await addEidPreset();
       const r = runner();
       await r.runPreset("eid");
-      await r.runUndo();
+      refuseNextBind = new Error("bind refused");
 
-      await r.runUndo();
+      await expect(r.runUndo()).rejects.toThrow();
+      expect(broadcasts.bc2.snippet?.title).toBe("Test stream");
+      expect(store.get().cache.pendingMetadata).toBeNull();
+      await autoStart();
 
-      expect(broadcasts.bc2.snippet?.title).toBe("Eid Khutbah");
-      expect(store.get().cache.pendingMetadata?.payload.title).toBe("Eid Khutbah");
+      expect(toBc3()).toHaveLength(0);
     });
+
+    it("keeps the undo point of a landed write when the store fails at the latch step", async () => {
+      const r = runner();
+      cache.setPendingMetadata = async () => {
+        throw new Error("disk full");
+      };
+
+      await expect(r.runUpdate({ title: "Tonight's lesson" })).rejects.toThrow("disk full");
+
+      expect(store.get().cache.undoSnapshot).toMatchObject({ targetId: "bc2", targetTitle: "Tonight's lesson" });
+    });
+
   });
 });
