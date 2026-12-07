@@ -248,6 +248,9 @@ export class ActionRunner {
    */
   async runUndo(): Promise<ActionResult> {
     this.assertEnabled();
+    // Cheap answer first: with nothing saved there is nothing to wait for, so an Undo pressed
+    // with nothing to undo neither flashes busy nor comes back BUSY_TRY_AGAIN.
+    if (!this.store.get().cache.undoSnapshot) throw new AppError("NO_UNDO_AVAILABLE");
     return this.enqueue(async () => {
       // Read when its turn comes, not when it was pressed: an undo queued behind a running
       // action must undo that action, whose undo point is only saved once its write lands.

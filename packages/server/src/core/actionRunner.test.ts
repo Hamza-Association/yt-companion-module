@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -428,6 +428,24 @@ describe("ActionRunner.runUndo — the category", () => {
 
     // The failed press changed nothing on YouTube, so it must not have replaced the undo point.
     expect(c.state.title).toBe("Old");
+  });
+
+  it("answers an Undo with nothing to undo at once, without flashing busy", async () => {
+    const c = channel(true);
+    const setBusy = vi.spyOn(c.runner as unknown as { setBusy: (v: boolean) => void }, "setBusy");
+
+    await expect(c.runner.runUndo()).rejects.toMatchObject({ code: "NO_UNDO_AVAILABLE" });
+
+    expect(setBusy).not.toHaveBeenCalled();
+  });
+
+  it("says there is nothing to undo, not busy, when the queue is full and nothing has landed yet", async () => {
+    const c = channel(true);
+    const first = c.runner.runUpdate({ title: "First" });
+    const second = c.runner.runUpdate({ title: "Second" });
+
+    await expect(c.runner.runUndo()).rejects.toMatchObject({ code: "NO_UNDO_AVAILABLE" });
+    await Promise.all([first, second]);
   });
 
   it("undoes the change in front of it in the queue, not the one before", async () => {

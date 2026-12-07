@@ -1307,4 +1307,21 @@ describe("the Companion address setting", () => {
       actor: { name: "operator" },
     });
   });
+
+  it("logs a refused attempt as an attempt, not as a change", async () => {
+    await h.auth.seed(ADMIN);
+    await createAccount(h.store, USER);
+    const admin = await cookieOf(ADMIN);
+    const user = await cookieOf(USER);
+    await as(admin, "PUT", ROUTE, { companionAddress: "http://companion.local:8000/tablet" });
+    await as(user, "PUT", ROUTE, { companionAddress: "https://evil.example" });
+    await new Promise((r) => setImmediate(r));
+    await h.audit.settled();
+
+    const log = await as(admin, "GET", "/api/dashboard/audit");
+    const [forbidden, invalid] = log.body.entries;
+    expect(forbidden).toMatchObject({ action: "tried to change the Companion address", outcome: "refused", status: 403 });
+    expect(invalid).toMatchObject({ action: "tried to change the Companion address", outcome: "failed", status: 400 });
+    for (const entry of [forbidden, invalid]) expect(entry.action).not.toMatch(/^(changed|set|cleared)\b/);
+  });
 });
