@@ -80,21 +80,21 @@ describe("reachableBaseUrl", () => {
         { ...base, publicBaseUrl: "https://studio.ts.net/", publicOrigin: "https://live.example.org", host: "x" },
         lan,
       ),
-    ).toEqual({ url: "https://studio.ts.net", source: "public-base-url" });
+    ).toMatchObject({ url: "https://studio.ts.net", source: "public-base-url" });
     expect(
       reachableBaseUrl({ ...base, publicOrigin: "https://live.example.org", host: "10.0.0.2:8080" }, lan),
-    ).toEqual({ url: "https://live.example.org", source: "public-origin" });
+    ).toMatchObject({ url: "https://live.example.org", source: "public-origin" });
   });
 
   it("keeps the host the request reached when it is not loopback, scheme untouched", () => {
-    expect(reachableBaseUrl({ ...base, host: "192.168.1.20:8080" }, lan)).toEqual({
+    expect(reachableBaseUrl({ ...base, host: "192.168.1.20:8080" }, lan)).toMatchObject({
       url: "http://192.168.1.20:8080",
       source: "request-host",
     });
   });
 
   it("names the LAN address when the request came over loopback (the desktop window)", () => {
-    expect(reachableBaseUrl({ ...base, host: "localhost:8080" }, lan)).toEqual({
+    expect(reachableBaseUrl({ ...base, host: "localhost:8080" }, lan)).toMatchObject({
       url: "http://192.168.1.50:8080",
       source: "lan-address",
     });
@@ -104,6 +104,48 @@ describe("reachableBaseUrl", () => {
     expect(reachableBaseUrl({ ...base, host: "127.0.0.1:8080" }, () => null)).toEqual({
       url: null,
       source: null,
+      companion: { url: null, source: null },
+    });
+  });
+
+  // Review item 16. The Public base URL is a phone's address (a Tailscale name, a proxy) and it
+  // ranks first for fill links. Companion sits on the desk next to the server; handing it the
+  // phone's address points the deck at a route it may not have.
+  describe("the Companion-facing address", () => {
+    const tailscale = "https://studio.tail1234.ts.net/";
+
+    it("never offers the Public base URL to Companion, while the phone link keeps it", () => {
+      expect(reachableBaseUrl({ ...base, publicBaseUrl: tailscale, host: "192.168.1.20:8080" }, lan)).toEqual({
+        url: "https://studio.tail1234.ts.net",
+        source: "public-base-url",
+        companion: { url: "http://192.168.1.20:8080", source: "request-host" },
+      });
+    });
+
+    it("falls to the LAN address for Companion when the request came over loopback", () => {
+      expect(
+        reachableBaseUrl({ ...base, publicBaseUrl: tailscale, host: "localhost:8080" }, lan).companion,
+      ).toEqual({ url: "http://192.168.1.50:8080", source: "lan-address" });
+    });
+
+    it("keeps PUBLIC_ORIGIN for Companion on a hosted install — that is where everyone reaches it", () => {
+      expect(
+        reachableBaseUrl(
+          { ...base, publicBaseUrl: tailscale, publicOrigin: "https://live.example.org", host: "10.0.0.2:8080" },
+          lan,
+        ).companion,
+      ).toEqual({ url: "https://live.example.org", source: "public-origin" });
+    });
+
+    it("offers Companion nothing, not localhost, when only loopback answers", () => {
+      expect(
+        reachableBaseUrl({ ...base, publicBaseUrl: tailscale, host: "127.0.0.1:8080" }, () => null).companion,
+      ).toEqual({ url: null, source: null });
+    });
+
+    it("is the same address as the phone's when no Public base URL is set", () => {
+      const info = reachableBaseUrl({ ...base, host: "192.168.1.20:8080" }, lan);
+      expect(info.companion).toEqual({ url: info.url, source: info.source });
     });
   });
 

@@ -242,8 +242,16 @@ export interface DashboardState {
 export type BaseUrlSource = "public-base-url" | "public-origin" | "request-host" | "lan-address";
 
 export interface BaseUrlInfo {
+  /** The phone-facing address, Public base URL first: what fill links are built from. */
   url: string | null;
   source: BaseUrlSource | null;
+  /**
+   * The address for Companion's "Middleware base URL" (review item 16). Ranked the same way but
+   * never `public-base-url`: that is a phone's route in (a Tailscale name, a proxy), and Companion
+   * sits on the desk beside the server. So `public-origin` on a hosted install, else the request
+   * host or the LAN address. Both null when only loopback answers.
+   */
+  companion: { url: string | null; source: BaseUrlSource | null };
 }
 
 /**
