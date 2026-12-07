@@ -28,9 +28,15 @@ export function streamHandler(ctx: AppContext) {
     });
     res.flushHeaders?.();
 
+    // Nothing may be written once the response has ended or its socket is gone. Node reports a
+    // write after `end()` as an 'error' on the response, and with no listener that exits the
+    // process: the heartbeat or a change landing after a grace-mode cut did exactly that.
+    const gone = (): boolean => res.writableEnded || res.destroyed;
+
     let lastSignature: string | null = null;
     // `force` re-delivers the current state even when unchanged — the heartbeat (see above).
     const send = (force = false): void => {
+      if (gone()) return;
       const state = buildDashboardState(ctx.store, ctx.cache, ctx.runner, ctx.quota, ctx.fills);
       const signature = changeSignature(state);
       if (!force && signature === lastSignature) return;
@@ -41,21 +47,41 @@ export function streamHandler(ctx: AppContext) {
     send();
     // onChange passes no args, so real changes stay deduped by signature.
     const unsubscribe = ctx.events.onChange(() => send());
-    const heartbeat = setInterval(() => send(true), HEARTBEAT_MS);
+    const heartbeat = setInterval(() => {
+      // A client that has stopped reading is skipped until it drains. Each heartbeat is a full
+      // state frame, so queuing one every 25 s behind a stalled socket grows memory without bound
+      // and tells that client nothing it will read. A real change is still queued: it is news.
+      if (res.writableNeedDrain) return;
+      send(true);
+    }, HEARTBEAT_MS);
+
+    // Stops everything that writes. Run before ending the response and on any close, because a
+    // client that has stopped reading never closes: its socket holds the unflushed frames, so the
+    // close handler alone would leave the timer and the subscription writing into an ended stream.
+    let stopWatchingGrace: (() => void) | null = null;
+    const teardown = (): void => {
+      clearInterval(heartbeat);
+      unsubscribe();
+      stopWatchingGrace?.();
+    };
 
     // A stream admitted with no key, under grace mode, is ended the moment the key requirement is
     // turned on (issue 049). The guard runs once, at connect; without this a keyless integration
     // that connected in July would still be reading state in September, and the switch that
     // promised "stops working at once" would have stopped nothing that was already running.
-    const stopWatchingGrace = admittedTokenless(req)
-      ? ctx.auth.grace.onEnforced(() => res.end())
-      : null;
+    if (admittedTokenless(req)) {
+      stopWatchingGrace = ctx.auth.grace.onEnforced(() => {
+        teardown();
+        res.end();
+      });
+    }
 
+    // The response's own close fires however it ended: the client went away, or it was ended here
+    // and finished. The request's close is kept as well; teardown is safe to run twice.
+    res.on("close", teardown);
     req.on("close", () => {
-      clearInterval(heartbeat);
-      unsubscribe();
-      stopWatchingGrace?.();
-      res.end();
+      teardown();
+      if (!gone()) res.end();
     });
   };
 }

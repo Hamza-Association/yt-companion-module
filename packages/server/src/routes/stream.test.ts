@@ -1,18 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import http from "node:http";
+import net from "node:net";
 import type { Request, Response } from "express";
 import { HEARTBEAT_MS, streamHandler } from "./stream.js";
 import type { AppContext } from "./context.js";
 import { cacheSchema, type Store } from "../storage/schema.js";
 
+/** The marker the Companion guard leaves on a request it admitted with no key (auth/actor.ts). */
+const GRACE_RECORDED = Symbol.for("app.graceRecorded");
+
 /**
- * The SSE fallback's heartbeat (spec 2.3). A dashboard decides the picture may be old when no
- * state has arrived for 60 s, so the stream has to re-send state on a cadence it can observe —
- * a comment ping is invisible to an EventSource.
+ * A fake context whose state can be made to change (`healthMessage`) and whose grace switch can
+ * be flipped, so the stream's whole life — connect, change, heartbeat, cut, close — runs without
+ * a server.
  */
-function harness() {
-  const writes: string[] = [];
-  let onChange: (() => void) | null = null;
-  let onClose: (() => void) | null = null;
+function fakeContext() {
+  const listeners = new Set<() => void>();
+  const enforceWatchers = new Set<() => void>();
+  const live = { healthMessage: null as string | null };
   const ctx = {
     store: {
       get: () =>
@@ -26,39 +31,95 @@ function harness() {
     },
     cache: {
       snapshot: () =>
-        cacheSchema.parse({ status: { title: null, privacyStatus: null, isLive: false } }),
+        cacheSchema.parse({
+          status: { title: null, privacyStatus: null, isLive: false },
+          healthMessage: live.healthMessage,
+        }),
     },
     runner: { isBusy: () => false },
     quota: { snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }) },
     fills: { pending: () => null },
     events: {
       onChange: (fn: () => void) => {
-        onChange = fn;
-        return () => {
-          onChange = null;
-        };
+        listeners.add(fn);
+        return () => listeners.delete(fn);
       },
     },
-    auth: { grace: { onEnforced: () => () => {} } },
+    auth: {
+      grace: {
+        onEnforced: (fn: () => void) => {
+          enforceWatchers.add(fn);
+          return () => enforceWatchers.delete(fn);
+        },
+      },
+    },
   } as unknown as AppContext;
+  return {
+    ctx,
+    live,
+    listeners,
+    /** Emits a change, as StateEvents does: every subscriber, no arguments. */
+    change: () => {
+      for (const fn of [...listeners]) fn();
+    },
+    /** Turns the key requirement on, as AuthGrace.setEnforcing(true) does. */
+    enforce: () => {
+      for (const fn of [...enforceWatchers]) fn();
+    },
+  };
+}
+
+/**
+ * The SSE fallback's heartbeat (spec 2.3). A dashboard decides the picture may be old when no
+ * state has arrived for 60 s, so the stream has to re-send state on a cadence it can observe —
+ * a comment ping is invisible to an EventSource.
+ *
+ * The fake response behaves as Node's does where it matters: a write after `end()` is an error
+ * (Node emits ERR_STREAM_WRITE_AFTER_END, and with no listener the process exits), and
+ * `writableNeedDrain` says the client has stopped reading.
+ */
+function harness(opts: { tokenless?: boolean } = {}) {
+  const f = fakeContext();
+  const writes: string[] = [];
+  let onReqClose: (() => void) | null = null;
+  let onResClose: (() => void) | null = null;
   const req = {
     headers: {},
     on: (event: string, fn: () => void) => {
-      if (event === "close") onClose = fn;
+      if (event === "close") onReqClose = fn;
     },
+    ...(opts.tokenless ? { [GRACE_RECORDED]: true } : {}),
   } as unknown as Request;
   const res = {
+    writableEnded: false,
+    destroyed: false,
+    writableNeedDrain: false,
     writeHead: () => res,
     flushHeaders: () => {},
     write: (chunk: string) => {
+      if (res.writableEnded) {
+        throw Object.assign(new Error("write after end"), { code: "ERR_STREAM_WRITE_AFTER_END" });
+      }
       writes.push(chunk);
       return true;
     },
-    end: () => {},
-  } as unknown as Response;
-  streamHandler(ctx)(req, res);
+    end: () => {
+      res.writableEnded = true;
+    },
+    on: (event: string, fn: () => void) => {
+      if (event === "close") onResClose = fn;
+      return res;
+    },
+  };
+  streamHandler(f.ctx)(req, res as unknown as Response);
   const states = () => writes.filter((w) => w.startsWith("event: state")).length;
-  return { states, change: () => onChange?.(), close: () => onClose?.() };
+  return {
+    ...f,
+    res,
+    states,
+    close: () => onReqClose?.(),
+    resClose: () => onResClose?.(),
+  };
 }
 
 describe("GET /api/dashboard/stream heartbeat", () => {
@@ -96,5 +157,110 @@ describe("GET /api/dashboard/stream heartbeat", () => {
     h.close();
     vi.advanceTimersByTime(HEARTBEAT_MS * 3);
     expect(h.states()).toBe(1);
+  });
+});
+
+/**
+ * Review item 6. Grace mode ends a keyless stream with `res.end()`, but the heartbeat and the
+ * change subscription used to keep running. A client that is reading closes at once, and the
+ * close handler stopped them; a client that has stopped reading never closes, so the next write
+ * landed after the end and the process exited on ERR_STREAM_WRITE_AFTER_END.
+ */
+describe("a stream cut, closed, or not being read", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("stops writing once grace mode has ended a keyless stream, even if it never closes", () => {
+    const h = harness({ tokenless: true });
+    h.enforce();
+    expect(h.res.writableEnded).toBe(true);
+
+    h.live.healthMessage = "moved";
+    expect(() => h.change()).not.toThrow();
+    expect(() => vi.advanceTimersByTime(HEARTBEAT_MS * 3)).not.toThrow();
+    expect(h.states()).toBe(1);
+    // Torn down, not just muted: nothing is left subscribed to rebuild state for a dead stream.
+    expect(h.listeners.size).toBe(0);
+  });
+
+  it("tears down when the response closes, whichever side ended it", () => {
+    const h = harness();
+    h.resClose();
+    expect(h.listeners.size).toBe(0);
+    vi.advanceTimersByTime(HEARTBEAT_MS * 3);
+    expect(h.states()).toBe(1);
+  });
+
+  it("writes nothing to a response that has already ended or been destroyed", () => {
+    const h = harness();
+    h.res.destroyed = true;
+    h.live.healthMessage = "moved";
+    h.change();
+    vi.advanceTimersByTime(HEARTBEAT_MS);
+    expect(h.states()).toBe(1);
+    h.close();
+  });
+
+  it("skips the heartbeat while the client is not reading, and resumes once it drains", () => {
+    // Each heartbeat is a full state frame. Queuing one every 25 s for a client that reads
+    // nothing grows the server's memory without bound and tells that client nothing.
+    const h = harness();
+    h.res.writableNeedDrain = true;
+    vi.advanceTimersByTime(HEARTBEAT_MS * 2);
+    expect(h.states()).toBe(1);
+
+    h.res.writableNeedDrain = false;
+    vi.advanceTimersByTime(HEARTBEAT_MS);
+    expect(h.states()).toBe(2);
+    h.close();
+  });
+});
+
+/**
+ * The same crash over a real socket: a client that connects and stops reading, so the frames back
+ * up behind it and the response can never finish. Grace mode then ends the stream, and a change
+ * arrives. Before the fix that change was written after the end.
+ */
+describe("a keyless stream whose client has stalled (real socket)", () => {
+  it("ends without a write after the end", async () => {
+    const f = fakeContext();
+    // Big enough that the frame cannot fit in the kernel's socket buffers, so it backs up in the
+    // response and the stream stays open after `end()` — the only state in which the crash shows.
+    f.live.healthMessage = "x".repeat(16 * 1024 * 1024);
+    const errors: Error[] = [];
+    let captured: http.ServerResponse | null = null;
+    const handler = streamHandler(f.ctx);
+    const server = http.createServer((req, res) => {
+      captured = res;
+      // A listener turns Node's crash into something the test can assert on.
+      res.on("error", (err) => errors.push(err));
+      (req as unknown as Record<symbol, boolean>)[GRACE_RECORDED] = true;
+      handler(req as unknown as Request, res as unknown as Response);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address() as net.AddressInfo;
+    const sock = net.connect(port, "127.0.0.1");
+    await new Promise<void>((r) => sock.once("connect", () => r()));
+    sock.write(`GET /api/feedback/stream HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
+    sock.pause();
+    try {
+      await vi.waitFor(() => expect(captured?.writableNeedDrain).toBe(true));
+
+      f.enforce();
+      f.live.healthMessage = "y".repeat(1024);
+      f.change();
+      await new Promise((r) => setTimeout(r, 50));
+
+      expect(errors.map((e) => (e as NodeJS.ErrnoException).code)).toEqual([]);
+      expect(f.listeners.size).toBe(0);
+    } finally {
+      sock.destroy();
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
   });
 });
