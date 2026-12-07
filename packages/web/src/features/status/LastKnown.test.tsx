@@ -8,6 +8,7 @@ import type { Dashboard } from "../../app/dashboard.js";
 import { resetBroadcasts } from "../../lib/broadcastStore.js";
 import { clockTime } from "../../lib/liveness.js";
 import { WhatWillAir } from "../broadcasts/BroadcastList.js";
+import { SignalIn } from "../live/SignalIn.js";
 import { AirGlance, OnAirTally, TargetGlance } from "./readouts.js";
 import { StatusPanel } from "./StatusPanel.js";
 
@@ -84,10 +85,11 @@ describe("the top bar's readouts, last known", () => {
 });
 
 describe("the Status panel, last known", () => {
-  it("says the time in the banner and on each readout, with no green or red icon", () => {
+  it("says the time once, in the banner, marks each readout last known, with no green or red icon", () => {
     const { container } = show(<StatusPanel />, fakeDashboard({ state: onAir(), liveness: lost }));
     expect(screen.getByText(new RegExp(`Last known values, ${asOf}`))).toBeTruthy();
-    expect(screen.getAllByText(`· last known, ${asOf}`).length).toBeGreaterThanOrEqual(5);
+    expect(screen.getAllByText("· last known").length).toBeGreaterThanOrEqual(5);
+    expect(screen.queryByText(new RegExp(`· last known, ${asOf}`))).toBeNull();
     expect(container.querySelector("svg.text-success, svg.text-destructive")).toBeNull();
   });
 
@@ -126,5 +128,35 @@ describe("the verdict, last known", () => {
     expect(screen.getByText(/which viewers are watching/)).toBeTruthy();
     expect(container.querySelector("svg.lucide-circle-check")).toBeNull();
     expect(screen.getByText(/^Last known, as of \d{2}:\d{2}:\d{2}\.$/)).toBeTruthy();
+  });
+});
+
+describe("Signal in, last known", () => {
+  const read = Date.parse("2026-12-07T03:34:40Z");
+  const ingestion = {
+    streamId: "S1",
+    streamTitle: "OBS key",
+    streamStatus: "active",
+    healthStatus: "good",
+    issues: [],
+    checkedAt: new Date(read).toISOString(),
+    state: "receiving",
+    label: "Receiving video",
+    meaning: "YouTube is getting the encoder's video on this key right now.",
+    remedy: "Nothing to do — the encoder is through.",
+  } as const;
+
+  it("keeps the words of the reading pushed before contact was lost, not its green, and says when it was read", () => {
+    const { container } = show(<SignalIn />, fakeDashboard({ state: onAir({ ingestion }), liveness: lost }));
+    expect(screen.getByText("Receiving video")).toBeTruthy();
+    expect(container.querySelector(".text-success")).toBeNull();
+    expect(container.querySelector("svg.lucide-history")).toBeTruthy();
+    expect(screen.getByText(`· last known, as of ${clockTime(read)}`)).toBeTruthy();
+  });
+
+  it("is green again when contact returns", () => {
+    const { container } = show(<SignalIn />, fakeDashboard({ state: onAir({ ingestion }) }));
+    expect(container.querySelector(".text-success")).toBeTruthy();
+    expect(screen.queryByText(/last known/)).toBeNull();
   });
 });

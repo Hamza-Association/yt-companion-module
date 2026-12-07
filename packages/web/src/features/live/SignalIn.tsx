@@ -12,9 +12,10 @@ import { useDashboard } from "../../app/dashboard.js";
 import { useNow } from "../../hooks/use-now.js";
 import { useAnnouncement } from "../../lib/announcer.js";
 import { messageOf } from "../../lib/flash.js";
+import { asOfLabel } from "../../lib/lastKnown.js";
 import { isOutOfDate } from "../../lib/liveness.js";
 import { CHECK_HINT, SIGNAL_COST_NOTE, newerOf, readAgo } from "../../lib/signal.js";
-import { INGESTION_LOOK, TONE_TEXT, ToneIcon } from "../status/tone.js";
+import { INGESTION_LOOK, LastKnownIcon, TONE_TEXT, ToneIcon } from "../status/tone.js";
 
 /**
  * Signal in (spec 4.8): is the encoder's video reaching YouTube on the key? A different question
@@ -115,12 +116,22 @@ export function SignalIn() {
   );
 }
 
+/**
+ * One reading. While contact with the app is lost, the reading pushed before it keeps its words but
+ * not its colour: one neutral icon, and the time it was read (the same rule as the Status panel).
+ */
 function Reading({ reading, now, stale }: { reading: IngestionReadout; now: number; stale: boolean }) {
   const look = INGESTION_LOOK[reading.state];
+  const readAt = Date.parse(reading.checkedAt);
   return (
     <div className="grid gap-2">
-      <p className={cn("flex items-center gap-2 text-base font-semibold", TONE_TEXT[look.tone === "muted" ? "neutral" : look.tone])}>
-        <ToneIcon {...look} className="size-5" />
+      <p
+        className={cn(
+          "flex items-center gap-2 text-base font-semibold",
+          stale ? "text-foreground" : TONE_TEXT[look.tone === "muted" ? "neutral" : look.tone],
+        )}
+      >
+        {stale ? <LastKnownIcon className="size-5" /> : <ToneIcon {...look} className="size-5" />}
         {reading.label}
       </p>
       <p>{reading.meaning}</p>
@@ -137,7 +148,7 @@ function Reading({ reading, now, stale }: { reading: IngestionReadout; now: numb
       )}
       <p className="text-muted-foreground">
         <Bidi>{reading.streamTitle ?? reading.streamId}</Bidi> · {readAgo(reading.checkedAt, now)}
-        {stale && <span className="text-warning"> · last known</span>}
+        {stale && <span> · last known{Number.isNaN(readAt) ? "" : `, ${asOfLabel(readAt)}`}</span>}
       </p>
     </div>
   );

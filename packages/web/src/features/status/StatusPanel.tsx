@@ -61,7 +61,7 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
       <Readout label="On air" asOf={asOf}>
         {state.status.isLive ? (
           <>
-            <OnAirTally state={state} asOf={asOf} />
+            <OnAirTally state={state} asOf={asOf} timed={false} />
             <p className="mt-1.5">
               {state.status.title ? <Bidi className="block">{state.status.title}</Bidi> : "Title not read yet"}
             </p>
@@ -78,7 +78,7 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
       </Readout>
 
       {air && (
-        <Readout label="If OBS starts" asOf={airAt} explain={air.meaning}>
+        <Readout label="If OBS starts" asOf={airAt} bannerAt={asOf} explain={air.meaning}>
           <p className={cn("flex items-center gap-1.5 font-medium", urgent && "text-destructive")}>
             {airAt != null ? <LastKnownIcon /> : <ToneIcon {...AIR_LOOK[air.state]} />}
             <span
@@ -237,6 +237,7 @@ function privacyLabel(p: string | null): string {
 function Readout({
   label,
   asOf,
+  bannerAt,
   explain,
   explainLabel,
   children,
@@ -244,6 +245,12 @@ function Readout({
   label: string;
   /** While the value is only last known, the time it was true; else null. */
   asOf: number | null;
+  /**
+   * The time the banner above already gives, when there is one. The heading repeats a time only
+   * when it differs, as "If OBS starts" does when the channel was last read before contact was lost.
+   * Left out, the value's time is the banner's.
+   */
+  bannerAt?: number | null;
   explain?: string;
   explainLabel?: string;
   children: React.ReactNode;
@@ -252,7 +259,11 @@ function Readout({
   const heading = (
     <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
       {label}
-      {asOf != null && <span className="ml-1 normal-case tracking-normal text-warning">· last known, {asOfLabel(asOf)}</span>}
+      {asOf != null && (
+        <span className="ml-1 normal-case tracking-normal">
+          · last known{bannerAt !== undefined && bannerAt !== asOf ? `, ${asOfLabel(asOf)}` : ""}
+        </span>
+      )}
     </h3>
   );
   if (!explain) {

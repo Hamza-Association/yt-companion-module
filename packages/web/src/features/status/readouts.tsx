@@ -14,10 +14,13 @@ import { AIR_LOOK, LastKnownIcon, TARGET_LOOK, TONE_TEXT, ToneIcon } from "./ton
 export function OnAirTally({
   state,
   asOf = null,
+  timed = true,
   className,
 }: {
   state: DashboardState | null;
   asOf?: number | null;
+  /** Whether the badge itself says the time; off where a banner beside it already does. */
+  timed?: boolean;
   className?: string;
 }) {
   if (!state) {
@@ -48,7 +51,7 @@ export function OnAirTally({
         <LastKnownIcon className="size-3" />
       )}
       {term.badge}
-      {asOf != null && <span className="font-normal tracking-normal">· {asOfLabel(asOf)}</span>}
+      {asOf != null && timed && <span className="font-normal tracking-normal">· {asOfLabel(asOf)}</span>}
     </Badge>
   );
 }
