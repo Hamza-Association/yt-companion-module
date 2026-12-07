@@ -119,7 +119,12 @@
                 Revert the last action, on the broadcast it was made to. Empty
                 body. Returns <code>NO_UNDO_AVAILABLE</code> when there's
                 nothing to undo, and <code>UNDO_TARGET_CHANGED</code> (nothing
-                written) when another broadcast is the target now.
+                written) when another broadcast is the target now. A change
+                YouTube refused changed nothing, so it is not the one Undo
+                reverts: Undo reverts the change before it. Before anything is
+                live, Undo also takes back what the undone change would have
+                re-applied to a broadcast YouTube starts by itself, and adds
+                nothing of its own there.
               </p>
             </div>
           </div>

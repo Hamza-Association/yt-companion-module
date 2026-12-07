@@ -38,49 +38,6 @@ export const healthStatusSchema = z.enum(["ok", "degraded", "offline", "auth_err
 export type HealthStatus = z.infer<typeof healthStatusSchema>;
 
 /**
- * The owned metadata captured before the most recent change, so it can be restored via
- * /api/action/undo. Category is not captured (it lives on the video resource, not the
- * broadcast GET), so undo leaves category untouched.
- */
-export const undoSnapshotSchema = z.object({
-  payload: z.object({
-    title: z.string().optional(),
-    description: z.string().optional(),
-    privacyStatus: privacyStatusSchema.optional(),
-    streamBoundId: z.string().optional(),
-  }),
-  /** Title of the state being replaced — shown on the dashboard's undo affordance. */
-  label: z.string().nullable().default(null),
-  capturedAt: z.string(),
-  /**
-   * The broadcast this was read from — the one the change then wrote to. Undo lands only there:
-   * once something else is the target the point is refused, never applied to whatever resolves
-   * next (that turned a private test broadcast public with a show's privacy). Optional only so a
-   * store saved before this field still loads; a point without it is not undoable.
-   */
-  targetId: z.string().optional(),
-});
-export type UndoSnapshot = z.infer<typeof undoSnapshotSchema>;
-
-/**
- * A warning that the broadcast we are editing may not be the one that goes to air. Kept
- * separate from `health` on purpose: health answers "can we reach YouTube", this answers "are
- * we pointed at the right thing". A channel can be perfectly healthy and still ambiguous —
- * which is exactly the state that makes a pre-live title change silently do nothing.
- */
-export const targetConflictSchema = z.object({
-  code: z.enum([
-    "SHARED_STREAM_KEY",
-    "MULTIPLE_UPCOMING",
-    "TARGET_DRIFT",
-    "PINNED_TARGET_GONE",
-  ]),
-  message: z.string(),
-  ids: z.array(z.string()).prefault([]),
-});
-export type TargetConflict = z.infer<typeof targetConflictSchema>;
-
-/**
  * Metadata applied while idle, held so it can be re-applied if YouTube goes live on a
  * *different* broadcast than the one we wrote to.
  *
@@ -104,6 +61,71 @@ export const pendingMetadataSchema = z.object({
   capturedAt: z.string(),
 });
 export type PendingMetadata = z.infer<typeof pendingMetadataSchema>;
+
+/**
+ * The owned metadata captured before the most recent change, so it can be restored via
+ * /api/action/undo. Category is not captured (it lives on the video resource, not the
+ * broadcast GET), so undo leaves category untouched.
+ */
+export const undoSnapshotSchema = z.object({
+  payload: z.object({
+    title: z.string().optional(),
+    description: z.string().optional(),
+    privacyStatus: privacyStatusSchema.optional(),
+    streamBoundId: z.string().optional(),
+  }),
+  /** Title of the state being replaced — shown on the dashboard's undo affordance. */
+  label: z.string().nullable().default(null),
+  capturedAt: z.string(),
+  /**
+   * The broadcast this was read from — the one the change then wrote to. Undo lands only there:
+   * once something else is the target the point is refused, never applied to whatever resolves
+   * next (that turned a private test broadcast public with a show's privacy). Optional only so a
+   * store saved before this field still loads; a point without it is not undoable.
+   */
+  targetId: z.string().optional(),
+  /**
+   * That broadcast's title once the change landed — what the operator last saw it called, so a
+   * refused undo names it by that rather than by `label`, a title it no longer has. Null when
+   * the broadcast has no title.
+   */
+  targetTitle: z.string().nullable().optional(),
+  /**
+   * How the change moved the latch (`pendingMetadata`), when it ran while idle and moved it:
+   * what was latched before it (null for nothing), and the `capturedAt` of the latch it left
+   * (null when it left none). Undo puts `before` back — but only while the latch is still the
+   * one this change left; one a replay or a go-live has settled since stays settled. Undo never
+   * latches what it restores itself: that is a whole broadcast's state, privacy included, and
+   * replayed onto a broadcast YouTube auto-started it would land somewhere it was never set.
+   */
+  latch: z
+    .object({
+      before: pendingMetadataSchema.nullable(),
+      left: z.string().nullable(),
+    })
+    .optional(),
+});
+export type UndoSnapshot = z.infer<typeof undoSnapshotSchema>;
+/** How one change moved the latch — see `undoSnapshotSchema.latch`. */
+export type UndoLatch = NonNullable<UndoSnapshot["latch"]>;
+
+/**
+ * A warning that the broadcast we are editing may not be the one that goes to air. Kept
+ * separate from `health` on purpose: health answers "can we reach YouTube", this answers "are
+ * we pointed at the right thing". A channel can be perfectly healthy and still ambiguous —
+ * which is exactly the state that makes a pre-live title change silently do nothing.
+ */
+export const targetConflictSchema = z.object({
+  code: z.enum([
+    "SHARED_STREAM_KEY",
+    "MULTIPLE_UPCOMING",
+    "TARGET_DRIFT",
+    "PINNED_TARGET_GONE",
+  ]),
+  message: z.string(),
+  ids: z.array(z.string()).prefault([]),
+});
+export type TargetConflict = z.infer<typeof targetConflictSchema>;
 
 /**
  * What YouTube says it is seeing on one ingestion key, read from `liveStreams.list` (issue 059).

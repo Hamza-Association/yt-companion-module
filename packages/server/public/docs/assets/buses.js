@@ -48,7 +48,7 @@ window.BUSES = [
         desc:"Flip visibility mid-stream. Choose an explicit status, or leave it as <code>toggle</code> to swap private↔public. Does not re-apply the default category or re-bind the stream.",
         body:[ {k:"status", t:"select", opts:["(toggle)","public","unlisted","private"], hint:"(toggle) flips private↔public"} ] },
       { m:"POST", path:"/api/action/undo", cost:"live", auth:false,
-        desc:"Restore the title / description / privacy / stream binding captured before the last change — only ever on the broadcast that change was made to. Returns <code>NO_UNDO_AVAILABLE</code> if nothing has changed yet, and <code>UNDO_TARGET_CHANGED</code> (nothing written) if another broadcast is the target now; the state's <code>undo</code> is null while either holds.",
+        desc:"Restore the title / description / privacy / stream binding captured before the last change — only ever on the broadcast that change was made to. Returns <code>NO_UNDO_AVAILABLE</code> if nothing has changed yet, and <code>UNDO_TARGET_CHANGED</code> (nothing written) if another broadcast is the target now; the state's <code>undo</code> is null while either holds. A change YouTube refused is not the one undone: Undo reverts the change before it.",
         body:[] },
       { m:"POST", path:"/api/action/refresh", cost:"live", auth:false,
         desc:"Force an immediate cache refresh from YouTube instead of waiting for the poll interval.",

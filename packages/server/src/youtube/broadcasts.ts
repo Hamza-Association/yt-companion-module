@@ -2,7 +2,7 @@ import type { youtube_v3 } from "googleapis";
 import { AppError } from "../core/errors.js";
 import { mapYouTubeError } from "./client.js";
 import { BROADCAST_PARTS } from "./broadcastWrite.js";
-import { writeBroadcastWithCategory } from "./category.js";
+import { writeBroadcastWithCategory, type CategoryWriteHooks } from "./category.js";
 import type { BroadcastResource, ResolvedPlan } from "../core/resolve.js";
 
 // Dedupe noisy warnings across the 60s refresh loop — only log when the situation changes.
@@ -352,16 +352,20 @@ export async function getBroadcast(
  *      snippet.categoryId when a category was resolved (PRD-18); `videos.update` only when
  *      YouTube's answer shows the category did not land on the broadcast.
  *   2. liveBroadcasts.bind — bind the stream, if a streamBoundId was resolved.
+ *
+ * `hooks` hear each write as it lands (see {@link CategoryWriteHooks}), so a caller keeping an
+ * undo point learns what changed even when a later step — the bind — then fails.
  */
 export async function applyPlan(
   yt: youtube_v3.Youtube,
   plan: ResolvedPlan,
+  hooks: CategoryWriteHooks = {},
 ): Promise<void> {
   const broadcastId = plan.broadcast.id;
   if (!broadcastId)
     throw new AppError("NO_TARGET_FOUND", "Resolved broadcast has no id");
 
-  await writeBroadcastWithCategory(yt, plan.original, plan.broadcast, plan.categoryId);
+  await writeBroadcastWithCategory(yt, plan.original, plan.broadcast, plan.categoryId, hooks);
 
   if (plan.streamBoundId !== null) {
     await bindStream(yt, broadcastId, plan.streamBoundId);
