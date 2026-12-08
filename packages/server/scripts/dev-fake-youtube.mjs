@@ -279,12 +279,17 @@ const fakeYouTube = {
       const body = p.requestBody;
       const i = broadcasts.findIndex((b) => b.id === body.id);
       if (i < 0) throw apiError(404, "liveBroadcastNotFound");
-      // A PUT: what the body omits is gone, except the read-only parts YouTube keeps.
+      // A PUT: what the body omits is gone, except the read-only parts YouTube keeps, and the
+      // privacy, which the update reference says an omitted `status.privacyStatus` preserves.
       const prev = broadcasts[i];
       broadcasts[i] = {
         ...prev,
         snippet: { ...body.snippet, publishedAt: prev.snippet.publishedAt },
-        status: { ...body.status, lifeCycleStatus: prev.status.lifeCycleStatus },
+        status: {
+          privacyStatus: prev.status.privacyStatus,
+          ...body.status,
+          lifeCycleStatus: prev.status.lifeCycleStatus,
+        },
         contentDetails: { ...body.contentDetails, boundStreamId: prev.contentDetails.boundStreamId },
       };
       return { data: clone(broadcasts[i]) };

@@ -370,6 +370,37 @@
                   </td>
                 </tr>
                 <tr>
+                  <td><strong>Prepare and go</strong></td>
+                  <td>
+                    <code>Preset</code>, <code>Start time</code>, <code>Privacy</code>,
+                    <code>Ingestion key OBS pushes to</code>
+                  </td>
+                  <td>
+                    Makes sure tonight's show will air, then says on
+                    <code>$(ytmeta:go_state)</code> whether OBS may start. It uses the
+                    broadcast this app already prepared on the key, or makes one from the
+                    preset. A broadcast this app made for another show is
+                    <strong>set aside</strong>: its start is more than 3 hours ahead (like
+                    Sunday's, made early for its link) or more than 12 hours past (one that
+                    never aired). Its auto-start is turned off, so tonight's show cannot air
+                    on it. Its privacy, title, time and link stay the same, and
+                    <code>$(ytmeta:go_message)</code> names it, with its start in UTC. Its
+                    own press, within 3 hours of its start, turns auto-start back on.
+                    A key with a <code>Start time</code> (19:30, say) pressed again reuses
+                    the broadcast it made for that start.
+                    <strong>Otherwise, press within 3 hours of a show's start.</strong> An
+                    earlier press sets that show's own broadcast aside too and makes a new
+                    one, so the link you shared for it stops working. If YouTube will not
+                    let a broadcast be set aside, a press that would make a new one refuses
+                    before making or changing a broadcast (it may still tidy away this
+                    app's own old leftovers), and a press that reuses or wakes one fails. If
+                    setting aside fails after tonight's was made, the answer is
+                    <code>failed</code>, tonight's is kept with its auto-start off, and
+                    nothing airs until you fix it and press again. It never starts OBS
+                    itself.
+                  </td>
+                </tr>
+                <tr>
                   <td><strong>API master switch (kill switch): set / toggle</strong></td>
                   <td><em>set:</em> <code>API</code> (enabled / disabled); <em>toggle:</em> —</td>
                   <td>
