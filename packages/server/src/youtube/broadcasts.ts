@@ -145,7 +145,7 @@ function conflictAmong(
     if (sharing.length > 1) {
       return {
         code: "SHARED_STREAM_KEY",
-        message: `${sharing.length} upcoming broadcasts share one stream key. Only one will air, and edits may go to the other.`,
+        message: `${sharing.length} upcoming broadcasts share one stream key. Only one will air, and edits may go to the other. Delete the extra ones.`,
         ids: sharing.map((b) => b.id!).filter(Boolean),
       };
     }
@@ -153,7 +153,7 @@ function conflictAmong(
 
   return {
     code: "MULTIPLE_UPCOMING",
-    message: `${candidates.length} upcoming broadcasts. Edits go to “${isolate(chosen.snippet?.title ?? chosen.id)}”, which may not be the one you start.`,
+    message: `${candidates.length} upcoming broadcasts. Edits go to “${isolate(chosen.snippet?.title ?? chosen.id)}”, which may not be the one you start. Delete the extra ones.`,
     ids: candidates.map((b) => b.id!).filter(Boolean),
   };
 }
@@ -239,7 +239,7 @@ export async function resolveTarget(
     const gone: TargetConflict = {
       code: "PINNED_TARGET_GONE",
       message: fallback
-        ? `The broadcast you chose is gone. Edits now go to “${isolate(fallback.chosen.snippet?.title ?? fallback.chosen.id)}”, picked automatically.`
+        ? `The broadcast you chose is gone. Edits now go to “${isolate(fallback.chosen.snippet?.title ?? fallback.chosen.id)}”, picked automatically. Choose another on the Broadcasts page if that's wrong.`
         : "The broadcast you chose is gone, and no other broadcast is upcoming.",
       ids: [pinnedId, ...(fallback?.chosen.id ? [fallback.chosen.id] : [])],
     };

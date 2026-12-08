@@ -304,7 +304,7 @@ export const TARGET_GLOSSARY: Record<TargetKind, TargetTerm> = {
   },
   none: {
     label: "No broadcast",
-    meaning: "Nothing is on air or scheduled, so there is nothing to edit. Prepare a broadcast first.",
+    meaning: "Nothing is on air or scheduled, so there is nothing to edit. Prepare a broadcast on Schedule, or go live.",
   },
 };
 
