@@ -230,12 +230,36 @@ export type CompanionAddressCommit =
   | { kind: "invalid"; reason: string }
   | { kind: "save"; value: string | null };
 
-/** The server's own check, run first: a refused address is never sent, and the saved one stays. */
-export function companionAddressCommit(draft: string, saved: string | null): CompanionAddressCommit {
+/** Why the Companion address may not be this app's own address. */
+export const OWN_ADDRESS_REFUSAL = "That's this app's address. Enter Companion's.";
+
+/**
+ * The server's own check, run first: a refused address is never sent, and the saved one stays.
+ * `ownAddresses` are this app's addresses (the ones Companion and phones reach it on, and the
+ * page's own origin). Saving one of those is the commonest mix-up, so it is refused here too,
+ * compared as an origin. Anything in the list that is not a URL is ignored.
+ */
+export function companionAddressCommit(
+  draft: string,
+  saved: string | null,
+  ownAddresses: ReadonlyArray<string | null | undefined> = [],
+): CompanionAddressCommit {
   const parsed = parseCompanionAddress(draft);
   if (!parsed.ok) return { kind: "invalid", reason: parsed.reason };
   if (parsed.value === saved) return { kind: "unchanged" };
+  if (parsed.value !== null && ownAddresses.some((a) => originOf(a) === parsed.value)) {
+    return { kind: "invalid", reason: OWN_ADDRESS_REFUSAL };
+  }
   return { kind: "save", value: parsed.value };
+}
+
+function originOf(address: string | null | undefined): string | null {
+  if (!address) return null;
+  try {
+    return new URL(address).origin;
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------

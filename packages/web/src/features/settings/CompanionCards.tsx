@@ -234,8 +234,11 @@ function PresetLinkList({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
 
 /**
  * The Companion address (spec 4.16.9): where the fill page may send the operator back to after
- * applying. Admin only. Only an http(s) origin is saved; anything else is refused with the reason,
- * checked here first with the server's own rule, and the saved address is kept.
+ * applying, and where every fill-page refusal points (`COMPANION_ADDRESS_HELP`). Admin only. Saves
+ * when left, like the other Settings fields; empty clears. Only an http(s) origin is saved;
+ * anything else is refused with the reason, checked here first with the server's own rule, and the
+ * saved address is kept. This app's own address is named beside it, and refused as an answer: it
+ * is the commonest mix-up.
  */
 export function CompanionAddressCard({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
   const [saved, setSaved] = useState<string | null>(null);
@@ -253,7 +256,7 @@ export function CompanionAddressCard({ baseUrl }: { baseUrl: BaseUrlInfo | null 
   }, []);
 
   const commit = async (draft: string): Promise<CommitResult> => {
-    const c = companionAddressCommit(draft, saved);
+    const c = companionAddressCommit(draft, saved, [baseUrl?.companion.url, baseUrl?.url, window.location.origin]);
     if (c.kind === "unchanged") return { ok: true, saved: saved ?? "" };
     if (c.kind === "invalid") return { ok: false, error: c.reason };
     try {
@@ -267,8 +270,37 @@ export function CompanionAddressCard({ baseUrl }: { baseUrl: BaseUrlInfo | null 
     }
   };
 
+  // The address Companion reaches this app on; the phones' one if that is all there is.
+  const ownAddress = baseUrl?.companion.url ?? baseUrl?.url ?? null;
+
   return (
-    <SectionCard id="companion-address" description="Your Companion's web address. The fill page returns there after applying.">
+    <SectionCard
+      id="companion-address"
+      description={
+        <>
+          <p>
+            Only needed if you open Companion by a domain name, like{" "}
+            <code dir="ltr" className="font-mono text-xs">
+              http://companion.example.org:8000
+            </code>
+            . Local and LAN addresses work without it.
+          </p>
+          <p className="mt-1">
+            Enter Companion's address, not this app's
+            {ownAddress && (
+              <>
+                {" ("}
+                <code dir="ltr" className="font-mono text-xs">
+                  {ownAddress}
+                </code>
+                {")"}
+              </>
+            )}
+            .
+          </p>
+        </>
+      }
+    >
       {readError && !loaded ? (
         <InlineError>Couldn't read the Companion address. {readError}</InlineError>
       ) : (
@@ -279,39 +311,15 @@ export function CompanionAddressCard({ baseUrl }: { baseUrl: BaseUrlInfo | null 
           saved={saved ?? ""}
           disabled={!loaded}
           placeholder="http://companion.local:8000"
-          description="Optional. Just the address, like the example. Saves when you leave the field."
+          description="Saves when you leave the field. Clear it to remove the address."
           onCommit={commit}
         />
       )}
       {loaded && (
-        <p className="text-muted-foreground">
-          Saved: {saved ? <span className="font-mono text-xs text-foreground" dir="ltr">{saved}</span> : "none"}
+        <p className="text-xs text-muted-foreground">
+          Saved: {saved ? <span className="font-mono text-xs text-foreground" dir="ltr">{saved}</span> : "Not set"}
         </p>
       )}
-      <p className="text-muted-foreground">
-        Needed only if you open Companion by a name such as companion.hamzacami.org. Local addresses (localhost, 192.168…,
-        *.local) work without it.
-      </p>
-      <p className="text-muted-foreground">
-        This is Companion's address, not this app's.{" "}
-        {baseUrl?.companion.url ? (
-          <>
-            Companion reaches this app at{" "}
-            <span dir="ltr" className="font-mono text-xs text-foreground">
-              {baseUrl.companion.url}
-            </span>{" "}
-            (see{" "}
-            <SectionLink to="companion-setup">Companion setup</SectionLink>
-            ).
-          </>
-        ) : (
-          <>
-            This app's own address is under{" "}
-            <SectionLink to="companion-setup">Companion setup</SectionLink>
-            .
-          </>
-        )}
-      </p>
     </SectionCard>
   );
 }
