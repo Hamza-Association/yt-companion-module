@@ -15,6 +15,7 @@ import { FillRequests } from "../core/fillRequests.js";
 import { mountApiRoutes, mountAuditTrail, mountBootRoutes } from "../app.js";
 import { AuditLog } from "../audit/log.js";
 import { attachStateSocket } from "./socket.js";
+import { HEARTBEAT_MS } from "./stream.js";
 import WebSocket from "ws";
 import type { AppContext } from "./context.js";
 import { Auth, SESSION_COOKIE } from "../auth/actor.js";
@@ -562,6 +563,188 @@ describe("dual-alias guarantee: /api/action/* and /api/dashboard/action/* are th
       expect(res.status, route).toBe(200);
       expect(res.body.success, route).toBe(true);
     }
+  });
+});
+
+/**
+ * The target precondition (review item 2) through the real route table. Kept to the envelope
+ * every action uses — HTTP 200, `success:false`, the code in the body (PRD §7) — rather than a
+ * 409, because the same router answers Companion, whose contract is that it never branches on
+ * status codes.
+ */
+describe("action routes: the target precondition (expectTargetId)", () => {
+  const refusal = {
+    success: false,
+    error: { code: "TARGET_CHANGED", message: "The target changed \u2014 check and press again." },
+  };
+
+  it("refuses preset, update and privacy aimed at another broadcast, on both bases, writing nothing", async () => {
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "unlisted" });
+    const bodies: Record<string, Record<string, unknown>> = {
+      "/preset": { presetId: id },
+      "/update": { title: "Should not land" },
+      "/privacy": { status: "unlisted" },
+    };
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      for (const [route, body] of Object.entries(bodies)) {
+        const res = await call("POST", `${base}${route}`, { ...body, expectTargetId: "not-bc1" });
+        expect(res.status, `${base}${route}`).toBe(200);
+        expect(res.body, `${base}${route}`).toEqual(refusal);
+      }
+    }
+    expect(h.state.broadcast).toEqual(liveBroadcast());
+    expect((await call("POST", "/api/action/undo")).body.error.code).toBe("NO_UNDO_AVAILABLE");
+  });
+
+  it("goes ahead when the expected broadcast is still the target", async () => {
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "unlisted" });
+    const preset = await call("POST", "/api/dashboard/action/preset", { presetId: id, expectTargetId: "bc1" });
+    expect(preset.body).toMatchObject({ success: true, target: { id: "bc1" } });
+    const update = await call("POST", "/api/dashboard/action/update", { title: "Landed", expectTargetId: "bc1" });
+    expect(update.body).toMatchObject({ success: true, status: { title: "Landed" } });
+    const privacy = await call("POST", "/api/dashboard/action/privacy", { status: "private", expectTargetId: "bc1" });
+    expect(privacy.body).toMatchObject({ success: true, status: { privacyStatus: "private" } });
+    expect(h.state.broadcast?.snippet?.title).toBe("Landed");
+  });
+
+  it("never passes the expectation on as metadata", async () => {
+    // The update body is otherwise handed to the runner as the payload; the precondition is not a
+    // field of the broadcast and must not reach the write.
+    await call("POST", "/api/dashboard/action/update", { title: "Landed", expectTargetId: "bc1" });
+    expect(JSON.stringify(h.state.broadcast)).not.toContain("expectTargetId");
+  });
+
+  it("goes ahead as before when no expectation is sent", async () => {
+    const res = await call("POST", "/api/dashboard/action/update", { title: "Plain" });
+    expect(res.body).toMatchObject({ success: true, status: { title: "Plain" } });
+  });
+
+  it("refuses an undo aimed at another broadcast, on both bases, writing nothing", async () => {
+    // Undo can put a broadcast back to public, so it takes the same precondition (second review
+    // of #85). The undo point stays for the press that names the right broadcast.
+    await call("POST", "/api/dashboard/action/update", { title: "Landed" });
+    const before = structuredClone(h.state.broadcast);
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      const res = await call("POST", `${base}/undo`, { expectTargetId: "not-bc1" });
+      expect(res.status, base).toBe(200);
+      expect(res.body, base).toEqual(refusal);
+    }
+    expect(h.state.broadcast).toEqual(before);
+    expect((await call("GET", "/api/dashboard/state")).body.undo).not.toBeNull();
+  });
+
+  it("undoes when the expected broadcast is still the target, on both bases", async () => {
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      await call("POST", "/api/dashboard/action/update", { title: `Landed via ${base}` });
+      const res = await call("POST", `${base}/undo`, { expectTargetId: "bc1" });
+      expect(res.body, base).toMatchObject({ success: true, target: { id: "bc1" } });
+      expect(h.state.broadcast?.snippet?.title, base).not.toBe(`Landed via ${base}`);
+    }
+  });
+
+  it("undoes as before with an empty body, with no body, and without an expectation", async () => {
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      await call("POST", "/api/dashboard/action/update", { title: "One" });
+      expect((await call("POST", `${base}/undo`, {})).body.success, `${base} {}`).toBe(true);
+      await call("POST", "/api/dashboard/action/update", { title: "Two" });
+      expect((await call("POST", `${base}/undo`)).body.success, `${base} no body`).toBe(true);
+    }
+  });
+
+  it("takes expectTargetId: null as 'no target expected', refusing all four actions on both bases", async () => {
+    // Belt and braces for a dashboard that showed no broadcast (recheck of #85): a target that
+    // resolves since is not the one it meant. Absent still means no check.
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "unlisted" });
+    await call("POST", "/api/action/update", { title: "Undo point" });
+    const before = structuredClone(h.state.broadcast);
+    const bodies: Record<string, Record<string, unknown>> = {
+      "/preset": { presetId: id },
+      "/update": { title: "Should not land" },
+      "/privacy": { status: "private" },
+      "/undo": {},
+    };
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      for (const [route, body] of Object.entries(bodies)) {
+        const res = await call("POST", `${base}${route}`, { ...body, expectTargetId: null });
+        expect(res.status, `${base}${route}`).toBe(200);
+        expect(res.body, `${base}${route}`).toEqual(refusal);
+      }
+    }
+    expect(h.state.broadcast).toEqual(before);
+  });
+
+  it("still answers NO_TARGET_FOUND, writing nothing, when null was expected and none resolves", async () => {
+    h.state.broadcast = null;
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      const res = await call("POST", `${base}/update`, { title: "x", expectTargetId: null });
+      expect(res.status, base).toBe(200);
+      expect(res.body.error.code, base).toBe("NO_TARGET_FOUND");
+    }
+    expect(h.state.broadcast).toBeNull();
+  });
+
+  it("refuses an undo whose point is not the one the caller saw, on both bases, writing nothing", async () => {
+    // expectUndoAt is the `capturedAt` of the point the dashboard showed (recheck of #85).
+    const undoChanged = {
+      success: false,
+      error: {
+        code: "UNDO_CHANGED",
+        message: "Undo now points at a newer change — check what it would undo and press again.",
+      },
+    };
+    await call("POST", "/api/dashboard/action/update", { title: "Landed" });
+    const shown = (await call("GET", "/api/dashboard/state")).body.undo.capturedAt as string;
+    const before = structuredClone(h.state.broadcast);
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      const res = await call("POST", `${base}/undo`, { expectUndoAt: "2026-01-01T00:00:00.000Z" });
+      expect(res.status, base).toBe(200);
+      expect(res.body, base).toEqual(undoChanged);
+    }
+    expect(h.state.broadcast).toEqual(before);
+
+    for (const base of ["/api/dashboard/action", "/api/action"]) {
+      await call("POST", "/api/dashboard/action/update", { title: `Landed via ${base}` });
+      const current = (await call("GET", "/api/dashboard/state")).body.undo.capturedAt as string;
+      expect(current, base).not.toBe(shown);
+      const res = await call("POST", `${base}/undo`, { expectTargetId: "bc1", expectUndoAt: current });
+      expect(res.body, base).toMatchObject({ success: true, target: { id: "bc1" } });
+    }
+  });
+
+  it("rejects an empty undo point expectation as a malformed body", async () => {
+    await call("POST", "/api/dashboard/action/update", { title: "Landed" });
+    const res = await call("POST", "/api/dashboard/action/undo", { expectUndoAt: "" });
+    expect(res.status).toBe(200);
+    expect(res.body.error.code).toBe("INVALID_REQUEST");
+    expect(h.state.broadcast?.snippet?.title).toBe("Landed");
+  });
+
+  it("rejects an empty undo expectation as a malformed body", async () => {
+    await call("POST", "/api/dashboard/action/update", { title: "Landed" });
+    const res = await call("POST", "/api/dashboard/action/undo", { expectTargetId: "" });
+    expect(res.status).toBe(200);
+    expect(res.body.error.code).toBe("INVALID_REQUEST");
+    expect(h.state.broadcast?.snippet?.title).toBe("Landed");
+  });
+
+  it("rejects an empty expectation as a malformed body", async () => {
+    const res = await call("POST", "/api/dashboard/action/update", { title: "x", expectTargetId: "" });
+    expect(res.status).toBe(200);
+    expect(res.body.error.code).toBe("INVALID_REQUEST");
+  });
+
+  it("brings the dashboard state onto the new target after a refusal", async () => {
+    await call("POST", "/api/action/refresh");
+    expect((await call("GET", "/api/dashboard/state")).body.status.broadcastId).toBe("bc1");
+    // YouTube now airs another broadcast; the dashboard still shows bc1 and says so.
+    h.state.broadcast = { ...liveBroadcast(), id: "bc2", snippet: { title: "Minted", description: "" } };
+
+    const res = await call("POST", "/api/dashboard/action/update", { title: "x", expectTargetId: "bc1" });
+    expect(res.body.error.code).toBe("TARGET_CHANGED");
+    await expect
+      .poll(async () => (await call("GET", "/api/dashboard/state")).body.status.broadcastId)
+      .toBe("bc2");
+    expect(h.state.broadcast?.snippet?.title).toBe("Minted");
   });
 });
 
@@ -1212,6 +1395,71 @@ describe("state push socket", () => {
     ws.close();
     // Without the close teardown the subscription (and its heartbeat) leaks for the process life.
     await vi.waitFor(() => expect(h.events.listenerCount("change")).toBe(before), WAIT);
+  });
+});
+
+/** Opens an SSE stream and buffers its text, so a test can count events and pings. */
+async function openEventStream(route: string) {
+  const ac = new AbortController();
+  const res = await fetch(`${h.url}${route}`, { signal: ac.signal });
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let done = false;
+  void (async () => {
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        text += decoder.decode(chunk.value, { stream: true });
+      }
+    } catch {
+      // aborted
+    }
+    done = true;
+  })();
+  const count = (marker: string) => text.split("\n").filter((l) => l.startsWith(marker)).length;
+  return {
+    states: () => count("event: state"),
+    pings: () => count(": ping"),
+    isDone: () => done,
+    close: () => ac.abort(),
+  };
+}
+
+/**
+ * Which stream re-sends state on its heartbeat (review item 15). The dashboard's does, so a quiet
+ * channel and a dead server look different (spec 2.3); the Companion-facing one is documented as
+ * one event per change, so its heartbeat stays a comment. Only the interval timer is faked: the
+ * sockets and every other timer stay real.
+ */
+describe("SSE heartbeats, by stream", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("re-sends state on the dashboard stream and only pings on the feedback stream", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const dashboard = await openEventStream("/api/dashboard/stream");
+    const feedback = await openEventStream("/api/feedback/stream");
+    try {
+      await vi.waitFor(() => {
+        expect(dashboard.states()).toBe(1);
+        expect(feedback.states()).toBe(1);
+      });
+
+      vi.advanceTimersByTime(HEARTBEAT_MS);
+
+      await vi.waitFor(() => {
+        expect(dashboard.states()).toBe(2);
+        expect(feedback.pings()).toBe(1);
+      });
+      expect(feedback.states()).toBe(1);
+      expect(dashboard.pings()).toBe(0);
+    } finally {
+      dashboard.close();
+      feedback.close();
+    }
   });
 });
 

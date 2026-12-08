@@ -8,6 +8,7 @@
  * Sending only what moved is what keeps the cost line honest.
  */
 import type { BroadcastEditRequest, BroadcastEditView, PrivacyStatus } from "../api.js";
+import type { FieldStatus } from "./dateTimeField.js";
 import { isoToLocalInput, localInputToIso } from "./prepareForm.js";
 
 /** The form's own state — strings and booleans, in the shapes the controls hold them in. */
@@ -116,15 +117,48 @@ export function describeEditCost(edit: BroadcastEditRequest): string {
   const touchesBroadcast = Object.keys(edit).some((k) => k !== "streamId");
   const withCategory = edit.category !== undefined && edit.category !== null;
   let units = 1;
-  const parts: string[] = ["read the broadcast"];
-  if (touchesBroadcast) {
-    units += 1;
-    parts.push(withCategory ? "write it back whole with the category" : "write it back whole");
-  }
-  if (edit.streamId !== undefined) {
-    units += 1;
-    parts.push("rebind the key");
-  }
-  const fallback = withCategory ? " (51 more if YouTube needs the category set on the video instead)" : "";
-  return `Costs ${units} of the day's 10,000 quota units — ${parts.join(", ")}${fallback}.`;
+  if (touchesBroadcast) units += 1;
+  if (edit.streamId !== undefined) units += 1;
+  const fallback = withCategory ? ` (${units + 51} at most, with a category)` : "";
+  return `Uses ${units} of the day's 10,000 quota units${fallback}.`;
+}
+
+/** The line before the press: nothing yet, or what Save will spend (spec 4.4, exact). */
+export function editCostLine(edit: BroadcastEditRequest): string {
+  return Object.keys(edit).length === 0 ? "Nothing has changed yet." : describeEditCost(edit);
+}
+
+/** The seven yes/no settings of "How it runs" (spec 4.4), in order, in the operator's words. */
+export const RUN_SETTINGS: ReadonlyArray<{ flag: (typeof FLAGS)[number]; label: string }> = [
+  { flag: "enableAutoStart", label: "Start when the encoder starts" },
+  { flag: "enableAutoStop", label: "Stop when the encoder stops" },
+  { flag: "recordFromStart", label: "Record from the start" },
+  { flag: "enableDvr", label: "Let viewers rewind (DVR)" },
+  { flag: "enableClosedCaptions", label: "Accept closed captions" },
+  { flag: "enableEmbed", label: "Allow embedding on other sites" },
+  { flag: "enableMonitorStream", label: "Preview in Studio before it airs" },
+];
+
+/** An edit that turns a broadcast public: the dashboard asks before it goes. */
+export function makesPublic(edit: BroadcastEditRequest): boolean {
+  return edit.privacyStatus === "public";
+}
+
+/**
+ * Why Save cannot be pressed yet, or null (spec 4.4). Half a time is refused rather than read as
+ * "no time": an end left half-typed would otherwise be sent as a removed end.
+ */
+export function saveBlocker(s: {
+  diff: BroadcastEditRequest;
+  form: EditFormValues;
+  saving: boolean;
+  startStatus: FieldStatus;
+  endStatus: FieldStatus;
+}): string | null {
+  if (s.saving) return "Saving…";
+  if (s.form.title.trim() === "") return "A broadcast needs a title.";
+  if (s.startStatus === "partial") return "The start needs both a day and a time.";
+  if (s.endStatus === "partial") return "Finish the end time, or clear it.";
+  if (Object.keys(s.diff).length === 0) return "Nothing has changed yet.";
+  return null;
 }

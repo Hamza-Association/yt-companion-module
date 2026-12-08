@@ -373,7 +373,9 @@ const cache = new StateCache(
   logger,
 );
 const runner = new ActionRunner(yt, store, cache, events, logger);
-cache.setReplayHandler((/** @type {any} */ pending) => runner.replayPending(pending));
+cache.setReplayHandler((/** @type {any} */ pending, /** @type {string} */ targetId) =>
+  runner.replayPending(pending, targetId),
+);
 const fills = new FillRequests(events);
 const ctx = {
   store,
@@ -393,6 +395,8 @@ const app = express();
 // Same order as server.ts: the cross-site guard first, then the body parser and the audit trail.
 mountCrossSiteGuard(app, auth);
 app.use(express.json());
+// Same order as server.ts: the cross-site guard first, then the audit trail.
+mountCrossSiteGuard(app, auth);
 mountAuditTrail(app, { audit, auth });
 mountBootRoutes(app, {
   auth,

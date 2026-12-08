@@ -1,5 +1,5 @@
 import type { JsonStore } from "../storage/jsonStore.js";
-import type { StateCache } from "./stateCache.js";
+import { latchArmed, type StateCache } from "./stateCache.js";
 import type { ActionRunner } from "./actionRunner.js";
 import type { QuotaTracker } from "./quota.js";
 import type { FillRequests } from "./fillRequests.js";
@@ -47,6 +47,15 @@ export function buildDashboardState(
     // ready?" can ride every push instead of being a button somebody has to remember to press.
     prepared: summarizePrepared(store.get().preparedBroadcasts, Date.now()),
     air: airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt),
+    // The latch, read with the replay's own lifetime, so "a title is waiting to land" means
+    // exactly what would land it: applied while idle, still fresh enough to replay (six hours),
+    // with the switch on and nothing yet on air (spec 5.6, trigger 3). Not the 30-minute fast-probe
+    // window: past it the latch still replays, only the server looks less often (review item 14).
+    armed: latchArmed({
+      cache: c,
+      apiEnabled: store.get().service.apiEnabled,
+      now: Date.now(),
+    }),
   };
 }
 
@@ -79,13 +88,24 @@ export function airReadout(
  *
  * Judged against the target the cache last resolved; the runner checks again against a fresh
  * resolve when Undo is pressed, so a readout one refresh behind can never write to the wrong one.
+ *
+ * `privacy` is the privacy the point will write: undo restores privacy with the rest of the owned
+ * fields (core/actionRunner.ts snapshotOf), so on a broadcast that is private now it can make it
+ * public, and the dashboard says so before the press (review item 4). It is the point's captured
+ * privacy, null only when the point captured none (an out-of-enum value is dropped at capture).
+ * It is not compared with the cached current privacy: that can be stale, and a null meaning both
+ * "the same as now" and "none captured" left the dashboard unable to tell an undo that writes
+ * public from one that writes nothing (second review of #85).
+ *
+ * No entry in changeSignature: it is a pure function of the undo point, which `capturedAt`
+ * identifies, and of the target id, which the signature already carries.
  */
 export function undoReadout(
   c: Pick<CacheState, "undoSnapshot" | "status">,
 ): DashboardState["undo"] {
   const point = c.undoSnapshot;
   if (!point?.targetId || point.targetId !== c.status.broadcastId) return null;
-  return { label: point.label, capturedAt: point.capturedAt };
+  return { label: point.label, capturedAt: point.capturedAt, privacy: point.payload.privacyStatus ?? null };
 }
 
 /**
@@ -171,5 +191,8 @@ export function changeSignature(s: DashboardState): string {
     s.air
       ? [s.air.state, s.air.id, s.air.title, s.air.leftovers?.map((l) => [l.id, l.title, l.privacyStatus]) ?? null]
       : null,
+    // Arming and disarming change whether "Nothing will air" is urgent on the dashboard, so they
+    // push on their own rather than waiting for something else to move.
+    s.armed,
   ]);
 }

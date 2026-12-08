@@ -153,8 +153,15 @@ export interface DashboardState {
   /**
    * What Undo would revert, or null when pressing it would be refused: nothing to undo, or the
    * change was made to a broadcast that is no longer the target (undo only lands there).
+   * `label` is the title it would put back.
+   *
+   * `privacy` is the privacy the undo point will write, so the dashboard can say before the press
+   * that undoing makes the broadcast public (review item 4). Null only when the undo point
+   * captured none, in which case undo leaves privacy alone. Named even when it equals the cached
+   * current privacy: the cache can be stale, so whether undo changes anything is the dashboard's
+   * call, not a null that would also mean "none captured".
    */
-  undo: { label: string | null; capturedAt: string } | null;
+  undo: { label: string | null; capturedAt: string; privacy: PrivacyStatus | null } | null;
   /** Master API switch — false means the middleware is making no YouTube calls (PRD kill-switch). */
   apiEnabled: boolean;
   /** Unclaimed fill request from a Companion key, or null. Rides the same push as everything else. */
@@ -209,6 +216,47 @@ export interface DashboardState {
    * the first refresh has read the channel, and while the API switch is off.
    */
   air: AirReadout | null;
+  /**
+   * A title is waiting to land (the "armed" latch): a preset or ad-hoc update was applied while
+   * nothing was on air, and the app will re-apply it to the broadcast that goes live. True for as
+   * long as the latch would still replay (six hours from the apply), not only the first 30
+   * minutes in which the server probes fast for it, and never while the API switch is off or
+   * something is already on air.
+   *
+   * Pushed so the dashboard can tell an operator who is about to go live that nothing will air
+   * (spec 5.6, trigger 3) — the latch otherwise lived only inside the server.
+   */
+  armed: boolean;
+}
+
+/**
+ * Where other machines reach this app: Companion's "Middleware base URL", and the phone that opens
+ * a fill link (spec 7.1). `GET /api/dashboard/base-url`.
+ *
+ * - `public-base-url`: the Public base URL set under Phone push.
+ * - `public-origin`: `PUBLIC_ORIGIN` on a hosted install.
+ * - `request-host`: the address this request reached the server on, when it is not loopback.
+ * - `lan-address`: the request came over loopback (the desktop window), so the machine's LAN IPv4
+ *   stands in, keeping the port.
+ *
+ * `url` is null when no other machine can reach it: loopback only, and no LAN address detected.
+ * A `localhost` link is never offered in its place.
+ */
+export type BaseUrlSource = "public-base-url" | "public-origin" | "request-host" | "lan-address";
+
+export interface BaseUrlInfo {
+  /** The phone-facing address, Public base URL first: what fill links are built from. */
+  url: string | null;
+  source: BaseUrlSource | null;
+  /**
+   * The address for Companion's "Middleware base URL" (review item 16). Ranked the same way but
+   * never `public-base-url`: that is a phone's route in (a Tailscale name, a proxy), and Companion
+   * sits on the desk beside the server. So `public-origin` on a hosted install, else the request
+   * host or the LAN address. A request host that is loopback, or the Public base URL's own host
+   * (the dashboard opened over that route), gives the LAN address. Both null when only loopback
+   * answers.
+   */
+  companion: { url: string | null; source: BaseUrlSource | null };
 }
 
 /**
@@ -661,6 +709,13 @@ export interface BroadcastListing {
    * interval, and the cost of doing that should be visible before someone does.
    */
   quotaUnits: number;
+  /**
+   * When this listing's YouTube reads came back: ISO 8601, on the server's clock. Stamped after
+   * the reads, as `DashboardState.lastRefreshedAt` is, so the dashboard can compare the two on the
+   * server's clock alone (never the browser's) and tell whether a pushed `air` answer is newer
+   * than the one this listing carries.
+   */
+  readAt: string;
 }
 
 

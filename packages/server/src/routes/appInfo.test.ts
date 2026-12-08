@@ -134,7 +134,7 @@ describe("POST /api/dashboard/app/update/check", () => {
     const url = await boot();
     const { status, body } = await call(`${url}/api/dashboard/app/update/check`, "POST");
     expect(status).toBe(409);
-    expect(body.error.message).toMatch(/does not update itself/i);
+    expect(body.error).toEqual({ code: "UPDATE_UNSUPPORTED", message: expect.stringMatching(/does not update itself/i) });
   });
 });
 
@@ -185,13 +185,32 @@ describe("POST /api/dashboard/app/update/install", () => {
     const url = await boot({ updates });
     const { status, body } = await call(`${url}/api/dashboard/app/update/install`, "POST");
     expect(status).toBe(409);
-    expect(body.error.message).toMatch(/no update is staged/i);
+    expect(body.error).toEqual({ code: "NO_UPDATE_STAGED", message: expect.stringMatching(/no downloaded update/i) });
   });
 
   it("refuses on a host with no updater at all", async () => {
     const url = await boot();
     const { status, body } = await call(`${url}/api/dashboard/app/update/install`, "POST");
     expect(status).toBe(409);
-    expect(body.error.message).toMatch(/does not update itself/i);
+    expect(body.error).toEqual({ code: "UPDATE_UNSUPPORTED", message: expect.stringMatching(/does not update itself/i) });
+  });
+});
+
+// Spec 5.9: every update refusal reaches the operator as a sentence, so every one answers in the
+// standard error body the dashboard reads — never a bare string it cannot.
+describe("update route refusals use the standard error body", () => {
+  it("answers a failed check with a code and a sentence", async () => {
+    const updates: UpdateHost = {
+      getState: () => ({ status: "idle" }),
+      installAndRestart: () => false,
+      check: async () => {
+        throw new Error("feed unreachable");
+      },
+    };
+    const url = await boot({ updates });
+    const { status, body } = await call(`${url}/api/dashboard/app/update/check`, "POST");
+    expect(status).toBe(500);
+    expect(body.error.code).toBe("UPDATE_CHECK_FAILED");
+    expect(body.error.message).toMatch(/could not check for updates/i);
   });
 });

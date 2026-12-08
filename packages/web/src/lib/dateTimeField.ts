@@ -75,10 +75,77 @@ export function isPastStart(value: string, now: Date): boolean {
 
 /** The zone the control reads against. Takes the name so a test does not depend on the machine. */
 export function timeZoneHint(zone: string | undefined): string {
-  return zone ? `Your own clock — ${zone}.` : "Your own clock.";
+  return zone ? `Your time zone: ${zone}.` : "Your local time.";
 }
 
 /** What the browser says the operator's zone is, where it will say. */
 export function browserTimeZone(): string | undefined {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+}
+
+/**
+ * A typed time of day, read as `HH:MM` on a 24-hour clock, or null when it is not one.
+ *
+ * The time half is typed rather than picked from the browser's own time control, because that
+ * control shows AM and PM wherever the browser's locale does, and a mosque timetable is written in
+ * 24-hour time. A phone's number pad often has no colon, so the bare digits are enough ("1930",
+ * "930", "19"). A trailing am or pm is honoured rather than refused, so "7:30 pm" cannot be read
+ * as the morning.
+ */
+export function parseTimeOfDay(text: string): string | null {
+  const m = /^(\d{1,2})(?:[:.h ]?(\d{2}))?\s*(am|pm)?$/i.exec(text.trim());
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = m[2] === undefined ? 0 : Number(m[2]);
+  const meridiem = m[3]?.toLowerCase();
+  if (meridiem) {
+    if (h < 1 || h > 12) return null;
+    h = (h % 12) + (meridiem === "pm" ? 12 : 0);
+  }
+  if (h > 23 || min > 59) return null;
+  return `${pad(h)}:${pad(min)}`;
+}
+
+/** Whether a field holds a whole value, nothing, or half of one (a day without a time, or a time
+ * that does not read). Half a value is not "no value": the form must not treat it as cleared. */
+export type FieldStatus = "empty" | "complete" | "partial";
+
+export function fieldStatus(day: Date | null, timeText: string): FieldStatus {
+  if (!day && timeText.trim() === "") return "empty";
+  return day && parseTimeOfDay(timeText) ? "complete" : "partial";
+}
+
+export interface DateTimeHint {
+  text: string;
+  /** muted: a plain note; warning: worth a second look; invalid: the field cannot be read. */
+  tone: "muted" | "warning" | "invalid";
+}
+
+/**
+ * The one line under the control (spec 4.22): what is missing or late, else whose clock it is.
+ * `subject` keeps the words right for an end time as well as a start.
+ */
+export function dateTimeHint(input: {
+  day: Date | null;
+  timeText: string;
+  now: Date;
+  zone: string | undefined;
+  subject: "start" | "end";
+}): DateTimeHint {
+  const { day, timeText, now, zone, subject } = input;
+  const typed = timeText.trim();
+  const time = typed === "" ? null : parseTimeOfDay(typed);
+  if (typed !== "" && time === null)
+    return { text: "Type a 24-hour time, like 19:30.", tone: "invalid" };
+  if (day && time === null)
+    return { text: subject === "start" ? "Add a start time." : "Add an end time.", tone: "warning" };
+  if (!day && time !== null) return { text: "Pick a day for this time.", tone: "warning" };
+  if (day && time !== null && isPastStart(joinLocalInput(day, time), now))
+    return { text: `That ${subject} has already gone by.`, tone: "warning" };
+  return { text: timeZoneHint(zone), tone: "muted" };
+}
+
+/** The calendar's name for a day, with "past" added for a day already gone (spec 4.22). */
+export function labelPastDay(label: string, past: boolean): string {
+  return past ? `${label}, past` : label;
 }

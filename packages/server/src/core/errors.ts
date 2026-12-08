@@ -11,7 +11,9 @@ export type ErrorCode =
   | "MISSING_TEMPLATE_VARS"
   | "BUSY_TRY_AGAIN"
   | "NO_UNDO_AVAILABLE"
+  | "TARGET_CHANGED"
   | "UNDO_TARGET_CHANGED"
+  | "UNDO_CHANGED"
   | "SERVICE_DISABLED"
   | "YOUTUBE_ERROR"
   | "NETWORK_ERROR"
@@ -29,6 +31,9 @@ export type ErrorCode =
   | "BROADCAST_STATE_LOCKED"
   | "CONFIRMATION_REQUIRED"
   | "GO_REFUSED"
+  | "UPDATE_UNSUPPORTED"
+  | "NO_UPDATE_STAGED"
+  | "UPDATE_CHECK_FAILED"
   | "SERVER_ERROR";
 
 const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
@@ -42,10 +47,20 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   MISSING_TEMPLATE_VARS: "One or more template variables are unresolved and have no fallback",
   BUSY_TRY_AGAIN: "A request is already in flight and the queue slot is full",
   NO_UNDO_AVAILABLE: "No previous state to undo — no change has been made yet",
+  // The caller said which broadcast it meant (`expectTargetId`) and the fresh resolution before
+  // the write named another, so nothing was written (review item 2). Worded for the dashboard,
+  // which shows it as it is: the operator looks at the new target and presses again if it is
+  // right.
+  TARGET_CHANGED: "The target changed — check and press again.",
+
   // The undo point belongs to a broadcast that is no longer the target. Refused rather than
   // applied to whatever resolves now: the point holds that broadcast's privacy, and a show's
   // "public" written onto a private test broadcast is exactly what must never happen.
   UNDO_TARGET_CHANGED: "Undo was for a broadcast that is no longer the target — nothing changed",
+  // The caller said which undo point it showed (`expectUndoAt`) and the point is now another: a
+  // press that landed in between replaced it. Undoing that press instead could put a show back to
+  // public with nobody asked, so nothing is written; the operator looks again and presses again.
+  UNDO_CHANGED: "Undo now points at a newer change — check what it would undo and press again.",
   SERVICE_DISABLED: "The YouTube API is switched off from the dashboard — re-enable it to run actions",
   YOUTUBE_ERROR: "YouTube API request failed",
   NETWORK_ERROR:
@@ -94,6 +109,11 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   // Prepare-and-go would not start OBS (PRD-18): something public could air, and nothing asked
   // for public. Never a fault; the message names the broadcast and what to change.
   GO_REFUSED: "Not going live: starting OBS now could air something public that nothing asked to be public",
+  // The update routes (spec 5.9). Worded for the operator, because these reach the update notice
+  // as they are.
+  UPDATE_UNSUPPORTED: "This version of the app does not update itself.",
+  NO_UPDATE_STAGED: "There is no downloaded update to install. Check for updates first.",
+  UPDATE_CHECK_FAILED: "Could not check for updates. You are still on the current version; try again later.",
   SERVER_ERROR: "The server could not complete the request",
 };
 

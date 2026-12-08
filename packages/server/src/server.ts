@@ -144,6 +144,10 @@ async function bootOnce(
       })
     : undefined;
 
+  // Refuses state-changing requests that a browser marks as coming from another website. Ahead of
+  // the audit trail on purpose — see mountCrossSiteGuard.
+  mountCrossSiteGuard(app, auth);
+
   // Who did what, before anything that could be done (issue 050). Ahead of every route mount,
   // boot routes included: it hooks the response on the way in, so a route mounted first would
   // answer — connect YouTube, sign in, save credentials — without leaving a trace.
@@ -228,6 +232,7 @@ async function bootOnce(
       auth,
       audit,
       regionCode: config.regionCode,
+      publicOrigin: config.publicOrigin,
     };
 
     webhooks = new WebhookDispatcher(store, cache, runner, quota, events, fills);

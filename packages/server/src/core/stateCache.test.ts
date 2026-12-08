@@ -4,8 +4,8 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import type { youtube_v3 } from "googleapis";
 import { JsonStore } from "../storage/jsonStore.js";
-import { StateCache, replayablePayload } from "./stateCache.js";
-import type { PendingMetadata } from "../storage/schema.js";
+import { StateCache, latchArmed, replayablePayload } from "./stateCache.js";
+import { cacheSchema, type PendingMetadata } from "../storage/schema.js";
 import { StateEvents } from "./events.js";
 import { Logger } from "./logger.js";
 import { AppError } from "./errors.js";
@@ -158,6 +158,59 @@ const mintedNow = (id: string, title: string) => ({
  * airs about a minute before air — so a title set beforehand lands on a broadcast that never
  * goes live. The cache spots the mismatch and replays the intent onto the real one.
  */
+/**
+ * Whether a latched title is still waiting to land (review item 14): the replay's own lifetime,
+ * not the 30-minute fast-probe window, because the latch replays onto the broadcast that airs for
+ * as long as it is fresh.
+ */
+describe("latchArmed", () => {
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+  const input = (over: { capturedAt?: string | null; isLive?: boolean; apiEnabled?: boolean } = {}) => ({
+    cache: cacheSchema.parse({
+      status: { title: null, privacyStatus: null, isLive: over.isLive ?? false },
+      pendingMetadata:
+        over.capturedAt === null
+          ? null
+          : { payload: { title: "Tonight" }, targetId: "ghost", capturedAt: over.capturedAt ?? hoursAgo(0) },
+    }),
+    apiEnabled: over.apiEnabled ?? true,
+    now: Date.now(),
+  });
+
+  it("is armed for as long as the latch would replay, past the fast-probe window", () => {
+    expect(latchArmed(input({ capturedAt: hoursAgo(0) }))).toBe(true);
+    expect(latchArmed(input({ capturedAt: hoursAgo(FAST_POLL_WINDOW_MS / 3600_000 + 0.1) }))).toBe(true);
+    expect(latchArmed(input({ capturedAt: hoursAgo(5.9) }))).toBe(true);
+  });
+
+  it("is not armed once the latch is too old to replay", () => {
+    expect(latchArmed(input({ capturedAt: hoursAgo(6.1) }))).toBe(false);
+  });
+
+  it("is armed at exactly six hours, and not a millisecond past (second review of #85)", () => {
+    // The edge the replay uses too (latchFresh), so `armed` cannot say "waiting to land" for a
+    // latch the replay would already refuse, or the other way round.
+    const now = Date.parse("2026-12-07T18:00:00.000Z");
+    const at = (capturedAt: number) => ({
+      ...input({ capturedAt: new Date(capturedAt).toISOString() }),
+      now,
+    });
+    const SIX_HOURS = 6 * 3600_000;
+    expect(latchArmed(at(now - SIX_HOURS))).toBe(true);
+    expect(latchArmed(at(now - SIX_HOURS - 1))).toBe(false);
+  });
+
+  it("is not armed with no latch, with the switch off, or with something on air", () => {
+    expect(latchArmed(input({ capturedAt: null }))).toBe(false);
+    expect(latchArmed(input({ apiEnabled: false }))).toBe(false);
+    expect(latchArmed(input({ isLive: true }))).toBe(false);
+  });
+
+  it("is not armed by a latch whose time cannot be read", () => {
+    expect(latchArmed(input({ capturedAt: "not a time" }))).toBe(false);
+  });
+});
+
 describe("StateCache pending-metadata replay", () => {
   let store: JsonStore;
   let dir: string;

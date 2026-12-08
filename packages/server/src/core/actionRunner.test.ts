@@ -253,6 +253,266 @@ describe("ActionRunner cache writes", () => {
 });
 
 /**
+ * The target precondition (review item 2). The dashboard sends the broadcast it shows as
+ * `expectTargetId`; the runner compares it with the target it resolves fresh before writing, and
+ * refuses without writing when they differ. A press is then never applied to a broadcast the
+ * operator was not looking at — an auto-start mint, a stray event, a pin removed elsewhere.
+ * Absent, nothing changes: Companion never sends it.
+ */
+describe("ActionRunner target precondition (expectTargetId)", () => {
+  let store: JsonStore;
+  let dir: string;
+
+  const live = (id: string) => ({
+    id,
+    snippet: { title: `Title of ${id}`, description: "" },
+    status: { lifeCycleStatus: "live", privacyStatus: "private" },
+    contentDetails: {},
+  });
+
+  /** A channel with one live broadcast, `current.id`, that counts every write. */
+  function channel() {
+    const current = { id: "bc2" };
+    const writes: string[] = [];
+    const yt = {
+      liveBroadcasts: {
+        list: async (p: youtube_v3.Params$Resource$Livebroadcasts$List) => ({
+          data: { items: p.broadcastStatus === "upcoming" ? [] : [live(current.id)] },
+        }),
+        update: async (p: { requestBody?: any }) => {
+          writes.push(p.requestBody.id);
+          return { data: p.requestBody };
+        },
+        bind: async () => {
+          writes.push("bind");
+          return { data: {} };
+        },
+      },
+      videos: {
+        list: async () => ({ data: { items: [] } }),
+        update: async () => {
+          writes.push("videos.update");
+          return { data: {} };
+        },
+      },
+    } as unknown as youtube_v3.Youtube;
+    const cache = new StateCache(yt, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    const logger = new Logger();
+    const runner = new ActionRunner(yt, store, cache, undefined, logger);
+    return { current, writes, runner, logger, cache };
+  }
+
+  const preset: Preset = {
+    id: "jumuah",
+    title: "Jumu'ah",
+    slug: "",
+    description: "",
+    privacyStatus: "unlisted",
+    category: null,
+    streamBoundId: null,
+    titleFallback: null,
+    descriptionFallback: null,
+  };
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "runner-target-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    await store.update((s) => {
+      s.presets = [preset];
+    });
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+
+  const refused = {
+    code: "TARGET_CHANGED",
+    message: "The target changed \u2014 check and press again.",
+  };
+
+  it("refuses an update aimed at another broadcast, and writes nothing", async () => {
+    const c = channel();
+    await expect(c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc1" })).rejects.toMatchObject(
+      refused,
+    );
+    expect(c.writes).toEqual([]);
+    expect(store.get().cache.undoSnapshot).toBeNull();
+    expect(store.get().cache.pendingMetadata).toBeNull();
+  });
+
+  it("refuses a preset and a privacy change the same way", async () => {
+    const c = channel();
+    await expect(c.runner.runPreset("jumuah", {}, { expectTargetId: "bc1" })).rejects.toMatchObject(
+      refused,
+    );
+    await expect(
+      c.runner.runPrivacy({ status: "private", expectTargetId: "bc1" }),
+    ).rejects.toMatchObject(refused);
+    expect(c.writes).toEqual([]);
+    expect(store.get().cache.activePresetId).toBeNull();
+  });
+
+  it("goes ahead when the broadcast it expected is still the target", async () => {
+    const c = channel();
+    const result = await c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc2" });
+    expect(result.target.id).toBe("bc2");
+    expect(c.writes).toEqual(["bc2"]);
+
+    await c.runner.runPreset("jumuah", {}, { expectTargetId: "bc2" });
+    await c.runner.runPrivacy({ status: "private", expectTargetId: "bc2" });
+    expect(c.writes).toEqual(["bc2", "bc2", "bc2"]);
+  });
+
+  it("goes ahead as it always has when nothing is expected", async () => {
+    const c = channel();
+    await c.runner.runUpdate({ title: "New" });
+    await c.runner.runPreset("jumuah");
+    await c.runner.runPrivacy({ status: "private" });
+    expect(c.writes).toEqual(["bc2", "bc2", "bc2"]);
+  });
+
+  it("refreshes after a refusal, so the next push names the broadcast a press would hit", async () => {
+    // Without it the dashboard keeps showing the old target, sends it again, and is refused
+    // again until the background poll happens to catch up.
+    const c = channel();
+    await expect(c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc1" })).rejects.toMatchObject(
+      refused,
+    );
+    await vi.waitFor(() => expect(store.get().cache.status.broadcastId).toBe("bc2"));
+    expect(c.writes).toEqual([]);
+  });
+
+  it("starts one refresh for refusals in a row while it is in flight, and a new one after it", async () => {
+    // A forced refresh chains a fresh run behind any in flight, so each refusal used to queue one
+    // more: a few quick presses on a stale dashboard meant a run of full channel reads.
+    const c = channel();
+    let finish: () => void = () => {};
+    const refresh = vi.spyOn(c.cache, "refresh").mockImplementation(
+      () => new Promise<void>((r) => (finish = r)),
+    );
+    for (let i = 0; i < 3; i++) {
+      await expect(
+        c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc1" }),
+      ).rejects.toMatchObject(refused);
+    }
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledWith({ force: true });
+
+    finish();
+    await vi.waitFor(async () => {
+      await expect(
+        c.runner.runPrivacy({ status: "private", expectTargetId: "bc1" }),
+      ).rejects.toMatchObject(refused);
+      expect(refresh).toHaveBeenCalledTimes(2);
+    });
+    expect(c.writes).toEqual([]);
+  });
+
+  it("starts the next refresh after a refusal's refresh has failed", async () => {
+    const c = channel();
+    const refresh = vi.spyOn(c.cache, "refresh").mockRejectedValueOnce(new Error("offline"));
+    await expect(c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc1" })).rejects.toThrow();
+    await vi.waitFor(async () => {
+      await expect(c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc1" })).rejects.toThrow();
+      expect(refresh).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("says on the activity feed that the press was refused, as a warning", async () => {
+    const c = channel();
+    await expect(c.runner.runUpdate({ title: "New" }, { expectTargetId: "bc1" })).rejects.toThrow();
+    const entry = c.logger.list().find((e) => e.code === "TARGET_CHANGED");
+    expect(entry).toMatchObject({ level: "warn", category: "action" });
+  });
+
+  /** An undo point as a press on the live broadcast would have left it. */
+  // Saved on bc2, the channel's live broadcast, so the point's own check (#87) passes and only
+  // the caller's expectTargetId is under test here.
+  const undoPoint = {
+    payload: { title: "Before", description: "", privacyStatus: "public" as const },
+    label: "Before",
+    capturedAt: "2026-12-07T10:00:00.000Z",
+    targetId: "bc2",
+  };
+
+  it("refuses an undo aimed at another broadcast, writing nothing and keeping the undo point", async () => {
+    // Undo can put a broadcast back to public. Asked about one broadcast, it must not land on the
+    // one that took its place (second review of #85).
+    await store.update((s) => {
+      s.cache.undoSnapshot = undoPoint;
+    });
+    const c = channel();
+    await expect(c.runner.runUndo({ expectTargetId: "bc1" })).rejects.toMatchObject(refused);
+    expect(c.writes).toEqual([]);
+    expect(store.get().cache.undoSnapshot).toEqual(undoPoint);
+  });
+
+  it("undoes when the broadcast it expected is still the target, and when nothing is expected", async () => {
+    await store.update((s) => {
+      s.cache.undoSnapshot = undoPoint;
+    });
+    const c = channel();
+    const result = await c.runner.runUndo({ expectTargetId: "bc2" });
+    expect(result).toMatchObject({ target: { id: "bc2" }, status: { title: "Before" } });
+    expect(c.writes).toEqual(["bc2"]);
+
+    // Absent, as Companion sends it: the undo runs exactly as it always has.
+    await c.runner.runUndo();
+    expect(c.writes).toEqual(["bc2", "bc2"]);
+  });
+
+  it("treats an expectation of null as 'no target', refusing every action once one resolves", async () => {
+    // The dashboard showed no broadcast; a press must not land on one that appeared since
+    // (recheck of #85). Absent still means no check — that is the case above.
+    await store.update((s) => {
+      s.cache.undoSnapshot = undoPoint;
+    });
+    const c = channel();
+    const refresh = vi.spyOn(c.cache, "refresh").mockResolvedValue();
+    await expect(c.runner.runUpdate({ title: "New" }, { expectTargetId: null })).rejects.toMatchObject(refused);
+    await expect(c.runner.runPreset("jumuah", {}, { expectTargetId: null })).rejects.toMatchObject(refused);
+    await expect(c.runner.runPrivacy({ status: "private", expectTargetId: null })).rejects.toMatchObject(
+      refused,
+    );
+    await expect(c.runner.runUndo({ expectTargetId: null })).rejects.toMatchObject(refused);
+    expect(c.writes).toEqual([]);
+    expect(refresh).toHaveBeenCalled();
+    expect(store.get().cache.undoSnapshot).toEqual(undoPoint);
+  });
+
+  it("answers TARGET_CHANGED when both the caller's broadcast and the undo point's are not the target", async () => {
+    // The caller's check wins: the dashboard re-reads, sees the new target, and its Undo readout
+    // goes null on its own, which says the rest. UNDO_TARGET_CHANGED would name a broadcast the
+    // dashboard was not even showing.
+    const elsewhere = { ...undoPoint, targetId: "bc1" };
+    await store.update((s) => {
+      s.cache.undoSnapshot = elsewhere;
+    });
+    const c = channel();
+    const refresh = vi.spyOn(c.cache, "refresh").mockResolvedValue();
+    await expect(c.runner.runUndo({ expectTargetId: "bc3" })).rejects.toMatchObject(refused);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(c.writes).toEqual([]);
+    expect(store.get().cache.undoSnapshot).toEqual(elsewhere);
+  });
+
+  it("still refuses with UNDO_TARGET_CHANGED when the caller's broadcast is the target but the point's is not", async () => {
+    const elsewhere = { ...undoPoint, targetId: "bc1" };
+    await store.update((s) => {
+      s.cache.undoSnapshot = elsewhere;
+    });
+    const c = channel();
+    await expect(c.runner.runUndo({ expectTargetId: "bc2" })).rejects.toMatchObject({
+      code: "UNDO_TARGET_CHANGED",
+    });
+    expect(c.writes).toEqual([]);
+    expect(store.get().cache.undoSnapshot).toEqual(elsewhere);
+  });
+});
+
+/**
  * Undo puts the category back (owner's decision, 2026-12-07), through the same write as every
  * other category change: on the broadcast's `snippet.categoryId` inside the guarded
  * `liveBroadcasts.update`, with `videos.update` as the fallback when YouTube does not take the
@@ -1507,5 +1767,363 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
       expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
       expect(broadcasts.bc3.status?.privacyStatus).toBe(privacy);
     });
+  });
+});
+
+/**
+ * Undo is pinned to the undo point the dashboard showed, not only to its broadcast (recheck of
+ * #85). A live public show's point comes from a title fix, so the dashboard does not ask before
+ * Undo. A Companion privacy press (going private) is in flight; the dashboard's Undo queues behind
+ * it. Without the pin the Undo would undo Companion's change instead, and the show would be public
+ * again with nobody asked. With `expectUndoAt` — the `capturedAt` of the point it showed — the
+ * Undo refuses UNDO_CHANGED when its turn comes, before it looks anything up.
+ */
+describe("ActionRunner.runUndo only undoes the point the caller saw (expectUndoAt)", () => {
+  let store: JsonStore;
+  let dir: string;
+  let broadcasts: Record<string, youtube_v3.Schema$LiveBroadcast>;
+  let writes: youtube_v3.Schema$LiveBroadcast[];
+  /** Every YouTube call, so "refused before YouTube" can be checked. */
+  let calls: number;
+  /** When set, a broadcast write waits for it — the press held in flight. */
+  let hold: Promise<void> | null;
+  let logger: Logger;
+
+  function yt(): youtube_v3.Youtube {
+    return {
+      liveBroadcasts: {
+        list: async (p: youtube_v3.Params$Resource$Livebroadcasts$List) => {
+          calls++;
+          const all = Object.values(broadcasts);
+          const items = p.id
+            ? all.filter((b) => (p.id as string[]).includes(b.id!))
+            : p.broadcastStatus === "active"
+              ? all.filter((b) => b.status?.lifeCycleStatus === "live")
+              : [];
+          return { data: { items: structuredClone(items) } };
+        },
+        update: async (p: youtube_v3.Params$Resource$Livebroadcasts$Update) => {
+          calls++;
+          if (hold) await hold;
+          const body = p.requestBody as youtube_v3.Schema$LiveBroadcast;
+          writes.push(body);
+          broadcasts[body.id!] = structuredClone(body);
+          return { data: body };
+        },
+        bind: async () => {
+          calls++;
+          return { data: {} };
+        },
+      },
+    } as unknown as youtube_v3.Youtube;
+  }
+
+  function runner(): ActionRunner {
+    const client = yt();
+    const cache = new StateCache(client, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    return new ActionRunner(client, store, cache, undefined, logger);
+  }
+
+  beforeEach(async () => {
+    // Only the clock is faked, so each press's undo point has its own `capturedAt`.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-12-07T18:00:00.000Z"));
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "runner-undo-at-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    writes = [];
+    calls = 0;
+    hold = null;
+    logger = new Logger();
+    broadcasts = {
+      bc1: {
+        id: "bc1",
+        snippet: { title: "Jumu'ah Khutbah", description: "Live from the masjid" },
+        status: { lifeCycleStatus: "live", privacyStatus: "public" },
+        contentDetails: { boundStreamId: "stream-main" },
+      },
+    };
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  const UNDO_CHANGED = {
+    code: "UNDO_CHANGED",
+    message: "Undo now points at a newer change — check what it would undo and press again.",
+  };
+
+  it("refuses an Undo queued behind a press that replaced the point it was shown, leaving the show private", async () => {
+    const r = runner();
+    // P1: a title fix on the public live show. Its point holds privacy public.
+    await r.runUpdate({ title: "Jumu'ah Khutbah — the imam's name fixed" });
+    const p1 = store.get().cache.undoSnapshot!;
+    expect(p1.payload.privacyStatus).toBe("public");
+    vi.setSystemTime(Date.parse("2026-12-07T18:00:05.000Z"));
+
+    // Companion's privacy press, going private, held at its write.
+    let release: () => void = () => {};
+    hold = new Promise<void>((resolve) => (release = resolve));
+    const press = r.runPrivacy({ status: "private" });
+    await vi.waitFor(() => expect(r.isBusy()).toBe(true));
+    // The dashboard's Undo, for the point it showed, queues behind the press.
+    const undo = r.runUndo({ expectTargetId: "bc1", expectUndoAt: p1.capturedAt }).catch((e: unknown) => e);
+
+    hold = null;
+    release();
+    await press;
+    const writesAfterPress = writes.length;
+    const callsAfterPress = calls;
+
+    expect(await undo).toMatchObject(UNDO_CHANGED);
+    expect(broadcasts.bc1.status?.privacyStatus).toBe("private");
+    expect(writes.length).toBe(writesAfterPress);
+    // Refused before resolving the target: not one YouTube call.
+    expect(calls).toBe(callsAfterPress);
+    // The point stays Companion's press, for an Undo that names it.
+    expect(store.get().cache.undoSnapshot?.capturedAt).not.toBe(p1.capturedAt);
+  });
+
+  it("undoes when the point is still the one the caller saw", async () => {
+    const r = runner();
+    await r.runUpdate({ title: "Fixed" });
+    const p1 = store.get().cache.undoSnapshot!;
+
+    const result = await r.runUndo({ expectTargetId: "bc1", expectUndoAt: p1.capturedAt });
+
+    expect(result.status.title).toBe("Jumu'ah Khutbah");
+    expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+  });
+
+  it("refuses at once, without going busy, when the point has already moved on", async () => {
+    const r = runner();
+    await r.runUpdate({ title: "Fixed" });
+    const p1 = store.get().cache.undoSnapshot!;
+    vi.setSystemTime(Date.parse("2026-12-07T18:00:05.000Z"));
+    await r.runPrivacy({ status: "private" });
+    const before = calls;
+    const busy = vi.fn();
+    const seen = setInterval(() => r.isBusy() && busy(), 0);
+
+    await expect(r.runUndo({ expectUndoAt: p1.capturedAt })).rejects.toMatchObject(UNDO_CHANGED);
+    clearInterval(seen);
+
+    expect(calls).toBe(before);
+    expect(r.isBusy()).toBe(false);
+  });
+
+  it("refuses UNDO_CHANGED, not NO_UNDO_AVAILABLE, when the point it saw is gone", async () => {
+    const r = runner();
+    await expect(r.runUndo({ expectUndoAt: "2026-12-07T17:00:00.000Z" })).rejects.toMatchObject({
+      code: "UNDO_CHANGED",
+      message: "The change you saw is no longer there to undo — nothing changed.",
+    });
+    // Without the pin, as Companion calls it, nothing to undo is still said as before.
+    await expect(r.runUndo()).rejects.toMatchObject({ code: "NO_UNDO_AVAILABLE" });
+  });
+
+  it("says the refusal on the activity feed as a warning with the actions, not a fault", async () => {
+    const r = runner();
+    await r.runUpdate({ title: "Fixed" });
+    await expect(r.runUndo({ expectUndoAt: "2026-12-07T17:00:00.000Z" })).rejects.toThrow();
+    const entry = logger.list().find((e) => e.code === "UNDO_CHANGED");
+    expect(entry).toMatchObject({
+      level: "warn",
+      category: "action",
+      message: UNDO_CHANGED.message,
+    });
+  });
+
+  /**
+   * #87 makes an Undo pressed while another runs or waits share that one's result. A press that
+   * names its point or broadcast may only share an Undo of that point on that broadcast.
+   */
+  describe("pressed while another Undo is running or queued", () => {
+    /** Holds every write from now until released. */
+    const holdWrites = () => {
+      let release: () => void = () => {};
+      hold = new Promise<void>((resolve) => (release = resolve));
+      return () => {
+        hold = null;
+        release();
+      };
+    };
+    const settled = (p: Promise<unknown>) => p.catch((e: unknown) => e);
+    /** A misfire that made the private bc1 public, and the point that takes it back. */
+    const misfired = async (r: ActionRunner) => {
+      broadcasts.bc1.status!.privacyStatus = "private";
+      await r.runPrivacy({ status: "public" });
+      vi.setSystemTime(Date.parse("2026-12-07T18:00:05.000Z"));
+      writes = [];
+      return store.get().cache.undoSnapshot!;
+    };
+
+    it.each([
+      ["at once", false],
+      ["during the first one's write", true],
+    ])("sends one write for a dashboard double press of the same Undo (%s)", async (_, during) => {
+      const r = runner();
+      const p = await misfired(r);
+      const pin = { expectTargetId: "bc1", expectUndoAt: p.capturedAt };
+      const release = holdWrites();
+      const first = r.runUndo(pin);
+      if (during) await new Promise((resolve) => setTimeout(resolve, 10));
+      const second = r.runUndo(pin);
+      release();
+
+      expect(await second).toBe(await first);
+      expect(writes).toHaveLength(1);
+      expect(broadcasts.bc1.status?.privacyStatus).toBe("private");
+    });
+
+    it("joins the Undo it names even when a newer change already waits behind it", async () => {
+      const r = runner();
+      const p = await misfired(r);
+      const release = holdWrites();
+      const first = r.runUndo();
+      const newer = r.runUpdate({ title: "Newer" });
+      const second = r.runUndo({ expectTargetId: "bc1", expectUndoAt: p.capturedAt });
+      // Without a name it is for the newer change, so it is busy (#87).
+      await expect(r.runUndo()).rejects.toMatchObject({ code: "BUSY_TRY_AGAIN" });
+      release();
+
+      expect(await second).toBe(await first);
+      await newer;
+      expect(writes).toHaveLength(2);
+      expect(broadcasts.bc1.snippet?.title).toBe("Newer");
+    });
+
+    it("refuses a dashboard Undo for another point while Companion's Undo is running", async () => {
+      const r = runner();
+      await misfired(r);
+      const release = holdWrites();
+      const companion = r.runUndo();
+      const dashboard = settled(r.runUndo({ expectTargetId: "bc1", expectUndoAt: "2026-12-07T17:00:00.000Z" }));
+      // Refused while the other still runs, not once it is done.
+      expect(await dashboard).toMatchObject(UNDO_CHANGED);
+      expect(writes).toHaveLength(0);
+      release();
+      await companion;
+
+      expect(writes).toHaveLength(1);
+      expect(logger.list().some((e) => e.code === "UNDO_CHANGED" && e.level === "warn")).toBe(true);
+    });
+
+    it.each([["another broadcast", "bc2"], ["no broadcast", null]])(
+      "refuses one that expects %s while Companion's Undo is running",
+      async (_, expectTargetId) => {
+        const r = runner();
+        const p = await misfired(r);
+        const release = holdWrites();
+        const companion = r.runUndo();
+        const dashboard = settled(r.runUndo({ expectTargetId, expectUndoAt: p.capturedAt }));
+        expect(await dashboard).toMatchObject({ code: "TARGET_CHANGED" });
+        release();
+        await companion;
+
+        expect(writes).toHaveLength(1);
+      },
+    );
+
+    it("refuses one that joined Companion's queued Undo when the action ahead replaced its point", async () => {
+      const r = runner();
+      const p = await misfired(r);
+      const release = holdWrites();
+      const press = r.runUpdate({ title: "Newer" });
+      const companion = r.runUndo();
+      const dashboard = settled(r.runUndo({ expectTargetId: "bc1", expectUndoAt: p.capturedAt }));
+      release();
+      await Promise.all([press, companion]);
+
+      expect(await dashboard).toMatchObject(UNDO_CHANGED);
+      // The press and Companion's Undo of it; the misfire's point was not undone.
+      expect(writes).toHaveLength(2);
+      expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+      expect(broadcasts.bc1.status?.privacyStatus).toBe("public");
+    });
+
+    // A refusal for the dashboard's own expectations says only that the dashboard's picture was
+    // stale. Companion's press asked for no such thing, so it is not answered with it: inheriting
+    // it would write nothing and leave a public misfire public. It runs as its own Undo instead,
+    // re-checked as any Undo is.
+    it("runs Companion's Undo on its own when the dashboard Undo it joined is refused for its point", async () => {
+      const r = runner();
+      const p = await misfired(r);
+      const release = holdWrites();
+      const press = r.runUpdate({ title: "Newer" });
+      const dashboard = settled(r.runUndo({ expectTargetId: "bc1", expectUndoAt: p.capturedAt }));
+      const companion = settled(r.runUndo());
+      release();
+      await press;
+
+      expect(await dashboard).toMatchObject(UNDO_CHANGED);
+      // Companion's Undo is for the newest change, as an Undo pressed on its own would be.
+      expect(await companion).toMatchObject({ target: { id: "bc1" } });
+      expect(writes).toHaveLength(2);
+      expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+    });
+
+    it("runs Companion's Undo on its own when the dashboard Undo it joined is refused for its broadcast", async () => {
+      const r = runner();
+      await misfired(r);
+      const release = holdWrites();
+      // A dashboard still showing bc2 as the target, and the misfire on bc1, the target now.
+      const dashboard = settled(r.runUndo({ expectTargetId: "bc2" }));
+      const companion = settled(r.runUndo());
+      release();
+
+      expect(await dashboard).toMatchObject({ code: "TARGET_CHANGED" });
+      expect(await companion).toMatchObject({ target: { id: "bc1" } });
+      expect(writes).toHaveLength(1);
+      expect(broadcasts.bc1.status?.privacyStatus).toBe("private");
+    });
+
+    // The rerun is for the change the press was made about: the point current when the Undo it
+    // joined was refused. A change queued meanwhile replaces that point, and undoing the new one
+    // would put back what the operator just took away.
+    it("refuses Companion's own Undo when a change queued behind the stale one replaced the point", async () => {
+      const r = runner();
+      await misfired(r);
+      const release = holdWrites();
+      const dashboard = settled(r.runUndo({ expectTargetId: "bc2" }));
+      const companion = settled(r.runUndo());
+      // Companion's next key, "privacy private", queued behind the dashboard Undo.
+      const fixed = r.runPrivacy({ status: "private" });
+      release();
+
+      expect(await dashboard).toMatchObject({ code: "TARGET_CHANGED" });
+      await fixed;
+      expect(await companion).toMatchObject(UNDO_CHANGED);
+      // Only the privacy press wrote; the rerun restored nothing.
+      expect(writes).toHaveLength(1);
+      expect(broadcasts.bc1.status?.privacyStatus).toBe("private");
+    });
+
+    it("still refuses a second press with the same stale expectations, and writes nothing", async () => {
+      const r = runner();
+      await misfired(r);
+      const release = holdWrites();
+      const first = settled(r.runUndo({ expectTargetId: "bc2" }));
+      const second = settled(r.runUndo({ expectTargetId: "bc2" }));
+      release();
+
+      expect(await first).toMatchObject({ code: "TARGET_CHANGED" });
+      expect(await second).toMatchObject({ code: "TARGET_CHANGED" });
+      expect(writes).toHaveLength(0);
+      expect(broadcasts.bc1.status?.privacyStatus).toBe("public");
+    });
+  });
+
+  it("runs as it always has with no pin, undoing whatever point is current", async () => {
+    const r = runner();
+    await r.runUpdate({ title: "Fixed" });
+    vi.setSystemTime(Date.parse("2026-12-07T18:00:05.000Z"));
+    await r.runPrivacy({ status: "private" });
+
+    await r.runUndo();
+
+    expect(broadcasts.bc1.status?.privacyStatus).toBe("public");
   });
 });

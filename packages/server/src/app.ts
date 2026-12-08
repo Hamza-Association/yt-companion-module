@@ -8,6 +8,7 @@ import { feedbackRouter } from "./routes/feedback.js";
 import { presetsRouter } from "./routes/presets.js";
 import { settingsRouter } from "./routes/settings.js";
 import { stateRouter } from "./routes/state.js";
+import { baseUrlRouter } from "./routes/baseUrl.js";
 import { categoriesRouter } from "./routes/categories.js";
 import { streamsRouter } from "./routes/streams.js";
 import { targetRouter } from "./routes/target.js";
@@ -81,6 +82,10 @@ export const GUARD_EXEMPTIONS: ReadonlyArray<{ mount: string; why: string }> = [
   {
     mount: "/docs",
     why: "The static API console page. The endpoints it calls are guarded on their own merits.",
+  },
+  {
+    mount: "/theme",
+    why: "The manual's and the console's shared stylesheet, script and fonts. Static, no account data, and the manual needs it to render when locked out.",
   },
   {
     mount: "/api/setup/oauth/callback",
@@ -351,6 +356,8 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
   // Companion key → dashboard-popup/phone-push fill flow (issue 003 trigger).
   app.use("/api/dashboard/fill-request", fillRequestRouter(ctx));
   app.use("/api/dashboard/notify", notifyRouter(ctx));
+  // Where other machines reach this app — fill links and Companion's base URL (spec 7.1).
+  app.use("/api/dashboard/base-url", baseUrlRouter(ctx));
   // Where the fill page may return to. Read by any session — the fill page checks its redirect
   // against it — and registered ahead of the admin mount below so that mount's guard cannot
   // swallow the read. Changed by an admin only, per ADMIN_ONLY above.
@@ -360,8 +367,10 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
     ctx.auth.requireAdmin(),
     companionAddressRouter(ctx),
   );
-  // Live SSE stream so the dashboard reacts instantly instead of polling.
-  app.get("/api/dashboard/stream", streamHandler(ctx));
+  // Live SSE stream so the dashboard reacts instantly instead of polling. Unlike the feedback
+  // stream it re-sends state on every heartbeat, so the page can tell a quiet channel from a dead
+  // server (spec 2.3) — see streamHandler.
+  app.get("/api/dashboard/stream", streamHandler(ctx, { resendOnHeartbeat: true }));
   // Same handler under a dashboard-namespaced base. The split is by caller, not
   // legacy: /api/action/* is the Companion base, /api/dashboard/action/* is the
   // dashboard base. Both are intentional and supported (issue 027).

@@ -7,7 +7,39 @@ import {
   splitScope,
   describeUpdate,
   hasUpdateNotes,
+  versionStamp,
+  noteParagraphs,
+  checkOutcome,
 } from "./whatsNew.js";
+
+describe("versionStamp", () => {
+  it("is the version and the date, or the version alone", () => {
+    expect(versionStamp("2.1.0", "2026-12-01")).toBe("v2.1.0 · 2026-12-01");
+    expect(versionStamp("v2.2.0", null)).toBe("v2.2.0");
+  });
+});
+
+describe("noteParagraphs", () => {
+  it("splits plain feed notes into paragraphs at blank lines", () => {
+    expect(noteParagraphs("First line\nstill first\n\nSecond\n \nThird")).toEqual(["First line\nstill first", "Second", "Third"]);
+    expect(noteParagraphs(null)).toEqual([]);
+  });
+});
+
+describe("checkOutcome (spec 4.17's four outcomes)", () => {
+  it("reports a found update, up to date, a check already running", () => {
+    expect(checkOutcome({ checked: true, update: { status: "downloading", version: "2.2.0" } }).message).toBe(
+      "Update v2.2.0 found — downloading in the background",
+    );
+    expect(checkOutcome({ checked: true, update: { status: "idle" } }).message).toBe("You're up to date");
+    expect(checkOutcome({ checked: false, update: { status: "checking" } }).message).toBe("A check is already running");
+  });
+  it("says a failed check in a sentence, never a status code", () => {
+    const r = checkOutcome({ checked: true, update: { status: "error", error: "ENOTFOUND" } });
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/Couldn't check for updates/);
+  });
+});
 
 describe("shouldAnnounce", () => {
   it("announces after a version change — the first launch on a new build", () => {

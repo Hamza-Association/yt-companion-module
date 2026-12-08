@@ -154,6 +154,73 @@ export function mergePending(
   };
 }
 
+/**
+ * What a caller can ask of an operator action beyond its payload.
+ *
+ * `expectTargetId` is the broadcast the caller believes the press will land on — the dashboard
+ * sends the one it is showing. The runner compares it with the target it resolves fresh before
+ * writing and refuses with TARGET_CHANGED, writing nothing, when they differ (review item 2).
+ * `null` means the caller showed no broadcast at all: any target that resolves is one it did not
+ * mean, so the press refuses the same way (and with none, there is nothing to write to anyway).
+ * Absent, the action runs exactly as it always has: Companion never sends it.
+ */
+export interface ActionOptions {
+  expectTargetId?: string | null;
+}
+
+/**
+ * What a caller can ask of Undo beyond the target check.
+ *
+ * `expectUndoAt` is the `capturedAt` of the undo point the caller showed — the change it means to
+ * undo. A press that lands while the Undo waits its turn replaces the point, and undoing that
+ * press instead can put a live show back to public with nobody asked (recheck of #85). Given, and
+ * the point is another or gone, Undo refuses with UNDO_CHANGED before it looks anything up.
+ * Absent, Undo undoes whatever point is current, as it always has: Companion never sends it.
+ */
+export interface UndoOptions extends ActionOptions {
+  expectUndoAt?: string;
+}
+
+/**
+ * A broadcast a write may land on, and the refusal when the target resolves to another. A null
+ * `id` is "no broadcast": every resolved target is another.
+ *
+ * Both target checks are guards: the caller's `expectTargetId` (TARGET_CHANGED) and an undo
+ * point's own broadcast (UNDO_TARGET_CHANGED). applyPayload compares the freshly resolved target
+ * with each in order, in one place, and throws the first mismatch's refusal before the GET, the
+ * undo point and the write, so a refusal costs only the target lookup and changes nothing.
+ */
+interface TargetGuard {
+  id: string | null;
+  refusal: () => AppError;
+}
+
+/** An undo point that names its broadcast, so it can be undone. */
+type UndoablePoint = UndoSnapshot & { targetId: string };
+
+/**
+ * An Undo running or queued: `point` is the one it undoes, null if it ended without one. `asked`
+ * is what its caller expected, so a press that joins it knows whether that Undo's refusal of those
+ * expectations is its own answer too (see joinUndo). `pointWhenRefused` is the saved point's
+ * `capturedAt` as it ended refused, read while it still held the queue (null when none was saved),
+ * so a press that runs on its own is for that point and not one a later change saved.
+ */
+interface UndoInFlight {
+  started: boolean;
+  asked: UndoOptions;
+  point: Promise<UndoablePoint | null>;
+  result: Promise<ActionResult>;
+  pointWhenRefused?: string | null;
+}
+
+/** The refusals only a caller's own expectations raise: its picture was stale, nothing else. */
+const EXPECTATION_REFUSALS: ReadonlySet<string> = new Set(["UNDO_CHANGED", "TARGET_CHANGED"]);
+
+/** Whether two Undo presses expected the same: the same point, on the same broadcast. */
+function sameAsk(a: UndoOptions, b: UndoOptions): boolean {
+  return a.expectUndoAt === b.expectUndoAt && a.expectTargetId === b.expectTargetId;
+}
+
 export interface ActionResult {
   status: { title: string | null; privacyStatus: string | null; isLive: boolean };
   target: { id: string; isLive: boolean };
@@ -177,9 +244,15 @@ export class ActionRunner {
    * it would silently stop that latch from ever replaying.
    */
   private lastAppliedAt: number | null = null;
-  /** The Undo running or queued, which a second press joins; `undoStarted` once its turn came. */
-  private undo: Promise<ActionResult> | null = null;
-  private undoStarted = false;
+  /**
+   * The forced refresh a TARGET_CHANGED refusal started, while it runs. A forced refresh chains a
+   * fresh run behind any in flight, so without this each refusal in a quick run of presses would
+   * queue one more full channel read. A refusal while it runs joins it: it was started after the
+   * target moved, so it already reads what the next push needs.
+   */
+  private refusalRefresh: Promise<void> | null = null;
+  /** The Undo running or queued, which a second press joins (see joinUndo). */
+  private undo: UndoInFlight | null = null;
 
   constructor(
     private readonly yt: youtube_v3.Youtube,
@@ -214,7 +287,11 @@ export class ActionRunner {
    * MISSING_TEMPLATE_VARS — before any YouTube call — when a field has an unresolved
    * variable and no fallback text.
    */
-  async runPreset(presetId: string, vars: Record<string, string> = {}): Promise<ActionResult> {
+  async runPreset(
+    presetId: string,
+    vars: Record<string, string> = {},
+    opts: ActionOptions = {},
+  ): Promise<ActionResult> {
     this.assertEnabled();
     const preset = this.store.get().presets.find((p) => p.id === presetId);
     if (!preset) throw new AppError("INVALID_PRESET", `Preset '${presetId}' not found`);
@@ -229,7 +306,7 @@ export class ActionRunner {
       const payload = presetToPayload(preset);
       payload.title = resolved.title;
       payload.description = resolved.description;
-      const result = await this.applyPayload(payload);
+      const result = await this.applyPayload(payload, { onlyOnto: this.expected(opts) });
       // The title this action actually put on the broadcast, templates resolved — taken from the
       // merged plan (what we sent), since the PUT response is not read back. A refresh compares
       // against it to notice the metadata being changed outside this app; the comparison trims,
@@ -247,10 +324,10 @@ export class ActionRunner {
   }
 
   /** Applies an ad-hoc payload (PRD §5.3 /action/update). Clears active preset. */
-  async runUpdate(payload: MetadataPayload): Promise<ActionResult> {
+  async runUpdate(payload: MetadataPayload, opts: ActionOptions = {}): Promise<ActionResult> {
     this.assertEnabled();
     return this.enqueue(async () => {
-      const result = await this.applyPayload(payload);
+      const result = await this.applyPayload(payload, { onlyOnto: this.expected(opts) });
       await this.cache.setActivePreset(null);
       return result;
     });
@@ -262,7 +339,7 @@ export class ActionRunner {
    * privacy is flipped private <-> public. Clears the active preset because the state now
    * diverges from whatever preset was applied.
    */
-  async runPrivacy(arg: { status?: PrivacyStatus }): Promise<ActionResult> {
+  async runPrivacy(arg: { status?: PrivacyStatus } & ActionOptions): Promise<ActionResult> {
     this.assertEnabled();
     return this.enqueue(async () => {
       const result = await this.applyPayload(
@@ -271,7 +348,7 @@ export class ActionRunner {
         }),
         // A privacy flip must not silently re-apply the default category or re-bind the
         // default stream mid-broadcast — touch privacy only.
-        { skipDefaults: true },
+        { skipDefaults: true, onlyOnto: this.expected(arg) },
       );
       await this.cache.setActivePreset(null);
       return result;
@@ -284,12 +361,6 @@ export class ActionRunner {
    * Recovers a misfired ad-hoc update or preset on a live stream. Throws NO_UNDO_AVAILABLE
    * if nothing has been changed yet. Clears the active preset since state now diverges.
    *
-   * The category goes through the same write as any other category change — on the broadcast,
-   * `videos.update` as the fallback — so it costs what it costs there: nothing extra where the
-   * broadcast takes it, 51 units (`videos.list` + `videos.update`) where it does not. An undo
-   * whose change left the category alone writes none. One whose change replaced a category
-   * nobody could read restores the rest and says on the activity feed that the category stayed.
-   *
    * Only ever onto the broadcast the point was saved on. When another broadcast is the target
    * now it refuses with UNDO_TARGET_CHANGED and writes nothing — the point holds that broadcast's
    * privacy, and written onto a private test broadcast it would make it public. A point saved
@@ -299,57 +370,156 @@ export class ActionRunner {
    * it is safe, and it is still the right undo if that broadcast becomes the target again (a pin
    * put back, a target that flipped for one refresh). The next change replaces it anyway.
    *
+   * The category goes through the same write as any other category change — on the broadcast,
+   * `videos.update` as the fallback — so it costs what it costs there: nothing extra where the
+   * broadcast takes it, 51 units (`videos.list` + `videos.update`) where it does not. An undo
+   * whose change left the category alone writes none. One whose change replaced a category
+   * nobody could read restores the rest and says on the activity feed that the category stayed.
+   *
    * Nor does it reach another broadcast through the latch: it latches nothing it restores, and
    * it drops the latch standing for its broadcast (see latchAfterUndo).
+   *
+   * Also takes the same target precondition as the other actions (`expectTargetId`): undo can
+   * put a broadcast back to public, so one the dashboard asked about must not land on the
+   * broadcast that replaced it. Refused, it writes nothing and the undo point stays.
+   *
+   * When both checks fail, the caller's TARGET_CHANGED is the answer, not UNDO_TARGET_CHANGED:
+   * the dashboard re-reads, sees the new target, and its Undo readout goes null on its own, which
+   * says the rest. The point's refusal would name a broadcast the dashboard was not showing.
    *
    * Pressed again while an Undo is running or queued, it joins that one and returns its result.
    * Queued as a second Undo it would read the point the first one saves — the misfire just taken
    * back — and put it on again; a double press on a Companion key did exactly that. Not when a
    * newer action already waits behind the running Undo: that press is for the newer action, so it
-   * is told the queue is full like any other.
+   * is told the queue is full like any other. A press naming its point is exempt: it says which
+   * change it is for.
+   *
+   * A press that names its point or its broadcast joins only an Undo of that point on that
+   * broadcast (see joinUndo); for any other it is refused and writes nothing. And a press that
+   * joined an Undo refused for that Undo's own expectations, having asked for something else
+   * (Companion's, asking for nothing), runs as its own Undo instead: that refusal said only that
+   * the other caller's picture was stale.
    */
-  async runUndo(): Promise<ActionResult> {
+  async runUndo(opts: UndoOptions = {}): Promise<ActionResult> {
     this.assertEnabled();
     if (this.undo) {
-      if (this.undoStarted && this.queued) throw new AppError("BUSY_TRY_AGAIN");
-      return this.undo;
+      if (opts.expectUndoAt === undefined && this.undo.started && this.queued) throw new AppError("BUSY_TRY_AGAIN");
+      return this.joinUndo(this.undo, opts);
     }
     // Refused before queueing when idle: nothing to undo is no reason to flash busy. Not while
-    // busy with a free slot, though — the running action may be about to save the very point this
-    // Undo is for. With the slot taken this Undo cannot wait anyway, and "nothing to undo" is the
-    // truer answer than "busy" when there is nothing saved.
-    if (!this.busy || this.queued) this.undoablePoint();
-    this.undoStarted = false;
-    this.undo = this.enqueue(async () => {
-      this.undoStarted = true;
-      // Read when its turn comes: an undo queued behind an action must undo that action — and
-      // a point is only saved once a write lands, so one YouTube refused has not replaced it.
-      const point = this.undoablePoint();
-      // skipDefaults so undo restores exactly the captured values and doesn't re-inject
-      // the app-default category/stream.
-      const result = await this.applyPayload(point.payload, { skipDefaults: true, undoing: point });
-      await this.cache.setActivePreset(null);
-      if (point.categoryUnknown) {
-        this.logger?.push({
-          level: "warn",
-          category: "action",
-          code: null,
-          message:
-            "Undo restored the title, description and privacy, but not the category: the category before the last change could not be read. Set it again if it is wrong.",
-        });
+    // busy, though — the running action may be about to save the very point this Undo is for.
+    // Unless it could not wait anyway (the queue is full), or the caller named its point: one that
+    // is not the saved point now never will be.
+    if (!this.busy || this.queued || opts.expectUndoAt !== undefined) this.undoablePoint(opts.expectUndoAt);
+    let found!: (point: UndoablePoint | null) => void;
+    const undo: Omit<UndoInFlight, "result"> = {
+      started: false,
+      asked: { expectTargetId: opts.expectTargetId, expectUndoAt: opts.expectUndoAt },
+      point: new Promise<UndoablePoint | null>((resolve) => (found = resolve)),
+    };
+    const result = this.enqueue(async () => {
+      try {
+        return await this.undoNow(opts, found, undo);
+      } catch (err) {
+        // Still inside the queue slot, so no later change has saved a point yet.
+        undo.pointWhenRefused = this.store.get().cache.undoSnapshot?.capturedAt ?? null;
+        throw err;
       }
-      return result;
     });
+    this.undo = Object.assign(undo, { result });
     try {
-      return await this.undo;
+      return await result;
     } finally {
-      this.undo = null;
+      found(null);
+      // Only if it is still this one: a press that joined it may already have started its own.
+      if (this.undo === undo) this.undo = null;
     }
   }
 
-  /** The saved undo point, if it can be undone at all — else NO_UNDO_AVAILABLE. */
-  private undoablePoint(): UndoSnapshot & { targetId: string } {
+  /** The body of one Undo, run when its turn in the queue comes (see runUndo). */
+  private async undoNow(
+    opts: UndoOptions,
+    found: (point: UndoablePoint | null) => void,
+    undo: { started: boolean },
+  ): Promise<ActionResult> {
+    undo.started = true;
+    // Read when its turn comes: an undo queued behind an action must undo that action — and
+    // a point is only saved once a write lands, so one YouTube refused has not replaced it.
+    // Unless the caller named the point it saw: then a press that landed meanwhile refuses it
+    // here, before the target is resolved, so it costs no YouTube call and writes nothing.
+    const point = this.undoablePoint(opts.expectUndoAt);
+    found(point);
+    // skipDefaults so undo restores exactly the captured values and doesn't re-inject
+    // the app-default category/stream.
+    const result = await this.applyPayload(point.payload, {
+      skipDefaults: true,
+      // The caller's guard is checked before the point's own, so its TARGET_CHANGED wins.
+      onlyOnto: this.expected(opts),
+      undoing: point,
+    });
+    await this.cache.setActivePreset(null);
+    if (point.categoryUnknown) {
+      this.logger?.push({
+        level: "warn",
+        category: "action",
+        code: null,
+        message:
+          "Undo restored the title, description and privacy, but not the category: the category before the last change could not be read. Set it again if it is wrong.",
+      });
+    }
+    return result;
+  }
+
+  /**
+   * The answer to an Undo pressed while `undo` runs or waits: that one's result, if it is the Undo
+   * this press is for. Which point it undoes is only known once its turn comes, since the action
+   * ahead of it may replace the point, so this waits for that before comparing. One that never got
+   * as far as a point wrote nothing, and its refusal answers both.
+   *
+   * Except a refusal of that Undo's own expectations (UNDO_CHANGED, TARGET_CHANGED) when this
+   * press expected something else. That refusal is about the other caller's stale picture: a
+   * plain Companion press handed it would write nothing, and a public misfire would stay public.
+   * So this press runs as its own Undo, through runUndo and every check there — for the point that
+   * was current when that Undo was refused. A change queued behind it may save a newer point
+   * before this one's turn, and undoing that would put back what the operator just took away:
+   * this press then refuses with UNDO_CHANGED instead. With no point then, there was nothing to
+   * undo.
+   */
+  private async joinUndo(undo: UndoInFlight, opts: UndoOptions): Promise<ActionResult> {
+    const point = await undo.point;
+    if (point) {
+      if (opts.expectUndoAt !== undefined && opts.expectUndoAt !== point.capturedAt) {
+        throw this.refused(new AppError("UNDO_CHANGED"));
+      }
+      const missed = this.expected(opts).find((guard) => guard.id !== point.targetId);
+      if (missed) throw this.refused(missed.refusal());
+    }
+    try {
+      return await undo.result;
+    } catch (err) {
+      const theirs = err instanceof AppError && EXPECTATION_REFUSALS.has(err.code) && !sameAsk(undo.asked, opts);
+      if (!theirs) throw err;
+      // That Undo is over; let this one queue rather than join it again.
+      if (this.undo === undo) this.undo = null;
+      const at = opts.expectUndoAt ?? undo.pointWhenRefused;
+      if (!at) throw new AppError("NO_UNDO_AVAILABLE");
+      return this.runUndo({ ...opts, expectUndoAt: at });
+    }
+  }
+
+  /**
+   * The saved undo point, if it can be undone at all — else NO_UNDO_AVAILABLE. With `expectUndoAt`
+   * it must also be the point the caller saw, else UNDO_CHANGED (see {@link UndoOptions}).
+   */
+  private undoablePoint(expectUndoAt?: string): UndoablePoint {
     const point = this.store.get().cache.undoSnapshot;
+    if (expectUndoAt !== undefined && point?.capturedAt !== expectUndoAt) {
+      throw this.refused(
+        point
+          ? new AppError("UNDO_CHANGED")
+          : new AppError("UNDO_CHANGED", "The change you saw is no longer there to undo — nothing changed."),
+      );
+    }
     if (!point) throw new AppError("NO_UNDO_AVAILABLE");
     if (!point.targetId) {
       throw new AppError(
@@ -411,15 +581,15 @@ export class ActionRunner {
    * "Undo will not put the category back" is said only when the press itself asked for a
    * category. A press that only carried the app default would otherwise warn every time.
    *
-   * `targetTitle` is the title the write gives the broadcast, so a refused Undo can name it.
-   * `landed` says whether the broadcast write landed, so there is anything to record at all.
+   * `targetTitle` is the title the write gives the broadcast, kept so a refused undo can name it
+   * (#87). `landed` says whether the broadcast write did: if not, there is nothing to record.
    */
   private undoPointHooks(
     current: BroadcastResource,
     categoryId: string | null,
     payload: MetadataPayload,
     targetTitle: string | null,
-  ): { hooks: CategoryWriteHooks; save: () => Promise<void>; landed: () => boolean } {
+  ): { hooks: CategoryWriteHooks; landed: () => boolean; save: () => Promise<void> } {
     const reported = categoryOf(current);
     const asked = typeof payload.category === "string";
     const base: UndoSnapshot = {
@@ -470,7 +640,33 @@ export class ActionRunner {
         });
       }
     };
-    return { hooks, save, landed: () => landed.point !== null };
+    return { hooks, landed: () => landed.point !== null, save };
+  }
+
+  /**
+   * The caller's `expectTargetId` as a guard, or none when it sent none (Companion never does).
+   *
+   * Its refusal is TARGET_CHANGED, and it starts a forced refresh: the caller's picture is stale,
+   * and until a refresh lands it would send the same id and be refused again. Not awaited, since
+   * a refresh can queue a replay behind this very action, which holds the queue until it returns;
+   * and one at a time (see refusalRefresh).
+   */
+  private expected(opts: ActionOptions): TargetGuard[] {
+    if (opts.expectTargetId === undefined) return [];
+    return [
+      {
+        id: opts.expectTargetId,
+        refusal: () => {
+          this.refusalRefresh ??= this.cache
+            .refresh({ force: true })
+            .catch(() => {})
+            .finally(() => {
+              this.refusalRefresh = null;
+            });
+          return new AppError("TARGET_CHANGED");
+        },
+      },
+    ];
   }
 
   /** A drift conflict already on the cache, which only a later refresh can clear. */
@@ -487,13 +683,19 @@ export class ActionRunner {
       /** The broadcast and key a replay was checked against; it writes only if both still hold. */
       replay?: { targetId: string; boundStreamId: string | null };
       /**
-       * The undo point this press restores, when it is Undo. It writes only if the target
-       * resolves to that point's broadcast — otherwise it refuses with UNDO_TARGET_CHANGED
-       * before the GET, the undo point and the write, so a refusal costs only the target lookup
-       * and changes nothing. And it latches nothing, dropping the latch for its broadcast
-       * (see latchAfterUndo).
+       * The caller's own target checks (see {@link TargetGuard}): the dashboard's
+       * `expectTargetId`. Checked in order, and before `undoing`'s, so when both differ the
+       * caller's TARGET_CHANGED is the answer.
        */
-      undoing?: UndoSnapshot & { targetId: string };
+      onlyOnto?: readonly TargetGuard[];
+      /**
+       * The undo point this press restores, when it is Undo. It writes only if the target
+       * resolves to that point's broadcast — otherwise it refuses with UNDO_TARGET_CHANGED,
+       * through the same comparison as `onlyOnto` and after it, before the GET, the undo point
+       * and the write, so a refusal costs only the target lookup and changes nothing. And it
+       * latches nothing, dropping the latch for its broadcast (see latchAfterUndo).
+       */
+      undoing?: UndoablePoint;
     } = {},
   ): Promise<ActionResult> {
     try {
@@ -504,9 +706,19 @@ export class ActionRunner {
         Date.now(),
         this.store.get().targetPin?.id ?? null,
       );
-      if (opts.undoing && target.id !== opts.undoing.targetId) {
-        throw undoTargetChanged(opts.undoing.targetTitle);
-      }
+      // The one place a press is compared with the broadcast it was meant for: the caller's
+      // (review item 2), then an undo point's own (#87). This fresh resolution naming another — an
+      // auto-start mint, a stray event, a pin removed elsewhere — refuses before the GET and the
+      // write, so nothing lands on a broadcast the operator was not looking at.
+      const undoing = opts.undoing;
+      const guards: TargetGuard[] = [
+        ...(opts.onlyOnto ?? []),
+        ...(undoing
+          ? [{ id: undoing.targetId, refusal: () => undoTargetChanged(undoing.targetTitle) }]
+          : []),
+      ];
+      const missed = guards.find((guard) => guard.id !== target.id);
+      if (missed) throw missed.refusal();
       if (opts.replay && target.id !== opts.replay.targetId) throw new ReplayRefused();
       const current = await getBroadcast(this.yt, target.id);
       const currentKey = current.contentDetails?.boundStreamId ?? null;
@@ -608,6 +820,20 @@ export class ActionRunner {
       });
       throw err;
     }
+  }
+
+  /**
+   * Says a refusal raised outside applyPayload on the activity feed, as applyPayload says its own:
+   * a warning in the action lane, in its own words (see logger.isRefusal). Returns it to throw.
+   */
+  private refused(err: AppError): AppError {
+    this.logger?.push({
+      level: levelForCode(err.code),
+      category: categoryForCode(err.code),
+      code: err.code,
+      message: err.message,
+    });
+    return err;
   }
 
   /**

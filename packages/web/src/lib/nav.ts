@@ -16,10 +16,10 @@ export interface NavPage {
 }
 
 export const NAV_PAGES: NavPage[] = [
-  { path: "/", label: "Live", hint: "What is airing, what is arriving, and what the audience sees" },
-  { path: "/presets", label: "Presets", hint: "The one-press updates a Companion key fires" },
-  { path: "/schedule", label: "Schedule", hint: "Make and schedule the broadcast that airs later" },
-  { path: "/broadcasts", label: "Broadcasts", hint: "Every broadcast on the channel, and what can be done to it" },
-  { path: "/activity", label: "Activity", hint: "Every action this app has taken, newest first" },
-  { path: "/settings", label: "Settings", hint: "Connection, people, defaults and notifications" },
+  { path: "/", label: "Live", hint: "What is on air now" },
+  { path: "/presets", label: "Presets", hint: "One-press title updates" },
+  { path: "/schedule", label: "Schedule", hint: "Prepare a broadcast" },
+  { path: "/broadcasts", label: "Broadcasts", hint: "Every broadcast on the channel" },
+  { path: "/activity", label: "Activity", hint: "What the app has done" },
+  { path: "/settings", label: "Settings", hint: "Connection, people and defaults" },
 ];

@@ -175,9 +175,9 @@ describe("checkFillRedirect", () => {
     }
   });
 
-  it("sends an admin to the guide section that sets the address, not to a Settings card that has not shipped", () => {
-    expect(COMPANION_ADDRESS_HELP).toContain("/guide/fill-flow.html#companion-address");
-    expect(COMPANION_ADDRESS_HELP).not.toMatch(/Settings →/);
+  it("sends an admin to the Settings card that sets the address, by name and by address", () => {
+    expect(COMPANION_ADDRESS_HELP).toContain("Settings → Companion address");
+    expect(COMPANION_ADDRESS_HELP).toContain("/settings#companion-address");
   });
 
   it("refuses the Companion host by name while no address is saved — DNS is never asked", () => {

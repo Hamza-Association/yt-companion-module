@@ -27,7 +27,7 @@ import {
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
 import { resolvePresetText } from "../core/template.js";
 import { privacyStatusSchema, type PreparedBroadcast } from "../storage/schema.js";
-import { isolate } from "@app/shared";
+import { isolate, type BroadcastListing } from "@app/shared";
 import { nonEmptyText, privacy, requiredText, templateVars, text } from "./fields.js";
 
 // BroadcastListing is part of the shared API contract (the dashboard's broadcast list).
@@ -70,6 +70,9 @@ export function broadcastsRouter(ctx: AppContext): Router {
         // and leave the keys past page 1 named by raw id.
         listStreams(ctx.yt, count("liveStreams.list")),
       ]);
+      // Stamped once the reads are back, as the cache stamps `lastRefreshedAt`, so the dashboard
+      // can order this listing against the pushed state on the server's clock alone.
+      const readAt = new Date().toISOString();
 
       const listing = listWhatWillAir({
         active,
@@ -81,7 +84,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
         // reach (issue 071).
         appCreatedIds: new Set(ctx.store.get().preparedBroadcasts.map((p) => p.id)),
       });
-      res.json({ ...listing, quotaUnits: units });
+      res.json({ ...listing, quotaUnits: units, readAt } satisfies BroadcastListing);
     } catch (err) {
       res.status(502).json(toErrorBody(mapYouTubeError(err)));
     }
@@ -765,8 +768,7 @@ export function resolvePrepareInput(
     // which is the errand this whole feature exists to remove.
     throw new AppError(
       "INVALID_REQUEST",
-      "No ingestion key to bind — set one on the preset or as the app default. " +
-        "Preparing never creates a key, because OBS already holds one.",
+      "No stream key to use. Set one on the preset or in Settings.",
     );
   }
 

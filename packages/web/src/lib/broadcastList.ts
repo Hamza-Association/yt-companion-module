@@ -1,0 +1,184 @@
+import {
+  AIRED_LIFECYCLE_STATES,
+  isolate,
+  type BroadcastListEntry,
+  type BroadcastListing,
+  type TargetPin,
+} from "@app/shared";
+
+/**
+ * The words the broadcast list is made of (spec 4.2), kept apart from the markup so they are tested
+ * on their own and stay identical on Live and Broadcasts.
+ *
+ * Every title or key name a sentence here quotes is wrapped in Unicode isolates (spec 1.2, 12.1
+ * item 15). An Arabic title inside an English sentence otherwise drags the quote marks and the
+ * words after it into right-to-left order.
+ */
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+/** "Sat 7 Dec, 19:30": a day and a 24-hour time, the shape a mosque timetable uses. */
+export function stamp(iso: string): string {
+  const d = new Date(iso);
+  const day = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return `${day}, ${time}`;
+}
+
+function span(ms: number): string {
+  if (ms < 90 * MINUTE) return `${Math.max(1, Math.round(ms / MINUTE))} min`;
+  return `${Math.round(ms / HOUR)} h`;
+}
+
+/**
+ * When a broadcast is due, relative first: "In 20 min · Sat 7 Dec, 19:30". Minutes below
+ * 90 minutes, hours above. A start within a minute either way is "about now".
+ */
+export function whenLabel(iso: string | null, now: number): string {
+  if (!iso) return "No start time";
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return "No start time";
+  const diff = at - now;
+  if (Math.abs(diff) < MINUTE) return `Starts about now · ${stamp(iso)}`;
+  if (diff > 0) return `In ${span(diff)} · ${stamp(iso)}`;
+  return `Due ${span(-diff)} ago · ${stamp(iso)}`;
+}
+
+export function privacyWord(privacy: string | null): string {
+  switch (privacy) {
+    case "public":
+      return "Public";
+    case "unlisted":
+      return "Unlisted";
+    case "private":
+      return "Private";
+    default:
+      return "Privacy unknown";
+  }
+}
+
+/** After a privacy change: the result and the broadcast — "Now unlisted: “…”". */
+export function privacyChangedMessage(status: { title: string | null; privacyStatus: string | null } | null): string {
+  const p = status?.privacyStatus;
+  if (p !== "public" && p !== "unlisted" && p !== "private") return "Privacy changed";
+  const now = `Now ${p}`;
+  return status?.title ? `${now}: ${quote(status.title)}` : now;
+}
+
+/**
+ * The reason shown on a live row. One broadcast on air: what that means for edits, and nothing
+ * the verdict already said. Several at once: the server's warning is the point, so it stays.
+ */
+export function liveRowReason(entry: BroadcastListEntry, liveCount: number): string {
+  const lead = "On air. Edits go to the live broadcast, whatever is chosen.";
+  return liveCount > 1 ? `${lead} ${entry.reason}` : lead;
+}
+
+/** The titles a conflict names, quoted and isolated, with the id when the title is not known. */
+export function conflictBroadcasts(
+  ids: string[],
+  known: { id: string; title: string }[],
+): { id: string; title: string | null }[] {
+  return ids.map((id) => ({ id, title: known.find((k) => k.id === id)?.title ?? null }));
+}
+
+export type VerdictTone = "will-air" | "warning";
+
+/**
+ * Warning when the app cannot name one broadcast that airs: contested, key unknown, or none. A
+ * broadcast on air settles it whatever the key setting says: what airs is what is airing.
+ */
+export function verdictTone(listing: BroadcastListing): VerdictTone {
+  if (listing.contested) return "warning";
+  if (listing.entries.some((e) => e.isLive)) return "will-air";
+  if (listing.encoderSource === "unknown" || listing.encoderSource === "dangling") return "warning";
+  if (!listing.entries.some((e) => e.willAir)) return "warning";
+  return "will-air";
+}
+
+/** The note that the key was inferred, not chosen: the channel has only the one. */
+export function onlyKeyNote(listing: BroadcastListing): string | null {
+  if (listing.encoderSource !== "only-key" || !listing.encoderStreamTitle) return null;
+  return `Using ${quote(listing.encoderStreamTitle)}, the channel's only stream key.`;
+}
+
+export type RowMarker = "On air" | "Will air" | "Competing";
+
+/** The one marker that says how this row relates to what airs, or null for a row that waits. */
+export function rowMarker(entry: BroadcastListEntry, contested: boolean): RowMarker | null {
+  if (entry.isLive) return "On air";
+  if (!entry.willAir) return null;
+  return contested ? "Competing" : "Will air";
+}
+
+/** Delete is never offered once a broadcast is on air or has aired: that is a recording. */
+export function canDelete(entry: BroadcastListEntry): boolean {
+  if (entry.isLive) return false;
+  return !AIRED_LIFECYCLE_STATES.has(entry.lifeCycleStatus ?? "");
+}
+
+function quote(text: string): string {
+  return `“${isolate(text)}”`;
+}
+
+function list(titles: string[]): string {
+  return titles.map(quote).join(", ");
+}
+
+export function pinName(pin: TargetPin): string {
+  return pin.label?.trim() ? pin.label : pin.id;
+}
+
+/**
+ * Where a press will land, in exactly one sentence or none (spec 4.2). The disagreement warning
+ * is the more specific of the two, so it wins over the plain on-air sentence.
+ */
+export function whereActionsLand(entries: BroadcastListEntry[], pin: TargetPin | null): string | null {
+  const live = entries.filter((e) => e.isLive);
+  if (pin) {
+    const name = pinName(pin);
+    const pinned = entries.find((e) => e.id === pin.id);
+    if (!pinned) {
+      return `You chose ${quote(name)}, which is gone. Edits go to the broadcast the app picks.`;
+    }
+    if (live.length > 0 && !pinned.isLive) {
+      const verb = live.length === 1 ? "is" : "are";
+      return `You chose ${quote(name)}, but ${list(live.map((e) => e.title))} ${verb} on air. Edits go to the live broadcast until it ends.`;
+    }
+    const airing = entries.filter((e) => e.willAir && !e.isLive);
+    if (live.length === 0 && airing.length > 0 && !pinned.willAir) {
+      return `You chose ${quote(name)}, but ${list(airing.map((e) => e.title))} ${airing.length === 1 ? "is" : "are"} what will air. Editing ${quote(name)} won't change what viewers see.`;
+    }
+  }
+  if (live.length > 0) {
+    return "You are on air. Edits go to the live broadcast until it ends.";
+  }
+  return null;
+}
+
+/** What the list says while the API switch is off — and where actions will go once it is on. */
+export function pausedLines(pin: TargetPin | null, manage: boolean): [string, string] {
+  const what = manage ? "the channel's broadcasts" : "which broadcast will air";
+  return [
+    `The YouTube API is paused. Turn it on to see ${what}.`,
+    pin
+      ? `Once it's on, edits go to ${quote(pinName(pin))}.`
+      : "Once it's on, edits go to the broadcast the app picks.",
+  ];
+}
+
+/** After deleting the pinned broadcast: say so, never quietly pick a different one. */
+export function pinClearedLine(title: string): string {
+  return `${quote(title)} was the target. Edits now go to the broadcast the app picks.`;
+}
+
+/** The radio label: title plus the markers, so a screen reader hears the row's standing. */
+export function rowAccessibleName(entry: BroadcastListEntry, contested: boolean, pinned: boolean): string {
+  const parts = [entry.title];
+  const marker = rowMarker(entry, contested);
+  if (pinned) parts.push("Target");
+  if (marker) parts.push(marker);
+  if (entry.leftover) parts.push("Not made here");
+  return parts.join(", ");
+}

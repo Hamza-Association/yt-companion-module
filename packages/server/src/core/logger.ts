@@ -52,11 +52,18 @@ export class Logger {
 }
 
 /**
- * Codes for an action that declined to write as a safety check — Undo with nothing it can safely
- * undo. Nothing went wrong and nothing changed, so they are said with the actions, as a warning,
- * in their own words rather than as "Action failed".
+ * Codes for an action that declined to write as a safety check — a press aimed at a broadcast that
+ * is no longer the target, an Undo whose point is no longer the one the caller saw, or Undo with
+ * nothing it can safely undo. Nothing went wrong and nothing
+ * changed, so they are said with the actions, as a warning, in their own words rather than as
+ * "Action failed".
  */
-const REFUSALS: ReadonlySet<string> = new Set(["UNDO_TARGET_CHANGED", "NO_UNDO_AVAILABLE"]);
+const REFUSALS: ReadonlySet<string> = new Set([
+  "TARGET_CHANGED",
+  "UNDO_TARGET_CHANGED",
+  "UNDO_CHANGED",
+  "NO_UNDO_AVAILABLE",
+]);
 
 /** True for a code that is a safety refusal, not a fault (see REFUSALS). */
 export function isRefusal(code: string | null): boolean {
@@ -87,8 +94,8 @@ export function categoryForCode(code: string | null): LogCategory {
 export function levelForCode(code: string | null): LogLevel {
   // Riding mode is a standing fact about the channel, not a fault: logging it as an error would
   // put a red line in the panel every time preparation is attempted on a channel YouTube will
-  // never let create one (issue 061).
-  // A refused undo is the safety check doing its job, not a fault (it wrote nothing).
+  // never let create one (issue 061). The refusals — a press aimed at a target that changed, an
+  // undo with nothing it can safely undo — are the guard doing its job with nothing written.
   return code === "YOUTUBE_QUOTA_EXCEEDED" || code === "LIVE_NOT_ELIGIBLE" || isRefusal(code)
     ? "warn"
     : "error";

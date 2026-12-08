@@ -33,6 +33,39 @@ interface ListsRead {
  */
 const PENDING_TTL_MS = 6 * 60 * 60 * 1000;
 
+/** Whether a latched intent is still young enough to replay — the TTL above, and nothing else. */
+function latchFresh(pending: PendingMetadata, now: number): boolean {
+  return Date.parse(pending.capturedAt) >= now - PENDING_TTL_MS;
+}
+
+/**
+ * Whether a title is waiting to land: a latch is held, still fresh enough to replay, nothing is on
+ * air, and the API switch is on. What `DashboardState.armed` reports.
+ *
+ * Measured with the replay's own lifetime ({@link PENDING_TTL_MS}, shared with
+ * StateCache.replayEligible), not the 30-minute fast-probe window: the latch replays onto the
+ * broadcast that airs for six hours, and the dashboard reads `armed` as "a title is waiting to
+ * land" (review item 14). The fast window only decides how often the server looks.
+ *
+ * The switch is part of it because with it off the replay is refused and the dashboard stops
+ * describing the channel; on air because going live is where the latch resolves, landing or
+ * disarming.
+ */
+export function latchArmed({
+  cache,
+  apiEnabled,
+  now,
+}: {
+  cache: CacheState;
+  apiEnabled: boolean;
+  now: number;
+}): boolean {
+  if (!apiEnabled) return false;
+  const pending = cache.pendingMetadata;
+  if (!pending || cache.status.isLive) return false;
+  return latchFresh(pending, now);
+}
+
 /** The broadcast a refresh found as the target, with the stream key it is bound to (null: none). */
 type OnAir = { id: string; isLive: boolean; boundStreamId: string | null };
 
@@ -59,11 +92,6 @@ export function hasReplayableField(payload: PendingMetadata["payload"]): boolean
   return Object.values(payload).some((v) => v !== undefined);
 }
 
-/** Whether a latched intent is still inside its limit. */
-function isFresh(pending: PendingMetadata): boolean {
-  return Date.parse(pending.capturedAt) >= Date.now() - PENDING_TTL_MS;
-}
-
 /**
  * Whether a latched intent is meant for this broadcast, once it is live: not the one it was
  * written to, but bound to the same stream key, and the latch is still fresh.
@@ -76,7 +104,7 @@ function isFresh(pending: PendingMetadata): boolean {
 function replaysOnto(pending: PendingMetadata, id: string | null, boundStreamId: string | null): boolean {
   if (id === pending.targetId) return false;
   if (!pending.boundStreamId || pending.boundStreamId !== boundStreamId) return false;
-  return isFresh(pending);
+  return latchFresh(pending, Date.now());
 }
 
 /**
@@ -149,7 +177,7 @@ function driftConflict(
     : "delete the broadcast it made on the Broadcasts page";
   return {
     code: "TARGET_DRIFT",
-    message: `The broadcast being edited changed on its own — something else is creating broadcasts, usually YouTube Studio's Stream tab, which makes a public one on the key while it is open. Close it, ${cleanup}, and check which one you are about to start.`,
+    message: `The broadcast being edited changed on its own. Usually YouTube Studio's Stream tab is open: it makes a public broadcast on the key. Close it, ${cleanup}, and check which one you are about to start.`,
     ids: [previous.lastTargetId, target.id],
   };
 }
@@ -582,7 +610,7 @@ export class StateCache {
     if (!this.replayEligible(previous, target)) {
       await this.writeCache({ pendingMetadata: null });
       // Its own broadcast airing needs no replay, and an expired change is not one to apply again.
-      if (target.id === pending.targetId || !isFresh(pending)) return;
+      if (target.id === pending.targetId || !latchFresh(pending, Date.now())) return;
       this.logger?.push({
         level: "warn",
         category: "action",
@@ -742,7 +770,7 @@ export class StateCache {
     const pending = c.pendingMetadata ?? this.replaying;
     if (pending?.targetId !== c.activePresetTargetId) return null;
     const carried = c.status.noTarget
-      ? isFresh(pending)
+      ? latchFresh(pending, Date.now())
       : replaysOnto(pending, c.status.broadcastId, this.boundStreamId);
     return carried ? c.activePresetId : null;
   }

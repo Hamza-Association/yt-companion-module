@@ -3,7 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>Broadcast Control · YT Companion</title>
+    <script>
+      // Paint the saved appearance before the app loads, so a dark room never gets a white flash.
+      // Same key and values as src/components/theme-provider.tsx.
+      try {
+        var t = localStorage.getItem("ytc.theme");
+        var dark = t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.add(dark ? "dark" : "light");
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
