@@ -146,6 +146,10 @@ export interface DashboardState {
   lastRefreshedAt: string | null;
   busy: boolean;
   quota: QuotaSnapshot;
+  /**
+   * What Undo would revert, or null when pressing it would be refused: nothing to undo, or the
+   * change was made to a broadcast that is no longer the target (undo only lands there).
+   */
   undo: { label: string | null; capturedAt: string } | null;
   /** Master API switch — false means the middleware is making no YouTube calls (PRD kill-switch). */
   apiEnabled: boolean;

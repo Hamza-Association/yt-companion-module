@@ -309,6 +309,41 @@ describe("action routes: always 200, success/error in the body (PRD-01 §7)", ()
     });
   });
 
+  it("refuses Companion's Undo once the show it was saved on has ended, and hides it", async () => {
+    h.state.broadcast = {
+      ...liveBroadcast(),
+      snippet: { title: "Jumu'ah Khutbah", description: "desc" },
+      status: { privacyStatus: "public", lifeCycleStatus: "live" },
+    };
+    await call("POST", "/api/action/update", { title: "Jumu'ah Khutbah — name fixed" });
+    expect((await call("GET", "/api/dashboard/state")).body.undo).not.toBeNull();
+    // The show ends; a private test broadcast is next.
+    const test = {
+      id: "bc2",
+      snippet: {
+        title: "Test stream",
+        description: "",
+        scheduledStartTime: new Date(Date.now() + 3600_000).toISOString(),
+      },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    };
+    h.state.broadcast = null;
+    h.state.upcoming = [test];
+    await call("POST", "/api/action/refresh");
+
+    // The Companion base: no confirmation step stands in front of this key.
+    const res = await call("POST", "/api/action/undo");
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      success: false,
+      error: { code: "UNDO_TARGET_CHANGED", message: expect.stringContaining("nothing changed") },
+    });
+    expect(h.state.upcoming[0]).toEqual(test);
+    expect((await call("GET", "/api/dashboard/state")).body.undo).toBeNull();
+  });
+
   it("refreshes the cache from YouTube", async () => {
     const res = await call("POST", "/api/action/refresh");
     expect(res.status).toBe(200);
@@ -501,6 +536,25 @@ describe("feedback routes (cache-served, zero quota)", () => {
     });
     expect(res.body.activePreset.id).toBe(id);
     expect(typeof res.body.slugPng).toBe("string");
+  });
+
+  it("stops naming the preset everywhere once another broadcast is the target", async () => {
+    const id = await createPreset({ title: "Fajr", slug: "FAJR", privacyStatus: "public" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    const slugPng = async () =>
+      Buffer.from(await (await fetch(`${h.url}/api/feedback/slug.png`)).arrayBuffer()).toString("base64");
+    const lit = await slugPng();
+
+    await h.store.update((s) => {
+      s.cache.status.broadcastId = "another-broadcast";
+    });
+
+    const feedback = await call("GET", "/api/feedback/active-preset");
+    expect(feedback.body).toMatchObject({ activePresetId: null, activePreset: null, displayLabel: "Custom" });
+    const state = await call("GET", "/api/dashboard/state");
+    expect(state.body).toMatchObject({ activePresetId: null, displayLabel: "Custom" });
+    expect(state.body.slugPng).toBe(feedback.body.slugPng);
+    expect(await slugPng()).not.toBe(lit);
   });
 
   it("serves status and busy", async () => {
