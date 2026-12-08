@@ -723,8 +723,8 @@ export class ActionRunner {
        * The caller named no broadcast (Companion's press). Off air, the write may then make the
        * target public only if the operator named it another way — pinned, or prepared here — else
        * it refuses with PUBLIC_NEEDS_NAMED_TARGET before any write. After the target checks above,
-       * so those keep their answers; before the GET when the payload is fixed, after it when the
-       * payload is read from the broadcast (the privacy toggle).
+       * so those keep their answers, and after the GET: "makes public" means the broadcast is not
+       * public now, which only the fresh read says. A refusal costs that one read.
        */
       unnamed?: boolean;
     } = {},
@@ -752,14 +752,15 @@ export class ActionRunner {
       if (missed) throw missed.refusal();
       if (opts.replay && target.id !== opts.replay.targetId) throw new ReplayRefused();
       const guessed = opts.unnamed === true && namedBy(target, this.store.get(), Date.now()) === "inferred";
-      if (guessed && typeof input !== "function" && makesPublic(input)) throw publicNeedsNamedTarget();
       const current = await getBroadcast(this.yt, target.id);
       const currentKey = current.contentDetails?.boundStreamId ?? null;
       if (opts.replay && !(toStatus(current).isLive && currentKey && currentKey === opts.replay.boundStreamId)) {
         throw new ReplayRefused();
       }
       const payload = typeof input === "function" ? input(current as BroadcastResource) : input;
-      if (guessed && makesPublic(payload)) throw publicNeedsNamedTarget();
+      // Read from this GET, at the press's turn in the queue: a broadcast already public is not
+      // made public by writing public again, so only a change to public is refused.
+      if (guessed && makesPublic(payload, current as BroadcastResource)) throw publicNeedsNamedTarget();
       // skipDefaults suppresses the app-default fallback for category/stream binding (an
       // explicit payload value still wins) — so a targeted action like privacy-toggle or
       // undo doesn't drag in the default category/stream it never meant to touch.

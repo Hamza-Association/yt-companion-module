@@ -242,7 +242,8 @@ written (not even the title), and `$(ytmeta:last_error)` reads `PUBLIC_NEEDS_NAM
 public: nothing is on air and no broadcast is chosen. Choose one on Broadcasts, or go live first.`
 On air they work as before, so starting unlisted and pressing public once live still works. When the
 app is riding along (broadcasts made in Studio), it prepares none, so off air only a pin counts.
-Presses that make nothing public are unchanged.
+Presses that make nothing public are unchanged, and so is a broadcast that is already public:
+a title fix, its Undo or a public preset on it still go ahead.
 
 *Apply preset*, *Update live metadata*, *Privacy toggle* and *Privacy set* each take an **Only when
 on air** option, off by default. With it on, a press while nothing is airing sends nothing at all:

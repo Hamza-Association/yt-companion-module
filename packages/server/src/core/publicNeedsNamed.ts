@@ -12,12 +12,13 @@
  */
 import { summarizePrepared } from "@app/shared";
 import type { PreparedBroadcast, TargetPin } from "../storage/schema.js";
-import type { MetadataPayload } from "./resolve.js";
+import type { BroadcastResource, MetadataPayload } from "./resolve.js";
 import { AppError } from "./errors.js";
 
 /**
  * How the broadcast a press resolved to was chosen:
- * - `on-air`: live or testing, from the active list. Exact.
+ * - `on-air`: live, from the active list (`isLive`). Exact. A broadcast in testing is listed as
+ *   upcoming, so it is not this.
  * - `pinned`: the pin on the Broadcasts page, and the pin is that broadcast (a pin whose broadcast
  *   is gone makes resolveTarget fall back to a guess, which is not this).
  * - `prepared`: the broadcast the prepared readout names (`summarizePrepared`): made by this app on
@@ -38,9 +39,15 @@ export function namedBy(
   return "inferred";
 }
 
-/** True when writing `payload` sets the broadcast public. */
-export function makesPublic(payload: MetadataPayload): boolean {
-  return payload.privacyStatus === "public";
+/**
+ * True when writing `payload` onto `current` makes it public: the payload sets public and the
+ * broadcast, as the fresh GET read it, is not public already. Every undo point carries the
+ * broadcast's privacy and a public preset always carries public, so the payload alone would refuse
+ * a title fix's Undo on a broadcast that was public all along. A privacy the GET did not report
+ * counts as not public.
+ */
+export function makesPublic(payload: MetadataPayload, current: BroadcastResource): boolean {
+  return payload.privacyStatus === "public" && current.status?.privacyStatus !== "public";
 }
 
 /** The refusal, worded once in errors.ts. The whole press is refused, so nothing of it lands. */

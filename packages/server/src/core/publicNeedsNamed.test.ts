@@ -13,11 +13,23 @@ import { makesPublic, namedBy, PUBLIC_NEEDS_NAMED_TARGET_MESSAGE } from "./publi
 const HOUR = 3_600_000;
 
 describe("makesPublic", () => {
-  it("is true only for a payload that sets public", () => {
-    expect(makesPublic({ privacyStatus: "public" })).toBe(true);
-    expect(makesPublic({ privacyStatus: "unlisted" })).toBe(false);
-    expect(makesPublic({ privacyStatus: "private" })).toBe(false);
-    expect(makesPublic({ title: "Tonight" })).toBe(false);
+  const at = (privacyStatus: string | null) => ({ id: "bc1", status: { privacyStatus } });
+
+  it("is true for a payload that sets public on a broadcast that is not public", () => {
+    expect(makesPublic({ privacyStatus: "public" }, at("private"))).toBe(true);
+    expect(makesPublic({ privacyStatus: "public" }, at("unlisted"))).toBe(true);
+    expect(makesPublic({ privacyStatus: "public" }, at(null))).toBe(true);
+    expect(makesPublic({ privacyStatus: "public" }, {})).toBe(true);
+  });
+
+  it("is false on a broadcast that is already public: writing public again makes nothing public", () => {
+    expect(makesPublic({ privacyStatus: "public" }, at("public"))).toBe(false);
+  });
+
+  it("is false for a payload that does not set public", () => {
+    expect(makesPublic({ privacyStatus: "unlisted" }, at("private"))).toBe(false);
+    expect(makesPublic({ privacyStatus: "private" }, at("public"))).toBe(false);
+    expect(makesPublic({ title: "Tonight" }, at("private"))).toBe(false);
   });
 });
 
@@ -261,6 +273,43 @@ describe("ActionRunner: a Companion press makes public only a named broadcast or
         "update bc1 private",
         "update bc1 private",
       ]);
+    });
+  });
+
+  describe("idle, with a guessed target that is already public (a Studio-scheduled show)", () => {
+    beforeEach(() => {
+      broadcasts.bc1 = upcoming("bc1", "public");
+    });
+
+    it("lets a title fix and its Undo through: neither makes anything public", async () => {
+      const r = runner();
+      await r.runUpdate({ title: "Typo fixed" });
+      await r.runUndo();
+      expect(writes).toEqual(["update bc1 public", "update bc1 public"]);
+      expect(broadcasts.bc1.snippet?.title).toBe("Title of bc1");
+    });
+
+    it("lets a public preset and privacy public through, as before", async () => {
+      const r = runner();
+      await r.runPreset("show");
+      await r.runPrivacy({ status: "public" });
+      expect(writes).toEqual(["update bc1 public", "update bc1 public"]);
+      expect(broadcasts.bc1.snippet?.title).toBe("Preset show");
+    });
+
+    it("lets an Undo through whose point restores public onto it", async () => {
+      await publicUndoPoint();
+      await runner().runUndo();
+      expect(writes).toEqual(["update bc1 public"]);
+    });
+
+    it("refuses once it has been made private: then public would make it public", async () => {
+      const r = runner();
+      await r.runPrivacy({ status: "private" });
+      await expect(r.runUndo()).rejects.toMatchObject(refusal);
+      await expect(r.runPreset("show")).rejects.toMatchObject(refusal);
+      expect(writes).toEqual(["update bc1 private"]);
+      expect(broadcasts.bc1.status?.privacyStatus).toBe("private");
     });
   });
 
