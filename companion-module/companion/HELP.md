@@ -196,10 +196,12 @@ this app already prepared that is on OBS's key with auto-start on and starts wit
 started up to 12 hours ago, for a late show). One it made for another show is **set aside**: its
 start is more than 3 hours ahead (like Sunday's, made early for its link) or more than 12 hours
 past (one that never aired). Its auto-start is turned off, so tonight's show cannot air on it, and
-nothing else changes (not its privacy, title, time or link). `go_message` names it. **Press within
-3 hours of a show's start:** a press earlier than that sets that show's own broadcast aside too and
-makes a new one, so the link you shared for it stops working. If YouTube will not let one be set
-aside, the press refuses before making anything. If setting aside fails after tonight's was made,
+nothing else changes (not its privacy, title, time or link). `go_message` names it. A key with a
+*Start time* (19:30, say) pressed again reuses the broadcast it made for that start. **Otherwise,
+press within 3 hours of a show's start:** an earlier press sets that show's own broadcast aside too
+and makes a new one, so the link you shared for it stops working. When the press would make a new
+broadcast and YouTube will not let one be set aside, it refuses before making anything; when it
+reuses or wakes one, it reads `failed` instead. If setting aside fails after tonight's was made,
 `go_state` reads `failed`, tonight's is kept with its auto-start off, and nothing airs until you
 fix it and press again. One of its own on the key with
 auto-start off is used too when the press is within 3 hours of its start, and, if the button names
