@@ -8,7 +8,7 @@ import { renderTextPng } from "./titleImage.js";
 export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
 import { summarizePrepared, type IngestionSnapshot } from "@app/shared";
-import { describeAir, type AirReadout, type AirSnapshot } from "@app/shared";
+import { describeAir, type AirReadout, type AirSnapshot, type CacheState } from "@app/shared";
 
 /** Assembles the current state from its sources — the single source of truth for the state
  *  route, the SSE stream, and webhook payloads. */
@@ -20,10 +20,11 @@ export function buildDashboardState(
   fills: FillRequests,
 ): DashboardState {
   const c = cache.snapshot();
-  const displayLabel = resolveDisplayLabel(store, c.activePresetId);
+  const activePresetId = cache.activePresetId();
+  const displayLabel = resolveDisplayLabel(store, activePresetId);
   return {
     status: c.status,
-    activePresetId: c.activePresetId,
+    activePresetId,
     displayLabel,
     slugPng: renderTextPng(displayLabel, "slug"),
     titlePng: c.status.title ? renderTextPng(c.status.title, "title") : null,
@@ -32,9 +33,7 @@ export function buildDashboardState(
     lastRefreshedAt: c.lastRefreshedAt,
     busy: runner.isBusy(),
     quota: quota.snapshot(),
-    undo: c.undoSnapshot
-      ? { label: c.undoSnapshot.label, capturedAt: c.undoSnapshot.capturedAt }
-      : null,
+    undo: undoReadout(c),
     apiEnabled: store.get().service.apiEnabled,
     fillRequest: fills.pending(),
     targetConflict: c.targetConflict,
@@ -70,6 +69,23 @@ export function airReadout(
   if (!apiEnabled || !air) return null;
   if (failurePersisted) return describeAir({ state: "unknown", id: null, title: null, leftovers: null }, refreshedAt);
   return describeAir(air, refreshedAt);
+}
+
+/**
+ * The Undo affordance, or null whenever pressing it would be refused: nothing saved, a point
+ * saved before points named their broadcast, or a point for a broadcast that is no longer the
+ * target. Hidden rather than offered and refused, so neither the dashboard's button nor a
+ * Companion key's `undo_label` promises an undo that would do nothing.
+ *
+ * Judged against the target the cache last resolved; the runner checks again against a fresh
+ * resolve when Undo is pressed, so a readout one refresh behind can never write to the wrong one.
+ */
+export function undoReadout(
+  c: Pick<CacheState, "undoSnapshot" | "status">,
+): DashboardState["undo"] {
+  const point = c.undoSnapshot;
+  if (!point?.targetId || point.targetId !== c.status.broadcastId) return null;
+  return { label: point.label, capturedAt: point.capturedAt };
 }
 
 /**

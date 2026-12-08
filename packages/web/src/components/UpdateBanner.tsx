@@ -11,6 +11,12 @@ interface Props {
   onRetry: () => void;
   /** Whether that re-check is in flight, so the retry button can't be double-clicked. */
   retrying: boolean;
+  /**
+   * False for a signed-in user. Installing restarts the app, which the server allows an admin
+   * only — so a user is told an update is ready, and is not handed a button that answers 403.
+   * Null until "who am I" has answered: neither the button nor the note is shown on a guess.
+   */
+  canAdminister: boolean | null;
   flash: (message: string, kind?: "ok" | "err") => void;
 }
 
@@ -22,12 +28,21 @@ interface Props {
  *
  * Renders nothing on hosts with no updater (Docker, portable, dev) or with nothing to offer.
  */
-export function UpdateBanner({ info, onShowNotes, onRetry, retrying, flash }: Props) {
+export function UpdateBanner({ info, onShowNotes, onRetry, retrying, canAdminister, flash }: Props) {
   const [busy, setBusy] = useState(false);
   const banner = describeUpdate(info.update);
   if (!banner) return null;
 
   const install = async () => {
+    // The same question the tray asks. One click used to restart the app; a restart mid-stream
+    // is the one thing the updater must never cause, so the click now has to be meant.
+    if (
+      !window.confirm(
+        "Install the update and restart now? Companion loses its connection for a few seconds — do not do this mid-stream.",
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     try {
       await api.app.install();
@@ -45,7 +60,10 @@ export function UpdateBanner({ info, onShowNotes, onRetry, retrying, flash }: Pr
       <div className="update__meta">
         <span className="eyebrow">Update</span>
         <span className="update__title">{banner.title}</span>
-        <span className="update__note">{banner.note}</span>
+        <span className="update__note">
+          {banner.note}
+          {banner.installable && canAdminister === false ? " An admin can install it." : ""}
+        </span>
       </div>
       <div className="update__actions">
         {hasUpdateNotes(info) ? (
@@ -53,7 +71,7 @@ export function UpdateBanner({ info, onShowNotes, onRetry, retrying, flash }: Pr
             What&rsquo;s in it
           </button>
         ) : null}
-        {banner.installable ? (
+        {banner.installable && canAdminister === true ? (
           <button type="button" className="btn btn--primary" onClick={install} disabled={busy}>
             {busy ? "Installing…" : "Install & restart"}
           </button>

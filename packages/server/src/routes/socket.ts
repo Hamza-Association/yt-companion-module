@@ -76,6 +76,15 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
       socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
       socket.destroy();
     };
+    // Before credentials, and whether or not this deployment has any: a browser attaches `Origin`
+    // to every WebSocket handshake and applies no same-origin policy to it, so without this any
+    // web page could open the socket and read live state (see auth/crossSite.ts). The Companion
+    // module's handshake carries no `Origin` and is not affected.
+    if (!ctx.auth.crossSite.admitsUpgrade(req)) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     void (async () => {
       // The express guard cannot run here, so the same question is asked directly — and it is
       // asked of the *handshake headers*, cookie and bearer alike (issue 047). The module speaks
@@ -103,11 +112,16 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
             return;
           }
           tokenless = true;
-          await ctx.auth.grace.recordTokenless({
-            client: req.headers["user-agent"] ?? null,
-            from: req.socket.remoteAddress ?? null,
-            route: pathname,
-          });
+          // Reached by a cross-site page only while the guard is switched off. Admitted and
+          // dropped like any keyless socket, but not counted as a keyless Companion machine —
+          // see requireCompanion.
+          if (!ctx.auth.crossSite.fromAnotherSite(req)) {
+            await ctx.auth.grace.recordTokenless({
+              client: req.headers["user-agent"] ?? null,
+              from: req.socket.remoteAddress ?? null,
+              route: pathname,
+            });
+          }
         }
       }
       wss.handleUpgrade(req, socket, head, (ws) => {

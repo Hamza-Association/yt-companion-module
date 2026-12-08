@@ -48,7 +48,7 @@
 
 <span class="k">PORT</span>=<span class="n">8080</span>
 <span class="k">DATA_DIR</span>=<span class="s">./data</span>            <span class="c"># JSON store; mount as a Docker volume</span>
-<span class="k">REFRESH_INTERVAL_SECONDS</span>=<span class="n">60</span>
+<span class="k">REFRESH_INTERVAL_SECONDS</span>=<span class="n">60</span>  <span class="c"># whole seconds, 1 to 2147483</span>
 <span class="k">HEALTH_FAILURE_THRESHOLD</span>=<span class="n">3</span>   <span class="c"># fails in a row before health escalates</span>
 <span class="k">YT_REGION_CODE</span>=<span class="s">US</span>            <span class="c"># drives the assignable category list</span>
 <span class="k">YT_QUOTA_LIMIT</span>=<span class="n">10000</span>          <span class="c"># daily quota budget, shown on the dashboard</span></pre>

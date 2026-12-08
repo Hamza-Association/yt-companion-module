@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { AppInfo, ReleaseNotes, UpdateState } from "@app/shared";
 import { findRelease } from "../core/changelog.js";
+import { AppError, toErrorBody } from "../core/errors.js";
 
 /**
  * The host's update capability (PRD-09 §A.1). Supplied by the Electron main process; absent on a
@@ -16,6 +17,15 @@ export interface UpdateHost {
    * updater) so the dashboard can avoid claiming a check it never ran.
    */
   check(): Promise<{ state: UpdateState; checked: boolean }>;
+}
+
+/**
+ * A refusal in this app's one error shape. These routes used to answer `{ error: "text" }`, a
+ * string where every client reads `error.message` — so the dashboard showed "Request failed (409)"
+ * in place of the sentence that said why.
+ */
+function refusal(message: string) {
+  return toErrorBody(new AppError("INVALID_REQUEST", message));
 }
 
 export interface AppInfoDeps {
@@ -54,24 +64,47 @@ export function appInfoRouter({ version, changelog, updates }: AppInfoDeps): Rou
   // dashboard can say "up to date" or "found one — downloading" without polling.
   router.post("/update/check", (_req, res) => {
     if (!updates) {
-      res.status(409).json({ error: "This build does not update itself." });
+      res.status(409).json(refusal("This build does not update itself."));
       return;
     }
     void updates.check().then(
       ({ state, checked }) => res.json({ update: state, checked }),
-      () => res.status(500).json({ error: "Update check failed." }),
+      () => res.status(500).json(toErrorBody(new AppError("SERVER_ERROR", "Update check failed."))),
     );
   });
 
   // The one path to an install. Deliberately a POST the operator triggers — the app never restarts
   // itself, because a restart mid-stream is exactly what this updater exists to prevent.
-  router.post("/update/install", (_req, res) => {
+  //
+  // Admin-only — the guards are on the mount in app.ts (see ADMIN_ONLY). And it must say it means
+  // it: the tray's install entry asks "do not do this mid-stream" before it restarts anything, and
+  // this route used to restart on a bare POST with no body, which is a request any script, any
+  // device token and (before the cross-site guard) any web page could send by accident or on
+  // purpose. The refusal carries the question, as the delete routes' does, so a caller that is not
+  // the dashboard can still put it to a person.
+  router.post("/update/install", (req, res) => {
     if (!updates) {
-      res.status(409).json({ error: "This build does not update itself." });
+      res.status(409).json(refusal("This build does not update itself."));
+      return;
+    }
+    // Asked first, so a caller with nothing to install is told that rather than being asked to
+    // confirm a restart that would not happen.
+    if (updates.getState().status !== "downloaded") {
+      res.status(409).json(refusal("No update is staged to install."));
+      return;
+    }
+    if ((req.body as { confirm?: unknown } | undefined)?.confirm !== true) {
+      const warning =
+        "Installing restarts the app. Companion loses its connection for a few seconds — " +
+        "do not do this mid-stream.";
+      res.status(409).json({
+        ...toErrorBody(new AppError("CONFIRMATION_REQUIRED", warning)),
+        confirmation: { warning, field: "confirm" },
+      });
       return;
     }
     if (!updates.installAndRestart()) {
-      res.status(409).json({ error: "No update is staged to install." });
+      res.status(409).json(refusal("No update is staged to install."));
       return;
     }
     res.status(202).json({ installing: true });

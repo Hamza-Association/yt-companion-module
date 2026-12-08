@@ -96,6 +96,98 @@ describe("mapYouTubeError", () => {
     expect(mapYouTubeError(ytError(403)).code).toBe("YOUTUBE_AUTH_ERROR");
   });
 
+  // A revoked or expired refresh token is not refused by the YouTube API at all: the client asks
+  // Google's token endpoint for an access token first, and that answers HTTP 400 with an OAuth
+  // error body — `{ error: "invalid_grant" }`, a string where the API puts an object. It was read
+  // as "any other status", so the one failure that only a reconnect can fix never raised the
+  // reconnect banner. The shape below is what googleapis actually throws (captured against a
+  // local token endpoint).
+  describe("a refresh token Google no longer accepts", () => {
+    const invalidGrant = (description?: string) => ({
+      message: "invalid_grant",
+      status: 400,
+      response: {
+        status: 400,
+        data: { error: "invalid_grant", ...(description ? { error_description: description } : {}) },
+      },
+    });
+
+    it("is an auth error, so health reaches auth_error and the banner appears", () => {
+      const err = mapYouTubeError(invalidGrant("Token has been expired or revoked."));
+      expect(err.code).toBe("YOUTUBE_AUTH_ERROR");
+      expect(isAuthError(err)).toBe(true);
+    });
+
+    // This message travels: the status rail a non-admin reads, the unauthenticated health probe,
+    // webhooks, Companion — and other code appends its own next step to it. So it states what is
+    // true and leaves "where to click" to whichever surface is showing it.
+    it("states the fact, in words that hold wherever the message ends up", () => {
+      const err = mapYouTubeError(invalidGrant("Token has been expired or revoked."));
+      expect(err.message).toMatch(/no longer accepts this app's sign-in/);
+      expect(err.message).toMatch(/must be reconnected/);
+      expect(err.message).not.toMatch(/settings|click|press|studio/i);
+      // Google's own words are kept: they tell "revoked" from "expired".
+      expect(err.message).toContain("Token has been expired or revoked.");
+      expect(mapYouTubeError(invalidGrant()).message).toContain("invalid_grant");
+    });
+
+    it("scrubs a credential Google quotes back in its description", () => {
+      forgetSecrets();
+      const token = "1//a-live-refresh-token";
+      rememberSecret(token);
+      const err = mapYouTubeError(invalidGrant(`Bad Request: token ${token} was revoked`));
+      expect(err.message).not.toContain(token);
+      expect(err.message).toContain("[redacted]");
+      forgetSecrets();
+    });
+
+    it("does not catch other 400s — a bad request to the API is not a dead token", () => {
+      expect(mapYouTubeError(ytError(400, ["invalidTitle"], "bad title")).code).toBe("YOUTUBE_ERROR");
+      const otherOAuth = { message: "invalid_request", response: { status: 400, data: { error: "invalid_request" } } };
+      expect(mapYouTubeError(otherOAuth).code).toBe("YOUTUBE_ERROR");
+    });
+  });
+
+  // The token endpoint's other refusals arrive as 401, so they were already auth errors — but
+  // with Google's bare code as the message, under a banner whose only offer is "reconnect". For
+  // these two, reconnecting with the same client cannot work, and the message has to say so.
+  describe("an OAuth client Google no longer accepts", () => {
+    const oauthError = (error: string, description?: string, status = 401) => ({
+      message: error,
+      status,
+      response: { status, data: { error, ...(description ? { error_description: description } : {}) } },
+    });
+
+    it("says the client ID and secret must be replaced when the client is gone or its secret rotated", () => {
+      const err = mapYouTubeError(oauthError("invalid_client", "The OAuth client was not found."));
+      expect(err.code).toBe("YOUTUBE_AUTH_ERROR");
+      expect(err.message).toMatch(/client ID and secret must be replaced/);
+      expect(err.message).toMatch(/reconnecting alone will not/i);
+      expect(err.message).toContain("The OAuth client was not found.");
+    });
+
+    it("says the sign-in belongs to a different client when Google answers unauthorized_client", () => {
+      const err = mapYouTubeError(oauthError("unauthorized_client", "Unauthorized"));
+      expect(err.code).toBe("YOUTUBE_AUTH_ERROR");
+      expect(err.message).toMatch(/not allowed to use this sign-in/);
+      expect(err.message).toMatch(/must be reconnected/);
+      expect(err.message).toContain("Unauthorized");
+    });
+
+    it("recognises them by the body, whatever status carries them", () => {
+      expect(mapYouTubeError(oauthError("invalid_client", undefined, 400)).code).toBe("YOUTUBE_AUTH_ERROR");
+      expect(mapYouTubeError(oauthError("unauthorized_client", undefined, 400)).code).toBe("YOUTUBE_AUTH_ERROR");
+    });
+  });
+
+  // Callers hand this whatever a catch block caught. `throw null` is legal, and reading a
+  // property off it here turned one failure into a TypeError from the error mapper itself.
+  it.each([null, undefined, "plain string", 42])("answers YOUTUBE_ERROR for a thrown %j", (thrown) => {
+    const err = mapYouTubeError(thrown);
+    expect(err).toBeInstanceOf(AppError);
+    expect(err.code).toBe("YOUTUBE_ERROR");
+  });
+
   it("maps any other status to YOUTUBE_ERROR and keeps the message", () => {
     const err = mapYouTubeError(ytError(500, [], "server exploded"));
     expect(err.code).toBe("YOUTUBE_ERROR");

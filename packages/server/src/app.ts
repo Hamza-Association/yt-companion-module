@@ -1,5 +1,6 @@
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from "express";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import type { AppContext } from "./routes/context.js";
 import { actionRouter } from "./routes/action.js";
@@ -18,6 +19,7 @@ import { serviceRouter } from "./routes/service.js";
 import { logsRouter } from "./routes/logs.js";
 import { streamHandler } from "./routes/stream.js";
 import { fillRequestRouter, notifyRouter } from "./routes/fillRequest.js";
+import { companionAddressReadHandler, companionAddressRouter } from "./routes/companionAddress.js";
 import {
   setupCallbackHandler,
   setupRouter,
@@ -29,6 +31,7 @@ import { authRouter } from "./routes/auth.js";
 import { peopleRouter } from "./routes/people.js";
 import { devicesRouter } from "./routes/devices.js";
 import { auditRouter } from "./routes/audit.js";
+import { crossSiteRouter } from "./routes/crossSite.js";
 import type { Auth } from "./auth/actor.js";
 import { auditTrail, type AuditTrailDeps } from "./audit/middleware.js";
 import { AppError, toErrorBody } from "./core/errors.js";
@@ -164,7 +167,44 @@ export const ADMIN_ONLY: ReadonlyArray<{ mount: string; why: string }> = [
       "Minting and revoking machine credentials, and the grace-mode evidence beside them " +
       "(issue 047). A device token that could mint another would be an admin with extra steps.",
   },
+  {
+    mount: "/api/dashboard/companion-address",
+    why:
+      "Changing the Companion address: the allowlist for where the fill page will send a browser " +
+      "after applying. Whoever sets it decides where every fill link returns to. Reading it is " +
+      "mounted separately, ahead of this, and stays open to both roles, because the fill page " +
+      "checks redirects against it.",
+  },
+  {
+    mount: "/api/dashboard/cross-site",
+    why:
+      "The switch for cross-site protection and the record of what it refused. Turning it off " +
+      "re-opens every state-changing route to any web page a browser on the network has open — " +
+      "the 'losing control of the server' side of the line, not a way to run a stream.",
+  },
+  {
+    mount: "/api/dashboard/app/update/install",
+    why:
+      "Installs the staged update, which restarts the app and drops Companion for the length of " +
+      "the restart. A user account or a device token that could do that mid-show would be able " +
+      "to take the server down; reading update state and checking for one stay open to both roles.",
+  },
 ];
+
+/**
+ * Mounts the cross-site guard (see auth/crossSite.ts).
+ *
+ * Called **first**, before the body parser and the audit trail: a refused request must cost a
+ * look at its headers and a counter, and nothing else. A hostile page can repeat one as fast as
+ * it likes; behind the parser each would have its body read, and behind the trail each would be
+ * a line in `audit.log`.
+ *
+ * At the root, like the trail, so it stays out of the route table the guard audit walks — it is
+ * middleware, not an endpoint, and it filters to state-changing `/api/` requests itself.
+ */
+export function mountCrossSiteGuard(app: Express, auth: Auth): void {
+  app.use(auth.crossSite.middleware());
+}
 
 /**
  * Mounts the audit trail (issue 050, PRD-15 §3).
@@ -214,7 +254,24 @@ export function mountBootRoutes(
     deps.auth.requireAdmin(),
     setupRouter(deps.setup),
   );
+  // Ahead of the app-info mount below, so its guards answer first: installing an update restarts
+  // the app, and that belongs to an admin (see ADMIN_ONLY). Guards only — the route itself lives
+  // in appInfoRouter with the rest of the update surface.
+  app.use(
+    "/api/dashboard/app/update/install",
+    deps.auth.requireSession(),
+    deps.auth.requireAdmin(),
+  );
   app.use("/api/dashboard/app", deps.auth.requireSession(), appInfoRouter(deps.appInfo));
+  // Here rather than in mountApiRoutes because the guard is on in setup mode too — disconnecting
+  // and saving credentials are among the requests it protects — so its switch must be reachable
+  // there as well.
+  app.use(
+    "/api/dashboard/cross-site",
+    deps.auth.requireSession(),
+    deps.auth.requireAdmin(),
+    crossSiteRouter(deps.auth),
+  );
 }
 
 /**
@@ -294,6 +351,15 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
   // Companion key → dashboard-popup/phone-push fill flow (issue 003 trigger).
   app.use("/api/dashboard/fill-request", fillRequestRouter(ctx));
   app.use("/api/dashboard/notify", notifyRouter(ctx));
+  // Where the fill page may return to. Read by any session — the fill page checks its redirect
+  // against it — and registered ahead of the admin mount below so that mount's guard cannot
+  // swallow the read. Changed by an admin only, per ADMIN_ONLY above.
+  app.get("/api/dashboard/companion-address", companionAddressReadHandler(ctx));
+  app.use(
+    "/api/dashboard/companion-address",
+    ctx.auth.requireAdmin(),
+    companionAddressRouter(ctx),
+  );
   // Live SSE stream so the dashboard reacts instantly instead of polling.
   app.get("/api/dashboard/stream", streamHandler(ctx));
   // Same handler under a dashboard-namespaced base. The split is by caller, not
@@ -327,29 +393,78 @@ export function mountWebApp(app: Express, webDist: string): void {
  *
  * Mounted **last**, after every route and the dashboard catch-all, which is where express looks
  * for an error handler. The status code is kept as the failing middleware set it (400 for a body
- * that does not parse, 413 for one that is too large), so only the body changes.
+ * that does not parse, 413 for one that is too large, 404 for a file that is not there), so only
+ * the body changes.
+ *
+ * A 4xx is the client's: INVALID_REQUEST (FORBIDDEN or UNAUTHENTICATED where the status says
+ * so), with the error's own message when it is marked safe to show, and nothing logged. A 5xx is
+ * this server failing: SERVER_ERROR with no detail in the body, and the error in the log. And only
+ * the API answers in JSON — off it the caller is a browser loading a page, such as `/` with the
+ * dashboard build missing, so it gets the status line in plain text.
  */
 export function mountErrorHandler(app: Express): void {
-  const handler: ErrorRequestHandler = (err: unknown, _req, res, next) => {
+  const handler: ErrorRequestHandler = (err: unknown, req, res, next) => {
     // Once the response has started there is nothing left to rewrite; express's own handler
     // closes the connection, which is the documented thing to do here.
     if (res.headersSent) {
       next(err);
       return;
     }
-    const { status, type } = (err ?? {}) as { status?: unknown; type?: unknown };
-    if (typeof status === "number" && status >= 400 && status < 500) {
-      const message =
-        type === "entity.parse.failed"
-          ? "The request body is not valid JSON."
-          : type === "entity.too.large"
-            ? "The request body is too large."
-            : undefined;
-      res.status(status).json(toErrorBody(new AppError("INVALID_REQUEST", message)));
+    const status = errorStatus(err);
+    if (status >= 500) console.error("[server] request failed:", err);
+    if (!API_PATH.test(req.originalUrl)) {
+      res.status(status).type("text/plain").send(http.STATUS_CODES[status] ?? "Error");
       return;
     }
-    console.error("[server] request failed:", err);
-    res.status(500).json(toErrorBody(new AppError("SERVER_ERROR")));
+    res
+      .status(status)
+      .json(toErrorBody(status >= 500 ? new AppError("SERVER_ERROR") : clientError(err, status)));
   };
   app.use(handler);
+}
+
+/**
+ * `/api`, `/api/…` and `/api?…` — not a page whose path merely starts the same, like `/apiary`.
+ * Case-insensitive, as express routes: `/API/x` reaches the `/api/x` handler, so it answers alike.
+ */
+const API_PATH = /^\/api(\/|$|\?)/i;
+
+/** What a client error passed to `next()` says: see {@link mountErrorHandler}. */
+function clientError(err: unknown, status: number): AppError {
+  const { type, expose, message } = (err ?? {}) as {
+    type?: unknown;
+    expose?: unknown;
+    message?: unknown;
+  };
+  if (status === 401) return new AppError("UNAUTHENTICATED");
+  if (status === 403) return new AppError("FORBIDDEN");
+  // http-errors (and so the body parser and express's router) set `expose` on a 4xx whose message
+  // is written for the client. Anything else may quote a path or a stack, so it gets the status line.
+  const safe = expose === true && typeof message === "string" && message ? message : undefined;
+  const curated = typeof type === "string" ? BODY_PARSER_REFUSALS.get(type) : undefined;
+  return new AppError("INVALID_REQUEST", curated ?? safe ?? http.STATUS_CODES[status]);
+}
+
+/**
+ * Plainer words for the body parser's commonest refusals (types from its README, "Errors"). The
+ * rest keep the parser's own message, which it marks safe to show. Its 500s are not refusals:
+ * they are answered as this server's failure like any other 5xx.
+ */
+const BODY_PARSER_REFUSALS = new Map<string, string>([
+  ["entity.parse.failed", "The request body is not valid JSON."],
+  ["entity.too.large", "The request body is too large."],
+  ["encoding.unsupported", "The request body's content encoding is not supported."],
+  ["charset.unsupported", "The request body's character set is not supported."],
+]);
+
+/**
+ * The status an error carries (`status` or `statusCode`, as http-errors sets both), else 500. Each
+ * is judged on its own, so a `status` that is no error status cannot hide a valid `statusCode`.
+ */
+function errorStatus(err: unknown): number {
+  const { status, statusCode } = (err ?? {}) as { status?: unknown; statusCode?: unknown };
+  for (const given of [status, statusCode]) {
+    if (typeof given === "number" && Number.isInteger(given) && given >= 400 && given <= 599) return given;
+  }
+  return 500;
 }

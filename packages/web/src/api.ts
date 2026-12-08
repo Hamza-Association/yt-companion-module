@@ -27,6 +27,7 @@ export type {
   UpdateStatus,
   FillRequest,
   NotifyState,
+  CompanionAddressSetting,
   TargetPin,
   BroadcastListing,
   BroadcastListEntry,
@@ -41,6 +42,7 @@ export type {
   DeviceSession,
   DeviceTokenSummary,
   GraceReadout,
+  CrossSiteReadout,
   AuditEntry,
   AuditActor,
   AuditOutcome,
@@ -64,6 +66,7 @@ import type {
   LogEntry,
   AppInfo,
   NotifyState,
+  CompanionAddressSetting,
   TargetPin,
   BroadcastListing,
   BroadcastEditView,
@@ -75,6 +78,7 @@ import type {
   DeviceSession,
   DeviceTokenSummary,
   GraceReadout,
+  CrossSiteReadout,
   AuditEntry,
 } from "@app/shared";
 
@@ -269,6 +273,19 @@ export const api = {
       }),
   },
   /**
+   * Cross-site protection: whether requests a browser marks as coming from another website are
+   * refused, and what has been refused so far. On by default; the switch is the rollback if it
+   * ever refuses something it should not. Works on an install with no accounts.
+   */
+  crossSite: {
+    readout: () => req<CrossSiteReadout>("/api/dashboard/cross-site"),
+    setEnforcing: (enforcing: boolean) =>
+      req<CrossSiteReadout>("/api/dashboard/cross-site", {
+        method: "PUT",
+        body: JSON.stringify({ enforcing }),
+      }),
+  },
+  /**
    * Who did what, and when (issue 050). Admin-only on the server: the log names every account and
    * every machine on the deployment, and it is the record of the admin actions themselves.
    *
@@ -321,8 +338,16 @@ export const api = {
   },
   settings: {
     get: () => req<DefaultSettings>("/api/dashboard/settings"),
+    /** Replaces the whole record, writing back every field — prefer {@link patch}. */
     save: (s: DefaultSettings) =>
       req<DefaultSettings>("/api/dashboard/settings", { method: "PUT", body: JSON.stringify(s) }),
+    /**
+     * Changes only the fields given (`null` clears one) and answers with the full record. Send
+     * just what the operator edited: a field left out keeps its value, so another tab's save is
+     * never written over with this tab's stale copy.
+     */
+    patch: (fields: Partial<DefaultSettings>) =>
+      req<DefaultSettings>("/api/dashboard/settings", { method: "PATCH", body: JSON.stringify(fields) }),
   },
   categories: {
     list: () => req<Category[]>("/api/dashboard/categories"),
@@ -406,10 +431,30 @@ export const api = {
   state: () => req<DashboardState>("/api/dashboard/state"),
   /** The activity ring buffer (newest-first) for the dashboard Activity panel (PRD-06 §3). */
   logs: () => req<LogEntry[]>("/api/dashboard/logs"),
+  /**
+   * Where the fill page may return to after applying. Any session reads it; only an admin saves
+   * it, and a refused value rejects with the server's reason (what to fix) as the message.
+   */
+  companionAddress: {
+    get: () => req<CompanionAddressSetting>("/api/dashboard/companion-address"),
+    save: (companionAddress: string | null) =>
+      req<CompanionAddressSetting>("/api/dashboard/companion-address", {
+        method: "PUT",
+        body: JSON.stringify({ companionAddress } satisfies CompanionAddressSetting),
+      }),
+  },
   notify: {
     get: () => req<NotifyState>("/api/dashboard/notify"),
+    /** Replaces the whole record, writing back every field — prefer {@link patch}. */
     save: (n: NotifyState) =>
       req<NotifyState>("/api/dashboard/notify", { method: "PUT", body: JSON.stringify(n) }),
+    /**
+     * Changes only the fields given and answers with the full record. Send just what the operator
+     * edited: a field left out keeps its value, so a card whose read failed cannot blank the topic
+     * and silence the phone push.
+     */
+    patch: (fields: Partial<NotifyState>) =>
+      req<NotifyState>("/api/dashboard/notify", { method: "PATCH", body: JSON.stringify(fields) }),
   },
   webhook: {
     get: () => req<{ url: string | null }>("/api/dashboard/webhook"),
@@ -518,9 +563,16 @@ export const api = {
   /** Version, bundled release notes, and what the desktop updater is doing (PRD-09 §B.2). */
   app: {
     info: () => req<AppInfo>("/api/dashboard/app"),
-    /** Installs the staged update and restarts. Only ever called from an explicit operator click. */
+    /**
+     * Installs the staged update and restarts. Only ever called from an explicit operator click,
+     * after they have confirmed it — the server refuses the request without `confirm: true`, and
+     * only an admin may send it.
+     */
     install: () =>
-      req<{ installing: boolean }>("/api/dashboard/app/update/install", { method: "POST" }),
+      req<{ installing: boolean }>("/api/dashboard/app/update/install", {
+        method: "POST",
+        body: JSON.stringify({ confirm: true }),
+      }),
     /**
      * Operator-triggered update re-check; resolves once the check settles. `checked` is false when
      * the request was a no-op (a check or download was already running).

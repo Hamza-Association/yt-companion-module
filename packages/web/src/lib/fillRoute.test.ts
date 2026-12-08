@@ -16,10 +16,19 @@ describe("parseFillRoute", () => {
     ).toEqual({ presetId: "p1", redirect: "http://192.168.1.9:8000/done" });
   });
 
-  it("keeps preset but nulls a non-http(s) redirect", () => {
+  it("keeps a redirect it may not follow, so the fill page can say why it refused it", () => {
+    // Checking is the fill page's job (checkFillRedirect, against the saved Companion address):
+    // dropping it here would leave the operator wondering why nothing returned to Companion.
     expect(
       parseFillRoute({ pathname: "/fill", search: "?preset=p1&redirect=javascript:alert(1)" }),
-    ).toEqual({ presetId: "p1", redirect: null });
+    ).toEqual({ presetId: "p1", redirect: "javascript:alert(1)" });
+  });
+
+  it("keeps redirect=companion, the shorthand for the saved Companion address", () => {
+    expect(parseFillRoute({ pathname: "/fill", search: "?preset=p1&redirect=companion" })).toEqual({
+      presetId: "p1",
+      redirect: "companion",
+    });
   });
 
   it("nulls redirect when it is absent", () => {
@@ -60,6 +69,18 @@ describe("buildFillUrl", () => {
     expect(
       buildFillUrl("http://host", "p1", "https://companion.local/done"),
     ).toBe("http://host/fill?preset=p1&redirect=https%3A%2F%2Fcompanion.local%2Fdone");
+  });
+
+  it("appends redirect=companion", () => {
+    expect(buildFillUrl("http://host", "p1", "companion")).toBe(
+      "http://host/fill?preset=p1&redirect=companion",
+    );
+  });
+
+  it("reads the shorthand as the fill page does, trimmed and in any case, and writes it plainly", () => {
+    expect(buildFillUrl("http://host", "p1", " Companion ")).toBe(
+      "http://host/fill?preset=p1&redirect=companion",
+    );
   });
 
   it("drops a non-http(s) redirect", () => {

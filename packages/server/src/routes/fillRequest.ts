@@ -2,13 +2,16 @@ import { Router } from "express";
 import { z } from "zod";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
-import { notifySchema } from "../storage/schema.js";
+import { notifySchema, type NotifyState } from "../storage/schema.js";
+import { patchRecord } from "./patchRecord.js";
 import { pushFillNotification } from "../core/ntfy.js";
 import { phoneBaseUrl } from "../core/baseUrl.js";
 import { isolate } from "@app/shared";
+import { requiredText } from "./fields.js";
 
+// Companion sends this (its Request fill action), so the field says what it takes — see ./fields.ts.
 const requestBody = z.object({
-  presetId: z.string().min(1),
+  presetId: requiredText("presetId"),
 });
 
 /**
@@ -78,7 +81,7 @@ export function fillRequestRouter(ctx: AppContext): Router {
 }
 
 // Empty topic disables the push; the server must stay a URL so the fill link builder can trust it.
-const notifyBody = z.object({
+const notifyFields = {
   ntfyServer: z
     .string()
     .trim()
@@ -91,7 +94,16 @@ const notifyBody = z.object({
     .refine((v) => v === "" || z.string().url().safeParse(v).success, {
       message: "publicBaseUrl must be empty or a valid URL",
     }),
-});
+};
+
+const notifyBody = z.object(notifyFields);
+
+/**
+ * The PATCH body: the PUT's rules, every field optional. None of them carries a default, so a
+ * field left out stays absent rather than arriving as a blank — the blank that, for the topic,
+ * turns the push off. Strict, so a misspelt field is a 400 rather than a save that did nothing.
+ */
+const notifyPatchBody = z.strictObject(notifyFields).partial();
 
 /** Phone-push (ntfy) config for the fill flow — same GET/PUT shape as the webhook route. */
 export function notifyRouter(ctx: AppContext): Router {
@@ -101,6 +113,11 @@ export function notifyRouter(ctx: AppContext): Router {
     res.json(ctx.store.get().notify);
   });
 
+  /**
+   * Replaces the whole record, so every field is required. Kept as it is for the callers that
+   * already use it — prefer PATCH: a card that sends its whole copy back here writes a stale or
+   * blank value over every field it did not mean to touch, and a blank topic silences the push.
+   */
   router.put("/", async (req, res) => {
     try {
       const notify = notifySchema.parse(notifyBody.parse(req.body));
@@ -116,6 +133,25 @@ export function notifyRouter(ctx: AppContext): Router {
       res.status(400).json(toErrorBody(err));
     }
   });
+
+  /**
+   * Changes only the fields sent; a field left out keeps its value. Answers with the full record
+   * — see patchRecord for what keeps it safe.
+   */
+  router.patch(
+    "/",
+    patchRecord<NotifyState>(ctx, {
+      body: notifyPatchBody,
+      read: (s) => s.notify,
+      write: (s, next) => {
+        s.notify = notifySchema.parse(next);
+      },
+      labels: {
+        changed: "changed the phone push settings",
+        unchanged: "saved the phone push settings with no changes",
+      },
+    }),
+  );
 
   return router;
 }
