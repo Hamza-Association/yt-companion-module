@@ -116,16 +116,18 @@
             </div>
             <div class="ep__body">
               <p>
-                Revert the last action, on the broadcast it was made to. Empty
-                body. Returns <code>NO_UNDO_AVAILABLE</code> when there's
-                nothing to undo, and <code>UNDO_TARGET_CHANGED</code> (nothing
-                written) when another broadcast is the target now. A change
-                YouTube refused changed nothing, so it is not the one Undo
-                reverts: Undo reverts the change before it. Before anything is
-                live, Undo also forgets the change waiting to be re-applied for
-                that broadcast (see <a href="#before-live">Changes made before
-                going live</a>), and adds nothing of its own. Pressed again
-                while an Undo is still running, it returns that Undo's result.
+                Revert the last action, on the broadcast it was made to: title,
+                description, privacy and stream key as they were, and the
+                category too when that action changed it. Empty body. Returns
+                <code>NO_UNDO_AVAILABLE</code> when there's nothing to undo, and
+                <code>UNDO_TARGET_CHANGED</code> (nothing written) when another
+                broadcast is the target now. A change YouTube refused changed
+                nothing, so it is not the one Undo reverts: Undo reverts the
+                change before it. Before anything is live, Undo also forgets the
+                change waiting to be re-applied for that broadcast (see
+                <a href="#before-live">Changes made before going live</a>), and
+                adds nothing of its own. Pressed again while an Undo is still
+                running, it returns that Undo's result.
               </p>
             </div>
           </div>
@@ -542,6 +544,19 @@
                   </td>
                   <td><code>/api/dashboard/webhook</code></td>
                   <td>Read / set the change webhook URL.</td>
+                </tr>
+                <tr>
+                  <td>
+                    <span class="m get">GET</span> /
+                    <span class="m put">PUT</span>
+                  </td>
+                  <td><code>/api/dashboard/companion-address</code></td>
+                  <td>
+                    Read / set the Companion address the fill page may return
+                    to: <code>{ "companionAddress": "http://companion.local:8000" }</code>,
+                    or <code>null</code> to clear. Any session reads it; only an
+                    admin sets it. See §14.
+                  </td>
                 </tr>
                 <tr>
                   <td><span class="m get">GET</span></td>

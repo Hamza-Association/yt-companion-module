@@ -14,6 +14,7 @@ import { hasReplayableField, ReplayRefused, replayablePayload, type StateCache }
 import type { StateEvents } from "./events.js";
 import { categoryForCode, isRefusal, levelForCode, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
+import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
 import { isolate } from "@app/shared";
 
 /**
@@ -31,15 +32,20 @@ export function togglePrivacy(current: PrivacyStatus | string | null | undefined
 const PRIVACY_VALUES: readonly string[] = ["public", "unlisted", "private"];
 
 /**
- * Extracts the owned metadata fields from a live broadcast into an undo payload. Category
- * lives on the video resource (not fetched here), so undo restores title/description/
- * privacy/stream-binding and leaves category untouched.
+ * Extracts the owned metadata fields from a live broadcast into an undo payload: title,
+ * description, privacy and stream binding, as the GET returned them.
+ *
+ * `replacedCategory` is the category the change is about to overwrite, when it overwrites one
+ * (see {@link replacedBy}). Undo puts it back through the same guarded broadcast write as the
+ * rest, with `videos.update` as the fallback (PRD-18). Absent when the change leaves the category
+ * as it is, so undoing that change never writes a category — which on a channel where the
+ * fallback is needed would be 51 units for nothing.
  *
  * `targetId` is the broadcast these were read from. applyPayload GETs exactly the target it
  * resolved and writes back to it, so this is also the broadcast the change lands on — and the
  * only one undo will ever write this point to.
  */
-export function snapshotOf(current: BroadcastResource): UndoSnapshot {
+export function snapshotOf(current: BroadcastResource, replacedCategory?: string): UndoSnapshot {
   const privacy = current.status?.privacyStatus;
   const boundStreamId = current.contentDetails?.boundStreamId;
   return {
@@ -51,11 +57,17 @@ export function snapshotOf(current: BroadcastResource): UndoSnapshot {
           ? (privacy as PrivacyStatus)
           : undefined,
       streamBoundId: typeof boundStreamId === "string" ? boundStreamId : undefined,
+      ...(replacedCategory !== undefined ? { category: replacedCategory } : {}),
     },
     label: (current.snippet?.title as string | undefined) ?? null,
     capturedAt: new Date().toISOString(),
     ...(typeof current.id === "string" ? { targetId: current.id } : {}),
   };
+}
+
+/** The category undo must put back when `before` is overwritten by `categoryId`, if any. */
+export function replacedBy(before: string, categoryId: string): string | undefined {
+  return before !== categoryId ? before : undefined;
 }
 
 /**
@@ -267,9 +279,16 @@ export class ActionRunner {
   }
 
   /**
-   * Restores the metadata captured before the most recent change (PRD feature: undo).
+   * Restores the metadata captured before the most recent change (PRD feature: undo): title,
+   * description, privacy, stream binding, and the category when that change replaced it.
    * Recovers a misfired ad-hoc update or preset on a live stream. Throws NO_UNDO_AVAILABLE
    * if nothing has been changed yet. Clears the active preset since state now diverges.
+   *
+   * The category goes through the same write as any other category change — on the broadcast,
+   * `videos.update` as the fallback — so it costs what it costs there: nothing extra where the
+   * broadcast takes it, 51 units (`videos.list` + `videos.update`) where it does not. An undo
+   * whose change left the category alone writes none. One whose change replaced a category
+   * nobody could read restores the rest and says on the activity feed that the category stayed.
    *
    * Only ever onto the broadcast the point was saved on. When another broadcast is the target
    * now it refuses with UNDO_TARGET_CHANGED and writes nothing — the point holds that broadcast's
@@ -296,8 +315,10 @@ export class ActionRunner {
       return this.undo;
     }
     // Refused before queueing when idle: nothing to undo is no reason to flash busy. Not while
-    // busy, though — the running action may be about to save the very point this Undo is for.
-    if (!this.busy) this.undoablePoint();
+    // busy with a free slot, though — the running action may be about to save the very point this
+    // Undo is for. With the slot taken this Undo cannot wait anyway, and "nothing to undo" is the
+    // truer answer than "busy" when there is nothing saved.
+    if (!this.busy || this.queued) this.undoablePoint();
     this.undoStarted = false;
     this.undo = this.enqueue(async () => {
       this.undoStarted = true;
@@ -308,6 +329,15 @@ export class ActionRunner {
       // the app-default category/stream.
       const result = await this.applyPayload(point.payload, { skipDefaults: true, undoing: point });
       await this.cache.setActivePreset(null);
+      if (point.categoryUnknown) {
+        this.logger?.push({
+          level: "warn",
+          category: "action",
+          code: null,
+          message:
+            "Undo restored the title, description and privacy, but not the category: the category before the last change could not be read. Set it again if it is wrong.",
+        });
+      }
       return result;
     });
     try {
@@ -366,6 +396,83 @@ export class ActionRunner {
     });
   }
 
+  /**
+   * Builds the undo point of one press as its writes land, and saves it on request.
+   *
+   * It starts from the GET: the owned fields, and the category when the GET reports one this
+   * press replaces. The write then finishes it:
+   * - **The broadcast write lands.** From here there is something to undo, so `save` writes it.
+   *   If the category landed with it on a broadcast whose GET reported none, nothing ever said
+   *   what the category was: the point records `categoryUnknown`.
+   * - **The video fallback lands.** Its read of the video is what the category was, and it
+   *   overrides the GET's: the fallback is the proof that the broadcast's value, if it gave one,
+   *   is not where the category lives. Kept, that read costs nothing of its own.
+   *
+   * "Undo will not put the category back" is said only when the press itself asked for a
+   * category. A press that only carried the app default would otherwise warn every time.
+   *
+   * `targetTitle` is the title the write gives the broadcast, so a refused Undo can name it.
+   * `landed` says whether the broadcast write landed, so there is anything to record at all.
+   */
+  private undoPointHooks(
+    current: BroadcastResource,
+    categoryId: string | null,
+    payload: MetadataPayload,
+    targetTitle: string | null,
+  ): { hooks: CategoryWriteHooks; save: () => Promise<void>; landed: () => boolean } {
+    const reported = categoryOf(current);
+    const asked = typeof payload.category === "string";
+    const base: UndoSnapshot = {
+      ...snapshotOf(
+        current,
+        categoryId === null || reported === null ? undefined : replacedBy(reported, categoryId),
+      ),
+      targetTitle,
+    };
+    const { category: _fromGet, ...withoutCategory } = base.payload;
+    const landed: { point: UndoSnapshot | null; unknown: boolean } = { point: null, unknown: false };
+    const unknown = (): UndoSnapshot => {
+      landed.unknown = true;
+      return { ...base, payload: withoutCategory, categoryUnknown: true };
+    };
+    const hooks: CategoryWriteHooks = {
+      onBroadcastWritten: (categoryOnBroadcast) => {
+        if (categoryId !== null && !categoryOnBroadcast) {
+          // The video fallback is next, which proves the GET's value is not the real one. Until
+          // that fallback lands the category has not changed, so there is none to put back.
+          landed.point = { ...base, payload: withoutCategory };
+          return;
+        }
+        landed.point = categoryOnBroadcast && reported === null && asked ? unknown() : base;
+      },
+      onVideoCategoryReplaced: (before) => {
+        if (before === null) {
+          landed.point = asked ? unknown() : { ...base, payload: withoutCategory };
+          return;
+        }
+        const replaced = categoryId === null ? undefined : replacedBy(before, categoryId);
+        landed.point = {
+          ...base,
+          payload: { ...withoutCategory, ...(replaced !== undefined ? { category: replaced } : {}) },
+        };
+      },
+    };
+    const save = async () => {
+      if (landed.point === null) return;
+      await this.cache.setUndoSnapshot(landed.point);
+      if (landed.unknown) {
+        this.logger?.push({
+          level: "warn",
+          category: "action",
+          code: null,
+          message:
+            "Category set, but YouTube did not say which one it replaced — Undo will not put the category back.",
+        });
+      }
+    };
+    return { hooks, save, landed: () => landed.point !== null };
+  }
+
   /** A drift conflict already on the cache, which only a later refresh can clear. */
   private keptDrift(): TargetConflict | null {
     const existing = this.store.get().cache.targetConflict;
@@ -415,30 +522,28 @@ export class ActionRunner {
         : this.store.get().defaults;
       const plan = resolve(current as BroadcastResource, payload, defaults);
       // The undo point (PRD feature: undo): the owned fields as the GET returned them, and the
-      // title the write gives the broadcast. Saved only once the broadcast write has landed: a
-      // press YouTube refused changed nothing, and must not replace the point of the press before
-      // it — the one an Undo queued behind it is waiting to read. Saved even when a later step
-      // (the bind) then fails, since what landed is on YouTube and Undo must be able to take it back.
-      const point: UndoSnapshot = {
-        ...snapshotOf(current as BroadcastResource),
-        targetTitle: (plan.broadcast.snippet?.title as string | null | undefined) ?? null,
-      };
+      // title the write gives the broadcast, finished by the write as it lands — see
+      // undoPointHooks. Saved only once the broadcast write has landed: a press YouTube refused
+      // changed nothing, and must not replace the point of the press before it — the one an Undo
+      // queued behind it is waiting to read. Saved even when a later step (the bind) then fails,
+      // since what landed is on YouTube and Undo must be able to take it back.
+      const undo = this.undoPointHooks(
+        current as BroadcastResource,
+        plan.categoryId,
+        payload,
+        (plan.broadcast.snippet?.title as string | null | undefined) ?? null,
+      );
       // The key the broadcast is on once the plan lands, and whether this press says anything a
       // latch could carry. A bare re-bind does not, so it does not overtake one (see lastAppliedAt).
       const boundStreamId = plan.streamBoundId ?? currentKey;
       const editsMetadata = pendingFrom(payload, target.id, boundStreamId) !== null;
-      let landed = false;
       try {
-        await applyPlan(this.yt, plan, {
-          onBroadcastWritten: () => {
-            landed = true;
-          },
-        });
+        await applyPlan(this.yt, plan, undo.hooks);
       } catch (err) {
         // The press's own failure is what the caller must hear; failing to record the part that
         // landed is only said.
-        if (landed) {
-          await this.recordPartial(point, target, editsMetadata, opts).catch((e: unknown) => this.unrecorded(e));
+        if (undo.landed()) {
+          await this.recordPartial(undo.save, target, editsMetadata, opts).catch((e: unknown) => this.unrecorded(e));
         }
         throw err;
       }
@@ -447,7 +552,7 @@ export class ActionRunner {
       if (!opts.replay && editsMetadata) this.lastAppliedAt = Date.now();
       // Saved before the latch step, so a store failure there cannot cost the point of a write
       // that is already on YouTube.
-      await this.cache.setUndoSnapshot(point);
+      await undo.save();
 
       // Applying while idle writes to a broadcast that may not be the one YouTube ends up
       // airing, so remember the intent — but only once the write actually landed. Arming ahead
@@ -517,13 +622,13 @@ export class ActionRunner {
    * broadcast goes, as on success.
    */
   private async recordPartial(
-    point: UndoSnapshot,
+    save: () => Promise<void>,
     target: { id: string },
     editsMetadata: boolean,
     opts: { replay?: object; undoing?: UndoSnapshot },
   ): Promise<void> {
     if (!opts.replay && editsMetadata) this.lastAppliedAt = Date.now();
-    if (!opts.undoing) await this.cache.setUndoSnapshot(point);
+    if (!opts.undoing) await save();
     const existing = this.store.get().cache.pendingMetadata;
     if (opts.replay || !editsMetadata || !existing) return;
     if (opts.undoing && latchAfterUndo(existing, target.id)) return;

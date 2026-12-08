@@ -301,12 +301,14 @@
                   <td><strong>Undo last change</strong></td>
                   <td>—</td>
                   <td>
-                    Reverts the last metadata change, on the broadcast it was
-                    made to — never on another one. Once a different broadcast
-                    is the target (the show ended, say), it refuses and changes
-                    nothing. <code>$(ytmeta:undo_label)</code> on the key tells
-                    the operator what "undo" will revert before they press it,
-                    and goes blank while there is nothing it would do.
+                    Reverts the last metadata change — title, description,
+                    privacy, and the category when that change set a new one —
+                    on the broadcast it was made to, never on another one. Once
+                    a different broadcast is the target (the show ended, say),
+                    it refuses and changes nothing.
+                    <code>$(ytmeta:undo_label)</code> on the key tells the
+                    operator what "undo" will revert before they press it, and
+                    goes blank while there is nothing it would do.
                   </td>
                 </tr>
                 <tr>

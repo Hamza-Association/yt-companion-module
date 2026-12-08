@@ -56,8 +56,15 @@ export interface CategoryWriteHooks {
   /**
    * Called once the broadcast write has landed, before any video fallback. A fallback that then
    * fails does not undo it, so a caller that says what was saved needs to know it happened.
+   * `categoryOnBroadcast` says whether the category asked for landed with it (false when none
+   * was asked for, or when the video fallback is next).
    */
-  onBroadcastWritten?: () => void;
+  onBroadcastWritten?: (categoryOnBroadcast: boolean) => void;
+  /**
+   * Called once the video fallback has landed, with the category the video had before it (null
+   * when it reported none). What undo keeps on a channel whose broadcast does not report one.
+   */
+  onVideoCategoryReplaced?: (before: string | null) => void;
 }
 
 /**
@@ -78,7 +85,7 @@ export async function writeBroadcastWithCategory(
   if (categoryId === null) {
     spend("liveBroadcasts.update");
     await writeBroadcast(yt, current, next);
-    hooks.onBroadcastWritten?.();
+    hooks.onBroadcastWritten?.(false);
     return null;
   }
   const withCategory: BroadcastResource = { ...next, snippet: { ...(next.snippet ?? {}), categoryId } };
@@ -93,13 +100,15 @@ export async function writeBroadcastWithCategory(
     await writeBroadcast(yt, current, next);
     answer = null;
   }
-  hooks.onBroadcastWritten?.();
-  if (categoryOf(answer) === categoryId) return "broadcast";
+  const landed = categoryOf(answer) === categoryId;
+  hooks.onBroadcastWritten?.(landed);
+  if (landed) return "broadcast";
   const id = (current.id as string | null | undefined) ?? null;
   if (!id) throw new AppError("NO_TARGET_FOUND", "Resolved broadcast has no id");
   spend("videos.list");
   spend("videos.update");
-  await setVideoCategory(yt, id, categoryId);
+  const before = await setVideoCategory(yt, id, categoryId);
+  hooks.onVideoCategoryReplaced?.(before);
   return "video";
 }
 
@@ -109,18 +118,24 @@ export async function writeBroadcastWithCategory(
  *
  * Costs a `videos.list` (1) and a `videos.update` (50). Written once here; it used to be three
  * copies, one per caller.
+ *
+ * Returns the category the read found — the one this write replaced — or null when the video
+ * reported none. Undo keeps it, so remembering the old category costs no read of its own.
  */
 export async function setVideoCategory(
   yt: youtube_v3.Youtube,
   videoId: string,
   categoryId: string,
-): Promise<void> {
+): Promise<string | null> {
   try {
     const res = await yt.videos.list({ part: ["snippet"], id: [videoId] });
-    const snippet = res.data.items?.[0]?.snippet;
+    const video = res.data.items?.[0];
+    const snippet = video?.snippet;
     if (!snippet) throw new AppError("NO_TARGET_FOUND", `Video ${videoId} not found`);
+    const before = categoryOf(video);
     snippet.categoryId = categoryId;
     await yt.videos.update({ part: ["snippet"], requestBody: { id: videoId, snippet } });
+    return before;
   } catch (err) {
     throw mapYouTubeError(err);
   }

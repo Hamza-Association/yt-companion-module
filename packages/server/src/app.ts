@@ -19,6 +19,7 @@ import { serviceRouter } from "./routes/service.js";
 import { logsRouter } from "./routes/logs.js";
 import { streamHandler } from "./routes/stream.js";
 import { fillRequestRouter, notifyRouter } from "./routes/fillRequest.js";
+import { companionAddressReadHandler, companionAddressRouter } from "./routes/companionAddress.js";
 import {
   setupCallbackHandler,
   setupRouter,
@@ -165,6 +166,14 @@ export const ADMIN_ONLY: ReadonlyArray<{ mount: string; why: string }> = [
     why:
       "Minting and revoking machine credentials, and the grace-mode evidence beside them " +
       "(issue 047). A device token that could mint another would be an admin with extra steps.",
+  },
+  {
+    mount: "/api/dashboard/companion-address",
+    why:
+      "Changing the Companion address: the allowlist for where the fill page will send a browser " +
+      "after applying. Whoever sets it decides where every fill link returns to. Reading it is " +
+      "mounted separately, ahead of this, and stays open to both roles, because the fill page " +
+      "checks redirects against it.",
   },
   {
     mount: "/api/dashboard/cross-site",
@@ -342,6 +351,15 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
   // Companion key → dashboard-popup/phone-push fill flow (issue 003 trigger).
   app.use("/api/dashboard/fill-request", fillRequestRouter(ctx));
   app.use("/api/dashboard/notify", notifyRouter(ctx));
+  // Where the fill page may return to. Read by any session — the fill page checks its redirect
+  // against it — and registered ahead of the admin mount below so that mount's guard cannot
+  // swallow the read. Changed by an admin only, per ADMIN_ONLY above.
+  app.get("/api/dashboard/companion-address", companionAddressReadHandler(ctx));
+  app.use(
+    "/api/dashboard/companion-address",
+    ctx.auth.requireAdmin(),
+    companionAddressRouter(ctx),
+  );
   // Live SSE stream so the dashboard reacts instantly instead of polling.
   app.get("/api/dashboard/stream", streamHandler(ctx));
   // Same handler under a dashboard-namespaced base. The split is by caller, not

@@ -34,6 +34,7 @@ const SEEDED = {
   service: { apiEnabled: true },
   crossSite: { enforcing: true },
   targetPin: null,
+  companionAddress: null,
   preparedBroadcasts: [],
   cache: {
     status: { broadcastId: null, title: null, privacyStatus: null, isLive: false, noTarget: false },

@@ -795,6 +795,20 @@ describe("cross-site protection", () => {
     });
   });
 
+  it("refuses another website's change to the Companion address, and keeps the saved one", async () => {
+    // The address is where every fill link may send a browser, so a page that could set it could
+    // send the next operator anywhere.
+    const set = json({ companionAddress: "https://evil.example" });
+    const refused: Record<string, string>[] = [{ origin: "https://evil.example" }, { "sec-fetch-site": "cross-site" }];
+    for (const headers of refused) {
+      const res = await send("PUT", "/api/dashboard/companion-address", { ...set.headers, ...headers }, set.body);
+      expect(res.status).toBe(403);
+    }
+    expect(h.store.get().companionAddress).toBeNull();
+    const own = await send("PUT", "/api/dashboard/companion-address", { ...set.headers, origin: `http://${host()}` }, set.body);
+    expect(own.status).toBe(200);
+  });
+
   it("lets through everything that is not another website", async () => {
     const reached = (status: number) => status !== 403 && status !== 415;
     // The Companion module, Companion's HTTP module, curl: no browser labels at all.
