@@ -122,6 +122,28 @@ describe("what the doc sites say about fill requests", () => {
     expect(fill).toContain(`expires after ${s}s`);
     expect(read(path.join(publicDir, "guide/fill-flow.html"))).toMatch(new RegExp(`expires after <strong>${s}(\\s|&nbsp;)seconds`));
   });
+
+  it("sends an admin to Settings → Companion address, where every fill refusal points, and keeps the API route", () => {
+    const { doc } = render("guide/fill-flow.html");
+    const text = (/** @type {Element | null | undefined} */ el) => (el?.textContent ?? "").replace(/\s+/g, " ");
+    const heading = doc.getElementById("companion-address");
+    /** The section: everything from its heading to the next one. */
+    let section = "";
+    for (let el = heading?.nextElementSibling; el && !/^H[1-4]$/.test(el.tagName); el = el.nextElementSibling) {
+      section += ` ${text(el)}`;
+    }
+    expect(section).toContain("the fill page names the address it refused and points to Settings → Companion address");
+    expect(section).not.toContain("points to this section");
+    const upgrading = [...doc.querySelectorAll(".callout")].find((c) => text(c).includes("Upgrading?"));
+    expect(text(upgrading)).toContain("until an admin saves that address in Settings → Companion address");
+    expect(text(upgrading)).toContain("The preset still applies");
+    expect(section).toContain("PUT /api/dashboard/companion-address");
+    expect(section).toContain("API console");
+
+    const buses = read(path.join(publicDir, "docs/assets/buses.js"));
+    const put = String(buses.match(/desc:"Set \(or clear\) the Companion address[^"]*"/)?.[0]);
+    expect(put).toContain("Settings → Companion address");
+  });
 });
 
 describe("sending a request that changes something", () => {

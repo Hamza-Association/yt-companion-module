@@ -44,7 +44,7 @@ export function SettingsPage() {
       <WebhookCard />
       <PhonePushCard onSaved={rereadBaseUrl} />
       <CompanionSetupCard baseUrl={baseUrl} />
-      {d.admin && <CompanionAddressCard baseUrl={baseUrl} />}
+      {d.admin && <CompanionAddressCard />}
     </div>
   );
 }

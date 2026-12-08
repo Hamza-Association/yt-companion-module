@@ -190,16 +190,17 @@
           <p>
             Anything else is refused. <strong>The preset is still applied</strong>
             — only the return trip is skipped — and the fill page names the
-            address it refused and points to this section, which says how to
-            save the Companion address. While it is still deciding where to
+            address it refused and points to Settings → Companion address,
+            where an admin can allow it. While it is still deciding where to
             return, the page shows <em>Checking where to return…</em>
           </p>
           <p>
             <strong>Reach Companion through a name like
             <code>companion.hamzacami.org</code>?</strong> The fill page never
             looks names up, so a domain is not "local" even when its DNS points at
-            <code>127.0.0.1</code>. Save it as the Companion address (an admin
-            does this once): <code>http://companion.hamzacami.org:8000</code> —
+            <code>127.0.0.1</code>. Save it in <strong>Settings → Companion
+            address</strong> (an admin does this once):
+            <code>http://companion.hamzacami.org:8000</code> —
             scheme, host and port, no path. Then link with
             <code>redirect=companion</code>, or keep the full URLs you already
             use on that address. Links to a LAN IP, a Tailscale IP, a one-word
@@ -210,8 +211,8 @@
             <p>
               <strong>Upgrading?</strong> A fill link that returns to a dotted name
               such as <code>companion.hamzacami.org</code> stops returning after
-              the upgrade until an admin saves that address as the Companion
-              address. The preset still applies; only the trip back is skipped,
+              the upgrade until an admin saves that address in
+              <strong>Settings → Companion address</strong>. The preset still applies; only the trip back is skipped,
               and the fill page says why.
             </p>
           </div>
