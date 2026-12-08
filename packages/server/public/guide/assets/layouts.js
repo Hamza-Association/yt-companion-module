@@ -218,7 +218,7 @@
 
       var head = document.createElement("div");
       head.className = "deck-head";
-      var h = document.createElement("h4");
+      var h = document.createElement("h3");
       h.textContent = layout.name;
       var p = document.createElement("p");
       p.textContent = layout.blurb;
