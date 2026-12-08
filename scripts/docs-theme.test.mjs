@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { renderTheme, sourceCss, themeDir } from "./docs-theme.mjs";
 import { publicDir, render } from "./docs-dom.mjs";
+import { JSDOM } from "jsdom";
 
 /**
  * The manual and the API console wear the dashboard's look through public/theme/, generated from
@@ -39,6 +40,31 @@ describe("the doc sites' theme", () => {
     expect(names.filter((n) => n.endsWith(".LICENSE.txt")).sort()).toEqual(
       [...pkgs].map((p) => `${p.slice(1).replace("/", "-")}.LICENSE.txt`).sort(),
     );
+  });
+
+  it("writes CSS that parses, whatever the dashboard's font stack leaves out", () => {
+    const real = read(sourceCss);
+    const sans = String(real.match(/--font-sans:\s*([^;]+);/)?.[1]);
+    const [latin, arabic] = sans.split(",").map((f) => f.trim());
+    const variants = {
+      "as it is": real,
+      "no fallbacks": real.replace(sans, `${latin}, ${arabic}`),
+      "no --font-mono": real.replace(/\n\s*--font-mono:[^;]+;/, ""),
+    };
+    for (const [name, source] of Object.entries(variants)) {
+      expect([name, source !== real || name === "as it is"]).toEqual([name, true]);
+      const { css } = renderTheme({ source });
+      const dom = new JSDOM(`<style>${css}</style>`);
+      const sheet = /** @type {CSSStyleSheet} */ (dom.window.document.querySelector("style")?.sheet);
+      const root = /** @type {CSSStyleRule} */ ([...sheet.cssRules].find((r) => /** @type {CSSStyleRule} */ (r).selectorText === ":root"));
+      expect([name, Boolean(root), [...sheet.cssRules].some((r) => r.constructor.name === "CSSFontFaceRule")]).toEqual([name, true, true]);
+      for (const prop of ["--font-latin", "--font-arabic", "--font-sans", "--font-mono"]) {
+        const value = root.style.getPropertyValue(prop).trim();
+        const items = value.split(",").map((f) => f.trim());
+        // A family list with no empty item and nothing JavaScript spelled into it.
+        expect([name, prop, items.every((f) => f !== "" && f !== "undefined" && f !== "null")]).toEqual([name, prop, true]);
+      }
+    }
   });
 
   it("names its fonts once, as custom properties, Latin then Arabic", () => {

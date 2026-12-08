@@ -47,6 +47,9 @@ function declarations(/** @type {string} */ body) {
   );
 }
 
+/** The code face when the dashboard names none: the system monospace, as Tailwind's default. */
+const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace";
+
 /** Splits a font-family list on its top-level commas. */
 function families(/** @type {string} */ stack) {
   return stack.split(",").map((f) => f.trim()).filter(Boolean);
@@ -109,9 +112,9 @@ ${faces.join("\n\n")}
   /* Fonts. One property per script, so either can change in one place. */
   --font-latin: ${latin};
   --font-arabic: ${arabic};
-  --font-sans: var(--font-latin), var(--font-arabic), ${fallback.join(", ")};
+  --font-sans: ${["var(--font-latin)", "var(--font-arabic)", ...fallback].join(", ")};
   --font-heading: var(--font-sans);
-  --font-mono: ${theme["--font-mono"]};
+  --font-mono: ${theme["--font-mono"] ?? MONO};
 
 ${lines(declarations(block(css, ":root")))}
 
