@@ -190,7 +190,7 @@ export function DashboardProvider({
     api.service.save(next).then(
       () => {
         setApiSaving(false);
-        flash(next ? "YouTube API enabled" : "YouTube API paused — no quota in use");
+        flash(next ? "YouTube API on" : "YouTube API paused");
       },
       (err: unknown) => {
         setApiSaving(false);
@@ -212,7 +212,7 @@ export function DashboardProvider({
           apply(next);
         }
         if (!opts.quiet) {
-          if (res.success) flash("Session refreshed from YouTube");
+          if (res.success) flash("Refreshed from YouTube");
           else flash(res.error?.message ?? "Refresh did not complete.", "err");
         }
         return next;
@@ -259,7 +259,7 @@ export function DashboardProvider({
         if (!undoAt) return void flash(NO_UNDO_POINT, "err");
         setUndoing(true);
         try {
-          await run(() => api.action.undo(targetId, undoAt), "Reverted to previous state");
+          await run(() => api.action.undo(targetId, undoAt), "Last change undone");
         } finally {
           setUndoing(false);
         }

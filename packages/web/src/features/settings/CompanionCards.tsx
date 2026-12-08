@@ -32,7 +32,7 @@ export function CompanionSetupCard({ baseUrl }: { baseUrl: BaseUrlInfo | null })
   const d = useDashboard();
   const accounts = d.session.authRequired;
   return (
-    <SectionCard id="companion-setup" description="What to type into Companion and phones so they reach this app.">
+    <SectionCard id="companion-setup" description="What Companion and phones need to reach this app.">
       <section aria-labelledby="companion-setup-address" className="grid gap-2">
         <SubHeading id="companion-setup-address">This app's address</SubHeading>
         <ReachableAddress baseUrl={baseUrl} />
@@ -42,7 +42,7 @@ export function CompanionSetupCard({ baseUrl }: { baseUrl: BaseUrlInfo | null })
         <SubHeading id="companion-setup-key">Device token</SubHeading>
         <p className="text-muted-foreground">
           {!accounts ? (
-            "Leave the module's “Device token” blank. This install has no accounts, so Companion needs no key."
+            "Leave the module's “Device token” blank. This install has no accounts."
           ) : d.admin ? (
             <>
               Each Companion machine needs its own key in the module's “Device token” setting.{" "}
@@ -90,7 +90,7 @@ export function ReachableAddress({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
       <div className="grid gap-1">
         <AddressValue url={phones.url} source={phones.source} what="this app's address" />
         <p className="text-muted-foreground">
-          Paste it into the Companion module's “Middleware base URL” setting. Phones open fill links on it too.
+          Paste it into the Companion module's “Middleware base URL”. Phones use it too.
         </p>
       </div>
     );
@@ -102,7 +102,7 @@ export function ReachableAddress({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
         {companion.url && companion.source ? (
           <>
             <AddressValue url={companion.url} source={companion.source} what="this app's address for Companion" />
-            <p className="text-muted-foreground">Paste it into the Companion module's “Middleware base URL” setting.</p>
+            <p className="text-muted-foreground">Paste it into the Companion module's “Middleware base URL”.</p>
           </>
         ) : (
           <p className="flex gap-1.5 text-warning">
@@ -116,7 +116,7 @@ export function ReachableAddress({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
         {phones ? (
           <>
             <AddressValue url={phones.url} source={phones.source} what="this app's address for phones" />
-            <p className="text-muted-foreground">Phones open fill links on it. Not for Companion.</p>
+            <p className="text-muted-foreground">For fill links on phones. Not for Companion.</p>
           </>
         ) : (
           <NoPhoneAddress />
@@ -133,7 +133,7 @@ function AddressValue({ url, source, what }: { url: string; source: BaseUrlSourc
         value={url}
         what={what}
         copiedMessage="Address copied"
-        handCopyMessage="Could not reach the clipboard — select the address above and copy it by hand"
+        handCopyMessage="Couldn't copy. Select the address above and copy it by hand"
       />
       <p className="text-xs text-muted-foreground">{baseUrlSourceLine(source)}</p>
     </>
@@ -169,7 +169,7 @@ function PresetLinkList({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
     api.presets.list().then(setPresets, (err: unknown) => setError(messageOf(err)));
   }, []);
 
-  if (error) return <InlineError>Could not read the presets. {error}</InlineError>;
+  if (error) return <InlineError>Couldn't read the presets. {error}</InlineError>;
   if (!presets) {
     return (
       <p className="flex items-center gap-2 text-muted-foreground">
@@ -183,8 +183,8 @@ function PresetLinkList({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
         No presets yet.{" "}
         <Link to="/presets" className={linkClass}>
           Create one on Presets
-        </Link>{" "}
-        to map it to a Stream Deck button.
+        </Link>
+        .
       </p>
     );
   }
@@ -192,7 +192,7 @@ function PresetLinkList({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
   return (
     <>
       <p className="text-muted-foreground">
-        A key that needs typed input opens the fill URL with an HTTP GET. A key that applies a preset as it is posts the API body.
+        A key that asks for values opens the fill URL (HTTP GET). A key that applies a preset as it is posts the API body.
       </p>
       <ul className="flex flex-col gap-4">
         {presets.map((p) => (
@@ -210,7 +210,7 @@ function PresetLinkList({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
                   value={buildFillUrl(base, p.id)}
                   what={`fill URL for ${p.title}`}
                   copiedMessage="Fill URL copied"
-                  handCopyMessage="Could not reach the clipboard — select the fill URL above and copy it by hand"
+                  handCopyMessage="Couldn't copy. Select the fill URL above and copy it by hand"
                 />
               ) : (
                 <p className="text-sm text-warning">{NO_REACHABLE_ADDRESS}</p>
@@ -222,7 +222,7 @@ function PresetLinkList({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
                 value={presetApiBody(p.id)}
                 what={`API body for ${p.title}`}
                 copiedMessage="Payload copied"
-                handCopyMessage="Could not reach the clipboard — select the API body above and copy it by hand"
+                handCopyMessage="Couldn't copy. Select the API body above and copy it by hand"
               />
             </div>
           </li>
@@ -268,9 +268,9 @@ export function CompanionAddressCard({ baseUrl }: { baseUrl: BaseUrlInfo | null 
   };
 
   return (
-    <SectionCard id="companion-address" description="Where the fill page may send you back to after applying: your Companion's web address.">
+    <SectionCard id="companion-address" description="Your Companion's web address. The fill page returns there after applying.">
       {readError && !loaded ? (
-        <InlineError>Could not read the Companion address. {readError}</InlineError>
+        <InlineError>Couldn't read the Companion address. {readError}</InlineError>
       ) : (
         <SaveOnLeaveField
           label="Companion address"
@@ -279,7 +279,7 @@ export function CompanionAddressCard({ baseUrl }: { baseUrl: BaseUrlInfo | null 
           saved={saved ?? ""}
           disabled={!loaded}
           placeholder="http://companion.local:8000"
-          description="Optional. Only the address: http or https, the host, and a port if it has one. Saves when you leave the field; clear it to remove it."
+          description="Optional. Just the address, like the example. Saves when you leave the field."
           onCommit={commit}
         />
       )}
@@ -289,8 +289,7 @@ export function CompanionAddressCard({ baseUrl }: { baseUrl: BaseUrlInfo | null 
         </p>
       )}
       <p className="text-muted-foreground">
-        Needed only when you reach Companion through a name that points at this network, such as companion.hamzacami.org. The fill
-        page never looks names up, so a name like that works only once it is saved here. Local addresses (localhost, 192.168…,
+        Needed only if you open Companion by a name such as companion.hamzacami.org. Local addresses (localhost, 192.168…,
         *.local) work without it.
       </p>
       <p className="text-muted-foreground">

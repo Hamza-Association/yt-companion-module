@@ -31,7 +31,7 @@ import { PresetRow } from "./PresetRow.js";
 import { useApplyPreset } from "./useApplyPreset.js";
 
 /** Spec 4.10, exact meaning. */
-export const READ_FAILED = "Could not read the presets. Reload the page to try again — nothing has been lost.";
+export const READ_FAILED = "Couldn't read the presets. Reload the page. Nothing is lost.";
 
 /**
  * The preset library (spec 4.10): every one-press update, each mapped to a Companion key. "New
@@ -74,7 +74,7 @@ export function PresetLibrary() {
             Presets
           </h2>
         </CardTitle>
-        <CardDescription>One-press updates for the broadcast. Each one maps to a Companion key.</CardDescription>
+        <CardDescription>One-press title updates. Each one is a Companion key.</CardDescription>
         <CardAction>
           <Button size="sm" onClick={() => setEditing("new")}>
             <Plus data-icon="inline-start" aria-hidden />
@@ -112,7 +112,7 @@ export function PresetLibrary() {
           <>
             {blocked && (
               <p id={blockedId} className="text-sm text-muted-foreground">
-                Apply now is unavailable: {blocked}
+                Can't apply now: {blocked}
                 {blocked.endsWith("…") ? "" : "."} Editing still works.
               </p>
             )}

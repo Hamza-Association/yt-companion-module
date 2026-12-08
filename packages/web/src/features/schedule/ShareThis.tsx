@@ -47,7 +47,7 @@ export function ShareThis({ outcome }: { outcome: PrepareOutcome }) {
   };
 
   const key = prepared.streamId ? d.streams.find((s) => s.id === prepared.streamId) : undefined;
-  const keyName = key ? streamOptionLabel(key) : prepared.streamId ? `id ${prepared.streamId}` : "Not attached to a key";
+  const keyName = key ? streamOptionLabel(key) : prepared.streamId ? `id ${prepared.streamId}` : "No stream key";
 
   return (
     <Card aria-labelledby={`${id}-heading`} className={warning ? "ring-warning/50" : undefined}>
@@ -63,7 +63,7 @@ export function ShareThis({ outcome }: { outcome: PrepareOutcome }) {
           </h2>
         </CardTitle>
         <CardDescription>
-          {warning ? "Created, but not everything landed. Read the warning before anything else." : "Created on YouTube. Its link works now."}
+          {warning ? "Created, but not everything was saved. Read the warning first." : "Created on YouTube. Its link works now."}
         </CardDescription>
       </CardHeader>
       <CardContent className="gap-4">
@@ -87,7 +87,7 @@ export function ShareThis({ outcome }: { outcome: PrepareOutcome }) {
           </div>
           {copyFailed && (
             <p className="text-sm text-destructive">
-              Could not reach the clipboard. Select the link above and copy it by hand.
+              Couldn't copy. Select the link above and copy it by hand.
             </p>
           )}
         </div>
@@ -101,7 +101,7 @@ export function ShareThis({ outcome }: { outcome: PrepareOutcome }) {
             <dt className="text-muted-foreground">Starts</dt>
             <dd>{whenLabel(prepared.scheduledStartTime, now)}</dd>
             <dt className="text-muted-foreground">Privacy</dt>
-            <dd>{privacyWord(prepared.privacyStatus)}, as YouTube left it</dd>
+            <dd>{privacyWord(prepared.privacyStatus)}</dd>
             <dt className="text-muted-foreground">Key</dt>
             <dd>
               <Bidi>{keyName}</Bidi>
@@ -109,11 +109,11 @@ export function ShareThis({ outcome }: { outcome: PrepareOutcome }) {
           </dl>
         )}
         <p className="text-sm text-muted-foreground">
-          Find it on{" "}
+          Change or remove it on{" "}
           <Link to="/broadcasts" className="font-medium text-foreground underline underline-offset-4">
             Broadcasts
-          </Link>{" "}
-          to change or remove it.
+          </Link>
+          .
         </p>
       </CardContent>
     </Card>

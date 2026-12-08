@@ -82,9 +82,9 @@ export interface SourceLine {
   note: string;
 }
 
-const OWN = "this preset's own";
-const DEFAULT = "default from Settings";
-const NO_DEFAULT = "no default in Settings";
+const OWN = "this preset's";
+const DEFAULT = "from Settings";
+const NO_DEFAULT = "no default set";
 /** Neither the preset nor Settings names one, so the update leaves the broadcast's own alone. */
 const UNTOUCHED = "Not changed";
 
@@ -194,8 +194,8 @@ export function applyBlockedReason(
 ): string | null {
   if (!state || !api.apiKnown) return "Waiting for the connection…";
   if (!api.apiEnabled) return "YouTube API is paused";
-  if (state.busy) return "Wait — a change is still being processed";
+  if (state.busy) return "Busy with a change. Wait a moment.";
   // No id is "no broadcast" too, known or not yet read (the cache before its first refresh).
-  if (state.status.noTarget || !state.status.broadcastId) return "No broadcast to update — prepare one on Schedule, or go live";
+  if (state.status.noTarget || !state.status.broadcastId) return "No broadcast. Prepare one on Schedule.";
   return null;
 }

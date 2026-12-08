@@ -45,7 +45,7 @@ export function daysUntilExpiry(info: SessionInfo, now: number = Date.now()): nu
 export function expiryNotice(info: SessionInfo | null, now: number = Date.now()): string | null {
   if (!info?.authenticated || !info.expiringSoon) return null;
   const days = daysUntilExpiry(info, now);
-  if (days <= 0) return "Your sign-in expires today. Stay signed in to avoid being interrupted.";
-  if (days === 1) return "Your sign-in expires tomorrow. Stay signed in to avoid being interrupted.";
-  return `Your sign-in expires in ${days} days. Stay signed in to avoid being interrupted.`;
+  if (days <= 0) return "Your sign-in expires today.";
+  if (days === 1) return "Your sign-in expires tomorrow.";
+  return `Your sign-in expires in ${days} days.`;
 }

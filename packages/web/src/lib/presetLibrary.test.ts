@@ -138,7 +138,7 @@ describe("categoryLine", () => {
     expect(categoryLine(preset({ category: "27" }), settings(), categories)).toEqual({
       value: "Education",
       own: true,
-      note: "this preset's own",
+      note: "this preset's",
     });
   });
 
@@ -150,12 +150,12 @@ describe("categoryLine", () => {
     expect(categoryLine(preset(), settings({ defaultCategory: "29" }), categories)).toEqual({
       value: "Nonprofits & Activism",
       own: false,
-      note: "default from Settings",
+      note: "from Settings",
     });
     expect(categoryLine(preset(), settings(), categories)).toEqual({
       value: "Not changed",
       own: false,
-      note: "no default in Settings",
+      note: "no default set",
     });
     expect(categoryLine(preset(), null, categories).own).toBe(false);
   });
@@ -166,7 +166,7 @@ describe("streamLine", () => {
     expect(streamLine(preset({ streamBoundId: "stream-main" }), settings(), streams)).toEqual({
       value: "Main hall — …efgh",
       own: true,
-      note: "this preset's own",
+      note: "this preset's",
       stale: false,
     });
   });
@@ -185,13 +185,13 @@ describe("streamLine", () => {
     expect(streamLine(preset(), settings({ defaultStreamBoundId: "stream-women" }), streams)).toEqual({
       value: "مصلى النساء",
       own: false,
-      note: "default from Settings",
+      note: "from Settings",
       stale: false,
     });
     expect(streamLine(preset(), settings(), streams)).toEqual({
       value: "Not changed",
       own: false,
-      note: "no default in Settings",
+      note: "no default set",
       stale: false,
     });
   });
@@ -269,9 +269,9 @@ describe("applyBlockedReason", () => {
   });
   it("is locked while paused or busy, and with nothing to edit", () => {
     expect(applyBlockedReason(state(), { apiKnown: true, apiEnabled: false })).toBe("YouTube API is paused");
-    expect(applyBlockedReason(state({}, { busy: true }), on)).toBe("Wait — a change is still being processed");
+    expect(applyBlockedReason(state({}, { busy: true }), on)).toBe("Busy with a change. Wait a moment.");
     expect(applyBlockedReason(state({ noTarget: true }), on)).toBe(
-      "No broadcast to update — prepare one on Schedule, or go live",
+      "No broadcast. Prepare one on Schedule.",
     );
   });
   it("is free otherwise", () => {

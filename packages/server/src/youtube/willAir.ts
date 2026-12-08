@@ -108,8 +108,8 @@ export function listWhatWillAir(raw: WillAirInput): WillAirResult {
         leftover: false,
         reason:
           input.active.length > 1
-            ? "On air now — and so is another broadcast. Only one of them is the encoder's."
-            : "On air now — this is what viewers are watching.",
+            ? "On air now, and so is another broadcast. Only one is the encoder's."
+            : "On air now. Viewers are watching this.",
       }),
     ),
     ...input.upcoming.map((b): BroadcastListEntry => {
@@ -127,8 +127,8 @@ export function listWhatWillAir(raw: WillAirInput): WillAirResult {
         reason: !qualifies
           ? whyNot(row, encoderStreamId, onAir)
           : contenders.length > 1
-            ? `Competing for “${isolate(row.boundStreamTitle)}” with ${contenders.length - 1} other auto-start broadcast${contenders.length === 2 ? "" : "s"} — only one of them airs.`
-            : `Bound to “${isolate(row.boundStreamTitle)}” — the key the encoder pushes to — with auto-start on, so YouTube starts it when the encoder does.`,
+            ? `Competing for “${isolate(row.boundStreamTitle)}” with ${contenders.length - 1} other auto-start broadcast${contenders.length === 2 ? "" : "s"}. Only one airs.`
+            : `On “${isolate(row.boundStreamTitle)}”, the encoder's key, with auto-start on. It starts when the encoder does.`,
       };
     }),
   ];
@@ -217,17 +217,17 @@ function whyNot(
   onAir: boolean,
 ): string {
   // A broadcast already on air is the answer; a waiting one cannot take the encoder from it.
-  if (onAir) return "Waiting — the encoder is already feeding the broadcast on air.";
+  if (onAir) return "Waiting. The encoder is feeding the broadcast on air.";
   if (!row.boundStreamId)
-    return "Not attached to any ingestion key, so no encoder can feed it.";
+    return "No stream key, so no encoder can feed it.";
   // With no encoder key known, "not the right key" would be an accusation the app cannot
   // support. Say what is actually true — it is attached to *a* key, and nobody said which one
   // matters — so the operator fixes the setting rather than the broadcast.
   if (encoderStreamId === null)
-    return `Attached to “${isolate(row.boundStreamTitle)}”${row.autoStart ? " with auto-start on" : ", and auto-start is off"}. Whether that is the key the encoder pushes to is not something the app has been told.`;
+    return `On “${isolate(row.boundStreamTitle)}”${row.autoStart ? ", auto-start on" : ", auto-start off"}. The app doesn't know if that is the encoder's key.`;
   if (row.boundStreamId !== encoderStreamId)
-    return `Attached to “${isolate(row.boundStreamTitle)}”, not the key the encoder pushes to.`;
-  return "Attached to the encoder's key, but auto-start is off — it waits for someone to press Go live.";
+    return `On “${isolate(row.boundStreamTitle)}”, not the encoder's key.`;
+  return "On the encoder's key, but auto-start is off. It waits for someone to press Go live.";
 }
 
 /** The list's headline answer, stated rather than left to be inferred from a highlight. */
@@ -242,7 +242,7 @@ function verdictFor(v: {
 }): string {
   // Already airing settles it, whatever the app does or does not know about ingestion keys.
   if (v.live.length > 1)
-    return `${v.live.length} broadcasts are on air at once — ${v.live.map((w) => `“${isolate(w.title)}”`).join(", ")}. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others in YouTube Studio.`;
+    return `${v.live.length} broadcasts are on air at once: ${v.live.map((w) => `“${isolate(w.title)}”`).join(", ")}. The app can't tell which one your encoder feeds. End the others in YouTube Studio.`;
   if (v.live.length === 1) {
     const live = v.live[0];
     // A live broadcast and an upcoming one both marked means they sit on different ingestion
@@ -250,28 +250,28 @@ function verdictFor(v: {
     // would hide the broadcast that starts the moment the operator opens OBS.
     // Present tense: it is airing, not about to. The row's own reason says what that means for
     // edits, so the verdict does not repeat it.
-    if (v.upcoming.length === 0) return `On air now: “${isolate(live.title)}”, which viewers are watching.`;
+    if (v.upcoming.length === 0) return `On air now: “${isolate(live.title)}”.`;
     if (v.upcoming.length === 1)
-      return `“${isolate(live.title)}” is on air now, on a different ingestion key. Starting the encoder also airs “${isolate(v.upcoming[0].title)}”, which is attached to “${isolate(v.encoderLabel)}” with auto-start on.`;
-    return `“${isolate(live.title)}” is on air now, on a different ingestion key, and ${v.upcoming.length} upcoming broadcasts are attached to “${isolate(v.encoderLabel)}” with auto-start on. The encoder can only feed one of those, and YouTube — not this app — decides which.`;
+      return `“${isolate(live.title)}” is on air on another stream key. Starting the encoder also airs “${isolate(v.upcoming[0].title)}”, which is on “${isolate(v.encoderLabel)}” with auto-start on.`;
+    return `“${isolate(live.title)}” is on air on another stream key, and ${v.upcoming.length} upcoming broadcasts are on “${isolate(v.encoderLabel)}” with auto-start on. The encoder can feed only one, and YouTube picks which.`;
   }
   // No ingestion key at all is a different problem from not knowing which key is the encoder's,
   // and the remedy for the latter — "set the default in Settings" — is impossible here.
   if (v.streamCount === 0)
-    return "This channel has no ingestion keys, so there is nothing for an encoder to push to. Create a stream in YouTube Studio (Go live → Stream), then set it as the default in Settings.";
+    return "This channel has no stream keys, so an encoder has nowhere to stream. Create a stream in YouTube Studio (Go live → Stream), then set it as the default in Settings.";
   if (v.encoderSource === "dangling")
-    return `The default ingestion key in Settings (“${isolate(v.danglingId)}”) is not one of this channel's ${v.streamCount} keys — it was deleted or belongs to another channel — so the app cannot say which broadcast will air. Pick the key the encoder pushes to in Settings.`;
+    return `The default stream key in Settings (“${isolate(v.danglingId)}”) is not one of this channel's ${v.streamCount} keys, so the app can't say what will air. In Settings, pick the key OBS uses.`;
   if (v.encoderSource === "unknown")
     return v.streamCount === null
-      ? "No default ingestion key is set, so the app cannot say which broadcast will air. Set the default stream in Settings to the key OBS pushes to."
-      : `This channel has ${v.streamCount} ingestion keys and none is set as the default, so the app cannot say which broadcast will air. Set the default stream in Settings to the key OBS pushes to.`;
+      ? "No default stream key is set, so the app can't say what will air. In Settings, set the key OBS uses."
+      : `This channel has ${v.streamCount} stream keys and no default, so the app can't say what will air. In Settings, set the key OBS uses.`;
   if (v.upcoming.length > 1)
-    return `${v.upcoming.length} broadcasts are attached to “${isolate(v.encoderLabel)}” with auto-start on. The encoder can only feed one, and YouTube — not this app — decides which. Delete the ones you are not using.`;
+    return `${v.upcoming.length} broadcasts are on “${isolate(v.encoderLabel)}” with auto-start on. The encoder can feed only one, and YouTube picks which. Delete the ones you are not using.`;
   // Test 4 round 0 (2026-12-06) measured this: three minutes of OBS on a key with nothing bound,
   // the key went active, nothing aired, and YouTube created no broadcast. The old wording said it
   // would create one, which told the operator to expect a show that never came.
   if (v.upcoming.length === 0)
-    return `Nothing will air. No upcoming broadcast is both attached to “${isolate(v.encoderLabel)}” and set to auto-start, so starting the encoder airs nothing: YouTube receives the stream but has no broadcast to put it on. Prepare one first.`;
+    return `Nothing will air. No upcoming broadcast is on “${isolate(v.encoderLabel)}” with auto-start on, so starting the encoder airs nothing. Prepare one first.`;
   return airing(v.upcoming[0]);
 }
 

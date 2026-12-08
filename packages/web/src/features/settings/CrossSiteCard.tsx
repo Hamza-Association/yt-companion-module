@@ -46,7 +46,7 @@ export function CrossSiteCard({ fresh }: { fresh: FreshReadout<CrossSiteReadout>
     try {
       const next = await api.crossSite.setEnforcing(enforcing);
       setAnswer({ value: next, at: Date.now() });
-      flash(enforcing ? "Cross-site protection is on" : "Cross-site protection is off — other websites are no longer refused");
+      flash(enforcing ? "Cross-site protection is on" : "Cross-site protection is off");
     } catch (err) {
       flash(crossSiteFlipError(err), "err");
       await fresh.reread();
@@ -61,7 +61,7 @@ export function CrossSiteCard({ fresh }: { fresh: FreshReadout<CrossSiteReadout>
   return (
     <SectionCard
       id="cross-site"
-      description="Refuses changes that come from another website open in a browser on this network. Companion, this dashboard and the fill page are not affected."
+      description="Blocks changes from other websites open in a browser on this network. Companion and this dashboard are not affected."
     >
       <div className="grid gap-1.5">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -104,8 +104,8 @@ export function CrossSiteCard({ fresh }: { fresh: FreshReadout<CrossSiteReadout>
         )}
         <p id={`${id}-why`} className="text-xs text-muted-foreground">
           {overridden
-            ? "Set on the server, not here: remove CROSS_SITE_GUARD=off and restart the app to use this switch."
-            : "Turn it off only if it refused something that should have worked. Takes effect at once. No restart."}
+            ? "Set on the server. Remove CROSS_SITE_GUARD=off and restart to use this switch."
+            : "Turn it off only if it blocked something that should work."}
         </p>
       </div>
 
@@ -113,7 +113,7 @@ export function CrossSiteCard({ fresh }: { fresh: FreshReadout<CrossSiteReadout>
         open={asking}
         onOpenChange={setAsking}
         title="Turn off cross-site protection?"
-        consequence="Any web page open in a browser on this network can then change the stream. Only do this if it refused something that should have worked."
+        consequence="Any web page open in a browser on this network can then change the stream."
         cancelLabel="Keep it on"
         actionLabel="Turn it off"
         busyLabel="Turning it off…"
@@ -147,7 +147,7 @@ export function CrossSiteEvidence({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         <span>
           {readAt ? `Read at ${clockTime(readAt)}` : "Not read yet"}
-          {fresh.error ? ` · could not read it again: ${messageOf(fresh.error)}` : " · read again every 15 seconds while this page is open"}
+          {fresh.error ? ` · couldn't read it: ${messageOf(fresh.error)}` : null}
         </span>
         <Button variant="ghost" size="xs" className="-my-1" disabled={fresh.reading} onClick={() => void fresh.reread()}>
           {fresh.reading ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" aria-hidden />}

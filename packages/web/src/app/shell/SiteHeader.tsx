@@ -68,7 +68,7 @@ export function SiteHeader() {
             <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-sm">
               <SheetHeader>
                 <SheetTitle>Status</SheetTitle>
-                <SheetDescription>What the app knows right now, and its controls.</SheetDescription>
+                <SheetDescription>What the app knows now.</SheetDescription>
               </SheetHeader>
               <StatusPanel className="px-4 pb-6" />
             </SheetContent>

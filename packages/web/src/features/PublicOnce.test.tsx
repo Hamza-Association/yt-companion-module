@@ -66,7 +66,7 @@ describe("Toggle privacy sends the privacy it asked about", () => {
     show("unlisted");
     const button = screen.getByRole("button", { name: "Toggle privacy" });
     const hint = document.getElementById(button.getAttribute("aria-describedby")!.split(" ").pop()!)?.textContent ?? "";
-    expect(hint).toMatch(/not public now, so this asks before making it public/);
+    expect(hint).toMatch(/Makes it public\. Asks first\./);
     expect(hint).not.toMatch(/between private and public/);
   });
 });
@@ -232,7 +232,7 @@ describe("Undo that would make the target public asks first", () => {
 
   it("asks, and undoes only once Make public is pressed", async () => {
     const d = show("public");
-    expect(hintOf(undoButton())).toMatch(/makes the target public again, so this asks first/);
+    expect(hintOf(undoButton())).toMatch(/makes it public again, so it asks first/);
     fireEvent.click(undoButton());
     const dialog = await screen.findByRole("alertdialog");
     expect(d.undo).not.toHaveBeenCalled();
@@ -250,7 +250,7 @@ describe("Undo that would make the target public asks first", () => {
     // The undo point writes public; the dashboard last heard "public", but nothing is on air to
     // vouch for that, so it may already be private on YouTube.
     const d = show("public", { status: { privacyStatus: "public" } });
-    expect(hintOf(undoButton())).toMatch(/so this asks first/);
+    expect(hintOf(undoButton())).toMatch(/so it asks first/);
     fireEvent.click(undoButton());
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     expect(d.undo).not.toHaveBeenCalled();
@@ -314,7 +314,7 @@ describe("Undo that would make the target public asks first", () => {
 
   it("undoes in one press when it puts back a privacy that is not public, and says which", () => {
     const d = show("unlisted");
-    expect(hintOf(undoButton())).toMatch(/sets the privacy back to unlisted/);
+    expect(hintOf(undoButton())).toMatch(/Privacy goes back to unlisted/);
     fireEvent.click(undoButton());
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(d.undo).toHaveBeenCalledWith({ targetId: "b1", undoAt: "2026-12-07T10:00:00.000Z" });

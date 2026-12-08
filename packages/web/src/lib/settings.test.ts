@@ -92,17 +92,17 @@ describe("the key requirement's evidence", () => {
   it("gives each verdict word for word", () => {
     expect(graceVerdict(grace({ enforcing: true }))).toBe("A key is required on every Companion connection.");
     expect(graceVerdict(grace({ daysSinceTokenless: 21, goLivesSinceTokenless: 2, met: true }))).toBe(
-      "Both halves hold. It is safe to require a key — do it on a night that is not a show night, with the operator there.",
+      "Both checks pass. It is safe to require a key. Do it on a night with no show, with the operator there.",
     );
     expect(graceVerdict(grace())).toBe(
-      "Not yet. Give every machine a key, then wait — anything that connects without one puts both counts back to zero.",
+      "Not yet. Give every machine a key, then wait. Anything that connects without one resets both counts.",
     );
     expect(graceVerdict(grace({ goLivesSinceTokenless: 1 }))).toBe(
       "Not yet: a show has run on a key, but something connected without one more recently.",
     );
     // The off-season case: the clock is satisfied and the answer is still no.
     expect(graceVerdict(grace({ daysSinceTokenless: 14 }))).toBe(
-      "Not yet: quiet days alone are not evidence. An off-season fortnight would pass while a keyless machine sat powered down. Waiting on a go-live.",
+      "Not yet: quiet days prove nothing, since a keyless machine may just be switched off. Waiting for a go-live.",
     );
   });
 
@@ -273,7 +273,7 @@ describe("devices and keys", () => {
   });
 
   it("will not mint a nameless key or an overlong name", () => {
-    expect(machineNameProblem("   ")).toBe("Give the machine a name. A key without one cannot be revoked with confidence.");
+    expect(machineNameProblem("   ")).toBe("Name the machine, so you can revoke its key later.");
     expect(machineNameProblem("x".repeat(121))).toBe("Keep the name to 120 characters or fewer.");
     expect(machineNameProblem("x".repeat(120))).toBeNull();
     expect(machineNameProblem("booth laptop")).toBeNull();
@@ -307,12 +307,12 @@ describe("this app's address", () => {
   it("says where the address came from", () => {
     expect(baseUrlSourceLine("public-base-url")).toMatch(/Public base URL/);
     expect(baseUrlSourceLine("lan-address")).toMatch(/local network/);
-    expect(baseUrlSourceLine("request-host")).toMatch(/reached/);
+    expect(baseUrlSourceLine("request-host")).toMatch(/this page uses/);
     expect(baseUrlSourceLine("public-origin")).toMatch(/PUBLIC_ORIGIN/);
   });
 
   it("says plainly when no other machine can reach it", () => {
-    expect(NO_REACHABLE_ADDRESS).toBe("This app has no address other machines can reach. Set a Public base URL under Phone push.");
+    expect(NO_REACHABLE_ADDRESS).toBe("Other machines can't reach this app. Set a Public base URL under Phone push.");
   });
 
   it("writes the API body a Companion key sends", () => {

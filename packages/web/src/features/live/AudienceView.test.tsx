@@ -44,7 +44,7 @@ describe("Audience view (ported)", () => {
   it("states the delay and the encoder-machine cost next to the play control", () => {
     show();
     expect(screen.getByText(/behind/i)).toBeTruthy();
-    expect(screen.getByText(/encoder machine/i)).toBeTruthy();
+    expect(screen.getByText(/OBS computer/i)).toBeTruthy();
   });
 
   it("keeps the delay stated while the player is running, and offers Open on YouTube and Stop playing", () => {
@@ -59,7 +59,7 @@ describe("Audience view (ported)", () => {
   it("sends a private broadcast to Studio, and says who is refusing the embed", () => {
     show({ privacyStatus: "private" });
     expect(frame()).toBeNull();
-    expect(screen.getByText(/YouTube does not allow private video to be embedded/i)).toBeTruthy();
+    expect(screen.getByText(/YouTube doesn't let private broadcasts play here/i)).toBeTruthy();
     expect(screen.getByRole("link", { name: /studio/i }).getAttribute("href")).toBe(
       "https://studio.youtube.com/video/bc1/livestreaming",
     );
@@ -67,7 +67,7 @@ describe("Audience view (ported)", () => {
 
   it("keeps the frame's caveats off the Studio branch", () => {
     show({ privacyStatus: "private" });
-    expect(screen.queryByText(/encoder machine/i)).toBeNull();
+    expect(screen.queryByText(/OBS computer/i)).toBeNull();
     expect(screen.queryByText(/behind/i)).toBeNull();
   });
 

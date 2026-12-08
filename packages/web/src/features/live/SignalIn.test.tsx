@@ -90,10 +90,10 @@ describe("Signal in (ported)", () => {
     expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
   });
 
-  it("checks on demand and states the quota it costs", async () => {
+  it("checks on demand and says what the check asks", async () => {
     show(withPush(null));
     const hint = document.getElementById(checkNow().getAttribute("aria-describedby") ?? "");
-    expect(hint?.textContent).toMatch(/1 quota unit/);
+    expect(hint?.textContent).toMatch(/default stream key/);
     expect(screen.getByText(SIGNAL_COST_NOTE)).toBeTruthy();
     fireEvent.click(checkNow());
     await waitFor(() => expect(screen.getByText("Receiving video")).toBeTruthy());
@@ -110,7 +110,7 @@ describe("Signal in (ported)", () => {
   it("spends nothing while the API switch is off, and says so", () => {
     show(withPush(readout(), { apiEnabled: false }));
     expect(checkNow().hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText(/switched off/)).toBeTruthy();
+    expect(screen.getByText(/YouTube API is paused/)).toBeTruthy();
     expect(screen.queryByRole("status", { name: /Reading/ })).toBeNull();
   });
 

@@ -146,7 +146,7 @@ describe("the default stream binding", () => {
 
   it("asks before changing it, naming From and To, and Cancel puts the saved value back", async () => {
     page("no-accounts", "/settings", { streams, settings: { defaultCategory: null, defaultStreamBoundId: "s1" } });
-    const input = (await screen.findByLabelText("Default stream binding")) as HTMLInputElement;
+    const input = (await screen.findByLabelText("Default stream key")) as HTMLInputElement;
     expect(input.value).toBe("s1");
     fireEvent.change(input, { target: { value: "s2" } });
     fireEvent.blur(input);
@@ -161,12 +161,12 @@ describe("the default stream binding", () => {
 
   it("saves once confirmed, and warns when the change clears it", async () => {
     page("no-accounts", "/settings", { streams, settings: { defaultCategory: null, defaultStreamBoundId: "s1" } });
-    const input = (await screen.findByLabelText("Default stream binding")) as HTMLInputElement;
+    const input = (await screen.findByLabelText("Default stream key")) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "" } });
     fireEvent.keyDown(input, { key: "Enter" });
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText("not set")).toBeTruthy();
-    expect(within(dialog).getByText(/no binding to inherit/)).toBeTruthy();
+    expect(within(dialog).getByText(/no key to fall back on/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Change the binding" }));
     // Only the field edited: another tab's category is never written over with this tab's copy.
     await waitFor(() => expect(api.patchSettings).toHaveBeenCalledWith({ defaultStreamBoundId: null }));

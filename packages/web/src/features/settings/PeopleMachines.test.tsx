@@ -53,7 +53,7 @@ describe("people", () => {
     showPeople();
     fireEvent.click(await screen.findByRole("button", { name: "Remove بلال الحسيني" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("They are signed out everywhere immediately, and getting back in means a new invite.")).toBeTruthy();
+    expect(within(dialog).getByText("They are signed out everywhere at once, and need a new invite to get back in.")).toBeTruthy();
     const keep = within(dialog).getByRole("button", { name: "Keep them" });
     expect(document.activeElement).toBe(keep);
     fireEvent.click(keep);
@@ -157,7 +157,7 @@ describe("keys", () => {
     expect(create.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Machine name"), { target: { value: "   " } });
     expect(create.disabled).toBe(true);
-    expect(screen.getByText(/Give the machine a name/)).toBeTruthy();
+    expect(screen.getByText(/Name the machine, so you can revoke its key later/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Machine name"), { target: { value: "booth laptop" } });
     expect(create.disabled).toBe(false);
   });

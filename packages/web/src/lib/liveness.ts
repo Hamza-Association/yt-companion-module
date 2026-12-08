@@ -70,13 +70,13 @@ export function ageLabel(ms: number, now: number): string {
  */
 export function livenessHeadline(liveness: Liveness): string | null {
   if (liveness.kind === "lost") return "Lost contact with the app";
-  if (liveness.kind === "stale") return "No word from the app for over a minute";
+  if (liveness.kind === "stale") return "No word from the app for a minute";
   return null;
 }
 
 /** When the state on screen was last received, as a time and an age. */
 export function lastReceivedLine(liveness: Liveness, now: number): string {
   const at = liveness.kind === "waiting" ? null : liveness.receivedAt;
-  if (at === null) return "Nothing has been received from the app since this page opened.";
-  return `What is shown was last received at ${clockTime(at)} (${ageLabel(at, now)}).`;
+  if (at === null) return "Nothing received since this page opened.";
+  return `Last received at ${clockTime(at)} (${ageLabel(at, now)}).`;
 }

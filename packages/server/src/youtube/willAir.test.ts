@@ -18,7 +18,7 @@ describe("listWhatWillAir", () => {
 
     const marked = listing.entries.filter((e) => e.willAir);
     expect(marked.map((e) => e.id)).toEqual(["on-air"]);
-    expect(marked[0].reason).toBe("On air now — this is what viewers are watching.");
+    expect(marked[0].reason).toBe("On air now. Viewers are watching this.");
   });
 
   // Issue 071: the row carries whether this app made it, because the delete confirmation's words
@@ -68,7 +68,7 @@ describe("listWhatWillAir", () => {
     const marked = listing.entries.filter((e) => e.willAir);
     expect(marked.map((e) => e.id)).toEqual(["tonight"]);
     expect(marked[0].reason).toBe(
-      "Bound to “\u2068OBS key\u2069” — the key the encoder pushes to — with auto-start on, so YouTube starts it when the encoder does.",
+      "On “\u2068OBS key\u2069”, the encoder's key, with auto-start on. It starts when the encoder does.",
     );
   });
 
@@ -97,16 +97,16 @@ describe("listWhatWillAir", () => {
 
     expect(listing.entries.some((e) => e.willAir)).toBe(false);
     expect(listing.verdict).toBe(
-      "Nothing will air. No upcoming broadcast is both attached to “\u2068OBS key\u2069” and set to auto-start, so starting the encoder airs nothing: YouTube receives the stream but has no broadcast to put it on. Prepare one first.",
+      "Nothing will air. No upcoming broadcast is on “\u2068OBS key\u2069” with auto-start on, so starting the encoder airs nothing. Prepare one first.",
     );
     expect(byId(listing, "no-autostart").reason).toBe(
-      "Attached to the encoder's key, but auto-start is off — it waits for someone to press Go live.",
+      "On the encoder's key, but auto-start is off. It waits for someone to press Go live.",
     );
     expect(byId(listing, "other-key").reason).toBe(
-      "Attached to “\u2068Spare key\u2069”, not the key the encoder pushes to.",
+      "On “\u2068Spare key\u2069”, not the encoder's key.",
     );
     expect(byId(listing, "unbound").reason).toBe(
-      "Not attached to any ingestion key, so no encoder can feed it.",
+      "No stream key, so no encoder can feed it.",
     );
   });
 
@@ -135,10 +135,10 @@ describe("listWhatWillAir", () => {
     ]);
     expect(listing.contested).toBe(true);
     expect(listing.verdict).toBe(
-      "2 broadcasts are attached to “\u2068OBS key\u2069” with auto-start on. The encoder can only feed one, and YouTube — not this app — decides which. Delete the ones you are not using.",
+      "2 broadcasts are on “\u2068OBS key\u2069” with auto-start on. The encoder can feed only one, and YouTube picks which. Delete the ones you are not using.",
     );
     expect(byId(listing, "tonight").reason).toBe(
-      "Competing for “\u2068OBS key\u2069” with 1 other auto-start broadcast — only one of them airs.",
+      "Competing for “\u2068OBS key\u2069” with 1 other auto-start broadcast. Only one airs.",
     );
   });
 
@@ -181,7 +181,7 @@ describe("listWhatWillAir", () => {
     expect(listing.encoderSource).toBe("unknown");
     expect(listing.entries.some((e) => e.willAir)).toBe(false);
     expect(listing.verdict).toBe(
-      "This channel has 2 ingestion keys and none is set as the default, so the app cannot say which broadcast will air. Set the default stream in Settings to the key OBS pushes to.",
+      "This channel has 2 stream keys and no default, so the app can't say what will air. In Settings, set the key OBS uses.",
     );
   });
 });
@@ -216,7 +216,7 @@ describe("listWhatWillAir against the recorded sessions", () => {
     expect(listing.entries.some((e) => e.willAir)).toBe(false);
     expect(listing.verdict).toContain("Nothing will air.");
     expect(byId(listing, "X8tfFO-lL7w").reason).toBe(
-      "Not attached to any ingestion key, so no encoder can feed it.",
+      "No stream key, so no encoder can feed it.",
     );
   });
 
@@ -280,7 +280,7 @@ describe("listWhatWillAir against the recorded sessions", () => {
     ]);
     expect(listing.contested).toBe(false);
     // Present tense, and not the row's reason again: the row already says what airing means.
-    expect(listing.verdict).toBe("On air now: “⁨YouTube's own mint⁩”, which viewers are watching.");
+    expect(listing.verdict).toBe("On air now: “⁨YouTube's own mint⁩”.");
   });
 
   it("orders the list live first, then the one that will air, then by how soon it starts", () => {
@@ -327,7 +327,7 @@ describe("listWhatWillAir against the recorded sessions", () => {
     });
 
     expect(byId(listing, "bound").reason).toBe(
-      "Attached to “\u2068Spare key\u2069” with auto-start on. Whether that is the key the encoder pushes to is not something the app has been told.",
+      "On “\u2068Spare key\u2069”, auto-start on. The app doesn't know if that is the encoder's key.",
     );
   });
 
@@ -343,7 +343,7 @@ describe("listWhatWillAir against the recorded sessions", () => {
     });
 
     expect(listing.encoderSource).toBe("unknown");
-    expect(listing.verdict).toBe("On air now: “\u2068tonight's show\u2069”, which viewers are watching.");
+    expect(listing.verdict).toBe("On air now: “\u2068tonight's show\u2069”.");
   });
 });
 
@@ -378,7 +378,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
 
     expect(byId(listing, "tonight").willAir).toBe(true);
     expect(listing.verdict).toBe(
-      "“\u2068the other room\u2069” is on air now, on a different ingestion key. Starting the encoder also airs “\u2068tonight's show\u2069”, which is attached to “\u2068OBS key\u2069” with auto-start on.",
+      "“\u2068the other room\u2069” is on air on another stream key. Starting the encoder also airs “\u2068tonight's show\u2069”, which is on “\u2068OBS key\u2069” with auto-start on.",
     );
   });
 
@@ -404,7 +404,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
 
     expect(listing.entries.filter((e) => e.willAir).map((e) => e.id)).toEqual(["on-air"]);
     expect(byId(listing, "waiting").reason).toBe(
-      "Waiting — the encoder is already feeding the broadcast on air.",
+      "Waiting. The encoder is feeding the broadcast on air.",
     );
   });
 
@@ -421,7 +421,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
 
     expect(listing.contested).toBe(true);
     expect(listing.verdict).toBe(
-      "2 broadcasts are on air at once — “\u2068first\u2069”, “\u2068second\u2069”. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others in YouTube Studio.",
+      "2 broadcasts are on air at once: “\u2068first\u2069”, “\u2068second\u2069”. The app can't tell which one your encoder feeds. End the others in YouTube Studio.",
     );
   });
 
@@ -443,7 +443,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
     expect(listing.encoderStreamId).toBe(null);
     expect(listing.entries.some((e) => e.willAir)).toBe(false);
     expect(listing.verdict).toBe(
-      "The default ingestion key in Settings (“\u2068dead-key\u2069”) is not one of this channel's 2 keys — it was deleted or belongs to another channel — so the app cannot say which broadcast will air. Pick the key the encoder pushes to in Settings.",
+      "The default stream key in Settings (“\u2068dead-key\u2069”) is not one of this channel's 2 keys, so the app can't say what will air. In Settings, pick the key OBS uses.",
     );
   });
 
@@ -456,7 +456,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
     });
 
     expect(listing.verdict).toBe(
-      "This channel has no ingestion keys, so there is nothing for an encoder to push to. Create a stream in YouTube Studio (Go live → Stream), then set it as the default in Settings.",
+      "This channel has no stream keys, so an encoder has nowhere to stream. Create a stream in YouTube Studio (Go live → Stream), then set it as the default in Settings.",
     );
   });
 });
@@ -569,7 +569,7 @@ describe("listWhatWillAir — the air readout and Studio leftovers (Test 4 shape
     const listing = listWhatWillAir({ active: [], upcoming: [r1], streams: null, defaultStreamBoundId: null });
     expect(listing.air.state).toBe("unknown");
     expect(listing.verdict).toBe(
-      "No default ingestion key is set, so the app cannot say which broadcast will air. Set the default stream in Settings to the key OBS pushes to.",
+      "No default stream key is set, so the app can't say what will air. In Settings, set the key OBS uses.",
     );
   });
 

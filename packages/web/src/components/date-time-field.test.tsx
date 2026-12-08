@@ -110,7 +110,7 @@ describe("the two halves", () => {
 describe("the hints", () => {
   it("asks for a time, says a start has gone by, else names the clock", () => {
     render(<Harness />);
-    expect(screen.getByText("Your own clock — Europe/Istanbul.")).toBeTruthy();
+    expect(screen.getByText("Your time zone: Europe/Istanbul.")).toBeTruthy();
     fireEvent.click(dayButton());
     fireEvent.click(dayCell(/Friday, 4 September 2026/));
     expect(screen.getByText("Add a start time.")).toBeTruthy();
@@ -126,7 +126,7 @@ describe("the hints", () => {
     expect(timeInput().getAttribute("aria-invalid")).toBeNull();
     fireEvent.blur(timeInput());
     expect(timeInput().getAttribute("aria-invalid")).toBe("true");
-    expect(screen.getByText(/24-hour clock/)).toBeTruthy();
+    expect(screen.getByText(/24-hour time/)).toBeTruthy();
   });
 });
 
@@ -217,10 +217,10 @@ describe("from outside", () => {
 
   it("can leave the clock line to a field beside it, and still warns", () => {
     render(<DateTimeField label="Ends" subject="end" value="" zone="Europe/Istanbul" showZone={false} onChange={() => {}} />);
-    expect(screen.queryByText(/Your own clock/)).toBeNull();
+    expect(screen.queryByText(/Your time zone/)).toBeNull();
     const time = screen.getByRole("textbox", { name: "Ends — time of day" });
     fireEvent.change(time, { target: { value: "25:99" } });
     fireEvent.blur(time);
-    expect(screen.getByText(/24-hour clock/)).toBeTruthy();
+    expect(screen.getByText(/24-hour time/)).toBeTruthy();
   });
 });

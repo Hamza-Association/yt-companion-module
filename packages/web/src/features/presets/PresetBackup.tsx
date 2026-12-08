@@ -120,7 +120,7 @@ export function PresetBackup() {
         <CardTitle>
           <h2 className="text-base font-semibold">Backup</h2>
         </CardTitle>
-        <CardDescription>Keep the library in a file, or restore and copy presets from one.</CardDescription>
+        <CardDescription>Save presets to a file, or load them from one.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4 sm:grid-cols-2">
         <div className="grid content-start gap-1.5">
@@ -135,7 +135,7 @@ export function PresetBackup() {
             Export
           </Button>
           <p id={`${id}-export`} className="text-xs text-muted-foreground">
-            {exportReason ?? "Download all presets as a JSON backup."}
+            {exportReason ?? "Download all presets as a file."}
           </p>
         </div>
         <div className="grid content-start gap-1.5">
@@ -150,7 +150,7 @@ export function PresetBackup() {
             Import…
           </Button>
           <p id={`${id}-import`} className="text-xs text-muted-foreground">
-            {importReason ?? "Restore or copy presets from a JSON file."}
+            {importReason ?? "Load presets from a file."}
           </p>
           <input
             ref={file}
@@ -204,26 +204,26 @@ function ImportQuestion({
               Import {countOf(incoming)} from “<Bidi>{pending.name}</Bidi>”?
             </DialogTitle>
             <DialogDescription>
-              There {existing === 1 ? "is" : "are"} {countOf(existing)} here already. Choose what the file does to them.
+              There {existing === 1 ? "is" : "are"} {countOf(existing)} here already.
             </DialogDescription>
           </DialogHeader>
           <ul className="grid gap-3 text-sm">
             <li className="grid gap-0.5">
               <span className="font-medium">Replace</span>
               <span className="text-muted-foreground">
-                Deletes the {countOf(existing)} here and puts the file's {incoming} in their place, with the ids they had
-                — to restore a backup.
+                Deletes the {countOf(existing)} here and puts the file's {incoming} in their place. For restoring a
+                backup.
               </span>
             </li>
             <li className="grid gap-0.5">
               <span className="font-medium">Merge</span>
               <span className="text-muted-foreground">
-                Keeps the {countOf(existing)} here and adds the file's {incoming} as copies, with new ids.
+                Keeps the {countOf(existing)} here and adds the file's {incoming} as copies.
               </span>
             </li>
             <li className="grid gap-0.5">
               <span className="font-medium">Cancel</span>
-              <span className="text-muted-foreground">Imports nothing and changes nothing.</span>
+              <span className="text-muted-foreground">Changes nothing.</span>
             </li>
           </ul>
           <DialogFooter>

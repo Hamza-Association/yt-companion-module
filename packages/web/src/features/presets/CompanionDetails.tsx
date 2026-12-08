@@ -11,12 +11,12 @@ import { CopyField } from "./CopyField.js";
 
 /** Spec 7.1, the sentence for an app nothing else can reach. */
 export const NO_REACHABLE_ADDRESS =
-  "This app has no address other machines can reach. Set a Public base URL under Phone push.";
+  "Other machines can't reach this app. Set a Public base URL under Phone push.";
 
 const SOURCE: Record<BaseUrlSource, string> = {
-  "public-base-url": "The Public base URL set under Phone push in Settings.",
+  "public-base-url": "The Public base URL from Phone push in Settings.",
   "public-origin": "This install's public address.",
-  "request-host": "The address this page reached the app on.",
+  "request-host": "The address this page uses.",
   "lan-address": "This computer's address on the local network.",
 };
 
@@ -29,11 +29,11 @@ const SOURCE: Record<BaseUrlSource, string> = {
 export function AppAddress() {
   const { baseUrl } = useDashboard();
   if (!baseUrl) {
-    return <p className="text-sm text-muted-foreground">This app's address is not known yet, so fill links are not shown.</p>;
+    return <p className="text-sm text-muted-foreground">Address not known yet, so fill links are hidden.</p>;
   }
   const phonesHint = (
     <>
-      {baseUrl.source ? SOURCE[baseUrl.source] : null} Fill links below are built from it.
+      {baseUrl.source ? SOURCE[baseUrl.source] : null}
     </>
   );
   if (baseUrl.companion.url === baseUrl.url) {
@@ -70,7 +70,7 @@ function Unreachable() {
       <TriangleAlert aria-hidden />
       <AlertTitle>{NO_REACHABLE_ADDRESS}</AlertTitle>
       <AlertDescription>
-        Until then, fill links are not shown: a localhost link opens nothing on another machine.{" "}
+        Until then, fill links are hidden.{" "}
         <Link to="/settings" className="text-foreground underline underline-offset-3">
           Open Settings
         </Link>
@@ -108,11 +108,11 @@ export function CompanionDetails({ preset, baseUrl }: { preset: Preset; baseUrl:
           value={fillUrl}
           copyLabel="Copy URL"
           copiedMessage="Fill URL copied"
-          hint="Paste into a Companion HTTP GET action. The device that opens it is asked for the values, then applies the preset."
+          hint="Paste into a Companion HTTP GET action."
         />
       ) : (
         <p className="text-xs text-muted-foreground">
-          Fill link: not shown until this app has an address other machines can reach (see above).
+          Fill link: hidden until other machines can reach this app.
         </p>
       )}
       <CopyField
@@ -122,7 +122,7 @@ export function CompanionDetails({ preset, baseUrl }: { preset: Preset; baseUrl:
         copiedMessage="Payload copied"
         hint={
           <>
-            The JSON body for a Companion HTTP POST to <span className="font-mono">/api/action/preset</span>.
+            Body for a Companion HTTP POST to <span className="font-mono">/api/action/preset</span>.
           </>
         }
       />

@@ -172,7 +172,7 @@ function driftConflict(
   return {
     code: "TARGET_DRIFT",
     message:
-      "The broadcast being edited changed on its own — something else (usually YouTube Studio) is creating broadcasts. Close Studio's stream page, or check which one you are about to start.",
+      "The broadcast being edited changed on its own. Something, usually YouTube Studio, is making broadcasts.",
     ids: [previous.lastTargetId, target.id],
   };
 }

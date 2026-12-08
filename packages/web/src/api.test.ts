@@ -22,7 +22,7 @@ describe("the API client on a reply that is not JSON", () => {
     // The operator used to be shown "JSON.parse: unexpected character at line 1 column 1 of the
     // JSON data", which describes the parser's day, not theirs.
     expect((err as Error).message).not.toMatch(/JSON/);
-    expect((err as Error).message).toMatch(/server replied/i);
+    expect((err as Error).message).toMatch(/unexpected reply/i);
   });
 
   it("keeps the status's own message when the failure came with one", async () => {

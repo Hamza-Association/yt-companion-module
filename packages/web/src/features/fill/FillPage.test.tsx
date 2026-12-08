@@ -137,7 +137,7 @@ describe("FillPage — where it returns after applying (ported from PR #79)", ()
 
     expect(await applied("Jumu'ah")).toBeTruthy();
     expect(apply).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(status()).toMatch(/could not read the saved Companion address/i));
+    await waitFor(() => expect(status()).toMatch(/couldn't read the saved Companion address/i));
     expect(navigate).not.toHaveBeenCalled();
   });
 
@@ -150,7 +150,7 @@ describe("FillPage — where it returns after applying (ported from PR #79)", ()
 
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(1), { timeout: 150 });
     expect(await applied("Jumu'ah")).toBeTruthy();
-    await waitFor(() => expect(status()).toMatch(/could not read the saved Companion address/i));
+    await waitFor(() => expect(status()).toMatch(/couldn't read the saved Companion address/i));
     expect(navigate).not.toHaveBeenCalled();
   });
 
@@ -166,7 +166,7 @@ describe("FillPage — where it returns after applying (ported from PR #79)", ()
   it("does not read the address at all when the link has no redirect", async () => {
     show({ presetId: "jumuah", redirect: null });
 
-    expect(await screen.findByText("Live target updated on YouTube.")).toBeTruthy();
+    expect(await screen.findByText("Updated on YouTube.")).toBeTruthy();
     expect(readAddress).not.toHaveBeenCalled();
   });
 });
@@ -330,7 +330,7 @@ describe("FillPage — the rest of the flow (spec 6.2)", () => {
     show(route);
     expect(await applied("Jumu'ah")).toBeTruthy();
     // On screen, not the announcer's copy of the same sentence.
-    expect(screen.getAllByText(/reloading did not apply it again/).filter((el) => !el.closest('[data-testid^="announce-"]'))).toHaveLength(1);
+    expect(screen.getAllByText(/Reloading didn't apply it again/).filter((el) => !el.closest('[data-testid^="announce-"]'))).toHaveLength(1);
     expect(apply).not.toHaveBeenCalled();
   });
 
@@ -449,7 +449,7 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
 
     reload();
     show(route);
-    expect(await onScreen(/reloading did not apply it again/)).toBeTruthy();
+    expect(await onScreen(/Reloading didn't apply it again/)).toBeTruthy();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(apply).toHaveBeenCalledTimes(1);
   });
@@ -462,7 +462,7 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
 
     reload();
     show(route);
-    expect(await onScreen(/reloading did not apply it again/)).toBeTruthy();
+    expect(await onScreen(/Reloading didn't apply it again/)).toBeTruthy();
     expect(apply).toHaveBeenCalledTimes(1);
   });
 
@@ -478,7 +478,7 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
     reload();
     show(route);
     const question = await screen.findByRole("alertdialog");
-    expect(screen.queryByText(/reloading did not apply it again/)).toBeNull();
+    expect(screen.queryByText(/Reloading didn't apply it again/)).toBeNull();
     expect(apply).not.toHaveBeenCalled();
     fireEvent.click(within(question).getByRole("button", { name: "Make public" }));
     expect(await applied("صلاة العشاء")).toBeTruthy();
@@ -620,7 +620,7 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
       readState.mockResolvedValueOnce(stateWith("b1")).mockResolvedValueOnce(stateWith("b1"));
       readState.mockResolvedValue(stateWith(null, null, LATER));
       show({ presetId: "khutbah", redirect: null });
-      expect(await onScreen(/No broadcast to change — prepare one on Schedule/)).toBeTruthy();
+      expect(await onScreen(/No broadcast. Prepare one on Schedule/)).toBeTruthy();
       expect(applyButton().disabled).toBe(true);
     });
   });

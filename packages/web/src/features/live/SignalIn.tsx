@@ -44,7 +44,7 @@ export function SignalIn() {
     !(pushed && (checked.replaced === null || Date.parse(pushed.checkedAt) > Date.parse(checked.replaced)));
   const reading = explanationStands ? null : newerOf(pushed, checked?.readout ?? null);
   const firstCheck = checking && !reading && !explanationStands;
-  useAnnouncement(firstCheck ? "Reading the ingestion key…" : null, "polite");
+  useAnnouncement(firstCheck ? "Checking the signal…" : null, "polite");
 
   const check = async () => {
     setChecking(true);
@@ -66,7 +66,7 @@ export function SignalIn() {
         <CardTitle>
           <h2 className="text-base font-semibold">Signal in</h2>
         </CardTitle>
-        <CardDescription>Is the encoder's video reaching YouTube on the key?</CardDescription>
+        <CardDescription>Is YouTube getting the encoder's video?</CardDescription>
         <CardAction>
           {/* The hint is the button's description and its tooltip; the footer states the cost to everyone. */}
           <Tooltip>
@@ -96,7 +96,7 @@ export function SignalIn() {
           <p className="text-muted-foreground">Waiting for the connection…</p>
         ) : paused ? (
           <p className="text-muted-foreground">
-            The YouTube API is switched off, so nothing is being read. Turn it back on under Status to check the signal.
+            The YouTube API is paused. Turn it on under Status to check.
           </p>
         ) : error ? (
           <p className="text-destructive">{error}</p>
@@ -112,8 +112,7 @@ export function SignalIn() {
           </div>
         ) : (
           <p className="text-muted-foreground">
-            Nothing read yet. This fills itself in while a broadcast is live or a title is waiting to land — check now for
-            an answer before then.
+            Nothing read yet. Press Check now.
           </p>
         )}
       </CardContent>

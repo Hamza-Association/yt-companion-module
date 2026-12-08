@@ -110,7 +110,7 @@ describe("opening", () => {
       .mockRejectedValueOnce(new Error("YouTube did not answer."))
       .mockResolvedValueOnce(view());
     show();
-    expect(await screen.findByText(/Could not read this broadcast: YouTube did not answer\./)).toBeTruthy();
+    expect(await screen.findByText(/Couldn't read this broadcast: YouTube did not answer\./)).toBeTruthy();
     expect(screen.queryByLabelText("Title")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect((await titleInput()).value).toBe("درس الفقه: أحكام الصيام");

@@ -19,9 +19,9 @@ import { describeBindingChange, isStaleBinding, streamOptionLabel, type BindingC
 
 /** Spec 4.16.6, exact. */
 export const BINDING_REASON =
-  "This is the stream every action falls back to. Point it at the wrong one and the show goes somewhere nobody is watching — and nothing here will look broken.";
+  "Every action falls back to this key. The wrong key sends the show where nobody is watching, and nothing here will look broken.";
 export const STALE_BINDING =
-  "No live stream on this channel has that ID — updates that rely on the default binding will fail.";
+  "This key isn't on the channel, so updates that use the default will fail.";
 
 /**
  * The default stream binding (spec 4.16.6, issue 051). A key id, typed or chosen from the channel's
@@ -93,7 +93,7 @@ export function DefaultBindingField({
 
   return (
     <Field>
-      <FieldLabel htmlFor={`${id}-input`}>Default stream binding</FieldLabel>
+      <FieldLabel htmlFor={`${id}-input`}>Default stream key</FieldLabel>
       <div className="flex flex-col gap-2 sm:flex-row">
         <Input
           ref={input}
@@ -141,7 +141,7 @@ export function DefaultBindingField({
         )}
       </div>
       <FieldDescription id={`${id}-desc`}>
-        {saving ? "Saving…" : "Used whenever a preset or ad-hoc update leaves the stream binding blank."}
+        {saving ? "Saving…" : "Set this to the key OBS uses."}
       </FieldDescription>
       {stale && (
         <p id={`${id}-stale`} className="flex gap-1.5 text-sm text-warning">
@@ -165,7 +165,7 @@ export function DefaultBindingField({
           }}
         >
           <DialogHeader>
-            <DialogTitle>Change the default stream binding?</DialogTitle>
+            <DialogTitle>Change the default stream key?</DialogTitle>
             <DialogDescription>{BINDING_REASON}</DialogDescription>
           </DialogHeader>
           {pending && (
@@ -183,7 +183,7 @@ export function DefaultBindingField({
               {pending.change.clearing && (
                 <p className="flex gap-1.5 text-warning">
                   <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-                  Clearing it leaves presets and ad-hoc updates with no binding to inherit.
+                  Clearing it leaves presets and ad-hoc updates with no key to fall back on.
                 </p>
               )}
               {toStale && (

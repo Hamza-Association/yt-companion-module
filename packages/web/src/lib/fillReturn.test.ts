@@ -70,7 +70,7 @@ describe("decideReturn", () => {
       timeoutMs: 50,
     });
     expect(verdict).toEqual({ ok: false, target: "companion", reason: ADDRESS_UNREADABLE });
-    expect(ADDRESS_UNREADABLE).toMatch(/could not read the saved Companion address/i);
+    expect(ADDRESS_UNREADABLE).toMatch(/couldn't read the saved Companion address/i);
     expect(ADDRESS_UNREADABLE).toContain("Settings → Companion address");
   });
 

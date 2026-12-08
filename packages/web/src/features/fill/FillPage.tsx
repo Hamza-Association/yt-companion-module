@@ -269,7 +269,7 @@ export function FillPage({
           if (!open) settle(false);
         }}
         title={asked.title}
-        actsOn="It acts on the broadcast named on this page."
+        actsOn="It is the broadcast named on this page."
         onConfirm={() => settle(true)}
       />
     </GateFrame>
@@ -313,10 +313,10 @@ function phaseAnnouncement(phase: Phase): [string, Politeness] {
   }
 }
 
-const APPLIED_NOTE = "Live target updated on YouTube.";
-const AGAIN_NOTE = "This tab applied it already, so reloading did not apply it again.";
+const APPLIED_NOTE = "Updated on YouTube.";
+const AGAIN_NOTE = "Already applied in this tab. Reloading didn't apply it again.";
 const NO_PRESET_TITLE = "This link names no preset";
-const NO_PRESET_HINT = "Copy the button’s URL again from Copy URL on the Presets page. It ends with ?preset= and the preset id.";
+const NO_PRESET_HINT = "Copy the fill link again from the Presets page. It ends with ?preset= and the preset id.";
 
 /**
  * Where the apply lands, said before it is pressed: "Will update", then the broadcast's title on a
@@ -342,12 +342,12 @@ function TargetLanding({ target, checking }: { target: DecidedTarget; checking: 
 }
 
 const NO_TARGET_TITLE = "No broadcast to change";
-const NO_TARGET_HINT = "Nothing was applied. Prepare a broadcast on Schedule, or go live, then press the button again.";
+const NO_TARGET_HINT = "Nothing was applied. Prepare a broadcast on Schedule, then press the button again.";
 
 /** Why Apply is held, or null when it can be pressed. */
 function applyHeld(target: DecidedTarget, checking: boolean): string | null {
   if (checking) return "Apply comes back once the broadcast is named above";
-  return target.id ? null : "No broadcast to change — prepare one on Schedule, or go live";
+  return target.id ? null : "No broadcast. Prepare one on Schedule.";
 }
 
 function FillCard({

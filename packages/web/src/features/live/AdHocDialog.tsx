@@ -152,7 +152,7 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               </Field>
             </div>
             <Field data-invalid={stream === INHERIT && staleDefault ? true : undefined}>
-              <FieldLabel htmlFor={`${id}-stream`}>Stream binding</FieldLabel>
+              <FieldLabel htmlFor={`${id}-stream`}>Stream key</FieldLabel>
               <NativeSelect
                 id={`${id}-stream`}
                 value={stream}
@@ -171,15 +171,15 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               </NativeSelect>
               {staleDefault && (
                 <FieldDescription id={`${id}-stale`} className="text-destructive">
-                  The default key (id {defaultStreamId}) is not one of this channel's live streams. Pick one here, or fix
-                  the default in Settings.
+                  The default key (id {defaultStreamId}) isn't on this channel. Pick one here, or fix the default in
+                  Settings.
                 </FieldDescription>
               )}
             </Field>
           </FieldGroup>
           {noBroadcast && (
             <p id={`${id}-no-broadcast`} className="text-sm text-muted-foreground">
-              No broadcast to update — prepare one on Schedule, or go live. Nothing will be pushed.
+              No broadcast. Prepare one on Schedule. Nothing will be sent.
             </p>
           )}
           <DialogFooter>

@@ -83,16 +83,16 @@ export function quietDays(g: GraceReadout): string {
 export function graceVerdict(g: GraceReadout): string {
   if (g.enforcing) return "A key is required on every Companion connection.";
   if (g.met) {
-    return "Both halves hold. It is safe to require a key — do it on a night that is not a show night, with the operator there.";
+    return "Both checks pass. It is safe to require a key. Do it on a night with no show, with the operator there.";
   }
   const { daysHold, goLivesHold } = graceHalves(g);
   if (goLivesHold && !daysHold) {
     return "Not yet: a show has run on a key, but something connected without one more recently.";
   }
   if (daysHold && !goLivesHold) {
-    return "Not yet: quiet days alone are not evidence. An off-season fortnight would pass while a keyless machine sat powered down. Waiting on a go-live.";
+    return "Not yet: quiet days prove nothing, since a keyless machine may just be switched off. Waiting for a go-live.";
   }
-  return "Not yet. Give every machine a key, then wait — anything that connects without one puts both counts back to zero.";
+  return "Not yet. Give every machine a key, then wait. Anything that connects without one resets both counts.";
 }
 
 /** "Last on Sat 5 Dec at 19:30 · Companion/3.4.0 · 192.168.1.40 · /api/action · 37 in total". */
@@ -121,7 +121,7 @@ export function requireKeyConsequence(g: GraceReadout, now: number = Date.now())
 
 /** Why a press of the switch did nothing: the server's own setting outranks it. */
 export const CROSS_SITE_OVERRIDDEN =
-  "Cross-site protection is turned off on the server (CROSS_SITE_GUARD=off). The switch here has no effect until that setting is removed and the app is restarted.";
+  "Turned off on the server (CROSS_SITE_GUARD=off). This switch does nothing until that is removed and the app restarts.";
 
 export function crossSiteStateLine(r: CrossSiteReadout): string {
   if (r.disabledByOperator) return "Turned off on the server (CROSS_SITE_GUARD=off)";
@@ -207,7 +207,7 @@ export const MACHINE_NAME_MAX = 120;
 /** Why a key cannot be made with this name yet, or null. */
 export function machineNameProblem(name: string): string | null {
   const trimmed = name.trim();
-  if (trimmed === "") return "Give the machine a name. A key without one cannot be revoked with confidence.";
+  if (trimmed === "") return "Name the machine, so you can revoke its key later.";
   if (trimmed.length > MACHINE_NAME_MAX) return `Keep the name to ${MACHINE_NAME_MAX} characters or fewer.`;
   return null;
 }
@@ -244,19 +244,19 @@ export function companionAddressCommit(draft: string, saved: string | null): Com
 
 /** Spec 7.1, exact. */
 export const NO_REACHABLE_ADDRESS =
-  "This app has no address other machines can reach. Set a Public base URL under Phone push.";
+  "Other machines can't reach this app. Set a Public base URL under Phone push.";
 
 /**
  * Companion's address is never the Public base URL (that is a phone's way in), so with no network
  * address the server offers none. Companion on this computer reaches the app where this page does.
  */
 export const NO_COMPANION_ADDRESS =
-  "This app has no network address for Companion. If Companion runs on this computer, use the address this page is open at.";
+  "No network address for Companion. If Companion runs on this computer, use this page's address.";
 
 const SOURCE_LINE: Record<BaseUrlSource, string> = {
   "public-base-url": "Set as the Public base URL under Phone push.",
   "public-origin": "Set by PUBLIC_ORIGIN on the server.",
-  "request-host": "The address this page reached the app on.",
+  "request-host": "The address this page uses.",
   "lan-address": "This computer's address on the local network.",
 };
 

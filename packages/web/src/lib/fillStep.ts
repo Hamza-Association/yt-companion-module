@@ -10,7 +10,7 @@ import { detectVars, extractVars, resolveField, resolvePresetText, templateSegme
 
 /** The step's note. The spec's "greyed default" is now the example text shown in the box. */
 export const FILL_NOTE =
-  "Fill the variables, then apply. A blank box uses the example shown in it, or the field’s fallback text.";
+  "A blank box uses the example shown in it.";
 
 export interface FillVarView {
   name: string;
@@ -107,7 +107,7 @@ function noteFor(
   fallingBack: Array<"title" | "description">,
 ): string {
   if (source === "missing") return "Required";
-  if (source === "fallback") return "Blank, so its field uses the fallback text.";
+  if (source === "fallback") return "Blank, so the fallback text is used.";
   const base =
     source === "provided"
       ? "Uses what you typed."
@@ -115,7 +115,7 @@ function noteFor(
   if (fallingBack.length === 0) return base;
   // Its value is set, but a field it is in still falls back as a whole until every value is filled.
   const where = fallingBack.length === 2 ? "The title and description use" : `The ${fallingBack[0]} uses`;
-  return `${base} ${where} the fallback text until every value in ${fallingBack.length === 2 ? "them" : "it"} is filled.`;
+  return `${base} ${where} the fallback text until every value is filled.`;
 }
 
 export type TemplatePart = { text: string } | { variable: string };

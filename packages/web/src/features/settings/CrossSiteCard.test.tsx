@@ -70,7 +70,7 @@ describe("turning it off asks first", () => {
     expect(within(dialog).getByText("Turn off cross-site protection?")).toBeTruthy();
     expect(
       within(dialog).getByText(
-        "Any web page open in a browser on this network can then change the stream. Only do this if it refused something that should have worked.",
+        "Any web page open in a browser on this network can then change the stream.",
       ),
     ).toBeTruthy();
     const keep = within(dialog).getByRole("button", { name: "Keep it on" });
@@ -87,7 +87,7 @@ describe("turning it off asks first", () => {
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Turn it off" }));
     await waitFor(() => expect(api.setCrossSite).toHaveBeenCalledWith(false));
     expect(await screen.findByRole("button", { name: /turn protection on/i })).toBeTruthy();
-    expect(flashed).toContainEqual(["Cross-site protection is off — other websites are no longer refused", undefined]);
+    expect(flashed).toContainEqual(["Cross-site protection is off", undefined]);
   });
 });
 
@@ -132,7 +132,7 @@ describe("CROSS_SITE_GUARD=off on the server", () => {
     expect(screen.getByText(/no effect until that setting is removed from the server and the app is restarted/)).toBeTruthy();
     const button = screen.getByRole("button", { name: /turn protection on/i }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toMatch(/set on the server, not here/i);
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toMatch(/Set on the server\. Remove CROSS_SITE_GUARD=off/);
     expect(within(card()).queryByRole("switch")).toBeNull();
     expect(screen.queryByRole("button", { name: /turn protection off/i })).toBeNull();
   });

@@ -12,6 +12,6 @@ describe("messageOf", () => {
     const text = messageOf(new ApiError("getaddrinfo ENOTFOUND www.googleapis.com", "NETWORK_ERROR"));
     expect(text).toBe(NETWORK_SENTENCE);
     expect(text).not.toMatch(/ENOTFOUND|getaddrinfo/);
-    expect(NETWORK_SENTENCE).toMatch(/could not be reached/);
+    expect(NETWORK_SENTENCE).toMatch(/Can't reach YouTube/);
   });
 });

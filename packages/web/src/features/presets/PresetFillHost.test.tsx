@@ -76,7 +76,7 @@ describe("a fill request", () => {
     library([lesson]);
     const { push } = host(request("r1"));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Asked for by a Companion key")).toBeTruthy();
+    expect(within(dialog).getByText("From a Companion key")).toBeTruthy();
     expect(within(dialog).getByLabelText("lesson")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

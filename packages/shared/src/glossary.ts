@@ -129,21 +129,21 @@ export interface TargetConflictTerm {
 export const TARGET_CONFLICT_GLOSSARY: Record<TargetConflict["code"], TargetConflictTerm> = {
   SHARED_STREAM_KEY: {
     label: "Two broadcasts share your stream key",
-    remedy: "Delete the one you are not starting, then refresh.",
+    remedy: "Delete the one you are not starting, then re-check.",
   },
   MULTIPLE_UPCOMING: {
     label: "More than one broadcast is waiting",
     // Never "in YouTube Studio": PRD-18 measured that opening Studio's Stream tab mints a public
     // broadcast on the key, which is the very stray this asks the operator to clear.
-    remedy: "Delete the ones you are not starting on the Broadcasts page, then refresh.",
+    remedy: "Delete the ones you are not starting on the Broadcasts page, then re-check.",
   },
   TARGET_DRIFT: {
     label: "The broadcast being edited changed on its own",
-    remedy: "Close Studio's stream page so it stops creating broadcasts, then refresh.",
+    remedy: "Close Studio's Stream tab so it stops making broadcasts, then re-check.",
   },
   PINNED_TARGET_GONE: {
     label: "The broadcast you pinned no longer exists",
-    remedy: "Pick the broadcast to edit again, or clear the pin to go back to automatic.",
+    remedy: "Pick another broadcast to edit, or choose automatically.",
   },
 };
 
@@ -177,28 +177,27 @@ export interface IngestionTerm {
 export const INGESTION_GLOSSARY: Record<IngestionState, IngestionTerm> = {
   receiving: {
     label: "Receiving video",
-    meaning: "YouTube is getting the encoder's video on this key right now.",
+    meaning: "YouTube is getting video on this key.",
     keyColor: "Green",
-    remedy: "Nothing to do — the encoder is through.",
+    remedy: "Nothing to do.",
   },
   problems: {
     label: "Arriving with problems",
-    meaning:
-      "Video is reaching YouTube on this key, but YouTube is unhappy with it — bitrate, frame rate or a dropped connection.",
+    meaning: "Video is arriving, but with problems: bitrate, frame rate or a dropped connection.",
     keyColor: "Yellow",
-    remedy: "Check the encoder's bitrate and network before the show; viewers may see buffering.",
+    remedy: "Check the encoder's bitrate and network. Viewers may see buffering.",
   },
   "no-data": {
     label: "Nothing arriving",
-    meaning: "YouTube is seeing no video on this key — the encoder is not pushing, or is pushing somewhere else.",
+    meaning: "No video is arriving on this key.",
     keyColor: "Red",
-    remedy: "Start the encoder, and check it is pushing to this key rather than another one.",
+    remedy: "Start the encoder, and check it streams to this key.",
   },
   unknown: {
     label: "Not known",
-    meaning: "YouTube has not said what it is seeing on this key — nothing has been read yet, or it answered with something this app does not recognise.",
+    meaning: "YouTube hasn't said what it sees on this key yet.",
     keyColor: "Grey",
-    remedy: "Re-check, and if it persists open YouTube Studio for the authoritative answer.",
+    remedy: "Check again in a moment.",
   },
 };
 
@@ -276,17 +275,15 @@ export interface TargetTerm {
 export const TARGET_GLOSSARY: Record<TargetKind, TargetTerm> = {
   live: {
     label: "The broadcast on air",
-    meaning: "A stream is active, so edits land on the broadcast currently airing.",
+    meaning: "Edits go to the broadcast on air.",
   },
   upcoming: {
     label: "The next upcoming broadcast",
-    meaning:
-      "Nothing is on air, so edits land on the next scheduled broadcast — the one you pinned, or the one the app picked.",
+    meaning: "Nothing is on air, so edits go to the next broadcast: the one you chose, or the app's pick.",
   },
   none: {
     label: "No broadcast",
-    meaning:
-      "This channel has nothing on air and nothing scheduled, so there is nothing to edit — create a broadcast or go live on YouTube first.",
+    meaning: "Nothing is on air or scheduled, so there is nothing to edit. Prepare a broadcast first.",
   },
 };
 
@@ -320,27 +317,24 @@ export interface TargetStateTerm {
 export const TARGET_STATE_GLOSSARY: Record<TargetState, TargetStateTerm> = {
   live: {
     label: "On air",
-    meaning:
-      "A broadcast is airing, so the target is not in doubt — the encoder feeds exactly one broadcast and edits land on it.",
+    meaning: "A broadcast is on air, so edits go to it.",
   },
   pinned: {
     label: "Pinned",
-    meaning:
-      "Nothing is on air, and you pinned the broadcast edits land on — so the target is your answer, not a guess.",
+    meaning: "You chose the broadcast edits go to.",
   },
   guessed: {
     label: "Best guess",
     meaning:
-      "Nothing is on air and nothing is pinned, so edits land on the upcoming broadcast the app ranked highest — which may not be the one you start. Pin the right one on the Broadcasts page to be sure.",
+      "Edits go to the broadcast the app thinks is next. It may not be the one you start. Choose it on the Broadcasts page to be sure.",
   },
   unknown: {
     label: "Not known yet",
-    meaning:
-      "The app has not read the channel since it started, so where a press would land is not known yet. It settles on the next refresh — wait for it before pressing anything that writes.",
+    meaning: "The app hasn't read the channel yet. Wait before pressing anything that changes YouTube.",
   },
   none: {
     label: "No broadcast",
-    meaning: "There is nothing on air and nothing upcoming, so there is nothing to edit.",
+    meaning: "Nothing is on air or upcoming, so there is nothing to edit.",
   },
 };
 
@@ -422,22 +416,18 @@ export interface LiveEligibilityTerm {
 export const LIVE_ELIGIBILITY_GLOSSARY: Record<LiveEligibilityMode, LiveEligibilityTerm> = {
   unknown: {
     label: "Not yet known",
-    meaning:
-      "This app hasn't tried to create a broadcast on this channel yet, so whether YouTube will allow it is still an open question.",
-    remedy: "Prepare a broadcast once and the answer is recorded.",
+    meaning: "The app hasn't created a broadcast on this channel yet.",
+    remedy: "Prepare one to find out.",
   },
   driving: {
     label: "Creating broadcasts",
-    meaning:
-      "YouTube allows this channel to create broadcasts, so this app can prepare and schedule them for you.",
+    meaning: "YouTube lets this app create broadcasts on this channel.",
     remedy: "",
   },
   riding: {
     label: "Riding along",
-    meaning:
-      "YouTube is refusing to let this channel create broadcasts. That is YouTube's decision about the channel, not a fault in this app or in your sign-in.",
-    remedy:
-      "Create the broadcast in YouTube Studio. Everything else here still works — the list, the signal-in readout and the player all follow whatever Studio made.",
+    meaning: "YouTube won't let this channel create broadcasts. That is YouTube's choice, not a sign-in fault.",
+    remedy: "Create the broadcast in YouTube Studio. Everything else here still works.",
   },
 };
 
@@ -473,24 +463,21 @@ export interface PreparedTerm {
 export const PREPARED_GLOSSARY: Record<PreparedState, PreparedTerm> = {
   prepared: {
     label: "Prepared and bound",
-    meaning:
-      "Tonight's broadcast exists on the channel with its title and link already set, and it is bound to the ingestion key the encoder pushes to.",
+    meaning: "Tonight's broadcast is ready, with its title and link, on the key the encoder uses.",
     keyColor: "Green",
-    remedy: "Nothing to do — start the encoder when it is time.",
+    remedy: "Nothing to do. Start the encoder when it is time.",
   },
   unbound: {
     label: "Prepared, not bound",
-    meaning:
-      "The broadcast exists and its link works, but no ingestion key is bound to it — so nothing the encoder sends will reach it.",
+    meaning: "The broadcast and its link exist, but it has no stream key, so nothing the encoder sends reaches it.",
     keyColor: "Yellow",
     remedy:
-      "Bind the key to it in YouTube Studio, or delete it and prepare again. Do not prepare a second one on top: that puts two links in the world.",
+      "Set its key with Edit on the Broadcasts page, or delete it and prepare again. Don't prepare a second one: that makes two links.",
   },
   none: {
     label: "Nothing prepared",
-    meaning: "This app has not created a broadcast for the show ahead — there is nothing waiting on the channel.",
+    meaning: "No broadcast is prepared for the next show.",
     keyColor: "Grey",
-    remedy:
-      "Prepare one, or carry on without: this app can still ride along with a broadcast made in YouTube Studio.",
+    remedy: "Prepare one on the Schedule page.",
   },
 };

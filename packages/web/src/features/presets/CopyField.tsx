@@ -8,7 +8,7 @@ import { flash } from "../../lib/flash.js";
 import { useCopied } from "../../lib/useCopied.js";
 
 /** Spec 4.10, reworded for a box beside its button. */
-export const CLIPBOARD_FAILED = "Could not reach the clipboard — select the text in the box and copy it by hand";
+export const CLIPBOARD_FAILED = "Couldn't copy. Select the text in the box and copy it by hand.";
 
 /**
  * A value Companion needs, on screen in full, with a copy button beside it (spec 4.10, 7.1).

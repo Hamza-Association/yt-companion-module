@@ -82,7 +82,7 @@ export function MadeHere({ made }: { made: MadeHereRecord }) {
   const deleteReason = !d.apiKnown
     ? "Waiting for the connection…"
     : !d.apiEnabled
-      ? "The YouTube API is paused, so nothing can be deleted until it is resumed."
+      ? "The YouTube API is paused. Turn it on to delete."
       : d.state && changesRefused(d.state.liveEligibility)
         ? CHANGES_REFUSED_REASON
         : null;
@@ -114,7 +114,7 @@ export function MadeHere({ made }: { made: MadeHereRecord }) {
           </h2>
         </CardTitle>
         <CardDescription>
-          What this app has created, newest first. Read from the app's own record, so it costs no quota.
+          Broadcasts this app made, newest first.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -248,7 +248,7 @@ function MadeHereRow({
       </div>
       {copyFailed && (
         <p className="text-sm text-destructive">
-          Could not reach the clipboard — here is the link, copy it by hand:{" "}
+          Couldn't copy. Select the link and copy it by hand:{" "}
           <span className="font-mono break-all text-foreground select-all">{record.watchUrl}</span>
         </p>
       )}

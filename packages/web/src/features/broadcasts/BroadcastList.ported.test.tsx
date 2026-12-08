@@ -74,11 +74,10 @@ afterEach(() => {
 });
 
 describe("the list (ported)", () => {
-  it("leads with the verdict, in plain words, and states what the read cost", async () => {
+  it("leads with the verdict, in plain words", async () => {
     list().mockResolvedValue(listing(TWO));
     show(<WhatWillAir />);
     expect(await screen.findByText("“Friday khutbah” will air.")).toBeTruthy();
-    expect(screen.getByText("3 quota units")).toBeTruthy();
   });
 
   it("asks YouTube for nothing while the API is paused, and says so", () => {
@@ -153,7 +152,7 @@ describe("the list (ported)", () => {
     expect(facts.textContent).toMatch(/Unlisted/);
     const other = screen.getByRole("radio", { name: "Tafsir night" });
     expect(document.getElementById(other.getAttribute("aria-describedby")!.split(" ")[0])!.textContent).toMatch(
-      /No ingestion key.*Auto-start off/,
+      /No stream key.*Auto-start off/,
     );
   });
 });
@@ -232,7 +231,7 @@ describe("where edits land (ported)", () => {
     show(<TargetList />);
     const live = await screen.findByRole("radio", { name: /On now, On air/ });
     expect(live.hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText("On air — actions edit the live broadcast whatever is targeted.")).toBeTruthy();
+    expect(screen.getByText("On air. Edits go to the live broadcast, whatever is chosen.")).toBeTruthy();
   });
 
   it("keeps the list on screen when the pin write fails, and says why", async () => {
@@ -312,7 +311,7 @@ describe("after a delete (ported)", () => {
     const state = fakeState({ targetPin: { id: "b2", label: "Tafsir night", pinnedAt: "2026-12-07T10:00:00Z" } });
     show(<BroadcastList />, fakeDashboard({ state }));
     await confirmDelete("Tafsir night");
-    expect(await screen.findByText(/Tafsir night.*was the target, so actions now choose automatically/)).toBeTruthy();
+    expect(await screen.findByText(/Tafsir night.*was the target\. Edits now go to the broadcast the app picks/)).toBeTruthy();
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   });
 
@@ -323,7 +322,7 @@ describe("after a delete (ported)", () => {
     const pinned = fakeState({ targetPin: { id: "b2", label: "Tafsir night", pinnedAt: "2026-12-07T10:00:00Z" } });
     show(<BroadcastList />, fakeDashboard({ state: pinned }));
     await confirmDelete("Tafsir night");
-    expect(await screen.findByText(/Tafsir night.*was the target, so actions now choose automatically/)).toBeTruthy();
+    expect(await screen.findByText(/Tafsir night.*was the target\. Edits now go to the broadcast the app picks/)).toBeTruthy();
     await waitFor(() => expect(state).toHaveBeenCalled());
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
     expect(toastError).not.toHaveBeenCalled();

@@ -117,17 +117,10 @@ export function describeEditCost(edit: BroadcastEditRequest): string {
   const touchesBroadcast = Object.keys(edit).some((k) => k !== "streamId");
   const withCategory = edit.category !== undefined && edit.category !== null;
   let units = 1;
-  const parts: string[] = ["read the broadcast"];
-  if (touchesBroadcast) {
-    units += 1;
-    parts.push(withCategory ? "write it back whole with the category" : "write it back whole");
-  }
-  if (edit.streamId !== undefined) {
-    units += 1;
-    parts.push("rebind the key");
-  }
-  const fallback = withCategory ? " (51 more if YouTube needs the category set on the video instead)" : "";
-  return `Costs ${units} of the day's 10,000 quota units — ${parts.join(", ")}${fallback}.`;
+  if (touchesBroadcast) units += 1;
+  if (edit.streamId !== undefined) units += 1;
+  const fallback = withCategory ? ` (${units + 51} at most, with a category)` : "";
+  return `Uses ${units} of the day's 10,000 quota units${fallback}.`;
 }
 
 /** The line before the press: nothing yet, or what Save will spend (spec 4.4, exact). */
@@ -164,7 +157,7 @@ export function saveBlocker(s: {
 }): string | null {
   if (s.saving) return "Saving…";
   if (s.form.title.trim() === "") return "A broadcast needs a title.";
-  if (s.startStatus === "partial") return "Finish the start: it needs a day and a time.";
+  if (s.startStatus === "partial") return "The start needs both a day and a time.";
   if (s.endStatus === "partial") return "Finish the end time, or clear it.";
   if (Object.keys(s.diff).length === 0) return "Nothing has changed yet.";
   return null;

@@ -133,7 +133,7 @@ describe("GET /api/dashboard/broadcasts", () => {
 
     const body = (await (await fetch(m.url)).json()) as { verdict: string };
     expect(fake.streamCalls.every((c) => c.maxResults === 50)).toBe(true);
-    expect(body.verdict).toContain("This channel has 7 ingestion keys");
+    expect(body.verdict).toContain("This channel has 7 stream keys");
   });
 
   it("says when its reads came back, on the server's clock", async () => {

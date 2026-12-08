@@ -44,11 +44,11 @@ export function WebhookCard() {
       id="state-webhook"
       description={
         <>
-          Optional. When set, every meaningful state change (live/idle, privacy, health, busy) is POSTed here as{" "}
+          Optional. Each state change is POSTed here as{" "}
           <code dir="ltr" className="font-mono text-xs">
             {'{ "event": "state", "state": {…} }'}
-          </code>{" "}
-          — so Companion reacts instantly instead of polling.
+          </code>
+          , so Companion reacts at once.
         </>
       }
     >
@@ -58,7 +58,7 @@ export function WebhookCard() {
         inputMode="url"
         saved={saved ?? ""}
         placeholder="http://192.168.1.20:8000/webhook"
-        description="Saves when you leave the field. Clear it to disable."
+        description="Saves when you leave the field. Clear it to turn it off."
         onCommit={commit}
       />
     </SectionCard>
@@ -112,14 +112,14 @@ export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
   return (
     <SectionCard
       id="phone-push"
-      description="Optional. A Companion “Request fill” key pops the fill dialog in any open dashboard. With a topic set here it also sends an ntfy notification — tap it on your phone to open the fill page, even with no dashboard open. Subscribe to the same topic in the ntfy app; treat the topic name as a secret."
+      description="Optional. When a Companion “Request fill” key is pressed, your phone gets a notification. Tap it to open the fill page. Subscribe to the same topic in the ntfy app, and keep the topic secret."
     >
       <FieldGroup className="gap-5">
         <SaveOnLeaveField
           label="Topic"
           saved={current.ntfyTopic}
           placeholder="masjid-fill-8k2j"
-          description="Leave it empty to turn the phone push off."
+          description="Empty turns phone push off."
           onCommit={commitField("ntfyTopic")}
         />
         <SaveOnLeaveField
@@ -128,7 +128,7 @@ export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
           inputMode="url"
           saved={current.ntfyServer}
           placeholder={NTFY_DEFAULT}
-          description="Leave it empty to use ntfy.sh."
+          description="Empty uses ntfy.sh."
           onCommit={commitField("ntfyServer")}
         />
         <SaveOnLeaveField
@@ -136,7 +136,7 @@ export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
           type="url"
           inputMode="url"
           saved={current.publicBaseUrl}
-          description="Leave it blank when the phone is on the same network as this computer: the push uses this machine's LAN address. Set it only when that address won't reach the phone (Tailscale, another subnet, a reverse proxy)."
+          description="Leave blank if the phone is on the same network. Set it only if the phone can't reach this computer's local address (Tailscale, another subnet, a reverse proxy)."
           onCommit={commitField("publicBaseUrl")}
         />
       </FieldGroup>

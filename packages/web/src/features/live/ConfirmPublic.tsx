@@ -23,7 +23,7 @@ export function ConfirmPublic({
   onOpenChange,
   title,
   detail,
-  actsOn = "It acts on the target shown in Status.",
+  actsOn = "It is the target shown in Status.",
   onConfirm,
 }: {
   open: boolean;
@@ -51,7 +51,7 @@ export function ConfirmPublic({
             )}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {detail ? `${detail} ` : null}Anyone can find and watch it on YouTube as soon as this lands. {actsOn}
+            {detail ? `${detail} ` : null}Anyone can find and watch it on YouTube straight away. {actsOn}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

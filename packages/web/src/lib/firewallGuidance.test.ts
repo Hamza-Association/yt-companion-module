@@ -9,7 +9,7 @@ describe("firewall guidance content (PRD-06 §2)", () => {
   it("explains this is a network/firewall problem, not a login one", () => {
     // Wording parity (#10): the panel must not send the operator toward reauth.
     expect(OFFLINE_EXPLANATION).toMatch(/firewall|network/i);
-    expect(OFFLINE_EXPLANATION).toMatch(/not a login/i);
+    expect(OFFLINE_EXPLANATION).toMatch(/not a sign-in/i);
     expect(OFFLINE_TITLE).not.toMatch(/reconnect|reauth|sign.?in/i);
   });
 

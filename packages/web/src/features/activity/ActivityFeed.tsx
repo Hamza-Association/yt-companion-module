@@ -97,8 +97,7 @@ export function ActivityFeed() {
           </h2>
         </CardTitle>
         <CardDescription>
-          What this app did, newest first. The last 200 events, kept until the app restarts. Updates every 4 seconds
-          while this page is open.
+          What this app did, newest first. Clears when the app restarts.
         </CardDescription>
       </CardHeader>
       <CardContent className="gap-4">
@@ -124,7 +123,7 @@ export function ActivityFeed() {
         {failed && entries.length > 0 && (
           <p className="flex items-center gap-2 text-xs text-warning">
             <TriangleAlert aria-hidden className="size-3.5" />
-            Could not reach the activity feed just now. These are the last events read.
+            Couldn't reach the activity feed. These are the last events read.
           </p>
         )}
 

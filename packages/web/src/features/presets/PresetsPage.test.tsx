@@ -101,7 +101,7 @@ describe("the library's states", () => {
     vi.spyOn(api.presets, "list").mockRejectedValue(new Error("Could not reach the app."));
     show();
     expect(
-      await screen.findByText("Could not read the presets. Reload the page to try again — nothing has been lost."),
+      await screen.findByText("Couldn't read the presets. Reload the page. Nothing is lost."),
     ).toBeTruthy();
     expect(screen.queryByTestId("preset-skeleton")).toBeNull();
   });
@@ -112,8 +112,8 @@ describe("the library's states", () => {
     expect(within(row).getByText("صلاة العشاء")).toBeTruthy();
     expect(within(row).getByText("Unlisted")).toBeTruthy();
     expect(within(row).getByText("Education")).toBeTruthy();
-    expect(within(row).getByText(/this preset's own/)).toBeTruthy();
-    expect(within(row).getByText(/no default in Settings/)).toBeTruthy();
+    expect(within(row).getByText(/this preset's/)).toBeTruthy();
+    expect(within(row).getByText(/no default set/)).toBeTruthy();
     expect(screen.queryByTestId("preset-skeleton")).toBeNull();
   });
 
@@ -201,7 +201,7 @@ describe("Apply now", () => {
     withLibrary([preset()], fakeDashboard({ state: fakeState({ busy: true }) }));
     const button = screen.getByRole("button", { name: /^Apply now/ }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toMatch(/still being processed/);
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toMatch(/Busy with a change/);
   });
 
   const maghrib = preset({ id: "maghrib", title: "صلاة المغرب", slug: "Maghrib" });

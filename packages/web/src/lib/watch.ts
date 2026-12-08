@@ -42,7 +42,7 @@ export function describeWatch(status: FeedbackStatus): Watch {
   if (!status.isLive) {
     return {
       kind: "waiting",
-      why: "Nothing is on air. Once the show starts, the audience's view can be played here.",
+      why: "Nothing is on air. You can watch the show here once it starts.",
     };
   }
   // Live with no id: the last status read said the show is up but did not name it — a refresh
@@ -51,7 +51,7 @@ export function describeWatch(status: FeedbackStatus): Watch {
   if (!status.broadcastId) {
     return {
       kind: "waiting",
-      why: "The show is on air, but the app does not have the broadcast's id yet, so it cannot open the audience's view. It will appear at the next refresh.",
+      why: "On air, but the app doesn't know which broadcast yet. The player appears after the next read.",
     };
   }
   const id = status.broadcastId;
@@ -61,8 +61,8 @@ export function describeWatch(status: FeedbackStatus): Watch {
       studioUrl: `https://studio.youtube.com/video/${id}/livestreaming`,
       why:
         status.privacyStatus === "private"
-          ? "This broadcast is private, and YouTube does not allow private video to be embedded. Studio can play it."
-          : "The privacy of the broadcast on air is not known yet, so it is not embedded. Studio can play it either way.",
+          ? "YouTube doesn't let private broadcasts play here. Studio can play it."
+          : "Privacy not known yet, so it can't play here. Studio can play it.",
     };
   }
   return {

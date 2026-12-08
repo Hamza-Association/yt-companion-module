@@ -18,6 +18,6 @@ export function readAgo(checkedAt: string, now: number): string {
 }
 
 export const SIGNAL_COST_NOTE =
-  "Checking costs 1 quota unit. While a broadcast is live or a title is waiting to land, the app re-reads this once a minute on its own; idle, it spends nothing.";
+  "Updates by itself every minute during a show.";
 
-export const CHECK_HINT = "Asks YouTube what it is seeing on the default ingestion key — 1 quota unit.";
+export const CHECK_HINT = "Asks YouTube what it sees on the default stream key.";
