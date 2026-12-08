@@ -198,11 +198,24 @@ interface TargetGuard {
 /** An undo point that names its broadcast, so it can be undone. */
 type UndoablePoint = UndoSnapshot & { targetId: string };
 
-/** An Undo running or queued: `point` is the one it undoes, null if it ended without one. */
+/**
+ * An Undo running or queued: `point` is the one it undoes, null if it ended without one. `asked`
+ * is what its caller expected, so a press that joins it knows whether that Undo's refusal of those
+ * expectations is its own answer too (see joinUndo).
+ */
 interface UndoInFlight {
   started: boolean;
+  asked: UndoOptions;
   point: Promise<UndoablePoint | null>;
   result: Promise<ActionResult>;
+}
+
+/** The refusals only a caller's own expectations raise: its picture was stale, nothing else. */
+const EXPECTATION_REFUSALS: ReadonlySet<string> = new Set(["UNDO_CHANGED", "TARGET_CHANGED"]);
+
+/** Whether two Undo presses expected the same: the same point, on the same broadcast. */
+function sameAsk(a: UndoOptions, b: UndoOptions): boolean {
+  return a.expectUndoAt === b.expectUndoAt && a.expectTargetId === b.expectTargetId;
 }
 
 export interface ActionResult {
@@ -379,7 +392,10 @@ export class ActionRunner {
    * change it is for.
    *
    * A press that names its point or its broadcast joins only an Undo of that point on that
-   * broadcast (see joinUndo); for any other it is refused and writes nothing.
+   * broadcast (see joinUndo); for any other it is refused and writes nothing. And a press that
+   * joined an Undo refused for that Undo's own expectations, having asked for something else
+   * (Companion's, asking for nothing), runs as its own Undo instead: that refusal said only that
+   * the other caller's picture was stale.
    */
   async runUndo(opts: UndoOptions = {}): Promise<ActionResult> {
     this.assertEnabled();
@@ -393,7 +409,11 @@ export class ActionRunner {
     // is not the saved point now never will be.
     if (!this.busy || this.queued || opts.expectUndoAt !== undefined) this.undoablePoint(opts.expectUndoAt);
     let found!: (point: UndoablePoint | null) => void;
-    const undo = { started: false, point: new Promise<UndoablePoint | null>((resolve) => (found = resolve)) };
+    const undo = {
+      started: false,
+      asked: { expectTargetId: opts.expectTargetId, expectUndoAt: opts.expectUndoAt },
+      point: new Promise<UndoablePoint | null>((resolve) => (found = resolve)),
+    };
     const result = this.enqueue(async () => {
       undo.started = true;
       // Read when its turn comes: an undo queued behind an action must undo that action — and
@@ -427,7 +447,8 @@ export class ActionRunner {
       return await result;
     } finally {
       found(null);
-      this.undo = null;
+      // Only if it is still this one: a press that joined it may already have started its own.
+      if (this.undo === undo) this.undo = null;
     }
   }
 
@@ -436,6 +457,11 @@ export class ActionRunner {
    * this press is for. Which point it undoes is only known once its turn comes, since the action
    * ahead of it may replace the point, so this waits for that before comparing. One that never got
    * as far as a point wrote nothing, and its refusal answers both.
+   *
+   * Except a refusal of that Undo's own expectations (UNDO_CHANGED, TARGET_CHANGED) when this
+   * press expected something else. That refusal is about the other caller's stale picture: a
+   * plain Companion press handed it would write nothing, and a public misfire would stay public.
+   * So this press runs as its own Undo, through runUndo and every check there.
    */
   private async joinUndo(undo: UndoInFlight, opts: UndoOptions): Promise<ActionResult> {
     const point = await undo.point;
@@ -446,7 +472,15 @@ export class ActionRunner {
       const missed = this.expected(opts).find((guard) => guard.id !== point.targetId);
       if (missed) throw this.refused(missed.refusal());
     }
-    return undo.result;
+    try {
+      return await undo.result;
+    } catch (err) {
+      const theirs = err instanceof AppError && EXPECTATION_REFUSALS.has(err.code) && !sameAsk(undo.asked, opts);
+      if (!theirs) throw err;
+      // That Undo is over; let this one queue rather than join it again.
+      if (this.undo === undo) this.undo = null;
+      return this.runUndo(opts);
+    }
   }
 
   /**
