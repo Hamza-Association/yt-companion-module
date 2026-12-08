@@ -28,6 +28,7 @@ import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/elig
 import { resolvePresetText } from "../core/template.js";
 import { privacyStatusSchema, type PreparedBroadcast } from "../storage/schema.js";
 import { isolate } from "@app/shared";
+import { nonEmptyText, privacy, requiredText, templateVars, text } from "./fields.js";
 
 // BroadcastListing is part of the shared API contract (the dashboard's broadcast list).
 export type { BroadcastEditView, BroadcastListing } from "@app/shared";
@@ -688,20 +689,21 @@ export async function sweepQuietly(ctx: AppContext): Promise<number> {
   }
 }
 
+/** Companion sends this (and prepare-and-go's), so each field carries a short message — see ./fields.ts. */
 export const prepareBody = z.object({
   /** Prepare from a preset, or null/absent for the ad-hoc fields below. */
-  presetId: z.string().min(1).nullable().default(null),
+  presetId: nonEmptyText("presetId").nullable().default(null),
   /** Values for the preset's `{name}` template variables, exactly as the apply path takes them. */
-  vars: z.record(z.string(), z.string()).prefault({}),
-  title: z.string().min(1).optional(),
-  description: z.string().optional(),
-  privacyStatus: privacyStatusSchema.optional(),
+  vars: templateVars().prefault({}),
+  title: nonEmptyText("title").optional(),
+  description: text("description").optional(),
+  privacyStatus: privacy("privacyStatus").optional(),
   /** Override; absent means the preset's, then the app default, then none. */
-  category: z.string().min(1).nullable().optional(),
+  category: nonEmptyText("category").nullable().optional(),
   /** An existing key to bind. Absent means the preset's, then the app default. */
-  streamId: z.string().min(1).optional(),
+  streamId: nonEmptyText("streamId").optional(),
   /** ISO-8601. YouTube requires one on every inserted broadcast, so this app does too. */
-  scheduledStartTime: z.string().min(1),
+  scheduledStartTime: requiredText("scheduledStartTime"),
 });
 
 /**

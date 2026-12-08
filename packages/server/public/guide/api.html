@@ -116,10 +116,18 @@
             </div>
             <div class="ep__body">
               <p>
-                Revert the last action: title, description, privacy and stream
-                key as they were, and the category too when that action changed
-                it. Empty body. Returns
-                <code>NO_UNDO_AVAILABLE</code> when there's nothing to undo.
+                Revert the last action, on the broadcast it was made to: title,
+                description, privacy and stream key as they were, and the
+                category too when that action changed it. Empty body. Returns
+                <code>NO_UNDO_AVAILABLE</code> when there's nothing to undo, and
+                <code>UNDO_TARGET_CHANGED</code> (nothing written) when another
+                broadcast is the target now. A change YouTube refused changed
+                nothing, so it is not the one Undo reverts: Undo reverts the
+                change before it. Before anything is live, Undo also forgets the
+                change waiting to be re-applied for that broadcast (see
+                <a href="#before-live">Changes made before going live</a>), and
+                adds nothing of its own. Pressed again while an Undo is still
+                running, it returns that Undo's result.
               </p>
             </div>
           </div>
@@ -147,6 +155,36 @@
             <code>BUSY_TRY_AGAIN</code>. This covers the realistic "click, then
             a catch-up click" without a full queue.
           </p>
+
+          <h3 id="before-live">Changes made before going live</h3>
+          <p>
+            A preset or update applied while nothing is live is remembered for
+            6 hours. If YouTube then starts a broadcast of its own — an encoder
+            with auto-start, or Studio's Stream tab — the title, description and
+            category are re-applied to it, and the activity log says so.
+          </p>
+          <ul>
+            <li>
+              <strong>Same stream key only.</strong> It is re-applied only to a
+              broadcast bound to the same stream key as the one you changed. A
+              broadcast on another key going live (a test on a spare key, say)
+              gets nothing, and the remembered change is dropped. The same
+              happens when either stream key is unknown. The activity log tells
+              you to apply the preset again.
+            </li>
+            <li>
+              <strong>Never made public.</strong> Private and unlisted are
+              re-applied; public is not. The new broadcast keeps the privacy
+              YouTube gave it, and the activity log tells you to make it public
+              from the dashboard if you meant to.
+            </li>
+            <li>
+              <strong>Newer changes win.</strong> Changing a live broadcast
+              yourself forgets the remembered change. So does a newer change that only
+              partly lands: nothing is re-applied, and the activity log tells
+              you to make the change again.
+            </li>
+          </ul>
         </section>
 
 <section id="feedback">
@@ -256,8 +294,10 @@
                 <code>/busy</code> and <code>/health</code> separately. Note
                 the top-level <code>title</code> is the <em>live broadcast</em>
                 title (what's on air now); <code>activePreset.title</code> is
-                the preset's configured template. The narrow endpoints stay for
-                buttons that need just one field.
+                the preset's configured template. No preset is active while the
+                target is a broadcast it was not applied to (a test on another
+                key, say). The narrow endpoints stay for buttons that need just
+                one field.
               </p>
             </div>
           </div>
@@ -457,10 +497,26 @@
                 <tr>
                   <td>
                     <span class="m get">GET</span> /
-                    <span class="m put">PUT</span>
+                    <span class="m put">PUT</span> /
+                    <span class="m put">PATCH</span>
                   </td>
                   <td><code>/api/dashboard/settings</code></td>
-                  <td>Read / write app-level defaults.</td>
+                  <td>
+                    Read / write app-level defaults. PUT replaces the whole record; prefer PATCH,
+                    which changes only the fields sent.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <span class="m get">GET</span> /
+                    <span class="m put">PUT</span> /
+                    <span class="m put">PATCH</span>
+                  </td>
+                  <td><code>/api/dashboard/notify</code></td>
+                  <td>
+                    Read / write the phone push (ntfy) config. PUT replaces the whole record;
+                    prefer PATCH, which changes only the fields sent.
+                  </td>
                 </tr>
                 <tr>
                   <td><span class="m get">GET</span></td>
@@ -475,7 +531,11 @@
                 <tr>
                   <td><span class="m get">GET</span></td>
                   <td><code>/api/dashboard/streams</code></td>
-                  <td>Available stream bindings (keys).</td>
+                  <td>
+                    Available stream bindings: <code>id</code>, <code>title</code> and
+                    <code>keyHint</code>, the last four characters of the stream key
+                    (<code>…mnop</code>). The key itself is never sent.
+                  </td>
                 </tr>
                 <tr>
                   <td>
@@ -565,7 +625,18 @@
                 </tr>
                 <tr>
                   <td><code>NO_UNDO_AVAILABLE</code></td>
-                  <td>Nothing to undo.</td>
+                  <td>
+                    Nothing to undo — including a change saved by an older
+                    version, which did not record its broadcast.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>UNDO_TARGET_CHANGED</code></td>
+                  <td>
+                    The last change was made to a broadcast that is no longer
+                    the target, so undo refused and nothing changed. Undo only
+                    ever lands on the broadcast the change was made to.
+                  </td>
                 </tr>
                 <tr>
                   <td><code>YOUTUBE_AUTH_ERROR</code></td>

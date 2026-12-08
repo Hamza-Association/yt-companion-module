@@ -58,6 +58,19 @@ export const undoSnapshotSchema = z.object({
   label: z.string().nullable().default(null),
   capturedAt: z.string(),
   /**
+   * The broadcast this was read from — the one the change then wrote to. Undo lands only there:
+   * once something else is the target the point is refused, never applied to whatever resolves
+   * next (that turned a private test broadcast public with a show's privacy). Optional only so a
+   * store saved before this field still loads; a point without it is not undoable.
+   */
+  targetId: z.string().optional(),
+  /**
+   * That broadcast's title once the change landed — what the operator last saw it called, so a
+   * refused undo names it by that rather than by `label`, a title it no longer has. Null when
+   * the broadcast has no title.
+   */
+  targetTitle: z.string().nullable().optional(),
+  /**
    * True when that change set a category but nothing said which one it replaced (the broadcast
    * did not report one and no video read ran). Undo then restores the rest and says on the
    * activity feed that the category stayed, instead of leaving it standing without a word.
@@ -95,6 +108,11 @@ export type TargetConflict = z.infer<typeof targetConflictSchema>;
  *
  * `streamBoundId` is deliberately not carried: by the time this replays, the encoder is already
  * feeding the live broadcast and re-binding would interrupt it.
+ *
+ * Two limits keep the replay on the broadcast it is meant for. It lands only on a live broadcast
+ * bound to the same stream key as the one written to (`boundStreamId`), so a test on another key
+ * going live gets nothing (and drops this, with a warning). And it never makes a broadcast public: `privacyStatus: "public"` is
+ * held here as the operator set it, but dropped when it replays (see `replayablePayload`).
  */
 export const pendingMetadataSchema = z.object({
   payload: z.object({
@@ -106,6 +124,13 @@ export const pendingMetadataSchema = z.object({
   /** The broadcast this was written to. A live broadcast with a different id triggers the replay. */
   targetId: z.string(),
   capturedAt: z.string(),
+  /**
+   * The stream key that broadcast was bound to once the write landed, kept current by refreshes
+   * while it is the idle target. The replay lands only on a
+   * live broadcast bound to this same key. Null (the broadcast had none) or absent (a latch saved
+   * before this field) never replays: an unknown key matches nothing.
+   */
+  boundStreamId: z.string().nullable().optional(),
 });
 export type PendingMetadata = z.infer<typeof pendingMetadataSchema>;
 
@@ -422,6 +447,28 @@ export const graceSchema = z.object({
 export type Grace = z.infer<typeof graceSchema>;
 
 /**
+ * The cross-site guard's switch (audit 2026-12-06, finding S1).
+ *
+ * A browser will send a state-changing request to this server from *any* web page — a bodiless
+ * POST needs no permission — so on an install with no accounts, a page open on any PC on the LAN
+ * could toggle a live broadcast public or disconnect the channel. The guard refuses requests a
+ * browser marks as coming from another site.
+ *
+ * On by default, and on a switch for the same reason the key requirement is (issue 049): if it
+ * refuses a client that should have got through, turning it off is one press in Settings.
+ *
+ * One press, as long as the dashboard itself still gets through. The switch is a request like
+ * any other, so if the guard misjudges the dashboard (a proxy that rewrites Host with no
+ * PUBLIC_ORIGIN, and a browser that sends no Sec-Fetch-Site) the press is refused too. The way
+ * out then is on the server: CROSS_SITE_GUARD=off and a restart, which outranks this field.
+ */
+export const crossSiteSchema = z.object({
+  /** True means cross-site state-changing requests are refused; false means only counted. */
+  enforcing: z.boolean().default(true),
+});
+export type CrossSite = z.infer<typeof crossSiteSchema>;
+
+/**
  * Whether YouTube lets this channel create broadcasts, or only lets this app ride along with
  * broadcasts somebody made in Studio (PRD-16 §6, issue 061).
  *
@@ -505,6 +552,9 @@ export const storeSchema = z.object({
   invites: z.array(inviteSchema).prefault([]),
   deviceTokens: z.array(deviceTokenSchema).prefault([]),
   grace: graceSchema.prefault({}),
+  // prefault, like every object default here: zod 4 returns a `.default()` as written without
+  // parsing it, so `{}` would leave `enforcing` undefined instead of on.
+  crossSite: crossSiteSchema.prefault({}),
   quota: quotaSchema.prefault({ date: null, used: 0 }),
   webhook: webhookSchema.prefault({ url: null }),
   notify: notifySchema.prefault({ ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "" }),

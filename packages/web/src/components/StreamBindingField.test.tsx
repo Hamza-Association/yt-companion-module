@@ -13,8 +13,8 @@ import { StreamBindingField } from "./StreamBindingField.js";
  */
 
 const streams: StreamInfo[] = [
-  { id: "a", title: "Main", streamName: "key-1" },
-  { id: "b", title: "Backup", streamName: null },
+  { id: "a", title: "Main", keyHint: "…mnop" },
+  { id: "b", title: "Backup", keyHint: null },
 ];
 
 const commit = vi.fn();
@@ -49,7 +49,7 @@ describe("StreamBindingField (issue 051)", () => {
     typeAndLeave("b");
     expect(commit).not.toHaveBeenCalled();
     const dialog = screen.getByRole("dialog");
-    expect(dialog.textContent).toContain("Main — key-1");
+    expect(dialog.textContent).toContain("Main — …mnop");
     expect(dialog.textContent).toContain("Backup");
   });
 

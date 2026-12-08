@@ -7,3 +7,4 @@ export * from "./broadcastEdit.js";
 export * from "./air.js";
 export * from "./bidi.js";
 export * from "./companionAddress.js";
+export * from "./streamKey.js";

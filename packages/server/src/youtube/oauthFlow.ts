@@ -49,6 +49,12 @@ export type OAuthClientFactory = (
   clientId: string,
   clientSecret: string,
   redirect: string,
+  /**
+   * `signal` calls off the client's requests — the loopback flow aborts it when it gives up on an
+   * exchange, so the request stops instead of running on unwatched. Optional: the hosted flow
+   * passes none.
+   */
+  opts?: { signal?: AbortSignal },
 ) => OAuthClientLike;
 
 export interface RunOAuthFlowDeps {
@@ -62,6 +68,8 @@ export interface RunOAuthFlowDeps {
   oauthFactory?: OAuthClientFactory;
   /** How long to wait for consent before giving up and freeing the port. Default 5 minutes. */
   timeoutMs?: number;
+  /** How long Google gets to answer the token exchange. Default {@link OAUTH_EXCHANGE_TIMEOUT_MS}. */
+  exchangeTimeoutMs?: number;
 }
 
 /**
@@ -71,9 +79,24 @@ export interface RunOAuthFlowDeps {
  */
 export const OAUTH_TIMEOUT_MS = 5 * 60 * 1000;
 
+/**
+ * How long Google gets to answer the token exchange once the code is back. The consent timer stops
+ * when the code arrives, since the operator has done their part; without a limit of its own a
+ * `getToken` that never settled kept the port bound until the app restarted. One round trip to
+ * Google's token endpoint, so 30 s is generous.
+ */
+export const OAUTH_EXCHANGE_TIMEOUT_MS = 30 * 1000;
+
 /** The real googleapis client. Shared with the hosted flow, which differs only in its redirect. */
-export const defaultOAuthFactory: OAuthClientFactory = (clientId, clientSecret, redirect) => {
-  const client = new google.auth.OAuth2(clientId, clientSecret, redirect);
+export const defaultOAuthFactory: OAuthClientFactory = (clientId, clientSecret, redirect, opts) => {
+  // `getToken` takes no signal of its own, so it rides on the client's transport defaults, which
+  // gaxios hands to every request this client makes. An aborted request is not retried.
+  const client = new google.auth.OAuth2({
+    clientId,
+    clientSecret,
+    redirectUri: redirect,
+    ...(opts?.signal ? { transporterOptions: { signal: opts.signal } } : {}),
+  });
   return {
     generateAuthUrl: (opts) =>
       client.generateAuthUrl(opts as Parameters<typeof client.generateAuthUrl>[0]),
@@ -99,6 +122,28 @@ function sameState(given: string | null, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * Loopback ports a flow in this process is listening on right now. A port-in-use error is only
+ * "another sign-in is still waiting" when one of these holds it; anything else holding the port
+ * is another program — the CLI helper `scripts/get-refresh-token.mjs` uses the same one.
+ */
+const portsHeldHere = new Set<number>();
+
+/** What to tell the operator when the catcher cannot listen. */
+function listenFailure(err: NodeJS.ErrnoException, port: number): string {
+  if (err.code !== "EADDRINUSE") return `Could not start the loopback catcher: ${err.message}`;
+  if (portsHeldHere.has(port)) {
+    return (
+      "Another YouTube sign-in is still waiting in the browser — finish or close it, " +
+      "wait a few minutes, then press Connect again."
+    );
+  }
+  return (
+    `Port ${port} on this computer is in use by another program, so the YouTube sign-in has ` +
+    "nowhere to land. Close that program (a get-refresh-token script left running, for " +
+    "example) and press Connect again."
+  );
+}
 
 /**
  * Runs the consent → code → token exchange and resolves with the refresh token. Rejects with an
@@ -121,12 +166,16 @@ function sameState(given: string | null, expected: string): boolean {
  *   clients — and both loopback families are covered because a browser may resolve `localhost`
  *   to either.
  *
- * And it gives up after {@link OAUTH_TIMEOUT_MS}, so an abandoned consent tab frees the port.
+ * And it gives up after {@link OAUTH_TIMEOUT_MS}, so an abandoned consent tab frees the port. That
+ * limit is on the operator: once the code is back it stops, and Google gets
+ * {@link OAUTH_EXCHANGE_TIMEOUT_MS} of its own to answer the exchange, so a request that never
+ * settles cannot hold the port either.
  */
 export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshToken: string }> {
   const { clientId, clientSecret, openBrowser } = deps;
   const port = deps.port ?? OAUTH_PORT;
   const timeoutMs = deps.timeoutMs ?? OAUTH_TIMEOUT_MS;
+  const exchangeTimeoutMs = deps.exchangeTimeoutMs ?? OAUTH_EXCHANGE_TIMEOUT_MS;
   const redirect = `http://localhost:${port}/oauth2callback`;
 
   if (!clientId || !clientSecret) {
@@ -135,7 +184,11 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
 
   const state = randomBytes(24).toString("hex");
   const pkce = pkcePair();
-  const oauth = (deps.oauthFactory ?? defaultOAuthFactory)(clientId, clientSecret, redirect);
+  // Aborted when the flow ends, however it ends: nothing of it is left running afterwards.
+  const requests = new AbortController();
+  const oauth = (deps.oauthFactory ?? defaultOAuthFactory)(clientId, clientSecret, redirect, {
+    signal: requests.signal,
+  });
   const authUrl = oauth.generateAuthUrl({
     access_type: "offline", // ask Google for a refresh token
     prompt: "consent", // force it even if the user previously granted
@@ -148,6 +201,10 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
   return await new Promise<{ refreshToken: string }>((resolve, reject) => {
     let done = false;
     let exchanging = false;
+    // Set when Google ran out of time: the outcome is reported, the 504 is on its way to the tab,
+    // and close() waits for it to leave. Nothing else may answer or close in the meantime.
+    let timedOut = false;
+    let holdingPort = false;
     const servers: http.Server[] = [];
     let timer: NodeJS.Timeout | null = null;
 
@@ -155,10 +212,31 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
       if (done) return;
       done = true;
       if (timer) clearTimeout(timer);
+      requests.abort();
+      if (holdingPort) portsHeldHere.delete(port);
       for (const server of servers) {
         server.closeAllConnections?.();
         server.close();
       }
+    };
+
+    /** The catcher could not listen: let go of whatever did bind, and say why. */
+    const failToListen = (err: NodeJS.ErrnoException) => {
+      close();
+      reject(new AppError("OAUTH_FAILED", listenFailure(err, port)));
+    };
+
+    /** The catcher was listening and then failed: not a port it could not take. */
+    const failWhileRunning = (err: Error) => {
+      if (done || timedOut) return;
+      console.error("[oauth] the loopback catcher failed:", err);
+      close();
+      reject(
+        new AppError(
+          "OAUTH_FAILED",
+          `The YouTube sign-in catcher stopped: ${err.message}. Press Connect to try again.`,
+        ),
+      );
     };
 
     const onRequest: http.RequestListener = (req, res) => {
@@ -196,9 +274,33 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
         return;
       }
       exchanging = true;
+      // Consent is in. The consent timer was for an operator who never came back, and they have:
+      // left armed, it fired on a consent at 4:59 with a slow exchange, reset the tab and threw
+      // away the refresh token Google had just issued. Google gets a limit of its own instead —
+      // without one, an exchange that never settled kept the port bound until the app restarted.
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timedOut = true;
+        requests.abort();
+        // Closed once the 504 has left: close() drops every connection, and doing that the moment
+        // the answer was written could cut the tab off before it arrived. `close` too, for a tab
+        // that hung up first, so the port is let go either way.
+        res.once("finish", close);
+        res.once("close", close);
+        res.writeHead(504, { "Content-Type": "text/plain" });
+        res.end("Google did not answer in time. Return to the app and press Connect again.");
+        reject(
+          new AppError(
+            "OAUTH_FAILED",
+            "Google did not answer the sign-in in time — press Connect to try again.",
+          ),
+        );
+      }, exchangeTimeoutMs);
       void (async () => {
         try {
           const { tokens } = await oauth.getToken(code, pkce.verifier);
+          // Given up on already: the tab has had its answer and the request was called off.
+          if (done || timedOut) return;
           if (!tokens.refresh_token) {
             res.writeHead(200, { "Content-Type": "text/plain" });
             res.end("Connected, but no refresh token was returned — see the app.");
@@ -209,6 +311,8 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
           res.end("YouTube connected. You can close this tab and return to the app.");
           resolve({ refreshToken: tokens.refresh_token });
         } catch (err) {
+          // The abort that follows giving up lands here; that outcome is already reported.
+          if (done || timedOut) return;
           res.writeHead(500).end("Token exchange failed. Return to the app.");
           reject(
             new AppError(
@@ -217,12 +321,14 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
             ),
           );
         } finally {
-          close();
+          // After a timeout, close() waits for the 504 to leave (see the timer above).
+          if (!timedOut) close();
         }
       })();
     };
 
     const start = () => {
+      if (exchanging) return;
       timer = setTimeout(() => {
         close();
         reject(
@@ -244,25 +350,27 @@ export async function runOAuthFlow(deps: RunOAuthFlowDeps): Promise<{ refreshTok
     };
 
     // IPv4 loopback is the one that must work. IPv6 loopback is added beside it when the host
-    // has one, and its absence (IPv6 disabled, or the port taken on ::1 only) is not a failure.
+    // lets it be, and only one refusal there is fatal: the port taken. A browser that resolves
+    // localhost to ::1 would hand the code to whatever holds it, and the flow would sit out its
+    // whole timeout waiting for a redirect that went elsewhere. Every other refusal — no IPv6
+    // (EADDRNOTAVAIL, EAFNOSUPPORT), or a sandbox, container or Windows host saying EACCES, EPERM
+    // or EINVAL — means nothing is listening on ::1 at all, and IPv4 alone will do.
     const v4 = http.createServer(onRequest);
     servers.push(v4);
-    v4.on("error", (err: NodeJS.ErrnoException) => {
-      close();
-      reject(
-        new AppError(
-          "OAUTH_FAILED",
-          err.code === "EADDRINUSE"
-            ? "Another YouTube sign-in is still waiting in the browser — finish or close it, " +
-              "wait a few minutes, then press Connect again."
-            : `Could not start the loopback catcher: ${err.message}`,
-        ),
-      );
-    });
+    v4.on("error", failToListen);
     v4.listen(port, "127.0.0.1", () => {
+      holdingPort = true;
+      portsHeldHere.add(port);
+      // Listening now: a later error is the running catcher failing, not a port it could not take.
+      v4.removeListener("error", failToListen);
+      v4.on("error", failWhileRunning);
       const v6 = http.createServer(onRequest);
-      v6.on("error", () => {
-        /* no IPv6 loopback here — the IPv4 listener is enough */
+      v6.on("error", (err: NodeJS.ErrnoException) => {
+        if (err.code === "EADDRINUSE") {
+          failToListen(err);
+          return;
+        }
+        // No usable IPv6 loopback on this host — the IPv4 listener is enough.
         start();
       });
       v6.listen(port, "::1", () => {

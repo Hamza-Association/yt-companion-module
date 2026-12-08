@@ -21,7 +21,7 @@
 
   const $ = (s, r) => (r || document).querySelector(s);
   const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt != null) n.textContent = txt; return n; };
-  const methodClass = (m) => m === "GET" ? M.read : m === "DELETE" ? M.drop : m === "PUT" ? M.mutate : m === "SSE" ? M.read : m === "WS" ? M.mutate : M.write;
+  const methodClass = (m) => m === "GET" ? M.read : m === "DELETE" ? M.drop : m === "PUT" || m === "PATCH" ? M.mutate : m === "SSE" ? M.read : m === "WS" ? M.mutate : M.write;
 
   const baseInput = $("#base");
   const savedBase = localStorage.getItem("api.base");

@@ -5,6 +5,7 @@ import { authenticate, seedAdmin, type SeedConfig } from "./accounts.js";
 import { Invites } from "./invites.js";
 import { DeviceTokens } from "./deviceTokens.js";
 import { Grace } from "./grace.js";
+import { CrossSiteGuard } from "./crossSite.js";
 import { IDLE_MS, Sessions, type Actor } from "./sessions.js";
 import { LoginThrottle } from "./throttle.js";
 import { AppError, toErrorBody } from "../core/errors.js";
@@ -95,6 +96,8 @@ export class Auth {
   readonly devices: DeviceTokens;
   /** Grace mode and the evidence for ending it (issue 047; issue 049 flips the switch). */
   readonly grace: Grace;
+  /** Refuses state-changing requests a browser marks as coming from another website. */
+  readonly crossSite: CrossSiteGuard;
   private readonly store: JsonStore;
   private readonly throttle: LoginThrottle;
   private readonly now: () => number;
@@ -106,6 +109,7 @@ export class Auth {
     this.invites = new Invites(store, now);
     this.devices = new DeviceTokens(store, now);
     this.grace = new Grace(store, now);
+    this.crossSite = new CrossSiteGuard(store, now);
     this.throttle = new LoginThrottle(now);
   }
 
@@ -315,6 +319,15 @@ export class Auth {
           return;
         }
         carrier[RECORDED] = true;
+        // A web page can reach these routes too — an EventSource on /api/feedback/stream needs
+        // no permission — and it carries no key either. It is admitted like any keyless caller
+        // (and dropped with them when the key requirement comes on), but it is not *counted*:
+        // the count is the evidence that a Companion machine still connects without a key, and
+        // a page is not a Companion machine.
+        if (this.crossSite.fromAnotherSite(req)) {
+          next();
+          return;
+        }
         await this.grace.recordTokenless({
           client: req.headers["user-agent"] ?? null,
           from: req.ip ?? req.socket.remoteAddress ?? null,

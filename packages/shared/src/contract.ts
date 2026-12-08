@@ -44,8 +44,12 @@ export interface Category {
 export interface StreamInfo {
   id: string;
   title: string;
-  /** cdn ingestion/stream key, when present — useful to disambiguate similarly-named streams. */
-  streamName: string | null;
+  /**
+   * The last four characters of the stream key, as `…mnop`, to tell similarly named streams apart;
+   * null when there is no key or it is too short to hint at safely (see `keyHint`). The key itself
+   * is a credential and is never sent.
+   */
+  keyHint: string | null;
 }
 
 /** The cached, Companion-facing status view of the current broadcast. */
@@ -146,6 +150,10 @@ export interface DashboardState {
   lastRefreshedAt: string | null;
   busy: boolean;
   quota: QuotaSnapshot;
+  /**
+   * What Undo would revert, or null when pressing it would be refused: nothing to undo, or the
+   * change was made to a broadcast that is no longer the target (undo only lands there).
+   */
   undo: { label: string | null; capturedAt: string } | null;
   /** Master API switch — false means the middleware is making no YouTube calls (PRD kill-switch). */
   apiEnabled: boolean;
@@ -473,6 +481,45 @@ export interface GraceReadout {
   lastTokenlessRoute: string | null;
   /** Total tokenless connections ever seen. Never reset — it is the size of the problem. */
   tokenlessCount: number;
+}
+
+/**
+ * What the cross-site guard has seen, for the switch that turns it on and off.
+ *
+ * The evidence sits beside the switch for the same reason grace mode's does: the person deciding
+ * whether the guard can stay on needs to see what it refused. Counted since the server started —
+ * not persisted, because a hostile page can produce these as fast as it likes and each one would
+ * otherwise be a write to the store.
+ */
+export interface CrossSiteReadout {
+  /** True while requests a browser marks as cross-site are refused. False: counted, let through. */
+  enforcing: boolean;
+  /**
+   * True when the server was started with CROSS_SITE_GUARD=off. `enforcing` is then false
+   * whatever the switch was last set to, and the switch has no effect until the variable is
+   * removed — said here so Settings can explain why nothing is being refused.
+   */
+  disabledByOperator: boolean;
+  /** Requests actually refused since the server started. */
+  refusedCount: number;
+  /**
+   * Requests that would have been refused but were let through, because the guard was switched
+   * off (or overridden) when they arrived. A separate number, not one count relabelled by the
+   * switch's current state: that mislabels everything counted before the switch last changed.
+   */
+  letThroughCount: number;
+  /** The most recent one. Null when there has been none since the server started. */
+  lastRefused: {
+    at: string;
+    /** The `Origin` the browser reported, or null when it sent none. */
+    origin: string | null;
+    /** The route it was aimed at. */
+    route: string;
+    /** `cross-site`: another website. `content-type`: a body that was not sent as JSON. */
+    reason: "cross-site" | "content-type";
+    /** True when this one was refused; false when it was let through with the guard off. */
+    enforced: boolean;
+  } | null;
 }
 
 /**
