@@ -32,6 +32,7 @@ const SEEDED = {
   webhook: { url: null },
   notify: { ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "" },
   service: { apiEnabled: true },
+  crossSite: { enforcing: true },
   targetPin: null,
   preparedBroadcasts: [],
   cache: {
