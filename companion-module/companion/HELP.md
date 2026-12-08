@@ -200,8 +200,9 @@ nothing else changes (not its privacy, title, time or link). `go_message` names 
 *Start time* (19:30, say) pressed again reuses the broadcast it made for that start. **Otherwise,
 press within 3 hours of a show's start:** an earlier press sets that show's own broadcast aside too
 and makes a new one, so the link you shared for it stops working. When the press would make a new
-broadcast and YouTube will not let one be set aside, it refuses before making anything; when it
-reuses or wakes one, it reads `failed` instead. If setting aside fails after tonight's was made,
+broadcast and YouTube will not let one be set aside, it refuses before making or changing a
+broadcast (it may still tidy away this app's own old leftovers); when it reuses or wakes one, it
+reads `failed` instead. If setting aside fails after tonight's was made,
 `go_state` reads `failed`, tonight's is kept with its auto-start off, and nothing airs until you
 fix it and press again. One of its own on the key with
 auto-start off is used too when the press is within 3 hours of its start, and, if the button names

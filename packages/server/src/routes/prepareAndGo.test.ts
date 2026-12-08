@@ -597,6 +597,21 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       expect(ch.updates).toHaveLength(0);
     });
 
+    it("matches a raw API caller's non-ISO start the same way: normalised once, then used for both", async () => {
+      at("2026-12-11T13:00:00Z");
+      const ch = channel({ applyUpdates: true });
+      const url = await mount(ch);
+      const start = "Fri, 11 Dec 2026 19:30:00 GMT";
+      await press(url, { presetId: "friday", scheduledStartTime: start });
+      expect(ch.inserts[0].requestBody.snippet.scheduledStartTime).toBe("2026-12-11T19:30:00.000Z");
+
+      vi.setSystemTime(new Date("2026-12-11T13:05:00Z"));
+      const again = await press(url, { presetId: "friday", scheduledStartTime: start });
+
+      expect(again.body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "new-1" } });
+      expect(ch.inserts).toHaveLength(1);
+    });
+
     it("says do not start OBS when neither auto-start can be turned off", async () => {
       at(FRIDAY_PRESS);
       await oursSunday();

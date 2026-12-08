@@ -29,7 +29,9 @@ import { noteAudit } from "../audit/middleware.js";
  *   ahead, or more than `RETIRE_GRACE_MS` past) has had its auto-start turned off, and the
  *   message names it.
  * - `refused` (409, or 400 for a request that could never work): OBS must not start. Something
- *   public could air that nothing asked for, or the last press left a broadcast unbound.
+ *   public could air that nothing asked for, the last press left a broadcast unbound, or one to be
+ *   set aside cannot be changed now. No broadcast is made or changed, though a press that got as
+ *   far as making one may first have run the sweep, which only retires this app's old leftovers.
  * - `failed` (502, or 409 for a channel-side refusal): YouTube did not do its part. OBS must not
  *   start. When a set-aside fails after tonight's was made, tonight's has its auto-start turned
  *   off too, so two cannot air, and the message says nothing will air until it is fixed.
@@ -147,7 +149,12 @@ function unexpected(err: unknown): AppError {
   return err instanceof AppError ? err : new AppError("SERVER_ERROR", err instanceof Error ? err.message : String(err));
 }
 
-async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
+async function goLive(ctx: AppContext, rawBody: GoBody): Promise<Outcome> {
+  // A raw API caller may send any start `new Date` reads ("Fri, 11 Dec 2026 19:30:00 GMT");
+  // Companion sends ISO. Normalised once here, so the decision's match on the press's own start
+  // and the insert read the same instant. One that is not a date is left for the insert's own
+  // validation to refuse, and matches nothing in the decision.
+  const body = { ...rawBody, scheduledStartTime: isoOrAsSent(rawBody.scheduledStartTime) };
   const state = ctx.store.get();
   const preset = body.presetId ? state.presets.find((p) => p.id === body.presetId) : null;
   if (body.presetId && !preset) {
@@ -283,8 +290,9 @@ async function setAside(ctx: AppContext, park: GoParked[], streamId: string): Pr
 /**
  * Before the insert path makes anything: refuses when a broadcast to be set aside is one YouTube
  * will not let this app change now (the edit's setup lock, `lockOf`). Made first, tonight's and it
- * would both start when OBS does. Nothing is written. A read each (1 unit), on top of the
- * set-aside's own fresh read after the insert. A read that fails throws, for the caller to answer.
+ * would both start when OBS does. No broadcast is made or changed; the sweep has run by then, and
+ * may have retired this app's own old leftovers. A read each (1 unit), on top of the set-aside's
+ * own fresh read after the insert. A read that fails throws, for the caller to answer.
  */
 async function refuseUnchangeable(ctx: AppContext, park: GoParked[], streamId: string): Promise<Outcome | null> {
   for (const p of park) {
@@ -507,8 +515,9 @@ async function insertAndBind(
   await sweepQuietly(ctx);
 
   // Before anything is made: one YouTube will not let this app set aside now is a refusal, with
-  // nothing of this press's own written. Found only after the insert, tonight's would have to be
-  // parked as well. After the sweep, so a leftover it just retired cannot be the reason.
+  // no broadcast made or changed (the sweep above may have tidied away old leftovers of ours).
+  // Found only after the insert, tonight's would have to be parked as well. After the sweep, so a
+  // leftover it just retired cannot be the reason.
   try {
     const refusal = await refuseUnchangeable(ctx, park, streamId);
     if (refusal) return refusal;
@@ -626,6 +635,13 @@ function failed(ctx: AppContext, error: AppError, broadcast: GoBroadcast | null 
 
 function send(res: import("express").Response, outcome: Outcome): void {
   res.status(outcome.status).json({ ...(outcome.error ? toErrorBody(outcome.error) : {}), go: outcome.go });
+}
+
+/** A start as ISO-8601, or as sent when it is not a date (or absent). */
+function isoOrAsSent(start: string | undefined): string | undefined {
+  if (start === undefined) return undefined;
+  const at = new Date(start);
+  return Number.isNaN(at.getTime()) ? start : at.toISOString();
 }
 
 function asAppError(err: unknown): AppError {

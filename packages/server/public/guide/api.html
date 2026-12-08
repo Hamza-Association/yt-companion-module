@@ -714,8 +714,9 @@
                     start equals the press's own <code>scheduledStartTime</code> (to the
                     minute): that one is reused. When the press would make a new
                     broadcast, one YouTube will not let this app change is a
-                    <code>refused</code> before anything is made; on reuse or wake it is a
-                    <code>failed</code>. If the write fails after tonight's was made, the
+                    <code>refused</code> before any broadcast is made or changed (the
+                    sweep may still have retired this app's own old leftovers); on reuse
+                    or wake it is a <code>failed</code>. If the write fails after tonight's was made, the
                     answer is <code>failed</code> and tonight's is kept with its
                     auto-start off.
                     Same body as <code>prepare</code>, with
