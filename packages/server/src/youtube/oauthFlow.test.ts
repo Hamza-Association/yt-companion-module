@@ -2,7 +2,14 @@ import { createHash } from "node:crypto";
 import http from "node:http";
 import os from "node:os";
 import { describe, expect, it, vi } from "vitest";
-import { runOAuthFlow, OAUTH_SCOPES } from "./oauthFlow.js";
+import {
+  defaultOAuthFactory,
+  runOAuthFlow,
+  OAUTH_EXCHANGE_TIMEOUT_MS,
+  OAUTH_SCOPES,
+  OAUTH_TIMEOUT_MS,
+  type OAuthClientFactory,
+} from "./oauthFlow.js";
 import { AppError } from "../core/errors.js";
 
 // A test port distinct from the real 53682 so the suite never fights a running app for the port.
@@ -246,6 +253,297 @@ describe("runOAuthFlow protections", () => {
       oauthFactory: factory,
     });
     expect(result).toEqual({ refreshToken: "rt-second" });
+  });
+
+  it("does not let the consent timer kill an exchange already under way", async () => {
+    // Consent at 4:59, then a slow token exchange. The timer must not reset the tab and throw
+    // away the refresh token Google has just issued. Only the flow's own timer is faked: the
+    // sockets keep real time.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { factory } = fakeOAuth("rt-late");
+      let exchangeStarted: () => void = () => {};
+      const started = new Promise<void>((r) => (exchangeStarted = r));
+      let finishExchange: () => void = () => {};
+      const answered = new Promise<void>((r) => (finishExchange = r));
+      const slow: typeof factory = (...args) => {
+        const client = factory(...args);
+        return {
+          ...client,
+          getToken: async (code: string, verifier?: string) => {
+            exchangeStarted();
+            await answered;
+            return client.getToken(code, verifier);
+          },
+        };
+      };
+      let consentUrl = "";
+      let opened: () => void = () => {};
+      const browserOpened = new Promise<void>((r) => (opened = r));
+      const flow = runOAuthFlow({
+        ...base,
+        oauthFactory: slow,
+        openBrowser: (url) => {
+          consentUrl = url;
+          opened();
+        },
+      });
+      await browserOpened;
+
+      // The operator comes back with a second to spare…
+      vi.advanceTimersByTime(OAUTH_TIMEOUT_MS - 1000);
+      const browser = callback({ code: "c", state: stateOf(consentUrl) }).catch(() => ({ status: -1 }));
+      await started;
+      // …and Google takes 20 s to answer: past the five minutes, inside the exchange's own limit.
+      vi.advanceTimersByTime(20_000);
+      finishExchange();
+
+      await expect(flow).resolves.toEqual({ refreshToken: "rt-late" });
+      expect(await browser).toEqual({ status: 200 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives up on a token exchange Google never answers, and frees the port", async () => {
+    // Without a limit of its own, a getToken that never settled kept port 53682 bound until the
+    // app restarted, and every later Connect said the port was taken.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let signal: AbortSignal | undefined;
+    try {
+      const { factory } = fakeOAuth("rt");
+      let exchangeStarted: () => void = () => {};
+      const started = new Promise<void>((r) => (exchangeStarted = r));
+      const silent: OAuthClientFactory = (clientId, clientSecret, redirect, opts) => {
+        signal = opts?.signal;
+        return {
+          ...factory(clientId, clientSecret, redirect),
+          getToken: () => {
+            exchangeStarted();
+            return new Promise(() => {});
+          },
+        };
+      };
+      let browser: Promise<{ status: number }> = Promise.resolve({ status: 0 });
+      const flow = runOAuthFlow({
+        ...base,
+        oauthFactory: silent,
+        openBrowser: (url) => {
+          browser = callback({ code: "c", state: stateOf(url) }).catch(() => ({ status: -1 }));
+        },
+      }).catch((e) => e);
+      await started;
+
+      vi.advanceTimersByTime(OAUTH_EXCHANGE_TIMEOUT_MS);
+
+      const err = await flow;
+      expect(err).toBeInstanceOf(AppError);
+      expect(err.code).toBe("OAUTH_FAILED");
+      expect(err.message).toMatch(/Google did not answer the sign-in in time/);
+      // The tab is told too, rather than left loading.
+      expect(await browser).toEqual({ status: 504 });
+      // And the request itself is called off, not just ignored.
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await reachable("127.0.0.1", TEST_PORT)).toBe(false);
+  });
+
+  it("builds Google's client from the ID and redirect it is given, with or without a signal", () => {
+    // Shared with the hosted flow, which passes no signal. Offline: only the consent URL is built.
+    const redirect = `http://localhost:${TEST_PORT}/oauth2callback`;
+    for (const opts of [undefined, { signal: new AbortController().signal }]) {
+      const url = new URL(
+        defaultOAuthFactory("id.apps.googleusercontent.com", "secret", redirect, opts).generateAuthUrl({
+          access_type: "offline",
+          prompt: "consent",
+          scope: OAUTH_SCOPES,
+        }),
+      );
+      expect(url.searchParams.get("client_id")).toBe("id.apps.googleusercontent.com");
+      expect(url.searchParams.get("redirect_uri")).toBe(redirect);
+    }
+  });
+
+  it("hands Google's client the abort signal, so a called-off exchange stops its request", async () => {
+    // A signal already aborted: node-fetch refuses before opening a connection. The proxy is a
+    // dead local port, so even a client that ignored the signal could never reach Google here.
+    const proxy = process.env.HTTPS_PROXY;
+    process.env.HTTPS_PROXY = "http://127.0.0.1:9";
+    try {
+      const client = defaultOAuthFactory("id.apps.googleusercontent.com", "secret", `http://localhost:${TEST_PORT}/oauth2callback`, {
+        signal: AbortSignal.abort(),
+      });
+      const err = await client.getToken("code", "verifier").catch((e) => e);
+      expect(`${err?.name} ${err?.message}`).toMatch(/abort/i);
+    } finally {
+      if (proxy === undefined) delete process.env.HTTPS_PROXY;
+      else process.env.HTTPS_PROXY = proxy;
+    }
+  });
+
+  it("refuses to start when another program holds the port on ::1, instead of waiting on a catcher the browser may never reach", async () => {
+    // A browser that resolves localhost to ::1 would hand the code to that program, and the flow
+    // would sit out its whole timeout.
+    const squatter = http.createServer((_req, res) => res.end("not the app"));
+    const onV6 = await new Promise<boolean>((resolve) => {
+      squatter.once("error", () => resolve(false));
+      squatter.listen(TEST_PORT, "::1", () => resolve(true));
+    });
+    // No IPv6 loopback on this host: there is nothing to squat on.
+    if (!onV6) return;
+    try {
+      const opened = vi.fn();
+      const err = await runOAuthFlow({
+        ...base,
+        openBrowser: opened,
+        oauthFactory: fakeOAuth("rt").factory,
+        timeoutMs: 2000,
+      }).catch((e) => e);
+
+      expect(err.code).toBe("OAUTH_FAILED");
+      expect(err.message).toMatch(/in use by another program/);
+      expect(opened).not.toHaveBeenCalled();
+      // And the IPv4 half is let go, so the next press can start cleanly.
+      expect(await reachable("127.0.0.1", TEST_PORT)).toBe(false);
+    } finally {
+      await new Promise<void>((r) => squatter.close(() => r()));
+    }
+  });
+
+  it("lets the 504 reach the tab before letting go of its connection", async () => {
+    // Closing every connection the moment the 504 was written could cut the tab off before the
+    // answer left, leaving it on a reset instead of "Google did not answer in time".
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const realWriteHead = http.ServerResponse.prototype.writeHead;
+    const realCloseAll = http.Server.prototype.closeAllConnections;
+    let timeoutAnswer: http.ServerResponse | null = null;
+    const finishedWhenClosed: boolean[] = [];
+    vi.spyOn(http.ServerResponse.prototype, "writeHead").mockImplementation(function (
+      this: http.ServerResponse,
+      ...args: unknown[]
+    ) {
+      if (args[0] === 504) timeoutAnswer = this;
+      return (realWriteHead as (...a: unknown[]) => http.ServerResponse).apply(this, args);
+    } as typeof realWriteHead);
+    vi.spyOn(http.Server.prototype, "closeAllConnections").mockImplementation(function (this: http.Server) {
+      if (timeoutAnswer) finishedWhenClosed.push(timeoutAnswer.writableFinished);
+      return realCloseAll.call(this);
+    });
+    try {
+      const { factory } = fakeOAuth("rt");
+      let exchangeStarted: () => void = () => {};
+      const started = new Promise<void>((r) => (exchangeStarted = r));
+      const silent: OAuthClientFactory = (clientId, clientSecret, redirect) => ({
+        ...factory(clientId, clientSecret, redirect),
+        getToken: () => {
+          exchangeStarted();
+          return new Promise(() => {});
+        },
+      });
+      let browser: Promise<{ status: number }> = Promise.resolve({ status: 0 });
+      const flow = runOAuthFlow({
+        ...base,
+        oauthFactory: silent,
+        openBrowser: (url) => {
+          browser = callback({ code: "c", state: stateOf(url) }).catch(() => ({ status: -1 }));
+        },
+      }).catch((e) => e);
+      await started;
+
+      vi.advanceTimersByTime(OAUTH_EXCHANGE_TIMEOUT_MS);
+      await flow;
+
+      expect(await browser).toEqual({ status: 504 });
+      expect(finishedWhenClosed.length).toBeGreaterThan(0);
+      expect(finishedWhenClosed.every(Boolean)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+    expect(await reachable("127.0.0.1", TEST_PORT)).toBe(false);
+  });
+
+  it("reports a failure of the running catcher as such, not as a port it could not take", async () => {
+    // Once listening, an error on the IPv4 server is the catcher failing at run time. Read by the
+    // listen handler it came out as "could not start", or a port in use that never was.
+    const real = http.createServer.bind(http);
+    const made: http.Server[] = [];
+    const servers = vi.spyOn(http, "createServer").mockImplementation(((...args: unknown[]) => {
+      const server = (real as (...a: unknown[]) => http.Server)(...args);
+      made.push(server);
+      return server;
+    }) as unknown as typeof http.createServer);
+    try {
+      const { factory } = fakeOAuth("rt");
+      const err = await runOAuthFlow({
+        ...base,
+        oauthFactory: factory,
+        openBrowser: () => {
+          made[0].emit("error", Object.assign(new Error("accept EMFILE"), { code: "EMFILE" }));
+        },
+      }).catch((e) => e);
+
+      expect(err).toBeInstanceOf(AppError);
+      expect(err.code).toBe("OAUTH_FAILED");
+      expect(err.message).not.toMatch(/could not start|in use|still waiting/i);
+      expect(err.message).toMatch(/stopped/i);
+      expect(err.message).toContain("accept EMFILE");
+    } finally {
+      servers.mockRestore();
+    }
+    expect(await reachable("127.0.0.1", TEST_PORT)).toBe(false);
+  });
+
+  it.each(["EACCES", "EPERM", "EINVAL", "EADDRNOTAVAIL", "EAFNOSUPPORT"])(
+    "falls back to IPv4 alone when ::1 answers %s — only a taken port is fatal",
+    async (code) => {
+      // Sandboxed, containerised and Windows hosts refuse ::1 in more ways than "no IPv6 here".
+      // None of them means another program holds the port, so none may break Connect.
+      const real = http.createServer.bind(http);
+      let made = 0;
+      const servers = vi.spyOn(http, "createServer").mockImplementation(((...args: unknown[]) => {
+        const server = (real as (...a: unknown[]) => http.Server)(...args);
+        made += 1;
+        if (made === 2) {
+          server.listen = (() => {
+            process.nextTick(() =>
+              server.emit("error", Object.assign(new Error(`listen ${code} ::1`), { code })),
+            );
+            return server;
+          }) as unknown as typeof server.listen;
+        }
+        return server;
+      }) as unknown as typeof http.createServer);
+      try {
+        const { factory } = fakeOAuth("rt-v4");
+        await expect(
+          runOAuthFlow({ ...base, openBrowser: completeConsent(), oauthFactory: factory }),
+        ).resolves.toEqual({ refreshToken: "rt-v4" });
+      } finally {
+        servers.mockRestore();
+      }
+    },
+  );
+
+  it("says another program holds the port when no sign-in from this app is waiting", async () => {
+    // The CLI helper scripts/get-refresh-token.mjs listens on the same port, for one.
+    const squatter = http.createServer((_req, res) => res.end("not the app"));
+    await new Promise<void>((r) => squatter.listen(TEST_PORT, "127.0.0.1", () => r()));
+    try {
+      const err = await runOAuthFlow({
+        ...base,
+        openBrowser: () => {},
+        oauthFactory: fakeOAuth("rt").factory,
+      }).catch((e) => e);
+
+      expect(err.code).toBe("OAUTH_FAILED");
+      expect(err.message).toMatch(/in use by another program/);
+      expect(err.message).not.toMatch(/still waiting/);
+    } finally {
+      await new Promise<void>((r) => squatter.close(() => r()));
+    }
   });
 
   it("says a sign-in is already waiting when the port is taken, not a raw socket error", async () => {

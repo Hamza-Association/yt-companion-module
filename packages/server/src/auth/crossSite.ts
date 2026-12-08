@@ -26,8 +26,9 @@ import { AppError, toErrorBody } from "../core/errors.js";
  * to be confused about.
  *
  * So: `same-origin` and `none` pass. `cross-site` is refused. `same-site` (another port on the
- * same host — a different origin) and a bare `Origin` are decided by comparing the origin with
- * the host this server was reached on.
+ * same host, a sibling subdomain — a different origin) and a bare `Origin` are decided by
+ * comparing the origin with the host this server was reached on; a request labelled `same-site`
+ * that carries no `Origin` to compare is refused, since the label alone says it is not ours.
  *
  * **The second check.** A body on a state-changing request must be sent as JSON. `express.json()`
  * silently ignores any other type, and several actions have nothing but optional fields — so a
@@ -136,8 +137,14 @@ export function judgeOrigin(req: CrossSiteRequest): CrossSiteVerdict {
   if (site === "same-origin" || site === "none") return { allowed: true };
   if (site === "cross-site") return { allowed: false, reason: "cross-site", origin };
 
-  // No browser labels at all: not a page.
-  if (!origin) return { allowed: true };
+  // No Origin to compare. That means "not a browser" only when the browser's own label is
+  // missing as well. A label that is present and is neither `same-origin` nor `none` —
+  // `same-site` (another port on this host, a sibling subdomain), or a value this code does
+  // not know — came from a page that is not this server's, and a no-cors GET or HEAD from such
+  // a page carries no Origin at all. Letting it through on "no Origin" was a way round.
+  if (!origin) {
+    return site ? { allowed: false, reason: "cross-site", origin: null } : { allowed: true };
+  }
 
   // `Origin: null` is what a sandboxed frame, a `file:` page or a `data:` URL sends. None of
   // those is this server's dashboard.
@@ -245,15 +252,18 @@ export class CrossSiteGuard {
   }
 
   /**
-   * The express half. Mounted ahead of everything, the audit trail included: a hostile page can
-   * repeat a refused request as fast as it likes, and each one must cost a counter, not a line in
-   * `audit.log` or a write to the store.
+   * The express half. Mounted ahead of everything — the body parser and the audit trail
+   * included: a hostile page can repeat a refused request as fast as it likes, and each one must
+   * cost a look at its headers and a counter, not the parsing of its body, a line in `audit.log`
+   * or a write to the store. It reads headers only, so it needs nothing parsed.
    */
   middleware(): RequestHandler {
     return (req: Request, res: Response, next: NextFunction) => {
       const writes = STATE_CHANGING.has(req.method) && req.path.toLowerCase().startsWith("/api/");
-      // A read is judged only where reading costs quota — see QUOTA_SPENDING_READS.
-      const costlyRead = req.method === "GET" && spendsQuota(req.path);
+      // A read is judged only where reading costs quota — see QUOTA_SPENDING_READS. HEAD with
+      // GET: express answers a HEAD by running the GET handler, YouTube calls and all, and a
+      // page may send one as freely.
+      const costlyRead = (req.method === "GET" || req.method === "HEAD") && spendsQuota(req.path);
       if (!writes && !costlyRead) {
         next();
         return;

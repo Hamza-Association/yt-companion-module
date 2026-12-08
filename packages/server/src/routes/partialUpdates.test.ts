@@ -9,7 +9,7 @@ import type { AuditEntry } from "@app/shared";
 import { JsonStore } from "../storage/jsonStore.js";
 import { Auth } from "../auth/actor.js";
 import { AuditLog } from "../audit/log.js";
-import { mountAuditTrail } from "../app.js";
+import { mountAuditTrail, mountErrorHandler } from "../app.js";
 import { settingsRouter } from "./settings.js";
 import { notifyRouter } from "./fillRequest.js";
 import type { AppContext } from "./context.js";
@@ -47,12 +47,15 @@ beforeEach(async () => {
   const ctx = { store } as unknown as AppContext;
   app.use("/api/dashboard/settings", settingsRouter(ctx));
   app.use("/api/dashboard/notify", notifyRouter(ctx));
+  // Last, as server.ts mounts it: a failure a route hands on is answered here.
+  mountErrorHandler(app);
   server = http.createServer(app);
   await new Promise<void>((r) => server.listen(0, r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await new Promise<void>((r) => server.close(() => r()));
   await audit.settled();
   await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -103,6 +106,18 @@ describe("PATCH /api/dashboard/settings", () => {
     expect(store.get().defaults).toEqual(both);
     // The full record comes back, not just the field sent.
     expect(second.body).toEqual(both);
+  });
+
+  it("keeps both fields when two saves land at the same moment", async () => {
+    // Both are in flight together, so each is checked against the record before the other's
+    // write; only a merge made inside the write keeps the first one's field.
+    const [a, b] = await Promise.all([
+      send("PATCH", SETTINGS, { defaultCategory: "22" }),
+      send("PATCH", SETTINGS, { defaultStreamBoundId: "s1" }),
+    ]);
+
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(store.get().defaults).toEqual({ defaultCategory: "22", defaultStreamBoundId: "s1" });
   });
 
   it("changes nothing on an empty PATCH", async () => {
@@ -264,6 +279,21 @@ describe("PATCH /api/dashboard/notify", () => {
     expect(entry.detail).toEqual({ publicBaseUrl: "http://192.168.1.20:8080" });
   });
 
+  it("records that the topic changed, never the topic itself", async () => {
+    // The topic is the password to the phone push. Set through the PUT, changed through the
+    // PATCH, and sent in a PATCH that is refused — none of them may leave it in the log.
+    const secret = "masjid-fill-x7k2";
+    await send("PUT", NOTIFY, { ...configured, ntfyTopic: `${secret}-old` });
+    await send("PATCH", NOTIFY, { ntfyTopic: secret });
+    await send("PATCH", NOTIFY, { ntfyTopic: `${secret}-refused`, ntfyServer: "not a url" });
+
+    const changed = await newestAuditEntry(3).then(async () => (await audit.list())[1]);
+    expect(changed.method).toBe("PATCH");
+    expect(changed.status).toBe(200);
+    expect(changed.detail).toEqual({ ntfyTopic: "[redacted]" });
+    expect(await fs.readFile(audit.path, "utf8")).not.toContain(secret);
+  });
+
   it("does not record a save that changed nothing as a change", async () => {
     await send("PUT", NOTIFY, configured);
 
@@ -272,5 +302,53 @@ describe("PATCH /api/dashboard/notify", () => {
     const entry = await newestAuditEntry(2);
     expect(entry.action).toBe("saved the phone push settings with no changes");
     expect(entry.detail).toBeNull();
+  });
+});
+
+/** Both PATCHes, for what they share: when they write, and whose fault a failed write is. */
+describe.each([
+  {
+    route: SETTINGS,
+    change: { defaultCategory: "22" },
+    record: () => store.get().defaults,
+  },
+  {
+    route: NOTIFY,
+    change: { ntfyTopic: "masjid-fill" },
+    record: () => store.get().notify,
+  },
+])("PATCH $route writes", ({ route, change, record }) => {
+  it("leaves the store file alone when nothing would move", async () => {
+    await send("PATCH", route, change);
+    const update = vi.spyOn(store, "update");
+
+    const empty = await send("PATCH", route, {});
+    const same = await send("PATCH", route, change);
+
+    expect(empty.status).toBe(200);
+    expect(same.status).toBe(200);
+    // Still the full record, read from what the store holds.
+    expect(same.body).toEqual(record());
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("answers a store that cannot write with a 500, not a 400 blaming the request", async () => {
+    const before = structuredClone(record());
+    const disk = Object.assign(
+      new Error("ENOSPC: no space left on device, open '/srv/yt/data/store.json.tmp'"),
+      { code: "ENOSPC" },
+    );
+    vi.spyOn(store, "update").mockRejectedValue(disk);
+    // The error handler logs the real cause for whoever runs the box; kept out of the test output.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await send("PATCH", route, change);
+
+    expect(res.status).toBe(500);
+    expect(res.body.error.code).toBe("SERVER_ERROR");
+    // The standard body: nothing of the server's own paths goes back over the wire.
+    expect(JSON.stringify(res.body)).not.toContain("/srv/yt");
+    expect(logged).toHaveBeenCalled();
+    expect(record()).toEqual(before);
   });
 });

@@ -61,6 +61,7 @@ function view(over: Partial<BroadcastEditView> = {}): BroadcastEditView {
     lifeCycleStatus: "ready",
     boundStreamId: null,
     category: null,
+    categoryNote: null,
     enableAutoStart: true,
     enableAutoStop: true,
     enableDvr: true,
@@ -102,6 +103,24 @@ describe("opening", () => {
     expect(description.getAttribute("dir")).toBe("auto");
     expect(description.className).toContain("bidi-lines");
     expect(screen.getByText(START_HINT)).toBeTruthy();
+  });
+
+  // #80: a failed video read still opens the form, on the broadcast's own category, which may be
+  // YouTube's default. The server says so, and the Category field carries it for every reader.
+  it("says beside Category when the category may be YouTube's default, and only then", async () => {
+    const note = "YouTube did not answer for this video's category.";
+    vi.spyOn(api.broadcasts, "editable").mockResolvedValue(view({ category: "22", categoryNote: note }));
+    show();
+    const category = await screen.findByLabelText("Category");
+    expect(screen.getByText(note)).toBeTruthy();
+    expect(describedText(category)).toContain(note);
+  });
+
+  it("shows no category note when the category was read off the video", async () => {
+    vi.spyOn(api.broadcasts, "editable").mockResolvedValue(view({ category: "22" }));
+    show();
+    const category = await screen.findByLabelText("Category");
+    expect(category.getAttribute("aria-describedby")).toBeNull();
   });
 
   it("replaces the form with the error when the read fails, and can try again", async () => {

@@ -2,7 +2,7 @@ import type { youtube_v3 } from "googleapis";
 
 // The list shapes are part of the shared API contract (the dashboard's broadcast list).
 export type { BroadcastListEntry, BroadcastListing } from "@app/shared";
-import { isolate, type AirLeftover, type AirSnapshot, type BroadcastListEntry, type BroadcastListing, type StreamInfo } from "@app/shared";
+import { isolate, STREAM_TAB_WARNING, type AirLeftover, type AirSnapshot, type BroadcastListEntry, type BroadcastListing, type StreamInfo } from "@app/shared";
 
 /**
  * The listing minus what only the caller can know: the quota it cost and when its reads came
@@ -242,7 +242,10 @@ function verdictFor(v: {
 }): string {
   // Already airing settles it, whatever the app does or does not know about ingestion keys.
   if (v.live.length > 1)
-    return `${v.live.length} broadcasts are on air at once — ${v.live.map((w) => `“${isolate(w.title)}”`).join(", ")}. Only one of them is the one your encoder is feeding, and the app cannot tell which. End the others in YouTube Studio.`;
+    // Never "stop the encoder": the app cannot tell which encoder feeds which broadcast, and
+    // stopping the operator's own OBS ends the real show (auto-stop is on for everything this app
+    // prepares). Only End stream on a broadcast named by title and id is safe advice.
+    return `${v.live.length} broadcasts are on air at once — ${v.live.map((w) => `“${isolate(w.title)}” (${w.id})`).join(", ")}. Only one of them is your show, and the app cannot tell which. End only the ones that are not your show, which this app cannot do: in YouTube Studio's Live Control Room, find each by the title and id above and press End stream on that broadcast. Do not stop your encoder to end them: with auto-stop on, that ends your show too. Go live opens Live Control Room on its Stream tab. ${STREAM_TAB_WARNING}`;
   if (v.live.length === 1) {
     const live = v.live[0];
     // A live broadcast and an upcoming one both marked means they sit on different ingestion
@@ -258,7 +261,7 @@ function verdictFor(v: {
   // No ingestion key at all is a different problem from not knowing which key is the encoder's,
   // and the remedy for the latter — "set the default in Settings" — is impossible here.
   if (v.streamCount === 0)
-    return "This channel has no ingestion keys, so there is nothing for an encoder to push to. Create a stream in YouTube Studio (Go live → Stream), then set it as the default in Settings.";
+    return `This channel has no ingestion keys, so there is nothing for an encoder to push to. Create one in YouTube Studio, which this app cannot do: Create, then Go live, opens Live Control Room, and keys are made in its Stream tab. ${STREAM_TAB_WARNING} Then set the key as the default in Settings.`;
   if (v.encoderSource === "dangling")
     return `The default ingestion key in Settings (“${isolate(v.danglingId)}”) is not one of this channel's ${v.streamCount} keys — it was deleted or belongs to another channel — so the app cannot say which broadcast will air. Pick the key the encoder pushes to in Settings.`;
   if (v.encoderSource === "unknown")

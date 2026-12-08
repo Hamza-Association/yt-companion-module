@@ -58,12 +58,6 @@ export const undoSnapshotSchema = z.object({
   label: z.string().nullable().default(null),
   capturedAt: z.string(),
   /**
-   * True when that change set a category but nothing said which one it replaced (the broadcast
-   * did not report one and no video read ran). Undo then restores the rest and says on the
-   * activity feed that the category stayed, instead of leaving it standing without a word.
-   */
-  categoryUnknown: z.boolean().optional(),
-  /**
    * The broadcast this was read from — the one the change then wrote to. Undo lands only there:
    * once something else is the target the point is refused, never applied to whatever resolves
    * next (that turned a private test broadcast public with a show's privacy). Optional only so a
@@ -76,6 +70,12 @@ export const undoSnapshotSchema = z.object({
    * the broadcast has no title.
    */
   targetTitle: z.string().nullable().optional(),
+  /**
+   * True when that change set a category but nothing said which one it replaced (the broadcast
+   * did not report one and no video read ran). Undo then restores the rest and says on the
+   * activity feed that the category stayed, instead of leaving it standing without a word.
+   */
+  categoryUnknown: z.boolean().optional(),
 });
 export type UndoSnapshot = z.infer<typeof undoSnapshotSchema>;
 

@@ -36,7 +36,31 @@ const NETWORK_ERROR_CODES = new Set([
 /** Maps a googleapis/GaxiosError into one of the PRD §7 error codes. */
 export function mapYouTubeError(err: unknown): AppError {
   if (err instanceof AppError) return err;
+  // Whatever a catch block caught lands here, and `throw null` is legal. Nothing below can read a
+  // property off it, so the mapper itself used to throw a TypeError in place of the failure.
+  if (err === null || typeof err !== "object") {
+    return new AppError("YOUTUBE_ERROR", typeof err === "string" ? scrubSecrets(err) : undefined);
+  }
+  const mapped = classifyYouTubeError(err);
+  // YouTube's errors[] and the HTTP status ride along on whatever code the refusal maps to, so a
+  // caller reading the AppError later (the category retry, prepare's warnings) can still see what
+  // YouTube actually refused, and how.
+  const raw = err as {
+    code?: unknown;
+    status?: unknown;
+    response?: { status?: unknown; data?: { error?: { errors?: Array<{ reason?: unknown; location?: unknown }> } } };
+  } | null;
+  const youtubeErrors = (raw?.response?.data?.error?.errors ?? []).map((e) => ({
+    reason: typeof e?.reason === "string" ? e.reason : "",
+    location: typeof e?.location === "string" ? e.location : null,
+  }));
+  const status = Number(raw?.response?.status ?? raw?.status ?? raw?.code);
+  const httpStatus = Number.isInteger(status) && status >= 100 && status <= 599 ? status : null;
+  if (youtubeErrors.length === 0 && httpStatus === null) return mapped;
+  return new AppError(mapped.code, mapped.message, { reason: mapped.reason, youtubeErrors, status: httpStatus });
+}
 
+function classifyYouTubeError(err: unknown): AppError {
   const rawErr = err as {
     code?: number | string;
     status?: number;
@@ -56,6 +80,39 @@ export function mapYouTubeError(err: unknown): AppError {
   // any status math (Number("ECONNREFUSED") is NaN and would fall through to YOUTUBE_ERROR).
   if (typeof anyErr.code === "string" && NETWORK_ERROR_CODES.has(anyErr.code)) {
     return new AppError("NETWORK_ERROR", anyErr.message);
+  }
+
+  // Refusals from Google's *token endpoint*, not from the YouTube API: the client asks it for an
+  // access token before every batch of calls, and it answers with an OAuth error body whose
+  // `error` is a string (the API's is an object). Matched on that body, not on the status: a bad
+  // request to the API is not a dead token.
+  //
+  // - `invalid_grant` (HTTP 400): the refresh token is revoked or expired. Read by status it fell
+  //   through to YOUTUBE_ERROR, so the one failure only a reconnect can fix never raised the
+  //   reconnect banner.
+  // - `invalid_client` (401): the OAuth client was deleted or its secret rotated.
+  // - `unauthorized_client` (401): the client may not use this refresh token — typically one
+  //   issued to a different client.
+  //
+  // The messages state what is true and stop there. They are read on the status rail by
+  // non-admins, on the unauthenticated health probe, in webhooks and on Companion, and other code
+  // appends its own next step to them — so "where to click" belongs to whichever surface shows it.
+  const oauth = (rawErr.response?.data ?? {}) as { error?: unknown; error_description?: unknown };
+  const OAUTH_REFUSALS: Record<string, string> = {
+    invalid_grant: "YouTube no longer accepts this app's sign-in; the channel must be reconnected.",
+    invalid_client:
+      "Google no longer accepts this app's OAuth client; its client ID and secret must be replaced. " +
+      "Reconnecting alone will not fix it.",
+    unauthorized_client:
+      "This app's OAuth client is not allowed to use this sign-in; the channel must be reconnected " +
+      "with the client it is meant to use.",
+  };
+  if (typeof oauth.error === "string" && Object.hasOwn(OAUTH_REFUSALS, oauth.error)) {
+    const detail =
+      typeof oauth.error_description === "string" && oauth.error_description.trim()
+        ? scrubSecrets(oauth.error_description.trim())
+        : oauth.error;
+    return new AppError("YOUTUBE_AUTH_ERROR", `${OAUTH_REFUSALS[oauth.error]} (Google: ${detail})`);
   }
 
   const status = Number(anyErr.response?.status ?? anyErr.status ?? anyErr.code);

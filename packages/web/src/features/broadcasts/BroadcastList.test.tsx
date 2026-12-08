@@ -105,7 +105,7 @@ describe("compact rows", () => {
 });
 
 describe("the conflict notice", () => {
-  it("names the broadcasts by title, keeps the id quiet, and points at Broadcasts, not Studio", async () => {
+  it("names the broadcasts by title, keeps the id quiet, and points at Broadcasts first", async () => {
     vi.spyOn(api.broadcasts, "list").mockResolvedValue(listing([entry({ id: "a", title: TITLE })]));
     const state = fakeState({
       targetConflict: { code: "MULTIPLE_UPCOMING", message: "2 upcoming broadcasts exist.", ids: ["a", "b"] },
@@ -120,7 +120,10 @@ describe("the conflict notice", () => {
     const item = screen.getByText("a").closest("li")!;
     expect(item.textContent).toContain(TITLE);
     expect(screen.getByRole("link", { name: "Open Broadcasts" }).getAttribute("href")).toBe("/broadcasts");
-    expect(document.body.textContent).not.toMatch(/in YouTube Studio/);
+    // #83's shared remedy: this app's Broadcasts page, and Studio only by its Content page.
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("on the Broadcasts page");
+    expect(text).not.toMatch(/in YouTube Studio(?! under Content)/);
   });
 });
 

@@ -47,6 +47,12 @@ browser — so a screenshot or a pasted error cannot leak what the file protects
 scrubbed as it is read as well as as it is written, so an entry left in the clear by an older
 version is never served, and is rewritten out of the file at the next retention trim.
 
+The phone-push **ntfy topic** is hidden in the audit log too: on a public ntfy server the topic
+name is the only thing between a stranger and your fill links, so an entry records that it changed
+(`[redacted]`), or that it was cleared, but never the name. Unlike the credentials above, older
+entries are not scrubbed on read: an entry written before this was added can still hold the topic
+in the clear until it ages out of the 90-day window. If yours was ever exposed, pick a new topic.
+
 **Run the server as its own user.** The modes above are only worth something if the account that
 owns them is not shared. Do not run it as a login account you also use for anything else.
 

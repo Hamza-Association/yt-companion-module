@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import { emptyStore, storeSchema } from "./schema.js";
+
+/**
+ * The store's defaults under zod 4 (#73). In v4 `.default(value)` short-circuits: it returns the
+ * value as given and never parses it, so `.default({})` on a section yields `{}` with none of the
+ * section's own field defaults. Only `.prefault(value)` fills them. Nothing tested that, so a
+ * v3-style `.default({})` slipped back in would load an old or empty store with fields missing.
+ */
+
+/** What a store with nothing in it loads as. Written out, so a lost field shows by name. */
+const SEEDED = {
+  credentials: { clientId: "", clientSecret: "", refreshToken: "" },
+  liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
+  presets: [],
+  defaults: { defaultCategory: null, defaultStreamBoundId: null },
+  accounts: [],
+  sessions: [],
+  invites: [],
+  deviceTokens: [],
+  grace: {
+    enforcing: false,
+    lastTokenlessAt: null,
+    lastTokenlessClient: null,
+    lastTokenlessFrom: null,
+    lastTokenlessRoute: null,
+    tokenlessCount: 0,
+    goLivesSinceTokenless: 0,
+    lastGoLiveId: null,
+  },
+  quota: { date: null, used: 0 },
+  webhook: { url: null },
+  notify: { ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "" },
+  service: { apiEnabled: true },
+  crossSite: { enforcing: true },
+  targetPin: null,
+  companionAddress: null,
+  preparedBroadcasts: [],
+  cache: {
+    status: { broadcastId: null, title: null, privacyStatus: null, isLive: false, noTarget: false },
+    activePresetId: null,
+    activePresetTitle: null,
+    activePresetTargetId: null,
+    undoSnapshot: null,
+    health: "ok",
+    healthMessage: null,
+    lastRefreshedAt: null,
+    targetConflict: null,
+    pendingMetadata: null,
+    lastTargetId: null,
+    ingestion: null,
+    air: null,
+  },
+};
+
+/** Every object and array inside `value`, itself included. */
+function containers(value: unknown, found: object[] = []): object[] {
+  if (value !== null && typeof value === "object") {
+    found.push(value);
+    for (const child of Object.values(value)) containers(child, found);
+  }
+  return found;
+}
+
+describe("the store's defaults", () => {
+  it("seeds every section, nested fields included, from an empty object", () => {
+    expect(storeSchema.parse({})).toEqual(SEEDED);
+  });
+
+  it("fills every other section's fields when the file carries only one", () => {
+    // A store written by an older build carries some sections and not others.
+    expect(storeSchema.parse({ presets: [] })).toEqual(SEEDED);
+  });
+
+  it("hands each empty store objects of its own", () => {
+    // A default object shared between two stores would let a change to one appear in the other.
+    const first = containers(emptyStore());
+    const second = new Set(containers(emptyStore()));
+    expect(first.filter((o) => second.has(o))).toEqual([]);
+  });
+});
