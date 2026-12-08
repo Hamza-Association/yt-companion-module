@@ -370,6 +370,26 @@
                   </td>
                 </tr>
                 <tr>
+                  <td><strong>Prepare and go</strong></td>
+                  <td>
+                    <code>Preset</code>, <code>Start time</code>, <code>Privacy</code>,
+                    <code>Ingestion key OBS pushes to</code>
+                  </td>
+                  <td>
+                    Makes sure tonight's show will air, then says on
+                    <code>$(ytmeta:go_state)</code> whether OBS may start. It uses the
+                    broadcast this app already prepared on the key, or makes one from the
+                    preset. A broadcast this app made for a later show (its start is more
+                    than 3 hours away, like Sunday's made early for its link) is
+                    <strong>set aside</strong>: its auto-start is turned off, so tonight's
+                    show cannot air on it. Its privacy, title, time and link stay the same,
+                    and <code>$(ytmeta:go_message)</code> names it. Its own press, within
+                    3 hours of its start, turns auto-start back on. If it cannot be set
+                    aside, the answer is <code>failed</code> and nothing is made. It never
+                    starts OBS itself.
+                  </td>
+                </tr>
+                <tr>
                   <td><strong>API master switch (kill switch): set / toggle</strong></td>
                   <td><em>set:</em> <code>API</code> (enabled / disabled); <em>toggle:</em> —</td>
                   <td>

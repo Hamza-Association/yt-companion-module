@@ -707,7 +707,11 @@
                   <td>
                     Make sure a broadcast is bound to the key with auto-start on (reuse
                     one this app made, else create one from the preset), then say whether
-                    OBS may start. Same body as <code>prepare</code>, with
+                    OBS may start. One this app made on the key whose start is more than
+                    3 hours away is set aside first: its auto-start is turned off, and
+                    nothing else changes (not privacy, title, time or link). The message
+                    names it; if that write fails, the answer is <code>failed</code> and
+                    nothing is made. Same body as <code>prepare</code>, with
                     <code>scheduledStartTime</code> optional (now). Every answer carries
                     <code>go: { state, message, reused, broadcast, leftovers }</code>;
                     <code>state</code> is <code>ready</code> (200), <code>refused</code>
