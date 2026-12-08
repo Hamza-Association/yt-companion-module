@@ -274,7 +274,8 @@
                     <code>{"lesson":"41"}</code>; pull the value from a Companion
                     variable if you have one. No value and no fallback? Use the
                     redirect/fill flow (<a href="./fill-flow.html">Redirect / fill flow</a>) so the operator types it in a
-                    browser first.
+                    browser first. A public preset off air: see
+                    <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
                 <tr>
@@ -305,7 +306,8 @@
                   <td>
                     A one-key "go public / go private" panic switch. Pair it with
                     the <em>Privacy toggle</em> preset so the key label always
-                    shows the current state.
+                    shows the current state. Toggling to public off air: see
+                    <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
                 <tr>
@@ -313,7 +315,8 @@
                   <td><code>Status</code> (public / unlisted / private)</td>
                   <td>
                     Three explicit keys when you want a dedicated public /
-                    unlisted / private button rather than a toggle.
+                    unlisted / private button rather than a toggle. Public off
+                    air: see <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
                 <tr>
@@ -327,7 +330,8 @@
                     it refuses and changes nothing.
                     <code>$(ytmeta:undo_label)</code> on the key tells the
                     operator what "undo" will revert before they press it, and
-                    goes blank while there is nothing it would do.
+                    goes blank while there is nothing it would do. An Undo that
+                    would put public back, off air: see <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
                 <tr>
@@ -427,6 +431,28 @@
               key.
             </p>
           </div>
+
+          <h3 id="public-off-air">Off air, public needs a chosen broadcast</h3>
+          <p>
+            Off air, a key lands on the app's guess among the upcoming
+            broadcasts. So a key that would make a broadcast public (a public
+            preset, <em>Privacy: set</em> public, the toggle from private, an
+            <em>Update</em> that sets public, or an Undo that puts public back)
+            only works off air on a broadcast you chose: the one pinned on the
+            Broadcasts page, or the one this app prepared (Schedule, or
+            <em>Prepare and go</em>). On a guess the whole press is refused and
+            nothing changes, not even the title. <code>$(ytmeta:last_error)</code>
+            then reads <code>PUBLIC_NEEDS_NAMED_TARGET: Not made public: nothing
+            is on air and no broadcast is chosen. Choose one on Broadcasts, or
+            go live first.</code>
+          </p>
+          <p>
+            On air nothing changes: start unlisted or private, go live, then
+            press public. Keys that make nothing public work as before, and so
+            does any key on a broadcast that is already public. When the
+            app rides along with broadcasts made in Studio it prepares none, so
+            off air only a pin counts.
+          </p>
         </section>
 
 <section id="companion-feedback">

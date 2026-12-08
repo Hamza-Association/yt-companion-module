@@ -53,8 +53,8 @@ export class Logger {
 
 /**
  * Codes for an action that declined to write as a safety check — a press aimed at a broadcast that
- * is no longer the target, an Undo whose point is no longer the one the caller saw, or Undo with
- * nothing it can safely undo. Nothing went wrong and nothing
+ * is no longer the target, an Undo whose point is no longer the one the caller saw, Undo with
+ * nothing it can safely undo, or a press that would make a guessed broadcast public. Nothing went wrong and nothing
  * changed, so they are said with the actions, as a warning, in their own words rather than as
  * "Action failed".
  */
@@ -63,6 +63,7 @@ const REFUSALS: ReadonlySet<string> = new Set([
   "UNDO_TARGET_CHANGED",
   "UNDO_CHANGED",
   "NO_UNDO_AVAILABLE",
+  "PUBLIC_NEEDS_NAMED_TARGET",
 ]);
 
 /** True for a code that is a safety refusal, not a fault (see REFUSALS). */

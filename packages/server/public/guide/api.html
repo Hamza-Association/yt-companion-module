@@ -84,7 +84,22 @@
               <code>TARGET_CHANGED</code>. Send <code>null</code> to say you
               expect no broadcast at all: any target that resolves is then
               refused the same way. Leave it out and the action runs as
-              before.
+              before, except for one thing (below).
+            </p>
+            <p>
+              <strong>Public needs a chosen broadcast.</strong> A press without
+              <code>expectTargetId</code> (Companion's) that would make the
+              target public is refused while nothing is on air, unless the
+              target is the broadcast pinned on the Broadcasts page or the one
+              this app prepared. That covers a public preset, an
+              <code>update</code> or <code>privacy</code> that sets public, the
+              toggle from private, and an <code>undo</code> that would restore
+              public. The whole press is refused, nothing is written, and the
+              answer is <code>PUBLIC_NEEDS_NAMED_TARGET</code>. On air, it runs
+              as before. A press with <code>expectTargetId</code> named its
+              broadcast already, so this does not apply to it. A broadcast
+              that is already public (as read just before the write) is not
+              made public, so presses on it run as before.
             </p>
             <p>
               <strong>Response.</strong> <code>preset</code>,
@@ -818,6 +833,15 @@
                     longer the current one: another change landed since. Undo
                     refused and nothing changed; check what it would undo and
                     press again.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>PUBLIC_NEEDS_NAMED_TARGET</code></td>
+                  <td>
+                    The press would make a broadcast public, nothing is on air,
+                    and the target is only the app's guess (not pinned, not the
+                    one prepared here). Nothing was written. Pin the broadcast on
+                    Broadcasts, or go live first.
                   </td>
                 </tr>
                 <tr>

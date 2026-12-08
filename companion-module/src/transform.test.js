@@ -169,6 +169,14 @@ describe('formatLastError', () => {
     );
   });
 
+  it('carries the public-off-air refusal as the server worded it', () => {
+    const message =
+      'Not made public: nothing is on air and no broadcast is chosen. Choose one on Broadcasts, or go live first.';
+    expect(formatLastError({ code: 'PUBLIC_NEEDS_NAMED_TARGET', message })).toBe(
+      `PUBLIC_NEEDS_NAMED_TARGET: ${message}`,
+    );
+  });
+
   it('falls back to whichever half is present', () => {
     expect(formatLastError({ code: 'MISSING_TEMPLATE_VARS' })).toBe('MISSING_TEMPLATE_VARS');
     expect(formatLastError({ message: 'request failed: timeout' })).toBe('request failed: timeout');

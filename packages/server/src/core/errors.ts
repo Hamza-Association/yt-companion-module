@@ -14,6 +14,7 @@ export type ErrorCode =
   | "TARGET_CHANGED"
   | "UNDO_TARGET_CHANGED"
   | "UNDO_CHANGED"
+  | "PUBLIC_NEEDS_NAMED_TARGET"
   | "SERVICE_DISABLED"
   | "YOUTUBE_ERROR"
   | "NETWORK_ERROR"
@@ -61,6 +62,11 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   // press that landed in between replaced it. Undoing that press instead could put a show back to
   // public with nobody asked, so nothing is written; the operator looks again and presses again.
   UNDO_CHANGED: "Undo now points at a newer change — check what it would undo and press again.",
+  // A press that named no broadcast (Companion's) would make one public while nothing is on air,
+  // and the target is only the app's guess: not pinned, not the one prepared here. The whole press
+  // is refused, so nothing of it lands. Read on a Companion key, so short and says what to do.
+  PUBLIC_NEEDS_NAMED_TARGET:
+    "Not made public: nothing is on air and no broadcast is chosen. Choose one on Broadcasts, or go live first.",
   SERVICE_DISABLED: "The YouTube API is switched off from the dashboard — re-enable it to run actions",
   YOUTUBE_ERROR: "YouTube API request failed",
   NETWORK_ERROR:

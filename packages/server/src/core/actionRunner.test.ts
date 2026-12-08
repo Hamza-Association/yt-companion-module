@@ -1109,7 +1109,9 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     broadcasts.bc1.status!.lifeCycleStatus = "complete";
     await addEidPreset({ privacyStatus: "public", streamBoundId: "stream-backup" });
     const r = runner();
-    await r.runPreset("eid");
+    // Pressed on the dashboard, naming bc2: a Companion press could not make an inferred target
+    // public off air (PUBLIC_NEEDS_NAMED_TARGET).
+    await r.runPreset("eid", {}, { expectTargetId: "bc2" });
     expect(broadcasts.bc2.status?.privacyStatus).toBe("public");
     refuseNextBind = new Error("bind refused");
     await expect(r.runUndo()).rejects.toThrow();
@@ -1157,9 +1159,12 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
       broadcasts.bc1.status!.lifeCycleStatus = "complete";
     });
 
+    // Each misfire is a dashboard press naming bc2: off air, a Companion press could not make the
+    // inferred target public (PUBLIC_NEEDS_NAMED_TARGET). The Undo presses stay Companion's.
+
     it("undoes once when both presses come at once", async () => {
       const r = runner();
-      await r.runPrivacy({ status: "public" });
+      await r.runPrivacy({ status: "public", expectTargetId: "bc2" });
 
       const results = await Promise.all([r.runUndo(), r.runUndo()]);
 
@@ -1170,7 +1175,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
 
     it("undoes once when the second press comes during the first one's write", async () => {
       const r = runner();
-      await r.runPrivacy({ status: "public" });
+      await r.runPrivacy({ status: "public", expectTargetId: "bc2" });
       const { started, release } = holdWrite();
       const first = r.runUndo();
       await started;
@@ -1185,7 +1190,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     it("undoes the action once when both presses queue behind it", async () => {
       const r = runner();
       const { started, release } = holdWrite();
-      const misfire = r.runPrivacy({ status: "public" });
+      const misfire = r.runPrivacy({ status: "public", expectTargetId: "bc2" });
       await started;
       const presses = [r.runUndo(), r.runUndo()];
       release();
@@ -1198,7 +1203,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     it("is busy, not done, when a newer change is already waiting behind the first Undo", async () => {
       // That second press is for the newer change. The first Undo's result would claim it undone.
       const r = runner();
-      await r.runPrivacy({ status: "public" });
+      await r.runPrivacy({ status: "public", expectTargetId: "bc2" });
       const { started, release } = holdWrite();
       const first = r.runUndo();
       await started;
@@ -1212,7 +1217,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
 
     it("gives both presses the failure, and the next press tries again", async () => {
       const r = runner();
-      await r.runPrivacy({ status: "public" });
+      await r.runPrivacy({ status: "public", expectTargetId: "bc2" });
       refuseNextUpdate = forbidden();
       const results = await Promise.allSettled([r.runUndo(), r.runUndo()]);
       expect(results.map((x) => x.status)).toEqual(["rejected", "rejected"]);
@@ -1451,7 +1456,8 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
      */
     it("does not replay onto a private test broadcast on another key that goes live", async () => {
       const r = runner();
-      await r.runUpdate({ title: "Tonight's show", privacyStatus: "public" });
+      // Confirmed on the dashboard, naming bc2 (a Companion press could not make it public off air).
+      await r.runUpdate({ title: "Tonight's show", privacyStatus: "public" }, { expectTargetId: "bc2" });
 
       await startTest();
 
@@ -1724,7 +1730,8 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
 
     it("replays the title onto the broadcast auto-started on the same key, but not public, and says so", async () => {
       const r = runner();
-      await r.runUpdate({ title: "Tonight's show", privacyStatus: "public" });
+      // Confirmed on the dashboard, naming bc2 (a Companion press could not make it public off air).
+      await r.runUpdate({ title: "Tonight's show", privacyStatus: "public" }, { expectTargetId: "bc2" });
 
       await autoStart();
 
