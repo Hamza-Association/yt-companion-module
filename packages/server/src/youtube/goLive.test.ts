@@ -433,6 +433,41 @@ describe("decideGo", () => {
       expect(decision).toMatchObject({ kind: "insert", park: [{ id: "last-sun" }] });
       expect(FRIDAY_PRESS - Date.parse("2026-12-06T17:00:00Z")).toBeGreaterThan(RETIRE_GRACE_MS);
     });
+
+    describe("a press that names its start (Companion's Start time: 19:30, +45m, a date)", () => {
+      // A key set to 19:30, pressed at 13:00, made A. Pressed again at 13:05, A is far off.
+      const AT_1305 = Date.parse("2026-12-11T13:05:00Z");
+      const a = at("a", "Friday night", "2026-12-11T19:30:00Z");
+
+      it("reuses the broadcast with that start on a repeat press, rather than set it aside and make another", () => {
+        // Compared to the minute: the press's own time can carry seconds the broadcast does not.
+        const decision = decideGo({
+          ...base,
+          nowMs: AT_1305,
+          requestedStart: "2026-12-11T19:30:20.000Z",
+          upcoming: [a],
+          records: [record("a")],
+        });
+        expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "a" }, park: [] });
+      });
+
+      it("still sets aside next week's broadcast at the same clock time: a different date is another show", () => {
+        const nextWeek = at("a-next", "Friday night", "2026-12-18T19:30:00Z");
+        const decision = decideGo({
+          ...base,
+          nowMs: AT_1305,
+          requestedStart: "2026-12-11T19:30:00.000Z",
+          upcoming: [nextWeek],
+          records: [record("a-next")],
+        });
+        expect(decision).toMatchObject({ kind: "insert", park: [{ id: "a-next" }] });
+      });
+
+      it("changes nothing for a press with no start: A is set aside as before", () => {
+        const decision = decideGo({ ...base, nowMs: AT_1305, requestedStart: null, upcoming: [a], records: [record("a")] });
+        expect(decision).toMatchObject({ kind: "insert", park: [{ id: "a" }] });
+      });
+    });
   });
 
   it("reuses a just-made broadcast YouTube's list does not show yet, so a quick second press never makes two", () => {

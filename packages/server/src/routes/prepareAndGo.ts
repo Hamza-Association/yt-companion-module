@@ -183,6 +183,7 @@ async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
       askedPublic,
       nowMs: Date.now(),
       presetId: body.presetId ?? null,
+      requestedStart: body.scheduledStartTime ?? null,
       riding: ctx.store.get().liveEligibility.mode === "riding",
     });
   } catch (err) {
@@ -336,8 +337,19 @@ async function turnAutoStartOff(ctx: AppContext, current: BroadcastResource): Pr
 async function parkTonights(ctx: AppContext, made: GoBroadcast): Promise<boolean> {
   try {
     const current = (await getBroadcast(ctx.yt, made.id)) as BroadcastResource;
-    if (lockOf(current).locked) return false;
+    const lock = lockOf(current);
+    if (lock.locked) {
+      ctx.logger.push({
+        level: "warn",
+        category: "action",
+        code: "BROADCAST_STATE_LOCKED",
+        message: `Could not turn off auto-start on “${isolate(made.title)}”: ${lock.reason ?? "YouTube will not change its setup now."}`,
+      });
+      return false;
+    }
     await turnAutoStartOff(ctx, current);
+    // The rail's next read shows it parked, rather than tonight's as the one that will air.
+    void ctx.cache.refresh({ force: true });
     return true;
   } catch (err) {
     ctx.logger.push({
@@ -490,18 +502,19 @@ async function insertAndBind(
     );
   }
 
+  // The same courtesy sweep the prepare route runs, for the same reason: a full channel must not
+  // be what stops tonight's broadcast being made. It only ever retires broadcasts this app made.
+  await sweepQuietly(ctx);
+
   // Before anything is made: one YouTube will not let this app set aside now is a refusal, with
-  // nothing written. Found only after the insert, tonight's would have to be parked as well.
+  // nothing of this press's own written. Found only after the insert, tonight's would have to be
+  // parked as well. After the sweep, so a leftover it just retired cannot be the reason.
   try {
     const refusal = await refuseUnchangeable(ctx, park, streamId);
     if (refusal) return refusal;
   } catch (err) {
     return failed(ctx, mapYouTubeError(err));
   }
-
-  // The same courtesy sweep the prepare route runs, for the same reason: a full channel must not
-  // be what stops tonight's broadcast being made. It only ever retires broadcasts this app made.
-  await sweepQuietly(ctx);
 
   try {
     const { broadcast: prepared, warning } = await prepareBroadcast(ctx.yt, input, {
@@ -571,10 +584,10 @@ function noteGoAudit(req: import("express").Request, outcome: Outcome): void {
   if (parked.length === 0 && !made) return;
   const aside = parked.length === 1 ? "a broadcast" : `${parked.length} broadcasts`;
   let action: string;
-  if (outcome.go.state === "ready") action = `went live, setting aside ${aside} prepared for later`;
-  else if (!made) action = `did not go live; set aside ${aside} prepared for later`;
+  if (outcome.go.state === "ready") action = `went live, setting aside ${aside} prepared for another show`;
+  else if (!made) action = `did not go live; set aside ${aside} prepared for another show`;
   else if (parked.length === 0) action = "did not go live; made a broadcast";
-  else action = `did not go live; made a broadcast and set aside ${aside} prepared for later`;
+  else action = `did not go live; made a broadcast and set aside ${aside} prepared for another show`;
   noteAudit(req, {
     action,
     notable: false,

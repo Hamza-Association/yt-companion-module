@@ -489,7 +489,7 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
 
       await vi.waitFor(() => expect(audited).toHaveBeenCalled());
       expect(audited.mock.calls[0][0]).toMatchObject({
-        action: "went live, setting aside a broadcast prepared for later",
+        action: "went live, setting aside a broadcast prepared for another show",
         target: "sun",
         notable: false,
       });
@@ -554,6 +554,47 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       expect(ch.upcoming.find((b) => b.id === "new-1")?.contentDetails?.enableAutoStart).toBe(false);
       expect(ch.upcoming.find((b) => b.id === "new-1")?.status?.privacyStatus).toBe("unlisted");
       expect(startingOnTheirOwn(ch).length).toBeLessThanOrEqual(1);
+      // Once after the insert, and again once tonight's was parked, so the rail shows it off.
+      expect(refreshed).toHaveBeenCalledTimes(2);
+    });
+
+    it("logs why when tonight's cannot be parked because YouTube has its setup locked", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const lockedTonight: youtube_v3.Schema$LiveBroadcast = {
+        id: "new-1",
+        snippet: { title: "Friday night", scheduledStartTime: FRIDAY_PRESS },
+        status: { lifeCycleStatus: "testing", privacyStatus: "unlisted" },
+        contentDetails: { boundStreamId: KEY, enableAutoStart: true },
+      };
+      const ch = channel({ upcoming: [sunday()], applyUpdates: true, updateErrorFor: "sun", byId: { "new-1": lockedTonight } });
+      const url = await mount(ch);
+
+      const { body } = await press(url);
+
+      expect(body.go.state).toBe("failed");
+      expect(body.go.message).toContain("also starts on its own, so do not start OBS");
+      const entries = logged.mock.calls.map(([e]) => e as { level: string; message: string });
+      expect(
+        entries.find((e) => e.message.startsWith("Could not turn off auto-start on “⁨Friday night⁩”")),
+      ).toMatchObject({ level: "warn", message: expect.stringContaining("The encoder is bound and previewing") });
+    });
+
+    it("reuses its own broadcast on a repeat press with the same explicit start, rather than make another", async () => {
+      // A Companion key set to 19:30: pressed at 13:00 it made one; pressed again at 13:05 that one
+      // is far off, and must not be set aside with a second made in its place.
+      at("2026-12-11T13:00:00Z");
+      const ch = channel({ applyUpdates: true });
+      const url = await mount(ch);
+      const first = await press(url, { presetId: "friday", scheduledStartTime: "2026-12-11T19:30:00.000Z" });
+      expect(first.body.go).toMatchObject({ state: "ready", broadcast: { id: "new-1" } });
+
+      vi.setSystemTime(new Date("2026-12-11T13:05:00Z"));
+      const again = await press(url, { presetId: "friday", scheduledStartTime: "2026-12-11T19:30:00.000Z" });
+
+      expect(again.body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "new-1" } });
+      expect(ch.inserts).toHaveLength(1);
+      expect(ch.updates).toHaveLength(0);
     });
 
     it("says do not start OBS when neither auto-start can be turned off", async () => {
@@ -607,7 +648,7 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       expect(refreshed).toHaveBeenCalledWith({ force: true });
       await vi.waitFor(() => expect(audited).toHaveBeenCalled());
       expect(audited.mock.calls[0][0]).toMatchObject({
-        action: "did not go live; made a broadcast and set aside a broadcast prepared for later",
+        action: "did not go live; made a broadcast and set aside a broadcast prepared for another show",
         target: "new-1, sun",
       });
     });
@@ -633,7 +674,7 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       expect(body.go.message).toContain("Set aside “⁨Sunday tafsir⁩” (Sun 13 Dec 17:00 UTC): auto-start off, link kept.");
       expect(ch.inserts).toHaveLength(0);
       await vi.waitFor(() => expect(audited).toHaveBeenCalled());
-      expect(audited.mock.calls[0][0]).toMatchObject({ action: "did not go live; set aside a broadcast prepared for later" });
+      expect(audited.mock.calls[0][0]).toMatchObject({ action: "did not go live; set aside a broadcast prepared for another show" });
     });
 
     it("sets nothing aside when the press is refused for another reason", async () => {

@@ -15,7 +15,8 @@
  *   auto-start off (the route does that; this only lists them in `park`) and goes on as if it
  *   were not there. Its own press, within `WAKE_WINDOW_MS` of its start, wakes it with its link.
  *   A press earlier than that makes a new one, and that link goes dead: the cost the owner
- *   accepted with option (a) in #80. Not in riding mode, where this app's edits may be refused:
+ *   accepted with option (a) in #80. Never the one scheduled for the start the press itself
+ *   names (to the minute): that is this show's, made by an earlier press of the same key. Not in riding mode, where this app's edits may be refused:
  *   there the press behaves as it did before parking.
  * - **Two of ours near their start on the key are a contest**: both start when OBS does, and
  *   YouTube picks which. What a press does then is `judgeContest`'s call (for now: refuse, naming
@@ -70,6 +71,11 @@ export interface GoInput {
   riding?: boolean;
   /** The press's preset, if it named one: preferred when choosing which parked broadcast to wake. */
   presetId?: string | null;
+  /**
+   * The start the press asked for, when it named one (Companion's Start time: 19:30, +45m, a
+   * date), as the route received it. Null or absent for a press for "now".
+   */
+  requestedStart?: string | null;
 }
 
 export interface GoBroadcast {
@@ -149,13 +155,21 @@ export function decideGo(input: GoInput): GoDecision {
     const unasked = publicUnasked(b, standing.get(b.id!)!, input.askedPublic);
     if (unasked) return unasked;
   }
-  // Far off is another show's (`farOff`), whatever preset made it. Riding mode keeps every one of
-  // them in play, as before parking existed: this app's edits may be refused there, so a press
-  // that depended on one would fail where it used to go ahead.
+  // Far off is another show's (`farOff`), whatever preset made it. Except the one scheduled for
+  // the very start this press asks for, to the minute: that is this show's, made by an earlier
+  // press of the same key (set to 19:30 and pressed at 13:00, then again at 13:05). Setting it
+  // aside would make another on every press and leave the first one's link dead. Next week's at
+  // the same clock time has a different date, so it is still another show's. A press for "now"
+  // names no start and matches nothing.
+  // Riding mode keeps every one of them in play, as before parking existed: this app's edits may
+  // be refused there, so a press that depended on one would fail where it used to go ahead.
+  const asked = minuteOf(input.requestedStart ?? null);
+  const thisShow = (b: youtube_v3.Schema$LiveBroadcast) =>
+    asked !== null && minuteOf(b.snippet?.scheduledStartTime ?? null) === asked;
   const park: GoParked[] = input.riding
     ? []
     : ours
-        .filter((b) => farOff(b, input.nowMs))
+        .filter((b) => farOff(b, input.nowMs) && !thisShow(b))
         .map((b) => ({ id: b.id!, title: b.snippet?.title ?? b.id!, scheduledStartTime: b.snippet?.scheduledStartTime ?? null }));
   const parking = new Set(park.map((p) => p.id));
   const listed = ours.filter((b) => !parking.has(b.id!));
@@ -291,6 +305,12 @@ function farOff(b: youtube_v3.Schema$LiveBroadcast, nowMs: number): boolean {
   const at = Date.parse(b.snippet?.scheduledStartTime ?? "");
   if (Number.isNaN(at)) return false;
   return at - nowMs > WAKE_WINDOW_MS || nowMs - at > RETIRE_GRACE_MS;
+}
+
+/** A time to the minute (minutes since the epoch), or null when there is none to read. */
+function minuteOf(iso: string | null): number | null {
+  const at = Date.parse(iso ?? "");
+  return Number.isNaN(at) ? null : Math.floor(at / 60_000);
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
