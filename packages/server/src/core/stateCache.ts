@@ -133,6 +133,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 function driftConflict(
   previous: CacheState,
   target: { id: string; isLive: boolean; autoStartMint: boolean },
+  riding: boolean,
 ): TargetConflict | null {
   if (target.isLive || !previous.lastTargetId || previous.lastTargetId === target.id) return null;
   // The show starting is not drift. With an auto-start encoder YouTube mints the broadcast that
@@ -141,10 +142,14 @@ function driftConflict(
   // pending-metadata replay already handles the handover.
   if (target.autoStartMint) return null;
   if (previous.status.isLive) return null; // a show just ended — a new target is expected
+  // In riding mode YouTube may refuse this app's deletes too (its errors page lists two of the
+  // three riding reasons on liveBroadcasts.delete), so the cleanup is Studio's Content page.
+  const cleanup = riding
+    ? "make the broadcast it made private or delete it in YouTube Studio under Content"
+    : "delete the broadcast it made on the Broadcasts page";
   return {
     code: "TARGET_DRIFT",
-    message:
-      "The broadcast being edited changed on its own — something else (usually YouTube Studio) is creating broadcasts. Close Studio's stream page, or check which one you are about to start.",
+    message: `The broadcast being edited changed on its own — something else is creating broadcasts, usually YouTube Studio's Stream tab, which makes a public one on the key while it is open. Close it, ${cleanup}, and check which one you are about to start.`,
     ids: [previous.lastTargetId, target.id],
   };
 }
@@ -335,7 +340,9 @@ export class StateCache {
         health: "ok",
         healthMessage: null,
         lastRefreshedAt: new Date().toISOString(),
-        targetConflict: conflict ?? (first ? null : driftConflict(previous, target)),
+        targetConflict:
+          conflict ??
+          (first ? null : driftConflict(previous, target, this.store.get().liveEligibility.mode === "riding")),
         lastTargetId: target.id,
         air: this.airFrom(lists),
         // Read before this write lands, so it compares against the preset recorded so far.

@@ -42,17 +42,22 @@ export function mapYouTubeError(err: unknown): AppError {
     return new AppError("YOUTUBE_ERROR", typeof err === "string" ? scrubSecrets(err) : undefined);
   }
   const mapped = classifyYouTubeError(err);
-  // YouTube's errors[] rides along on whatever code the refusal maps to, so a caller reading the
-  // AppError later (the category retry) can still see what YouTube actually refused.
+  // YouTube's errors[] and the HTTP status ride along on whatever code the refusal maps to, so a
+  // caller reading the AppError later (the category retry, prepare's warnings) can still see what
+  // YouTube actually refused, and how.
   const raw = err as {
-    response?: { data?: { error?: { errors?: Array<{ reason?: unknown; location?: unknown }> } } };
+    code?: unknown;
+    status?: unknown;
+    response?: { status?: unknown; data?: { error?: { errors?: Array<{ reason?: unknown; location?: unknown }> } } };
   } | null;
   const youtubeErrors = (raw?.response?.data?.error?.errors ?? []).map((e) => ({
     reason: typeof e?.reason === "string" ? e.reason : "",
     location: typeof e?.location === "string" ? e.location : null,
   }));
-  if (youtubeErrors.length === 0) return mapped;
-  return new AppError(mapped.code, mapped.message, { reason: mapped.reason, youtubeErrors });
+  const status = Number(raw?.response?.status ?? raw?.status ?? raw?.code);
+  const httpStatus = Number.isInteger(status) && status >= 100 && status <= 599 ? status : null;
+  if (youtubeErrors.length === 0 && httpStatus === null) return mapped;
+  return new AppError(mapped.code, mapped.message, { reason: mapped.reason, youtubeErrors, status: httpStatus });
 }
 
 function classifyYouTubeError(err: unknown): AppError {

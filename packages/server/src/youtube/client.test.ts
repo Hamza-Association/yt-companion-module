@@ -39,6 +39,17 @@ describe("mapYouTubeError", () => {
     expect(mapYouTubeError(new Error("socket hang up")).youtubeErrors).toEqual([]);
   });
 
+  it("carries the HTTP status, wherever the client library put it, and null when there was none", () => {
+    // A caller deciding whether a refusal will repeat (prepare's warnings) reads the status after
+    // the call site mapped the error: 429 and 400 both map to YOUTUBE_ERROR.
+    expect(mapYouTubeError(ytError(429, ["rateLimitExceeded"])).status).toBe(429);
+    expect(mapYouTubeError({ status: 404, message: "Not Found" }).status).toBe(404);
+    expect(mapYouTubeError({ code: 400, message: "Bad Request" }).status).toBe(400);
+    expect(mapYouTubeError(ytError(403, ["liveStreamingNotEnabled"])).status).toBe(403);
+    expect(mapYouTubeError(new Error("socket hang up")).status).toBeNull();
+    expect(mapYouTubeError(Object.assign(new Error("refused"), { code: "ECONNREFUSED" })).status).toBeNull();
+  });
+
   it("maps a 403 quotaExceeded to YOUTUBE_QUOTA_EXCEEDED", () => {
     expect(mapYouTubeError(ytError(403, ["quotaExceeded"])).code).toBe("YOUTUBE_QUOTA_EXCEEDED");
   });

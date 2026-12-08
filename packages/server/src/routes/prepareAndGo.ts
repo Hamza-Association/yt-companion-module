@@ -170,6 +170,7 @@ async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
       askedPublic,
       nowMs: Date.now(),
       presetId: body.presetId ?? null,
+      riding: ctx.store.get().liveEligibility.mode === "riding",
     });
   } catch (err) {
     return failed(ctx, mapYouTubeError(err));

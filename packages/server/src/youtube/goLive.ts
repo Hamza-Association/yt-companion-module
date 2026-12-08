@@ -54,6 +54,11 @@ export interface GoInput {
   /** Whether this press, or its preset, chose public. The app-wide default does not count. */
   askedPublic: boolean;
   nowMs: number;
+  /**
+   * Riding mode: YouTube refuses this channel's broadcast creation, and may refuse its edits and
+   * deletes too, so the dashboard's Edit is off. A refusal's remedy then names Studio's Content page.
+   */
+  riding?: boolean;
   /** The press's preset, if it named one: preferred when choosing which parked broadcast to wake. */
   presetId?: string | null;
 }
@@ -111,7 +116,7 @@ export function decideGo(input: GoInput): GoDecision {
     return {
       kind: "refuse",
       reason: "public-leftover",
-      message: `Not going live: “${isolate(publicLeftover.title)}” is public, starts on its own, and is attached to the same key, and it is not a broadcast this app is using. YouTube decides which broadcast on a key airs, so starting OBS could put it on air publicly. Delete it on the Broadcasts page or make it private in Studio, then press again.`,
+      message: `Not going live: “${isolate(publicLeftover.title)}” is public, starts on its own, and is attached to the same key, and it is not a broadcast this app is using. YouTube decides which broadcast on a key airs, so starting OBS could put it on air publicly. ${input.riding ? "Make it private in YouTube Studio under Content (Live tab, Visibility), or delete it there" : "Delete it on the Broadcasts page, or make it private there with Edit"}, then press again.`,
     };
   }
 
