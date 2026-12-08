@@ -83,6 +83,10 @@ export const GUARD_EXEMPTIONS: ReadonlyArray<{ mount: string; why: string }> = [
     why: "The static API console page. The endpoints it calls are guarded on their own merits.",
   },
   {
+    mount: "/theme",
+    why: "The manual's and the console's shared stylesheet, script and fonts. Static, no account data, and the manual needs it to render when locked out.",
+  },
+  {
     mount: "/api/setup/oauth/callback",
     why:
       "Guarded — by requireConnectCallback(), which admits only an admin — but it refuses in the " +
