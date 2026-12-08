@@ -76,11 +76,20 @@ function fakeYt(ch: Channel): youtube_v3.Youtube {
         ch.inserts.push(params);
         if (ch.holdInsert) await ch.holdInsert;
         if (ch.insertError) throw ch.insertError;
-        return { data: { id: `new-${ch.inserts.length}`, ...(params.requestBody ?? {}) } };
+        const made = { id: `new-${ch.inserts.length}`, ...(params.requestBody ?? {}) };
+        if (ch.applyUpdates) {
+          ch.upcoming.push({ ...made, status: { ...made.status, lifeCycleStatus: "ready" } });
+        }
+        return { data: made };
       },
       bind: async (params: any) => {
         ch.binds.push(params);
         if (ch.bindError) throw ch.bindError;
+        if (ch.applyUpdates) {
+          ch.upcoming = ch.upcoming.map((b) =>
+            b.id === params.id ? { ...b, contentDetails: { ...b.contentDetails, boundStreamId: params.streamId } } : b,
+          );
+        }
         return { data: { id: params.id } };
       },
       delete: async () => {
@@ -135,15 +144,17 @@ let close: (() => Promise<void>) | null = null;
 
 let logged: ReturnType<typeof vi.fn>;
 let audited: ReturnType<typeof vi.fn>;
+let refreshed: ReturnType<typeof vi.fn>;
 
 async function mount(ch: Channel) {
   logged = vi.fn();
   audited = vi.fn();
+  refreshed = vi.fn(async () => {});
   const ctx = {
     yt: fakeYt(ch),
     store,
     logger: { push: logged },
-    cache: { refresh: vi.fn(async () => {}) },
+    cache: { refresh: refreshed },
     audit: { record: vi.fn(async () => {}) },
     quota: { snapshot: () => ({ used: 0 }) },
   } as unknown as AppContext;
@@ -395,6 +406,14 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date(iso));
     };
+    /** Ours on the key that would start when OBS does: never more than one after a press. */
+    const startingOnTheirOwn = (ch: Channel) =>
+      ch.upcoming.filter(
+        (b) =>
+          b.contentDetails?.boundStreamId === KEY &&
+          b.contentDetails?.enableAutoStart === true &&
+          store.get().preparedBroadcasts.some((r) => r.id === b.id),
+      );
     const parkUpdates = (ch: Channel) =>
       ch.updates.filter((u) => u.requestBody.id === "sun" && u.requestBody.contentDetails?.enableAutoStart === false);
 
@@ -494,10 +513,32 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       expect(ch.updates).toHaveLength(0);
     });
 
-    it("answers failed when the set-aside is refused after tonight's is made: OBS not started, tonight's kept", async () => {
+    it("refuses before making anything when YouTube will not let Sunday's setup change", async () => {
+      // Checked first: had tonight's been made, it and Sunday's would both start when OBS does.
       at(FRIDAY_PRESS);
       await oursSunday();
-      const ch = channel({ upcoming: [sunday()], updateError: { response: { status: 500 } } });
+      const ch = channel({
+        upcoming: [sunday({ status: { lifeCycleStatus: "testing", privacyStatus: "unlisted" } })],
+        applyUpdates: true,
+      });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(409);
+      expect(body.go.state).toBe("refused");
+      expect(body.go.message).toBe(
+        "Not going live: “⁨Sunday tafsir⁩” (Sun 13 Dec 17:00 UTC) starts on its own when OBS does, and YouTube will not change its setup now. The encoder is bound and previewing, so YouTube has already committed the setup. Stop the encoder to change it. Then press again.",
+      );
+      expect(ch.inserts).toHaveLength(0);
+      expect(ch.updates).toHaveLength(0);
+      expect(startingOnTheirOwn(ch).map((b) => b.id)).toEqual(["sun"]);
+    });
+
+    it("turns tonight's auto-start off too when Sunday's set-aside fails after the insert, so two cannot air", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const ch = channel({ upcoming: [sunday()], applyUpdates: true, updateErrorFor: "sun" });
       const url = await mount(ch);
 
       const { status, body } = await press(url);
@@ -506,28 +547,39 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       // Anything but ready leaves OBS alone (the Companion group's If).
       expect(body.go.state).toBe("failed");
       expect(body.go.message).toBe(
-        "Not going live: “⁨Sunday tafsir⁩” (Sun 13 Dec 17:00 UTC) could air instead, and its auto-start could not be turned off. Untick Start when the encoder starts on it on the Broadcasts page, then press again. Tonight's “⁨Friday night⁩” is made and on the key, and pressing again uses it.",
+        "Not going live: “⁨Sunday tafsir⁩” (Sun 13 Dec 17:00 UTC) could air instead, and its auto-start could not be turned off. Tonight's “⁨Friday night⁩” was made with its auto-start off too, so nothing will air until this is fixed. Untick Start when the encoder starts on “⁨Sunday tafsir⁩” on the Broadcasts page, then press again.",
       );
-      // Made and bound, and left as it is: unlisted, on the books, never deleted (the fake's
-      // delete throws).
-      expect(body.go.broadcast).toMatchObject({ id: "new-1" });
       expect(ch.inserts).toHaveLength(1);
-      expect(ch.binds).toHaveLength(1);
-      expect(store.get().preparedBroadcasts.map((p) => p.id)).toContain("new-1");
+      // Kept, never deleted (the fake's delete throws), and not starting on its own.
+      expect(ch.upcoming.find((b) => b.id === "new-1")?.contentDetails?.enableAutoStart).toBe(false);
+      expect(ch.upcoming.find((b) => b.id === "new-1")?.status?.privacyStatus).toBe("unlisted");
+      expect(startingOnTheirOwn(ch).length).toBeLessThanOrEqual(1);
     });
 
-    it("answers failed, writing nothing to Sunday's, when YouTube has its setup locked", async () => {
+    it("says do not start OBS when neither auto-start can be turned off", async () => {
       at(FRIDAY_PRESS);
       await oursSunday();
-      const ch = channel({ upcoming: [sunday({ status: { lifeCycleStatus: "testing", privacyStatus: "unlisted" } })] });
+      const ch = channel({ upcoming: [sunday()], applyUpdates: true, updateError: { response: { status: 500 } } });
       const url = await mount(ch);
 
-      const { status, body } = await press(url);
+      const { body } = await press(url);
 
-      expect(status).toBe(409);
       expect(body.go.state).toBe("failed");
-      expect(body.go.message).toContain("Sunday tafsir");
-      expect(ch.updates).toHaveLength(0);
+      expect(body.go.message).toBe(
+        "Not going live: “⁨Sunday tafsir⁩” (Sun 13 Dec 17:00 UTC) could air instead, and its auto-start could not be turned off. Tonight's “⁨Friday night⁩” was made and also starts on its own, so do not start OBS. On the Broadcasts page, untick Start when the encoder starts on one of them, then press again.",
+      );
+    });
+
+    it("audits a failed press that made a broadcast, with that broadcast as target", async () => {
+      at(FRIDAY_PRESS);
+      const ch = channel({ bindError: { response: { status: 500 } } });
+      const url = await mount(ch);
+
+      const { body } = await press(url);
+
+      expect(body.go.state).toBe("failed");
+      await vi.waitFor(() => expect(audited).toHaveBeenCalled());
+      expect(audited.mock.calls[0][0]).toMatchObject({ action: "did not go live; made a broadcast", target: "new-1" });
     });
 
     it("keeps the note and says did not go live when one was set aside before another failed", async () => {
@@ -540,7 +592,7 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
         id: "sun-2",
         snippet: { title: "Next Sunday", scheduledStartTime: "2026-12-20T17:00:00Z" },
       });
-      const ch = channel({ upcoming: [sunday(), nextSunday], updateErrorFor: "sun-2" });
+      const ch = channel({ upcoming: [sunday(), nextSunday], applyUpdates: true, updateErrorFor: "sun-2" });
       const url = await mount(ch);
 
       const { body } = await press(url);
@@ -548,10 +600,15 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       expect(body.go.state).toBe("failed");
       expect(body.go.message).toContain("“⁨Next Sunday⁩” (Sun 20 Dec 17:00 UTC) could air instead");
       expect(body.go.message).toContain("Set aside “⁨Sunday tafsir⁩” (Sun 13 Dec 17:00 UTC): auto-start off, link kept.");
+      expect(startingOnTheirOwn(ch).map((b) => b.id)).toEqual(["sun-2"]);
+      // The feed says what was set aside before the press stopped, and the rail is refreshed.
+      const entries = logged.mock.calls.map(([e]) => e as { message: string });
+      expect(entries.some((e) => e.message.startsWith("Prepare and go stopped after setting aside “⁨Sunday tafsir⁩”"))).toBe(true);
+      expect(refreshed).toHaveBeenCalledWith({ force: true });
       await vi.waitFor(() => expect(audited).toHaveBeenCalled());
       expect(audited.mock.calls[0][0]).toMatchObject({
-        action: "did not go live; set aside a broadcast prepared for later",
-        target: "sun",
+        action: "did not go live; made a broadcast and set aside a broadcast prepared for later",
+        target: "new-1, sun",
       });
     });
 

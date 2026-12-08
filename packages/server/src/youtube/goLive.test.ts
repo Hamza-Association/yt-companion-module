@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { youtube_v3 } from "googleapis";
 import type { PreparedBroadcast } from "@app/shared";
+import { RETIRE_GRACE_MS } from "@app/shared";
 import { decideGo, FRESH_RECORD_MS, WAKE_WINDOW_MS } from "./goLive.js";
 
 /**
@@ -404,47 +405,33 @@ describe("decideGo", () => {
       expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "sun" }, park: [] });
     });
 
-    describe("a press naming the broadcast's own preset", () => {
-      // 13:30 on Sunday: 3.5 h before Sunday's 17:00, past the wake window, inside the 12 h one.
+    it("sets aside its own show's broadcast on a press 3.5 h early, and makes a new one: the accepted cost", () => {
+      // Option (a) as approved in #80: "If Sunday's press comes more than 3 h before its start, it
+      // makes a new broadcast and Sunday's link goes dead." The preset does not change that.
       const EARLY_SUNDAY = Date.parse("2026-12-13T13:30:00Z");
-      const sundayRecord = record("sun", { presetId: "sunday" });
-
-      it("reuses its own broadcast 3.5 h ahead rather than set it aside and kill the shared link", () => {
-        const decision = decideGo({ ...base, nowMs: EARLY_SUNDAY, presetId: "sunday", upcoming: [sunday], records: [sundayRecord] });
-        expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "sun" }, park: [] });
-        expect(Date.parse(SUNDAY_START) - EARLY_SUNDAY).toBeGreaterThan(WAKE_WINDOW_MS);
+      const decision = decideGo({
+        ...base,
+        nowMs: EARLY_SUNDAY,
+        presetId: "sunday",
+        upcoming: [sunday],
+        records: [record("sun", { presetId: "sunday" })],
       });
-
-      it("still sets aside next week's broadcast from the same preset, days off", () => {
-        // Weekly shows share a preset, so the preset alone does not make it tonight's.
-        const nextSunday = at("sun-2", "Sunday tafsir", "2026-12-20T17:00:00Z");
-        const decision = decideGo({
-          ...base,
-          nowMs: EARLY_SUNDAY,
-          presetId: "sunday",
-          upcoming: [nextSunday],
-          records: [record("sun-2", { presetId: "sunday" })],
-        });
-        expect(decision).toMatchObject({ kind: "insert", park: [{ id: "sun-2" }] });
-      });
-
-      it("sets aside a broadcast 3.5 h ahead made from a different preset", () => {
-        const decision = decideGo({ ...base, nowMs: EARLY_SUNDAY, presetId: "friday", upcoming: [sunday], records: [sundayRecord] });
-        expect(decision).toMatchObject({ kind: "insert", park: parkSunday });
-      });
-
-      it("sets aside everything far off for a press that names no preset, as before", () => {
-        const decision = decideGo({ ...base, nowMs: EARLY_SUNDAY, presetId: null, upcoming: [sunday], records: [sundayRecord] });
-        expect(decision).toMatchObject({ kind: "insert", park: parkSunday });
-      });
+      expect(decision).toMatchObject({ kind: "insert", park: parkSunday });
+      expect(Date.parse(SUNDAY_START) - EARLY_SUNDAY).toBeGreaterThan(WAKE_WINDOW_MS);
     });
 
-    it("reuses an overdue broadcast of ours as before: only a start ahead counts as far off", () => {
-      // A late show, or one prepared for "now" hours ago: still tonight's, not another show's.
-      const overdue = at("late", "Late show", "2026-12-11T13:00:00Z");
-      const decision = decideGo({ ...friBase, upcoming: [overdue], records: [record("late")] });
+    it("reuses one of ours 4 h late, as before: a late show is still tonight's", () => {
+      const late = at("late", "Late show", "2026-12-11T14:55:00Z");
+      const decision = decideGo({ ...friBase, upcoming: [late], records: [record("late")] });
       expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "late" }, park: [] });
-      expect(FRIDAY_PRESS - Date.parse("2026-12-11T13:00:00Z")).toBeGreaterThan(WAKE_WINDOW_MS);
+      expect(FRIDAY_PRESS - Date.parse("2026-12-11T14:55:00Z")).toBeGreaterThan(WAKE_WINDOW_MS);
+    });
+
+    it("sets aside last Sunday's never-aired broadcast on Friday: overdue past the 12 h grace is far off", () => {
+      const lastSunday = at("last-sun", "Sunday tafsir", "2026-12-06T17:00:00Z");
+      const decision = decideGo({ ...friBase, upcoming: [lastSunday], records: [record("last-sun")] });
+      expect(decision).toMatchObject({ kind: "insert", park: [{ id: "last-sun" }] });
+      expect(FRIDAY_PRESS - Date.parse("2026-12-06T17:00:00Z")).toBeGreaterThan(RETIRE_GRACE_MS);
     });
   });
 
