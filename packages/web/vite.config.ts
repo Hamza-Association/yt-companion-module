@@ -6,8 +6,9 @@ import { defineConfig } from "vite";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// Dev server proxies /api, /docs and /guide to the Express backend: :8080 unless API_ORIGIN names
-// another (e.g. API_ORIGIN=http://localhost:18081 for the fake-YouTube dev server).
+// Dev server proxies /api, /docs, /guide and /theme (the doc sites' shared look) to the Express
+// backend: :8080 unless API_ORIGIN names another (e.g. API_ORIGIN=http://localhost:18081 for the
+// fake-YouTube dev server).
 const api = process.env.API_ORIGIN ?? "http://localhost:8080";
 const ws = api.replace(/^http/, "ws");
 
@@ -28,6 +29,7 @@ export default defineConfig({
       "/api": api,
       "/docs": api,
       "/guide": api,
+      "/theme": api,
     },
   },
   build: {

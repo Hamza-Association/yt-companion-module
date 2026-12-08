@@ -1,5 +1,6 @@
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from "express";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import type { AppContext } from "./routes/context.js";
 import { actionRouter } from "./routes/action.js";
@@ -81,6 +82,10 @@ export const GUARD_EXEMPTIONS: ReadonlyArray<{ mount: string; why: string }> = [
   {
     mount: "/docs",
     why: "The static API console page. The endpoints it calls are guarded on their own merits.",
+  },
+  {
+    mount: "/theme",
+    why: "The manual's and the console's shared stylesheet, script and fonts. Static, no account data, and the manual needs it to render when locked out.",
   },
   {
     mount: "/api/setup/oauth/callback",
@@ -194,9 +199,10 @@ export const ADMIN_ONLY: ReadonlyArray<{ mount: string; why: string }> = [
 /**
  * Mounts the cross-site guard (see auth/crossSite.ts).
  *
- * Called **before** the audit trail, which is otherwise first: a refused request must cost a
- * counter and nothing else. A hostile page can repeat one as fast as it likes, and behind the
- * trail each would be a line in `audit.log`.
+ * Called **first**, before the body parser and the audit trail: a refused request must cost a
+ * look at its headers and a counter, and nothing else. A hostile page can repeat one as fast as
+ * it likes; behind the parser each would have its body read, and behind the trail each would be
+ * a line in `audit.log`.
  *
  * At the root, like the trail, so it stays out of the route table the guard audit walks — it is
  * middleware, not an endpoint, and it filters to state-changing `/api/` requests itself.
@@ -396,29 +402,78 @@ export function mountWebApp(app: Express, webDist: string): void {
  *
  * Mounted **last**, after every route and the dashboard catch-all, which is where express looks
  * for an error handler. The status code is kept as the failing middleware set it (400 for a body
- * that does not parse, 413 for one that is too large), so only the body changes.
+ * that does not parse, 413 for one that is too large, 404 for a file that is not there), so only
+ * the body changes.
+ *
+ * A 4xx is the client's: INVALID_REQUEST (FORBIDDEN or UNAUTHENTICATED where the status says
+ * so), with the error's own message when it is marked safe to show, and nothing logged. A 5xx is
+ * this server failing: SERVER_ERROR with no detail in the body, and the error in the log. And only
+ * the API answers in JSON — off it the caller is a browser loading a page, such as `/` with the
+ * dashboard build missing, so it gets the status line in plain text.
  */
 export function mountErrorHandler(app: Express): void {
-  const handler: ErrorRequestHandler = (err: unknown, _req, res, next) => {
+  const handler: ErrorRequestHandler = (err: unknown, req, res, next) => {
     // Once the response has started there is nothing left to rewrite; express's own handler
     // closes the connection, which is the documented thing to do here.
     if (res.headersSent) {
       next(err);
       return;
     }
-    const { status, type } = (err ?? {}) as { status?: unknown; type?: unknown };
-    if (typeof status === "number" && status >= 400 && status < 500) {
-      const message =
-        type === "entity.parse.failed"
-          ? "The request body is not valid JSON."
-          : type === "entity.too.large"
-            ? "The request body is too large."
-            : undefined;
-      res.status(status).json(toErrorBody(new AppError("INVALID_REQUEST", message)));
+    const status = errorStatus(err);
+    if (status >= 500) console.error("[server] request failed:", err);
+    if (!API_PATH.test(req.originalUrl)) {
+      res.status(status).type("text/plain").send(http.STATUS_CODES[status] ?? "Error");
       return;
     }
-    console.error("[server] request failed:", err);
-    res.status(500).json(toErrorBody(new AppError("SERVER_ERROR")));
+    res
+      .status(status)
+      .json(toErrorBody(status >= 500 ? new AppError("SERVER_ERROR") : clientError(err, status)));
   };
   app.use(handler);
+}
+
+/**
+ * `/api`, `/api/…` and `/api?…` — not a page whose path merely starts the same, like `/apiary`.
+ * Case-insensitive, as express routes: `/API/x` reaches the `/api/x` handler, so it answers alike.
+ */
+const API_PATH = /^\/api(\/|$|\?)/i;
+
+/** What a client error passed to `next()` says: see {@link mountErrorHandler}. */
+function clientError(err: unknown, status: number): AppError {
+  const { type, expose, message } = (err ?? {}) as {
+    type?: unknown;
+    expose?: unknown;
+    message?: unknown;
+  };
+  if (status === 401) return new AppError("UNAUTHENTICATED");
+  if (status === 403) return new AppError("FORBIDDEN");
+  // http-errors (and so the body parser and express's router) set `expose` on a 4xx whose message
+  // is written for the client. Anything else may quote a path or a stack, so it gets the status line.
+  const safe = expose === true && typeof message === "string" && message ? message : undefined;
+  const curated = typeof type === "string" ? BODY_PARSER_REFUSALS.get(type) : undefined;
+  return new AppError("INVALID_REQUEST", curated ?? safe ?? http.STATUS_CODES[status]);
+}
+
+/**
+ * Plainer words for the body parser's commonest refusals (types from its README, "Errors"). The
+ * rest keep the parser's own message, which it marks safe to show. Its 500s are not refusals:
+ * they are answered as this server's failure like any other 5xx.
+ */
+const BODY_PARSER_REFUSALS = new Map<string, string>([
+  ["entity.parse.failed", "The request body is not valid JSON."],
+  ["entity.too.large", "The request body is too large."],
+  ["encoding.unsupported", "The request body's content encoding is not supported."],
+  ["charset.unsupported", "The request body's character set is not supported."],
+]);
+
+/**
+ * The status an error carries (`status` or `statusCode`, as http-errors sets both), else 500. Each
+ * is judged on its own, so a `status` that is no error status cannot hide a valid `statusCode`.
+ */
+function errorStatus(err: unknown): number {
+  const { status, statusCode } = (err ?? {}) as { status?: unknown; statusCode?: unknown };
+  for (const given of [status, statusCode]) {
+    if (typeof given === "number" && Number.isInteger(given) && given >= 400 && given <= 599) return given;
+  }
+  return 500;
 }

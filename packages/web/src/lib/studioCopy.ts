@@ -1,4 +1,4 @@
-import type { LiveEligibility } from "@app/shared";
+import { STREAM_TAB_WARNING_RIDING, type LiveEligibility } from "@app/shared";
 
 /**
  * The dashboard's own copy about YouTube Studio, under PR #83's rule: opening Studio's Stream tab
@@ -13,15 +13,14 @@ import type { LiveEligibility } from "@app/shared";
  * a video or makes it private without the Stream tab — #83's riding wording, word for word.
  */
 
-/** #83's riding warning, word for word. */
-export const STREAM_TAB_WARNING =
-  "Opening Studio's Stream tab creates a public broadcast on the encoder's key. If that happens, make it private or delete it in YouTube Studio under Content.";
+/** #83's riding warning, from the shared glossary so the two cannot drift. */
+export const STREAM_TAB_WARNING = STREAM_TAB_WARNING_RIDING;
 
 /**
  * Where in Studio to make a broadcast when this app may not: Manage → Schedule stream, never the
  * Stream tab, with the warning in the same breath.
  */
-export const SCHEDULE_IN_STUDIO = `Schedule it in YouTube Studio (Manage tab, Schedule stream) with the privacy you want. ${STREAM_TAB_WARNING}`;
+export const SCHEDULE_IN_STUDIO = `Schedule it in YouTube Studio (Live Control Room, Manage tab, Schedule stream) with the privacy you want. ${STREAM_TAB_WARNING}`;
 
 /**
  * Whether YouTube refuses this app's Edit and Delete as well as creating broadcasts. YouTube's live

@@ -21,6 +21,7 @@ const view: BroadcastEditView = {
   lifeCycleStatus: "ready",
   boundStreamId: "s1",
   category: "22",
+  categoryNote: null,
   enableAutoStart: true,
   enableAutoStop: true,
   enableDvr: true,

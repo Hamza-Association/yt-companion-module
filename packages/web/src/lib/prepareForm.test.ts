@@ -157,7 +157,7 @@ describe("openingText", () => {
     expect(openingText({ apiKnown: true, apiEnabled: false, riding: false })).toBe(OPENING.paused);
     expect(openingText({ apiKnown: true, apiEnabled: true, riding: false })).toBe(OPENING.ready);
     expect(OPENING.riding).toBe(
-      "YouTube won't let this channel create broadcasts, so you can't prepare one here. Schedule it in YouTube Studio (Manage tab, Schedule stream) with the privacy you want. Opening Studio's Stream tab creates a public broadcast on the encoder's key. If that happens, make it private or delete it in YouTube Studio under Content.",
+      "YouTube won't let this channel create broadcasts, so you can't prepare one here. Schedule it in YouTube Studio (Live Control Room, Manage tab, Schedule stream) with the privacy you want. Opening Studio's Stream tab creates a public broadcast on the encoder's key; make it private or delete it afterwards in YouTube Studio under Content.",
     );
     expect(OPENING.paused).toBe("The YouTube API is paused. Turn it on to create a broadcast.");
   });

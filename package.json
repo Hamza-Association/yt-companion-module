@@ -43,6 +43,7 @@
     "companion:bump": "node companion-module/scripts/bump-version.mjs",
     "companion:package": "npm --prefix companion-module install && npm --prefix companion-module run package",
     "changelog": "node scripts/changelog.mjs",
+    "docs:theme": "node scripts/docs-theme.mjs",
     "smoke": "node scripts/smoke.mjs",
     "preflight": "node scripts/preflight.mjs"
   },

@@ -148,6 +148,35 @@ describe("numeric settings", () => {
     expect(config.quotaLimit).toBe(50_000);
   });
 
+  it("honours the longest interval a timer can wait", () => {
+    // setTimeout holds a signed 32-bit millisecond count: 2147483 s is the last whole second in it.
+    process.env.REFRESH_INTERVAL_SECONDS = "2147483";
+    expect(loadConfig().refreshIntervalMs).toBe(2_147_483_000);
+  });
+
+  it("falls back for an interval past what a timer can wait, rather than polling every millisecond", () => {
+    // Past 2^31-1 ms setTimeout fires after 1 ms instead: a "once a month" poll became a loop
+    // spending the day's quota.
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    process.env.REFRESH_INTERVAL_SECONDS = "2147484";
+    expect(loadConfig().refreshIntervalMs).toBe(60_000);
+    expect(warned).toHaveBeenCalledTimes(1);
+    expect(String(warned.mock.calls[0]?.[0])).toMatch(/REFRESH_INTERVAL_SECONDS.*2147483/);
+  });
+
+  it.each(["1.5", "15s", "1e5"])("refuses the part-number %s instead of reading it as another one", (value) => {
+    // parseInt read these as 1, 15 and 1 — a value nobody typed.
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    process.env.REFRESH_INTERVAL_SECONDS = value;
+    process.env.HEALTH_FAILURE_THRESHOLD = value;
+    process.env.YT_QUOTA_LIMIT = value;
+    const config = loadConfig();
+    expect(config.refreshIntervalMs).toBe(60_000);
+    expect(config.healthFailureThreshold).toBe(3);
+    expect(config.quotaLimit).toBe(10_000);
+    expect(warned).toHaveBeenCalledTimes(3);
+  });
+
   it.each(["0", "-5", "soon"])("falls back to the default for %s, and warns", (value) => {
     const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
     process.env.REFRESH_INTERVAL_SECONDS = value;

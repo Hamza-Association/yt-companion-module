@@ -3,42 +3,79 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Control Surface · YouTube Live Middleware API</title>
+<meta name="color-scheme" content="light dark" />
+<title>API console · YouTube Live Middleware API</title>
+<script src="../theme/shell.js"></script>
+<link rel="stylesheet" href="../theme/tokens.css" />
+<link rel="stylesheet" href="../theme/shell.css" />
 <link rel="stylesheet" href="./assets/console.css" />
 </head>
 <body>
-  <header class="master">
-    <div class="master__bar">
-      <div class="brand"><b>◉</b> LIVE&nbsp;METADATA&nbsp;CONTROL <span class="brand__sub">/ control surface</span></div>
+<a class="skip" href="#content">Skip to content</a>
+<div class="shell">
+  <aside class="sidebar" id="sidebar" aria-label="API console">
+    <div class="sidebar__head">
+      <a class="brand" href="./index.html">
+        <span class="brand__mark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg></span>
+        <span class="brand__text">
+          <span class="brand__name">Broadcast Control</span>
+          <span class="brand__sub">API console</span>
+        </span>
+      </a>
     </div>
-
-    <div class="tally" id="tally" aria-label="Live stream state">
-      <div class="lamp" id="lamp-air"><span class="lamp__led"></span><span class="lamp__txt"><span class="lamp__k">Broadcast</span><span class="lamp__v" id="v-air">—</span></span></div>
-      <div class="lamp" id="lamp-health"><span class="lamp__led"></span><span class="lamp__txt"><span class="lamp__k">Health</span><span class="lamp__v" id="v-health">unknown</span></span></div>
-      <div class="lamp" id="lamp-busy"><span class="lamp__led"></span><span class="lamp__txt"><span class="lamp__k">Runner</span><span class="lamp__v" id="v-busy">—</span></span></div>
-      <div class="lamp" id="lamp-title"><span class="lamp__led is-off"></span><span class="lamp__txt"><span class="lamp__k">On&nbsp;screen</span><span class="lamp__v" id="v-title">—</span></span></div>
-      <div class="lamp" id="lamp-quota"><span class="lamp__led"></span><span class="lamp__txt"><span class="lamp__k">Quota</span><span class="lamp__v" id="v-quota">—</span></span></div>
-    </div>
-
-    <div class="patch">
-      <div class="field">
-        <label for="base">Base URL</label>
-        <input id="base" spellcheck="false" autocomplete="off" />
-      </div>
-      <button class="btn" id="ping">Ping health</button>
-    </div>
-  </header>
-
-  <main class="wrap">
+    <!-- Rendered by assets/console.js from assets/buses.js. -->
     <nav class="rail" id="rail" aria-label="Endpoint index"></nav>
-    <div id="buses"></div>
-  </main>
+    <div class="side-group side-group--end">
+      <p class="side-label">This app</p>
+      <ul class="side-list">
+        <li><a class="side-link side-link--sm" href="/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg><span>Dashboard</span></a></li>
+        <li><a class="side-link side-link--sm" href="/guide/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg><span>Operator manual</span></a></li>
+      </ul>
+    </div>
+  </aside>
+  <div class="sidebar-scrim" aria-hidden="true"></div>
+  <div class="inset">
+    <header class="bar">
+      <button type="button" class="btn btn--ghost btn--icon btn--sm" data-sidebar-toggle aria-controls="sidebar" aria-label="Endpoint index"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+      <span class="bar__sep" aria-hidden="true"></span>
+      <h1 class="bar__title">API console</h1>
+      <span class="badge badge--muted" id="tally" aria-live="polite"><span class="badge__dot" aria-hidden="true"></span><span id="tally-word">Waiting…</span></span>
+      <div class="bar__end menu-anchor">
+        <button type="button" class="btn btn--outline btn--sm status-toggle" data-status-toggle aria-controls="status" aria-expanded="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>Status</button>
+        <button type="button" class="btn btn--ghost btn--icon" data-theme-toggle aria-label="Appearance"><span class="only-light"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span><span class="only-dark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span></button>
+      </div>
+    </header>
 
-  <footer class="foot">
-    All action endpoints return <code>HTTP 200</code> with <code>success</code>/<code>error</code> in the body (PRD §7).
-    The tally strip and this tester talk to whatever <code>Base URL</code> is set above — by default, this server.
-    Feedback reads are served from cache (zero YouTube quota); “live” strips spend quota on a real API call.
-  </footer>
+    <div class="layout">
+      <aside class="status-panel" id="status" aria-labelledby="status-title">
+        <h2 class="status-panel__title" id="status-title">Status</h2>
+        <dl class="status-panel__grid" aria-label="What the server reports">
+          <div class="lamp" id="lamp-air"><dt>On air</dt><dd id="v-air">—</dd></div>
+          <div class="lamp" id="lamp-health"><dt>Health</dt><dd id="v-health">Unknown</dd></div>
+          <div class="lamp" id="lamp-busy"><dt>Pipeline</dt><dd id="v-busy">—</dd></div>
+          <div class="lamp" id="lamp-quota"><dt>Quota today</dt><dd id="v-quota">—</dd></div>
+          <div class="lamp lamp--wide" id="lamp-title"><dt>Title</dt><dd id="v-title" dir="auto">—</dd></div>
+        </dl>
+        <div class="status-panel__base">
+          <label class="label" for="base">Base URL</label>
+          <input class="input" id="base" spellcheck="false" autocomplete="off" />
+          <p class="hint">Requests and this panel go to this server unless you change it.</p>
+          <button type="button" class="btn btn--outline" id="ping">Read status now</button>
+        </div>
+      </aside>
+
+      <main class="page" id="content">
+        <div id="buses"></div>
+        <footer class="foot">
+          Actions answer <code>HTTP 200</code> with <code>success</code> or <code>error</code> in the body; only the
+          guards answer 401, 403 or 415. Requests go to the Base URL in Status, which is this server unless you change
+          it. Endpoints marked <em>Cached</em> read the app's own copy and cost no quota; <em>Costs quota</em> means a
+          real YouTube call.
+        </footer>
+      </main>
+    </div>
+  </div>
+</div>
 
 <script src="./assets/buses.js"></script>
 <script src="./assets/console.js"></script>

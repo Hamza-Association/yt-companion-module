@@ -12,8 +12,9 @@ import type {
  * re-writing it, so "degraded" reads the same everywhere and can never drift.
  *
  * This module is the health-state slice of that glossary. Keep the `meaning` text in lockstep with
- * the guide's health table (packages/server/public/guide/api.html, §07); the guide is static HTML and
- * can't import this at runtime, so the two are aligned by hand and this map is the authority.
+ * the guide's health table (packages/server/public/guide/api.html, "Feedback endpoints" →
+ * GET /api/feedback/health); the guide is static HTML and can't import this at runtime, so the
+ * two are aligned by hand and this map is the authority.
  */
 
 /** Which affordance a degraded/offline/auth_error state routes the operator to for a fix. */
@@ -60,6 +61,25 @@ export const BROADCAST_STATE = {
 export function describeBroadcastState(status: BroadcastStatusFlags): BroadcastState {
   return status.isLive ? BROADCAST_STATE.live : BROADCAST_STATE.idle;
 }
+
+/**
+ * Said wherever copy sends an operator into YouTube Studio by a way that can pass through its
+ * Stream tab: opening that tab creates a public, auto-start broadcast on the encoder's key (PRD-18,
+ * Test 4 round 2). Creating a stream key, ending a broadcast, binding a key and scheduling all go
+ * through Live Control Room, which YouTube's help does not say avoids the tab. The cleanup it
+ * names works in riding mode too: Studio's Content page deletes a video without the Stream tab
+ * (YouTube Help, "Replace or delete your video").
+ */
+export const STREAM_TAB_WARNING =
+  "Opening Studio's Stream tab creates a public broadcast on the encoder's key; delete it afterwards, on the Broadcasts page or in YouTube Studio under Content.";
+
+/**
+ * The same warning for riding mode, where YouTube may refuse this app's deletes as well as its
+ * creates (its errors page lists two of the three riding reasons on liveBroadcasts.delete), so the
+ * only cleanup named is Studio's Content page.
+ */
+export const STREAM_TAB_WARNING_RIDING =
+  "Opening Studio's Stream tab creates a public broadcast on the encoder's key; make it private or delete it afterwards in YouTube Studio under Content.";
 
 /**
  * The action slice of the glossary: the operator actions PRD-07 §2 (#10) enumerates — apply a
@@ -133,13 +153,14 @@ export const TARGET_CONFLICT_GLOSSARY: Record<TargetConflict["code"], TargetConf
   },
   MULTIPLE_UPCOMING: {
     label: "More than one broadcast is waiting",
-    // Never "in YouTube Studio": PRD-18 measured that opening Studio's Stream tab mints a public
-    // broadcast on the key, which is the very stray this asks the operator to clear.
-    remedy: "Delete the ones you are not starting on the Broadcasts page, then re-check.",
+    // One sentence for both modes: the banner that shows it does not know the mode, and riding
+    // mode may refuse this app's deletes (two of the three riding reasons are listed on
+    // liveBroadcasts.delete).
+    remedy: "Delete the extra ones on the Broadcasts page (or, while riding along, in YouTube Studio under Content), then re-check.",
   },
   TARGET_DRIFT: {
     label: "The broadcast being edited changed on its own",
-    remedy: "Close Studio's Stream tab so it stops making broadcasts, then re-check.",
+    remedy: "Close Studio's Stream tab, delete the broadcast it made on the Broadcasts page (or, while riding along, in YouTube Studio under Content), then re-check.",
   },
   PINNED_TARGET_GONE: {
     label: "The broadcast you pinned no longer exists",
@@ -197,7 +218,7 @@ export const INGESTION_GLOSSARY: Record<IngestionState, IngestionTerm> = {
     label: "Not known",
     meaning: "YouTube hasn't said what it sees on this key yet.",
     keyColor: "Grey",
-    remedy: "Check again in a moment.",
+    remedy: "Re-check. If it stays, check that OBS is sending.",
   },
 };
 
@@ -427,7 +448,11 @@ export const LIVE_ELIGIBILITY_GLOSSARY: Record<LiveEligibilityMode, LiveEligibil
   riding: {
     label: "Riding along",
     meaning: "YouTube won't let this channel create broadcasts. That is YouTube's choice, not a sign-in fault.",
-    remedy: "Create the broadcast in YouTube Studio. Everything else here still works.",
+    remedy:
+      // Riding mode may also refuse this app's edits and deletes (YouTube lists two of the three
+      // riding reasons on liveBroadcasts.update and .delete too), so the cleanup here is Studio's
+      // Content page, not the Broadcasts page.
+      `Schedule the broadcast in YouTube Studio (Live Control Room, Manage tab, Schedule stream) with the privacy you want. ${STREAM_TAB_WARNING_RIDING} Everything else here still works.`,
   },
 };
 
@@ -471,13 +496,14 @@ export const PREPARED_GLOSSARY: Record<PreparedState, PreparedTerm> = {
     label: "Prepared, not bound",
     meaning: "The broadcast and its link exist, but it has no stream key, so nothing the encoder sends reaches it.",
     keyColor: "Yellow",
-    remedy:
-      "Set its key with Edit on the Broadcasts page, or delete it and prepare again. Don't prepare a second one: that makes two links.",
+    // Edit makes the same bind call, so when YouTube refused the bind (or refuses this channel's
+    // live requests: riding along) Edit is refused the same way and Studio is the route.
+    remedy: `Set its key with Edit on the Broadcasts page. If YouTube refused the key or this app is riding along, set it in YouTube Studio instead (Live Control Room, Manage tab, then this broadcast). ${STREAM_TAB_WARNING} Or delete it on the Broadcasts page and prepare again. Don't prepare a second one: that makes two links.`,
   },
   none: {
     label: "Nothing prepared",
     meaning: "No broadcast is prepared for the next show.",
     keyColor: "Grey",
-    remedy: "Prepare one on the Schedule page.",
+    remedy: "Prepare one on the Schedule page, or carry on: the app also follows a broadcast made elsewhere.",
   },
 };

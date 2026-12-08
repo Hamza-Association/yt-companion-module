@@ -10,16 +10,15 @@ const stale: Liveness = { kind: "stale", receivedAt: T };
 
 const state = (health: string, refreshedAt: string | null = null) =>
   ({ health, air: { state: "will-air", label: "Will air", refreshedAt } }) as unknown as DashboardState;
-/** A state from before PR #80: no `air.refreshedAt` at all, only the state's own last refresh. */
-const before80 = (health: string, lastRefreshedAt: string | null) =>
-  ({ health, lastRefreshedAt, air: { state: "will-air", label: "Will air" } }) as unknown as DashboardState;
+/** The switch off: no air readout, whatever the state's own last refresh says. */
+const noAir = (health: string, lastRefreshedAt: string | null) =>
+  ({ health, lastRefreshedAt, air: null }) as unknown as DashboardState;
 
-describe("airAsOf before PR #80", () => {
-  it("falls back to the state's last refresh when air carries no refreshedAt", () => {
+describe("airAsOf with no air readout", () => {
+  it("dates it only by contact: the channel's last read is the air readout's own refreshedAt", () => {
     const live: Liveness = { kind: "live", receivedAt: T };
-    expect(airAsOf(before80("offline", "2026-12-07T02:30:00Z"), live)).toBe(Date.parse("2026-12-07T02:30:00Z"));
-    expect(airAsOf(before80("offline", null), live)).toBeNull();
-    expect(airAsOf(before80("ok", "2026-12-07T02:30:00Z"), live)).toBeNull();
+    expect(airAsOf(noAir("offline", "2026-12-07T02:30:00Z"), live)).toBeNull();
+    expect(airAsOf(noAir("offline", "2026-12-07T02:30:00Z"), lost)).toBe(T);
   });
 });
 

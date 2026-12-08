@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { LiveEligibility } from "@app/shared";
+import { STREAM_TAB_WARNING_RIDING, type LiveEligibility } from "@app/shared";
 import { OPENING, RIDING_REASON } from "./prepareForm.js";
 import * as copy from "./studioCopy.js";
 import { STREAM_TAB_WARNING, changesRefused, leftoverExplanation } from "./studioCopy.js";
@@ -11,8 +11,12 @@ import { STREAM_TAB_WARNING, changesRefused, leftoverExplanation } from "./studi
  * is not the Stream tab, or carries the warning.
  */
 describe("the dashboard's copy about YouTube Studio", () => {
-  /** #83's phrase match: "in Studio", "into YouTube Studio", "open Studio", … */
-  const SENDS = /\b(?:in|into|open|opening|from|via|using|through)\s+(?:YouTube\s+)?Studio\b/i;
+  /**
+   * #83's phrase match, as main has it: "in Studio", "into YouTube Studio", "open Studio", … Not
+   * "set in Studio" or "made in Studio", which say where something was done.
+   */
+  const SENDS =
+    /(?<!\b(?:set|made|created|chosen|scheduled|edited)\s)\b(?:in|into|open|opening|from|via|using|through)\s+(?:YouTube\s+)?Studio\b/i;
   const all = [
     ...(Object.values(copy) as unknown[]).filter((v): v is string => typeof v === "string"),
     leftoverExplanation(false),
@@ -20,6 +24,12 @@ describe("the dashboard's copy about YouTube Studio", () => {
     ...Object.values(OPENING),
     RIDING_REASON,
   ];
+
+  // Every Studio sentence here is riding-mode copy, so its warning is #83's riding one, from the
+  // shared glossary: a copy kept here drifts the day the shared wording changes.
+  it("warns about the Stream tab in the shared riding wording", () => {
+    expect(STREAM_TAB_WARNING).toBe(STREAM_TAB_WARNING_RIDING);
+  });
 
   it("never points at the Stream tab as the way in", () => {
     expect(all.filter((s) => /Go live → Stream/.test(s))).toEqual([]);

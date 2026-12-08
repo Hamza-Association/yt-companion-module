@@ -3,7 +3,7 @@ import type { JsonStore } from "../storage/jsonStore.js";
 import type { CacheState, PendingMetadata, TargetConflict } from "../storage/schema.js";
 import { getBroadcast, listBroadcasts, resolveTarget, toStatus } from "../youtube/broadcasts.js";
 import { isAuthError, isNetworkError, mapYouTubeError } from "../youtube/client.js";
-import { initialHealth, onFailure, onSuccess, type HealthState } from "./health.js";
+import { failurePersists, initialHealth, onFailure, onSuccess, type HealthState } from "./health.js";
 import type { StateEvents } from "./events.js";
 import { categoryForCode, levelForCode, type Logger } from "./logger.js";
 import { isFastWindow, pollIntervalMs, type CadenceInput } from "./pollCadence.js";
@@ -161,6 +161,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 function driftConflict(
   previous: CacheState,
   target: { id: string; isLive: boolean; autoStartMint: boolean },
+  riding: boolean,
 ): TargetConflict | null {
   if (target.isLive || !previous.lastTargetId || previous.lastTargetId === target.id) return null;
   // The show starting is not drift. With an auto-start encoder YouTube mints the broadcast that
@@ -169,10 +170,14 @@ function driftConflict(
   // pending-metadata replay already handles the handover.
   if (target.autoStartMint) return null;
   if (previous.status.isLive) return null; // a show just ended — a new target is expected
+  // In riding mode YouTube may refuse this app's deletes too (its errors page lists two of the
+  // three riding reasons on liveBroadcasts.delete), so the cleanup is Studio's Content page.
+  const cleanup = riding
+    ? "make the broadcast it made private or delete it in YouTube Studio under Content"
+    : "delete the broadcast it made on the Broadcasts page";
   return {
     code: "TARGET_DRIFT",
-    message:
-      "The broadcast being edited changed on its own. Something, usually YouTube Studio, is making broadcasts. Close Studio's Stream tab.",
+    message: `The broadcast being edited changed on its own. Usually YouTube Studio's Stream tab is open: it makes a public broadcast on the key. Close it, ${cleanup}, and check which one you are about to start.`,
     ids: [previous.lastTargetId, target.id],
   };
 }
@@ -276,6 +281,11 @@ export class StateCache {
     return this.store.get().cache;
   }
 
+  /** Whether refreshes have been failing long enough that cached readings are stale (`health.ts`). */
+  failurePersists(): boolean {
+    return failurePersists(this.health, this.opts.healthFailureThreshold);
+  }
+
   /**
    * Perform a live GET and repopulate the cache. Updates health on success/failure.
    *
@@ -358,7 +368,9 @@ export class StateCache {
         health: "ok",
         healthMessage: null,
         lastRefreshedAt: new Date().toISOString(),
-        targetConflict: conflict ?? (first ? null : driftConflict(previous, target)),
+        targetConflict:
+          conflict ??
+          (first ? null : driftConflict(previous, target, this.store.get().liveEligibility.mode === "riding")),
         lastTargetId: target.id,
         air: this.airFrom(lists),
         // Read before this write lands, so it compares against the preset recorded so far.

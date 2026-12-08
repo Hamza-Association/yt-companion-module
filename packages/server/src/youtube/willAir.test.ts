@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { STREAM_TAB_WARNING } from "@app/shared";
 import { listWhatWillAir } from "./willAir.js";
 
 describe("listWhatWillAir", () => {
@@ -421,7 +422,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
 
     expect(listing.contested).toBe(true);
     expect(listing.verdict).toBe(
-      "2 broadcasts are on air at once: “\u2068first\u2069”, “\u2068second\u2069”. The app can't tell which one your encoder feeds. End the others in YouTube Studio.",
+      "2 broadcasts are on air at once: “\u2068first\u2069” (one), “\u2068second\u2069” (two). Only one is your show, and the app can't tell which. This app can't end them: in YouTube Studio's Live Control Room, find each one that isn't your show by title and id, and press End stream. Don't stop your encoder: with auto-stop on, that ends your show too. Go live opens Live Control Room on its Stream tab. " + STREAM_TAB_WARNING,
     );
   });
 
@@ -456,7 +457,7 @@ describe("listWhatWillAir where the encoder's key is the pivot", () => {
     });
 
     expect(listing.verdict).toBe(
-      "This channel has no stream keys, so an encoder has nowhere to stream. Create a stream in YouTube Studio (Go live → Stream), then set it as the default in Settings.",
+      "This channel has no stream keys, so an encoder has nowhere to stream. This app can't create one: in YouTube Studio, Create, then Go live, opens Live Control Room, and keys are made in its Stream tab. " + STREAM_TAB_WARNING + " Then set the key as the default in Settings.",
     );
   });
 });

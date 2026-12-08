@@ -260,6 +260,18 @@ const SECRET_KEY = /token|secret|password|passphrase|credential|authorization|au
 const REDACTED = "[redacted]";
 
 /**
+ * Keys whose value is a name that works as a password. On a public ntfy server the topic is the
+ * only lock: anyone who knows it can subscribe and read every fill link pushed to it.
+ *
+ * Redacted like a secret, except that an empty value is kept, as an empty URL is: "" is how the
+ * route turns the push off, it hides nothing, and it is the one change an admin can still read.
+ *
+ * Named in full, never a bare "topic": a preset variable called `topic` (the lesson's subject,
+ * as in "Lesson {topic}") rides in `vars` on every preset action, and that has to stay readable.
+ */
+const SECRET_NAME_KEY = /ntfy_?topic/i;
+
+/**
  * Keys whose value is an endpoint somebody can post to — the outbound webhook, the ntfy target.
  * The URL *is* the credential for those: anyone holding it can drive the notification, and the
  * topic or signing path sits in the part after the host.
@@ -271,13 +283,18 @@ const URL_KEY = /url|endpoint|webhook|callback|hook/i;
 
 /** An endpoint reduced to scheme and host. A value that is not a URL is redacted whole. */
 function maskUrl(value: unknown): unknown {
-  if (typeof value !== "string" || value.trim() === "") return value;
+  if (typeof value !== "string" || isBlank(value)) return value;
   try {
     const parsed = new URL(value);
     return parsed.pathname === "/" && !parsed.search ? parsed.origin : `${parsed.origin}/…`;
   } catch {
     return REDACTED;
   }
+}
+
+/** An empty or all-space string: a value cleared, which carries no secret to hide. */
+function isBlank(value: unknown): boolean {
+  return typeof value === "string" && value.trim() === "";
 }
 
 /** A body reduced to something safe and bounded to store. Null when there is nothing worth keeping. */
@@ -316,6 +333,7 @@ function walk(value: unknown, depth: number, seen: WeakSet<object>): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>).slice(0, MAX_KEYS)) {
     if (SECRET_KEY.test(key)) out[key] = REDACTED;
+    else if (SECRET_NAME_KEY.test(key)) out[key] = isBlank(item) ? item : REDACTED;
     else if (URL_KEY.test(key)) out[key] = maskUrl(item);
     else out[key] = walk(item, depth + 1, seen);
   }
@@ -387,11 +405,11 @@ const ROUTES: ReadonlyArray<{
     notable: true,
   },
   { method: "PUT", pattern: /^\/api\/dashboard\/settings$/i, action: "changed the settings", notable: false },
-  // The handler notes "set" or "cleared" with the address; this names a refused or failed attempt.
-  { method: "PUT", pattern: /^\/api\/dashboard\/companion-address$/i, action: "tried to change the Companion address", notable: true },
   { method: "PATCH", pattern: /^\/api\/dashboard\/settings$/i, action: "changed the settings", notable: false },
   { method: "PUT", pattern: /^\/api\/dashboard\/notify$/i, action: "changed the phone push settings", notable: false },
   { method: "PATCH", pattern: /^\/api\/dashboard\/notify$/i, action: "changed the phone push settings", notable: false },
+  // The handler notes "set" or "cleared" with the address; this names a refused or failed attempt.
+  { method: "PUT", pattern: /^\/api\/dashboard\/companion-address$/i, action: "tried to change the Companion address", notable: true },
   { method: "PUT", pattern: /^\/api\/dashboard\/service$/i, action: "changed the service switch", notable: false },
   { method: "POST", pattern: /^\/api\/dashboard\/presets$/i, action: "created a preset", notable: false },
   { method: "PUT", pattern: /^\/api\/dashboard\/presets\/([^/]+)$/i, action: "changed a preset", notable: false },

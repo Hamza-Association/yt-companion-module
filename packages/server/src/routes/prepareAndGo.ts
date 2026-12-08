@@ -1,14 +1,19 @@
 import { Router } from "express";
+import type { youtube_v3 } from "googleapis";
 import { z } from "zod";
 import { isolate, type AirLeftover } from "@app/shared";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
 import { mapYouTubeError } from "../youtube/client.js";
-import { listBroadcasts } from "../youtube/broadcasts.js";
+import { getBroadcast, listBroadcasts } from "../youtube/broadcasts.js";
+import { applyBroadcastEdit, lockOf } from "../youtube/broadcastEdit.js";
+import { writeBroadcastWithCategory } from "../youtube/category.js";
+import type { BroadcastResource } from "../core/resolve.js";
 import { prepareBroadcast, watchUrlFor, type PrepareInput } from "../youtube/prepare.js";
-import { decideGo, type GoBroadcast } from "../youtube/goLive.js";
+import { decideGo, publicUnasked, type GoBroadcast } from "../youtube/goLive.js";
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
 import { prepareBody, resolvePrepareInput, sweepQuietly } from "./broadcasts.js";
+import { nonEmptyText } from "./fields.js";
 
 /**
  * One press that makes sure the show will air, then says whether OBS may start (PRD-18).
@@ -46,37 +51,87 @@ interface Outcome {
 }
 
 /** The prepare request, with the start time optional: a press with none means "now". */
-const goBody = prepareBody.extend({ scheduledStartTime: z.string().min(1).optional() });
+const goBody = prepareBody.extend({ scheduledStartTime: nonEmptyText("scheduledStartTime").optional() });
 type GoBody = z.infer<typeof goBody>;
 
 export function prepareAndGoRouter(ctx: AppContext): Router {
   const router = Router();
-  // One go at a time. A second press while the first is still working joins it and gets the same
-  // answer. That is what makes a double press safe: it can never reach a second insert.
-  let inflight: Promise<Outcome> | null = null;
+  // One go at a time. A press identical to the one running joins it and gets its answer: that is
+  // the double press, and it can never reach a second insert. A press that asks for anything
+  // else (another key, preset or privacy) must get its own decision, never a borrowed `ready`, so
+  // it waits for the running one to finish and then decides for itself. By then the first press's
+  // broadcast is on the books, so the wait cannot lead to a second insert either.
+  let running: { key: string; outcome: Promise<Outcome> } | null = null;
+
+  async function serialized(body: GoBody): Promise<Outcome> {
+    const key = joinKey(body);
+    while (running) {
+      if (running.key === key) return running.outcome;
+      await running.outcome;
+    }
+    const entry = { key, outcome: goLiveSafely(ctx, body) };
+    running = entry;
+    try {
+      return await entry.outcome;
+    } finally {
+      if (running === entry) running = null;
+    }
+  }
 
   router.post("/", async (req, res) => {
-    if (!ctx.store.get().service.apiEnabled) {
-      send(res, refused(409, new AppError("SERVICE_DISABLED")));
-      return;
-    }
-    let body: GoBody;
+    // Every path answers. The Companion button waits on this reply before it decides about OBS,
+    // so a press left hanging stalls the whole group on `working`.
+    let outcome: Outcome;
     try {
-      body = goBody.parse(req.body ?? {});
+      if (!ctx.store.get().service.apiEnabled) {
+        outcome = refused(409, new AppError("SERVICE_DISABLED"));
+      } else {
+        const parsed = goBody.safeParse(req.body ?? {});
+        outcome = parsed.success ? await serialized(parsed.data) : refused(400, asAppError(parsed.error));
+      }
     } catch (err) {
-      send(res, refused(400, asAppError(err)));
-      return;
+      outcome = failed(ctx, unexpected(err));
     }
-    if (!inflight) {
-      inflight = goLive(ctx, body).finally(() => {
-        inflight = null;
-      });
-    }
-    const outcome = await inflight;
     send(res, outcome);
   });
 
   return router;
+}
+
+/**
+ * Everything a press asked for, template vars and an explicit start time included, in a form
+ * where key order does not matter. A press for "now" sends no start time at all (the Companion
+ * action leaves it out, and the route fills in its own now), so two presses of one key still
+ * match; an explicit time stays in, because a different time is a different broadcast.
+ */
+function joinKey(body: GoBody): string {
+  return JSON.stringify(sortedCopy(body));
+}
+
+/** A copy with every object's keys sorted, all the way down. */
+function sortedCopy(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortedCopy);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((k) => [k, sortedCopy((value as Record<string, unknown>)[k])]),
+    );
+  }
+  return value;
+}
+
+/** `goLive`, guaranteed to settle with an answer: a throw it did not handle becomes `failed`. */
+async function goLiveSafely(ctx: AppContext, body: GoBody): Promise<Outcome> {
+  try {
+    return await goLive(ctx, body);
+  } catch (err) {
+    return failed(ctx, unexpected(err));
+  }
+}
+
+function unexpected(err: unknown): AppError {
+  return err instanceof AppError ? err : new AppError("SERVER_ERROR", err instanceof Error ? err.message : String(err));
 }
 
 async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
@@ -114,6 +169,8 @@ async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
       records: ctx.store.get().preparedBroadcasts,
       askedPublic,
       nowMs: Date.now(),
+      presetId: body.presetId ?? null,
+      riding: ctx.store.get().liveEligibility.mode === "riding",
     });
   } catch (err) {
     return failed(ctx, mapYouTubeError(err));
@@ -130,11 +187,74 @@ async function goLive(ctx: AppContext, body: GoBody): Promise<Outcome> {
         decision.broadcast,
         true,
         decision.leftovers,
-        `Going live on “${isolate(decision.broadcast.title)}”, prepared earlier. Starting OBS airs it.`,
+        `Going live on “${isolate(decision.broadcast.title)}”, prepared earlier. Starting OBS airs it.${decision.warning ? ` ${decision.warning}` : ""}`,
       );
+    case "wake":
+      return wakeAndGo(ctx, decision.broadcast, decision.leftovers, streamId, askedPublic);
     case "insert":
       return insertAndBind(ctx, body, streamId, askedPublic, decision.leftovers);
   }
+}
+
+/**
+ * Turns auto-start back on for a broadcast of ours parked on the key, then answers `ready`: the
+ * same broadcast and link the operator kept by parking it. The write is the dashboard edit's own:
+ * a fresh read, YouTube's setup lock checked first, and the guarded `liveBroadcasts.update` that
+ * re-sends every other field as it was and refuses rather than drop one. No category is sent.
+ *
+ * The decision was made on the list; the fresh read is what gets written back, so the two checks
+ * that make waking safe are asked again of it: still on this key (else it would not air from
+ * here, and `ready` would be false), and not public unless public was asked for or prepared.
+ */
+async function wakeAndGo(
+  ctx: AppContext,
+  broadcast: GoBroadcast,
+  leftovers: AirLeftover[],
+  streamId: string,
+  askedPublic: boolean,
+): Promise<Outcome> {
+  try {
+    const current = (await getBroadcast(ctx.yt, broadcast.id)) as BroadcastResource;
+    const read = current as youtube_v3.Schema$LiveBroadcast;
+    if (read.contentDetails?.boundStreamId !== streamId) {
+      return refused(
+        409,
+        new AppError(
+          "GO_REFUSED",
+          `Not going live: “${isolate(broadcast.title)}” was just moved off this key, so it would not air from here. Check it on the Broadcasts page, then press again.`,
+        ),
+        ctx,
+      );
+    }
+    const record = ctx.store.get().preparedBroadcasts.find((p) => p.id === broadcast.id);
+    const unasked = publicUnasked(read, { privacyStatus: record?.privacyStatus ?? null }, askedPublic);
+    if (unasked) return refused(409, new AppError("GO_REFUSED", unasked.message), ctx);
+    const lock = lockOf(current);
+    if (lock.locked) {
+      return failed(
+        ctx,
+        new AppError(
+          "BROADCAST_STATE_LOCKED",
+          `Not going live: “${isolate(broadcast.title)}” is on the key with auto-start off, and its auto-start cannot be turned on now. ${lock.reason}`,
+        ),
+        null,
+        409,
+      );
+    }
+    await writeBroadcastWithCategory(ctx.yt, current, applyBroadcastEdit(current, { enableAutoStart: true }), null);
+  } catch (err) {
+    const mapped = mapYouTubeError(err);
+    const actionable = mapped.code === "BROADCAST_STATE_LOCKED" || mapped.code === "BROADCAST_WRITE_UNSAFE";
+    return failed(ctx, mapped, null, actionable ? 409 : 502);
+  }
+  void ctx.cache.refresh({ force: true });
+  return ready(
+    ctx,
+    broadcast,
+    true,
+    leftovers,
+    `Going live on “${isolate(broadcast.title)}”, prepared earlier. Its auto-start was off, so it is back on; the link is the same. Starting OBS airs it.`,
+  );
 }
 
 async function insertAndBind(
@@ -198,7 +318,17 @@ async function insertAndBind(
   } catch (err) {
     const mapped = mapYouTubeError(err);
     if (isEligibilityError(mapped) && mapped.reason) {
-      await noteRidingMode(ctx.store, { reason: mapped.reason, message: mapped.message, now: new Date().toISOString() });
+      // Best effort: the answer the operator needs is YouTube's refusal, and a store that cannot
+      // be written must not replace it (the next refresh notes riding mode anyway).
+      await noteRidingMode(ctx.store, { reason: mapped.reason, message: mapped.message, now: new Date().toISOString() }).catch(
+        (writeErr: unknown) =>
+          ctx.logger.push({
+            level: "warn",
+            category: "system",
+            code: null,
+            message: `Could not record riding mode: ${writeErr instanceof Error ? writeErr.message : String(writeErr)}`,
+          }),
+      );
     }
     const channelSide = isEligibilityError(mapped) || mapped.code === "BROADCAST_LIMIT_REACHED";
     return failed(ctx, mapped, null, channelSide ? 409 : 502);

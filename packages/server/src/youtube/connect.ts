@@ -2,7 +2,7 @@ import type { JsonStore } from "../storage/jsonStore.js";
 import type { CredentialsState } from "../storage/schema.js";
 import { AppError } from "../core/errors.js";
 import { runOAuthFlow } from "./oauthFlow.js";
-import { resetEligibility } from "./eligibility.js";
+import { forgetEligibility } from "./eligibility.js";
 
 /**
  * Orchestrates a "Connect YouTube" click (PRD-03 §2): pick the OAuth client (an operator's own
@@ -61,10 +61,43 @@ export async function connectYouTube(deps: ConnectDeps): Promise<void> {
   };
   await deps.store.update((s) => {
     s.credentials = creds;
+    // Recorded at connect time, per PRD-16 §6: whatever was known about the previous channel's
+    // eligibility says nothing about this one, and carrying it over would disable broadcast
+    // creation on a channel that has never refused anything (issue 061). Same write as the
+    // credentials, so the two never part.
+    forgetEligibility(s);
   });
-  // Recorded at connect time, per PRD-16 §6: whatever was known about the previous channel's
-  // eligibility says nothing about this one, and carrying it over would disable broadcast
-  // creation on a channel that has never refused anything (issue 061).
-  await resetEligibility(deps.store);
-  await deps.applyCredentials(creds);
+  await applySavedCredentials(deps.applyCredentials, creds);
+}
+
+/**
+ * What the operator is told when the connect worked and is on disk, but the running app could not
+ * switch to it. A restart reads the saved credentials, so that is the whole fix.
+ */
+export const SAVED_NOT_APPLIED =
+  "YouTube is connected and the new credentials are saved, but the running app could not switch " +
+  "to them. Restart the app to use them.";
+
+/**
+ * Hands just-saved credentials to the running app. Shared by both connect flows, which call it
+ * only after the store write has landed. A failure here is not a failed connect: answering it as
+ * one ("connect failed", "the sign-in did not complete") would send the operator round the
+ * consent screen again for nothing. It is this server's failure, logged, with the way out.
+ *
+ * An AppError's message is written for the operator, so it is kept beside that line rather than
+ * swallowed. Anything else may quote a path or a stack, so it stays in the log only.
+ */
+export async function applySavedCredentials(
+  apply: ConnectDeps["applyCredentials"],
+  creds: CredentialsState,
+): Promise<void> {
+  try {
+    await apply(creds);
+  } catch (err) {
+    console.error("[connect] the new credentials are saved but could not be applied:", err);
+    throw new AppError(
+      "SERVER_ERROR",
+      err instanceof AppError ? `${SAVED_NOT_APPLIED} Reason: ${err.message}` : SAVED_NOT_APPLIED,
+    );
+  }
 }

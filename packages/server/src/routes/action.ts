@@ -3,36 +3,37 @@ import { z } from "zod";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
 import { buildDashboardState } from "../core/snapshot.js";
-import { privacyStatusSchema } from "../storage/schema.js";
+import { nonEmptyText, privacy, requiredText, templateVars, text } from "./fields.js";
 import type { MetadataPayload } from "../core/resolve.js";
 
+// Companion sends these, so each field carries a short message of its own — see ./fields.ts.
 // The broadcast the caller believes the press will land on (review item 2). The dashboard sends
 // the one it is showing; when the fresh resolution before the write names another, the runner
 // refuses with TARGET_CHANGED and writes nothing. Optional, and absent behaves as it always did:
 // Companion never sends it.
 // `null` is "the caller showed no broadcast": any target that resolves is refused the same way.
-const expectTargetId = z.string().min(1).nullable().optional();
+const expectTargetId = nonEmptyText("expectTargetId").nullable().optional();
 
 const presetBody = z.object({
-  presetId: z.string().min(1),
+  presetId: requiredText("presetId"),
   // Optional fill-in values for `{name}` template variables (PRD §4).
-  vars: z.record(z.string(), z.string()).optional(),
+  vars: templateVars().optional(),
   expectTargetId,
 });
 
 const updateBody = z.object({
-  title: z.string().min(1),
-  description: z.string().optional(),
-  privacyStatus: privacyStatusSchema.optional(),
-  category: z.string().min(1).nullable().optional(),
-  streamBoundId: z.string().min(1).nullable().optional(),
+  title: requiredText("title"),
+  description: text("description").optional(),
+  privacyStatus: privacy("privacyStatus").optional(),
+  category: nonEmptyText("category").nullable().optional(),
+  streamBoundId: nonEmptyText("streamBoundId").nullable().optional(),
   expectTargetId,
 });
 
 // `status` sets an explicit privacy; omit it (or pass mode:"toggle") to flip private<->public.
 const privacyBody = z.object({
-  status: privacyStatusSchema.optional(),
-  mode: z.literal("toggle").optional(),
+  status: privacy("status").optional(),
+  mode: z.literal("toggle", { error: 'mode can only be "toggle".' }).optional(),
   expectTargetId,
 });
 
@@ -42,7 +43,7 @@ const privacyBody = z.object({
 // body (Companion's) is still a valid one.
 const undoBody = z.object({
   expectTargetId,
-  expectUndoAt: z.string().min(1).optional(),
+  expectUndoAt: nonEmptyText("expectUndoAt").optional(),
 });
 
 /**

@@ -31,6 +31,7 @@ function fakeContext() {
     },
     cache: {
       activePresetId: () => null,
+      failurePersists: () => false,
       snapshot: () =>
         cacheSchema.parse({
           status: { title: null, privacyStatus: null, isLive: false },

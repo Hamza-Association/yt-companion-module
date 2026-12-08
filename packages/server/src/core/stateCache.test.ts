@@ -346,6 +346,27 @@ describe("StateCache pending-metadata replay", () => {
 
     await cache.refresh();
     expect(store.get().cache.targetConflict?.code).toBe("TARGET_DRIFT");
+    // The app's own delete is the cleanup while YouTube lets this channel use it.
+    expect(store.get().cache.targetConflict?.message).toContain("delete the broadcast it made on the Broadcasts page");
+  });
+
+  it("names Studio's Content page as the drift cleanup in riding mode, where this app's delete may be refused", async () => {
+    // YouTube's errors page lists two of the three riding reasons on liveBroadcasts.delete too.
+    await store.update((s) => {
+      s.liveEligibility = { mode: "riding", reason: "liveStreamingNotEnabled", message: null, checkedAt: "2026-12-06T19:00:00Z" };
+    });
+    const broadcasts: Record<string, youtube_v3.Schema$LiveBroadcast[]> = {
+      upcoming: [upcoming("first", "tonight")],
+    };
+    const cache = cacheFor(broadcasts);
+    await cache.refresh();
+    broadcasts.upcoming = [upcoming("second", "another")];
+
+    await cache.refresh();
+    const conflict = store.get().cache.targetConflict;
+    expect(conflict?.code).toBe("TARGET_DRIFT");
+    expect(conflict?.message).toContain("delete it in YouTube Studio under Content");
+    expect(conflict?.message).not.toContain("Broadcasts page");
   });
 
   it("does not call a target id left over from a previous run 'drift'", async () => {

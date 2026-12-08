@@ -24,15 +24,21 @@
       title: "Install & run",
       sections: [
         ["setup", "Install & run"],
-        ["auth", "No login (LAN-trust)"],
+        ["auth", "Who can reach it"],
       ],
     },
     {
       file: "dashboard.html",
       group: "Dashboard",
-      title: "The web interface",
+      title: "The dashboard",
       sections: [
-        ["web", "The web interface"],
+        ["web", "Find your way around"],
+        ["live", "Live"],
+        ["presets-page", "Presets"],
+        ["schedule", "Schedule"],
+        ["broadcasts", "Broadcasts"],
+        ["activity", "Activity"],
+        ["settings", "Settings"],
         ["templates", "Templates & fallback"],
       ],
     },
@@ -107,51 +113,64 @@
   window.addEventListener("hashchange", followAnchor);
 
   // --- Sidebar -------------------------------------------------------------
-  // Every page is listed, grouped as before. The current page expands into its sections, so the
-  // nav reads like the old single-page table of contents rather than a bare list of files.
+  // Every page is listed, grouped as before. The current page is marked and, when it has more than
+  // one section, expands into them, so the nav reads like the old single-page table of contents
+  // rather than a bare list of files. The classes are the dashboard sidebar's (theme/shell.css).
   var nav = document.querySelector("nav.toc");
   if (!nav) return;
 
   var group = null;
+  var list = null;
   PAGES.forEach(function (page) {
     if (page.group !== group) {
       group = page.group;
-      var g = document.createElement("div");
-      g.className = "grp";
+      var wrap = document.createElement("div");
+      wrap.className = "side-group";
+      var g = document.createElement("p");
+      g.className = "side-label";
       g.textContent = group;
-      nav.appendChild(g);
+      list = document.createElement("ul");
+      list.className = "side-list";
+      wrap.appendChild(g);
+      wrap.appendChild(list);
+      nav.appendChild(wrap);
     }
-    var isCurrent = page.file === currentPage.file;
-    if (!isCurrent) {
-      var a = document.createElement("a");
-      a.href = "./" + page.file;
-      a.textContent = page.title;
-      nav.appendChild(a);
-      return;
-    }
+    var item = document.createElement("li");
+    var a = document.createElement("a");
+    a.className = "side-link";
+    a.href = "./" + page.file;
+    a.textContent = page.title;
+    item.appendChild(a);
+    list.appendChild(item);
+    if (page.file !== currentPage.file) return;
+    a.setAttribute("aria-current", "page");
+    if (page.sections.length < 2) return;
+    var sub = document.createElement("ul");
+    sub.className = "side-sub";
     page.sections.forEach(function (s) {
+      var li = document.createElement("li");
       var link = document.createElement("a");
+      link.className = "side-link";
       link.href = "#" + s[0];
       link.textContent = s[1];
       link.dataset.section = s[0];
-      nav.appendChild(link);
+      li.appendChild(link);
+      sub.appendChild(li);
     });
+    item.appendChild(sub);
   });
 
   // --- Pager ---------------------------------------------------------------
   var index = PAGES.indexOf(currentPage);
   var pager = document.createElement("nav");
   pager.className = "pager";
-  [
-    [PAGES[index - 1], "← "],
-    [PAGES[index + 1], "→ "],
-  ].forEach(function (pair, i) {
-    var page = pair[0];
+  pager.setAttribute("aria-label", "Previous and next page");
+  [PAGES[index - 1], PAGES[index + 1]].forEach(function (page, i) {
     if (!page) return;
     var a = document.createElement("a");
     a.href = "./" + page.file;
     a.textContent = i === 0 ? "← " + page.title : page.title + " →";
-    a.className = i === 0 ? "pager__prev" : "pager__next";
+    a.className = "btn btn--outline " + (i === 0 ? "pager__prev" : "pager__next");
     pager.appendChild(a);
   });
   var main = document.querySelector("main");
@@ -169,9 +188,9 @@
       entries.forEach(function (e) {
         if (!e.isIntersecting) return;
         links.forEach(function (a) {
-          a.classList.remove("on");
+          a.classList.remove("is-on");
         });
-        if (map[e.target.id]) map[e.target.id].classList.add("on");
+        if (map[e.target.id]) map[e.target.id].classList.add("is-on");
       });
     },
     { rootMargin: "-10% 0px -80% 0px", threshold: 0 },

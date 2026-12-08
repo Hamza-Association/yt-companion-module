@@ -12,7 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -306,6 +306,7 @@ function EditForm({
               <NativeSelect
                 id={`${id}-category`}
                 className="w-full"
+                aria-describedby={view.categoryNote ? `${id}-category-note` : undefined}
                 value={form.category ?? BLANK}
                 onChange={(e) => set({ category: e.target.value === BLANK ? null : e.target.value })}
               >
@@ -319,6 +320,8 @@ function EditForm({
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
+              {/* Set when the video read failed and the broadcast's own field stood in (#80). */}
+              {view.categoryNote && <FieldDescription id={`${id}-category-note`}>{view.categoryNote}</FieldDescription>}
             </Field>
           </div>
         </FieldSet>

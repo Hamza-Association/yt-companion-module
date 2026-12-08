@@ -2044,7 +2044,11 @@ describe("ActionRunner.runUndo only undoes the point the caller saw (expectUndoA
       expect(broadcasts.bc1.status?.privacyStatus).toBe("public");
     });
 
-    it("gives Companion the refusal of the dashboard Undo it joined, and its next press works", async () => {
+    // A refusal for the dashboard's own expectations says only that the dashboard's picture was
+    // stale. Companion's press asked for no such thing, so it is not answered with it: inheriting
+    // it would write nothing and leave a public misfire public. It runs as its own Undo instead,
+    // re-checked as any Undo is.
+    it("runs Companion's Undo on its own when the dashboard Undo it joined is refused for its point", async () => {
       const r = runner();
       const p = await misfired(r);
       const release = holdWrites();
@@ -2055,10 +2059,39 @@ describe("ActionRunner.runUndo only undoes the point the caller saw (expectUndoA
       await press;
 
       expect(await dashboard).toMatchObject(UNDO_CHANGED);
-      expect(await companion).toMatchObject(UNDO_CHANGED);
-      expect(writes).toHaveLength(1);
-      await r.runUndo();
+      // Companion's Undo is for the newest change, as an Undo pressed on its own would be.
+      expect(await companion).toMatchObject({ target: { id: "bc1" } });
+      expect(writes).toHaveLength(2);
       expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+    });
+
+    it("runs Companion's Undo on its own when the dashboard Undo it joined is refused for its broadcast", async () => {
+      const r = runner();
+      await misfired(r);
+      const release = holdWrites();
+      // A dashboard still showing bc2 as the target, and the misfire on bc1, the target now.
+      const dashboard = settled(r.runUndo({ expectTargetId: "bc2" }));
+      const companion = settled(r.runUndo());
+      release();
+
+      expect(await dashboard).toMatchObject({ code: "TARGET_CHANGED" });
+      expect(await companion).toMatchObject({ target: { id: "bc1" } });
+      expect(writes).toHaveLength(1);
+      expect(broadcasts.bc1.status?.privacyStatus).toBe("private");
+    });
+
+    it("still refuses a second press with the same stale expectations, and writes nothing", async () => {
+      const r = runner();
+      await misfired(r);
+      const release = holdWrites();
+      const first = settled(r.runUndo({ expectTargetId: "bc2" }));
+      const second = settled(r.runUndo({ expectTargetId: "bc2" }));
+      release();
+
+      expect(await first).toMatchObject({ code: "TARGET_CHANGED" });
+      expect(await second).toMatchObject({ code: "TARGET_CHANGED" });
+      expect(writes).toHaveLength(0);
+      expect(broadcasts.bc1.status?.privacyStatus).toBe("public");
     });
   });
 

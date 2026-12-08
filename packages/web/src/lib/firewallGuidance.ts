@@ -1,8 +1,8 @@
 // Copy + OS-specific fix steps for the `offline` firewall-guidance panel (PRD-06 §2, issue 019).
 // Kept as data (not JSX) so the wording is unit-tested rather than buried in markup. This copy is
 // web-only: the operator guide explains `offline` from the shared HEALTH_GLOSSARY meaning (see
-// guide/api.html §07), a distinct canonical string — it does not reuse OFFLINE_EXPLANATION, so no
-// cross-surface parity is claimed here.
+// guide/api.html, "Feedback endpoints" → GET /api/feedback/health), a distinct canonical string —
+// it does not reuse OFFLINE_EXPLANATION, so no cross-surface parity is claimed here.
 
 export interface GuidanceStep {
   readonly text: string;
