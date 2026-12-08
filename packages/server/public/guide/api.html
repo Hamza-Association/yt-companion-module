@@ -722,7 +722,19 @@
                   <td>
                     Make sure a broadcast is bound to the key with auto-start on (reuse
                     one this app made, else create one from the preset), then say whether
-                    OBS may start. Same body as <code>prepare</code>, with
+                    OBS may start. One this app made on the key whose start is more than
+                    3 hours ahead, or more than 12 hours past, is set aside: its
+                    auto-start is turned off, and nothing else changes (not privacy,
+                    title, time or link). The message names each one. Never one whose
+                    start equals the press's own <code>scheduledStartTime</code> (to the
+                    minute): that one is reused. When the press would make a new
+                    broadcast, one YouTube will not let this app change is a
+                    <code>refused</code> before any broadcast is made or changed (the
+                    sweep may still have retired this app's own old leftovers); on reuse
+                    or wake it is a <code>failed</code>. If the write fails after tonight's was made, the
+                    answer is <code>failed</code> and tonight's is kept with its
+                    auto-start off.
+                    Same body as <code>prepare</code>, with
                     <code>scheduledStartTime</code> optional (now). Every answer carries
                     <code>go: { state, message, reused, broadcast, leftovers }</code>;
                     <code>state</code> is <code>ready</code> (200), <code>refused</code>
