@@ -23,6 +23,16 @@ export function watchUrl(broadcastId: string): string {
   return `https://www.youtube.com/watch?v=${broadcastId}`;
 }
 
+/**
+ * Where this app links into YouTube Studio: its home, never a page of one broadcast.
+ *
+ * Google does not document what `studio.youtube.com/video/<id>/livestreaming` opens, and opening
+ * Studio's Stream tab creates a public, auto-start broadcast on the encoder's key (PR #83). Until
+ * that page is checked on a test channel, the operator goes in by Content, Live, which is not the
+ * Stream tab. The dashboard does not know the channel id, so Content's own address is out of reach.
+ */
+export const STUDIO_HOME = "https://studio.youtube.com/";
+
 /** YouTube's privacy values that permit an embed. Anything else is Studio's problem, not ours. */
 const EMBEDDABLE = new Set(["public", "unlisted"]);
 
@@ -58,11 +68,11 @@ export function describeWatch(status: FeedbackStatus): Watch {
   if (!EMBEDDABLE.has(status.privacyStatus ?? "")) {
     return {
       kind: "studio",
-      studioUrl: `https://studio.youtube.com/video/${id}/livestreaming`,
+      studioUrl: STUDIO_HOME,
       why:
         status.privacyStatus === "private"
-          ? "This broadcast is private, and YouTube does not allow private video to be embedded. Studio can play it."
-          : "The privacy of the broadcast on air is not known yet, so it is not embedded. Studio can play it either way.",
+          ? "This broadcast is private, and YouTube does not allow private video to be embedded. Studio can play it, under Content, then Live."
+          : "The privacy of the broadcast on air is not known yet, so it is not embedded. Studio can play it either way, under Content, then Live.",
     };
   }
   return {

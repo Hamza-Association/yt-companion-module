@@ -31,6 +31,7 @@ import { ensureBroadcasts, readBroadcasts, useBroadcasts } from "../../lib/broad
 import { messageOf } from "../../lib/flash.js";
 import { clockTime, isOutOfDate } from "../../lib/liveness.js";
 import { asOfLabel, verdictAsOf } from "../../lib/lastKnown.js";
+import { STUDIO_HOME } from "../../lib/watch.js";
 import {
   CHANGES_REFUSED_NOTE,
   RIDING_CAN_CHANGE,
@@ -511,7 +512,7 @@ function EmptyList({ riding }: { riding: boolean }) {
         <>
           <p className="text-muted-foreground">{RIDING_EMPTY}</p>
           <Button size="sm" variant="outline" asChild>
-            <a href="https://studio.youtube.com/" target="_blank" rel="noreferrer">
+            <a href={STUDIO_HOME} target="_blank" rel="noreferrer">
               Open YouTube Studio <ExternalLink data-icon="inline-end" aria-hidden />
             </a>
           </Button>

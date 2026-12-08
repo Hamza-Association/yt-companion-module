@@ -60,9 +60,7 @@ describe("Audience view (ported)", () => {
     show({ privacyStatus: "private" });
     expect(frame()).toBeNull();
     expect(screen.getByText(/YouTube does not allow private video to be embedded/i)).toBeTruthy();
-    expect(screen.getByRole("link", { name: /studio/i }).getAttribute("href")).toBe(
-      "https://studio.youtube.com/video/bc1/livestreaming",
-    );
+    expect(screen.getByRole("link", { name: /studio/i }).getAttribute("href")).toBe("https://studio.youtube.com/");
   });
 
   it("keeps the frame's caveats off the Studio branch", () => {
