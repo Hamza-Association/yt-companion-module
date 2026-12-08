@@ -123,3 +123,123 @@ describe("what the doc sites say about fill requests", () => {
     expect(read(path.join(publicDir, "guide/fill-flow.html"))).toMatch(new RegExp(`expires after <strong>${s}(\\s|&nbsp;)seconds`));
   });
 });
+
+describe("sending a request that changes something", () => {
+  const MUTATING = ["POST", "PUT", "PATCH", "DELETE"];
+  /** Renders a bus page whose network records every request but the Status poll. */
+  const page = (/** @type {string} */ bus) => {
+    /** @type {{ url: string, method: string, body?: string }[]} */
+    const sent = [];
+    const view = render(`docs/${bus}.html`, {
+      fetch: async (url, init = {}) => {
+        if (!String(url).endsWith("/api/dashboard/state")) sent.push({ url: String(url), method: init.method || "GET", body: init.body });
+        return { ok: true, status: 200, statusText: "OK", text: async () => "{}", json: async () => ({}) };
+      },
+    });
+    return { ...view, sent };
+  };
+  const take = (/** @type {Element} */ strip) => /** @type {HTMLButtonElement} */ (strip.querySelector(".take")).click();
+
+  it("tells you, for every one, what it changes", () => {
+    const { window } = render("docs/index.html");
+    /** @type {{ endpoints: { m: string, path: string, changes?: string }[] }[]} */
+    const buses = /** @type {any} */ (window).BUSES;
+    const missing = buses
+      .flatMap((b) => b.endpoints)
+      .filter((ep) => MUTATING.includes(ep.m) && !ep.changes)
+      .map((ep) => ep.m + " " + ep.path);
+    expect(missing).toEqual([]);
+  });
+
+  it("sends nothing from a form left as it loaded, on any page, when asked first is answered Cancel", async () => {
+    for (const bus of ["feedback", "action", "presets", "config"]) {
+      const { doc, sent } = page(bus);
+      for (const strip of doc.querySelectorAll(".strip")) {
+        if (!MUTATING.includes(strip.querySelector(".jack")?.textContent ?? "")) continue;
+        take(strip);
+        const cancel = /** @type {HTMLButtonElement | null} */ (strip.querySelector(".confirm__cancel"));
+        if (cancel) cancel.click();
+      }
+      await flush();
+      expect([bus, sent]).toEqual([bus, []]);
+    }
+  });
+
+  it("starts a JSON body empty, with its shape shown beside it, and will not send it empty", async () => {
+    const { doc, sent } = page("config");
+    for (const id of ["put-api-dashboard-notify", "put-api-dashboard-webhook", "put-api-dashboard-companion-address", "put-api-dashboard-service"]) {
+      const strip = /** @type {HTMLElement} */ (doc.getElementById(id));
+      expect([id, /** @type {HTMLTextAreaElement} */ (strip.querySelector(".raw-body")).value]).toEqual([id, ""]);
+      expect([id, Boolean(strip.querySelector(".param__shape")?.textContent?.includes("{"))]).toEqual([id, true]);
+      take(strip);
+      await flush();
+      expect([id, strip.querySelector(".confirm"), strip.querySelector(".monitor .status")?.textContent]).toEqual([id, null, "Not sent"]);
+    }
+    expect(sent).toEqual([]);
+  });
+
+  it("makes you choose a privacy rather than toggling it from the form's first look", () => {
+    const { doc } = page("action");
+    const select = /** @type {HTMLSelectElement} */ (doc.querySelector('#post-api-action-privacy [data-k="status"]'));
+    expect(select.value).toBe("");
+  });
+
+  it("asks in one line, with Cancel as the default, and sends only on yes", async () => {
+    const { doc, sent } = page("action");
+    const strip = /** @type {HTMLElement} */ (doc.getElementById("post-api-action-undo"));
+    take(strip);
+    expect(strip.querySelector(".confirm__text")?.textContent).toMatch(/^This changes the live app: .+\. Send it\?$/);
+    expect(doc.activeElement?.classList.contains("confirm__cancel")).toBe(true);
+    expect(sent).toEqual([]);
+
+    /** @type {HTMLButtonElement} */ (strip.querySelector(".confirm__cancel")).click();
+    await flush();
+    expect(strip.querySelector(".confirm")).toBeNull();
+    expect(sent).toEqual([]);
+    expect(doc.activeElement).toBe(strip.querySelector(".take"));
+
+    take(strip);
+    /** @type {HTMLButtonElement} */ (strip.querySelector(".confirm__send")).click();
+    await flush();
+    expect(sent.map((r) => r.method + " " + new URL(r.url).pathname)).toEqual(["POST /api/action/undo"]);
+  });
+
+  it("cancels on Escape", async () => {
+    const { doc, window, sent } = page("action");
+    const strip = /** @type {HTMLElement} */ (doc.getElementById("post-api-action-undo"));
+    take(strip);
+    strip.querySelector(".confirm__cancel")?.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush();
+    expect(strip.querySelector(".confirm")).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
+  it("asks nothing before a read", async () => {
+    const { doc, sent } = page("config");
+    take(/** @type {HTMLElement} */ (doc.getElementById("get-api-dashboard-notify")));
+    await flush();
+    expect(doc.querySelector(".confirm")).toBeNull();
+    expect(sent.map((r) => r.method)).toEqual(["GET"]);
+  });
+});
+
+describe("the console's LIVE/IDLE badge", () => {
+  it("is rewritten only when what it says changes, so it is not re-announced on every poll", async () => {
+    const { doc, window } = render("docs/action.html", { fetch: async () => state() });
+    await flush();
+    await flush();
+    const tally = /** @type {HTMLElement} */ (doc.getElementById("tally"));
+    expect(tally.textContent).toBe("LIVE");
+    let writes = 0;
+    new window.MutationObserver((m) => (writes += m.length)).observe(tally, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
+    /** @type {HTMLButtonElement} */ (doc.getElementById("ping")).click();
+    await flush();
+    await flush();
+    expect(writes).toBe(0);
+  });
+});

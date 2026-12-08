@@ -48,7 +48,7 @@
   function buildBody(ep, strip) {
     if (ep.raw) {
       const raw = $(".raw-body", strip).value.trim();
-      if (!raw) return { ok: true, body: undefined };
+      if (!raw) return { ok: false, err: "The request body is empty: write the JSON to send (its shape is above it)." };
       try { return { ok: true, body: JSON.parse(raw) }; }
       catch (e) { return { ok: false, err: "Body is not valid JSON: " + e.message }; }
     }
@@ -58,7 +58,8 @@
       const node = $('[data-k="' + f.k + '"]', strip);
       let v = node.value;
       if (f.t === "select") {
-        // Sentinel option values ("", "(toggle)") mean "omit this field".
+        // "" is "(choose)" on a required select and "(omit)" otherwise; "(toggle)" means omit.
+        if (v === "" && f.req) return { ok: false, err: "Choose a " + f.k };
         if (v === "" || v === "(toggle)") continue;
       }
       v = v.trim ? v.trim() : v;
@@ -85,6 +86,42 @@
     return { ok: true, path: p };
   }
 
+  // --- Ask before a change -------------------------------------------------
+  // One plain line under the Send button, Cancel focused: Enter or Escape on it sends nothing.
+  // Resolves true only on "Send it".
+  function askFirst(strip, changes) {
+    const actions = $(".strip__actions", strip);
+    const take = $(".take", strip);
+    const old = $(".confirm", strip);
+    if (old) old.remove();
+    return new Promise((resolve) => {
+      const box = el("div", "confirm");
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", "Confirm the request");
+      const text = el("p", "confirm__text", "This changes the live app: " + changes + ". Send it?");
+      text.id = strip.id + "-confirm";
+      box.setAttribute("aria-describedby", text.id);
+      const cancel = el("button", "btn btn--outline btn--sm confirm__cancel", "Cancel"); cancel.type = "button";
+      const send = el("button", "btn btn--primary btn--sm confirm__send", "Send it"); send.type = "button";
+      box.appendChild(text);
+      const row = el("div", "confirm__buttons");
+      row.appendChild(cancel); row.appendChild(send);
+      box.appendChild(row);
+      actions.after(box);
+      take.disabled = true;
+      const done = (yes) => {
+        box.remove();
+        take.disabled = false;
+        if (!yes) take.focus();
+        resolve(yes);
+      };
+      cancel.addEventListener("click", () => done(false));
+      send.addEventListener("click", () => done(true));
+      box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); done(false); } });
+      cancel.focus();
+    });
+  }
+
   // --- Fire one request ----------------------------------------------------
   async function fire(ep, strip) {
     const mon = $(".monitor", strip);
@@ -93,6 +130,7 @@
     if (!pr.ok) return showLocalError(mon, pr.err);
     const bb = buildBody(ep, strip);
     if (!bb.ok) return showLocalError(mon, bb.err);
+    if (ep.changes && !(await askFirst(strip, ep.changes))) return;
 
     const path = pr.path;
     const method = ep.m === "SSE" ? "GET" : ep.m;
@@ -350,9 +388,15 @@
         lab.appendChild(mkLabel("Request body", strip.id + "-raw"));
         lab.appendChild(el("span", "param__opt", "JSON"));
         wrap.appendChild(lab);
-        if (ep.raw.hint) wrap.appendChild(el("span", "param__hint", ep.raw.hint));
-        const ta = el("textarea", "textarea raw-body"); ta.value = ep.raw.sample || ""; ta.spellcheck = false;
+        // The shape is an example to read, not a value to send: the box starts empty.
+        const hintId = strip.id + "-raw-hint";
+        const hint = el("div", "param__hint"); hint.id = hintId;
+        if (ep.raw.hint) hint.appendChild(el("span", null, ep.raw.hint + " "));
+        if (ep.raw.shape) { hint.appendChild(el("span", null, "For example:")); hint.appendChild(el("pre", "param__shape", ep.raw.shape)); }
+        wrap.appendChild(hint);
+        const ta = el("textarea", "textarea raw-body"); ta.value = ""; ta.spellcheck = false;
         ta.id = strip.id + "-raw";
+        ta.setAttribute("aria-describedby", hintId);
         wrap.appendChild(ta);
         params.appendChild(wrap);
       }
@@ -401,7 +445,9 @@
     let input;
     if (!isPath && f.t === "select") {
       input = el("select", "select");
-      for (const o of f.opts) { const opt = el("option", null, o === "" ? "(omit)" : o); opt.value = o; input.appendChild(opt); }
+      // A required select starts on "(choose)", so its first option is never sent by default.
+      const opts = f.req && f.opts[0] !== "" ? [""].concat(f.opts) : f.opts;
+      for (const o of opts) { const opt = el("option", null, o === "" ? (f.req ? "(choose)" : "(omit)") : o); opt.value = o; input.appendChild(opt); }
     } else if (!isPath && f.t === "textarea") {
       input = el("textarea", "textarea"); input.spellcheck = false; input.dir = "auto";
     } else {
@@ -423,9 +469,12 @@
     if (value != null) $("#v-" + id.replace("lamp-","")).textContent = value;
   }
   // The bar's on-air badge, as the dashboard's: LIVE in the live red, IDLE otherwise.
+  // Written only on a change: it is a live region, and the poll runs every 5 s.
+  let tallyShown = "";
   function setTally(kind, word) {
     const t = $("#tally");
-    if (!t) return;
+    if (!t || tallyShown === kind + "|" + word) return;
+    tallyShown = kind + "|" + word;
     t.className = "badge " + (kind === "live" ? "badge--live" : "badge--muted");
     $("#tally-word").textContent = word;
   }

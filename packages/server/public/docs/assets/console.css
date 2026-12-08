@@ -431,6 +431,38 @@
   font-size: 0.75rem;
   color: var(--muted-foreground);
 }
+/* A raw body's example: read it, copy what you need; the box below starts empty. */
+.param__shape {
+  margin: 0.375rem 0 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-md);
+  background: var(--code-bg);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono), var(--font-arabic);
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+}
+/* Asked before a request that changes something, as the dashboard asks before going public. */
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid color-mix(in oklab, var(--warning) 40%, var(--border));
+  background: color-mix(in oklab, var(--warning) 8%, var(--card));
+}
+.confirm__text {
+  flex: 1 1 16rem;
+  margin: 0;
+  font-size: 0.875rem;
+}
+.confirm__buttons {
+  display: flex;
+  gap: 0.5rem;
+}
 .param .input,
 .param .textarea {
   font-family: var(--font-mono), var(--font-arabic);

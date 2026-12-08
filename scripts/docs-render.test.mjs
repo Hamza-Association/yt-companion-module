@@ -104,6 +104,8 @@ describe("docs console pages render", () => {
     expect(strip.querySelector(".monitor .status")?.textContent).toBe("Not sent");
     field("vars").value = '{"lesson":"41"}';
     /** @type {HTMLButtonElement} */ (strip.querySelector(".take")).click();
+    // It changes the broadcast, so it asks first.
+    /** @type {HTMLButtonElement} */ (strip.querySelector(".confirm__send")).click();
     await new Promise((r) => setTimeout(r, 10));
     expect(sent.at(-1)?.body).toEqual({ presetId: "p1", vars: { lesson: "41" } });
   });
