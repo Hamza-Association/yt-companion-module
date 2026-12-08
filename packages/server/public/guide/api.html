@@ -42,19 +42,39 @@
               Companion's HTTP module never has to branch on status codes. On
               failure the body carries <code>error.code</code> and
               <code>error.message</code> — bind the message to a variable to
-              flash it on a key.
+              flash it on a key. The exceptions are refusals made before the
+              action runs: <code>401</code> for a missing or revoked device
+              token, <code>403</code> or <code>415</code> from cross-site
+              protection.
+            </p>
+            <p>
+              <strong>Device token.</strong> Where the deployment issues them,
+              send it as <code>Authorization: Bearer &lt;token&gt;</code>. A
+              tokenless caller is let in, and recorded, until an admin turns on
+              <strong>Require a key</strong>. A local install with no accounts
+              checks nothing.
             </p>
             <p>
               <strong>Optional target check.</strong> <code>preset</code>,
               <code>update</code>, <code>privacy</code> and <code>undo</code>
               also take
               <code>expectTargetId</code>: the broadcast id you expect the
-              press to land on. If the target resolved just before the write is
+              press to land on (the state's <code>status.broadcastId</code>).
+              If the target resolved just before the write is
               a different broadcast, nothing is written and the answer is
               <code>TARGET_CHANGED</code>. Send <code>null</code> to say you
               expect no broadcast at all: any target that resolves is then
               refused the same way. Leave it out and the action runs as
               before.
+            </p>
+            <p>
+              <strong>Response.</strong> <code>preset</code>,
+              <code>update</code>, <code>privacy</code> and <code>undo</code>
+              answer <code>{ success, status, target: { id, isLive } }</code>,
+              where <code>status</code> is <code>{ broadcastId, title,
+              privacyStatus, isLive, noTarget }</code> as the broadcast stands
+              after the write. <code>preset</code> adds
+              <code>resolvedVars</code>.
             </p>
           </div>
 
@@ -73,6 +93,8 @@
               <h4>Response</h4>
               <pre>{
   <span class="p">"success"</span>: <span class="k">true</span>,
+  <span class="p">"status"</span>: { <span class="p">"broadcastId"</span>: <span class="s">"abcd1234"</span>, <span class="p">"title"</span>: <span class="s">"Lesson 41"</span>, <span class="p">"privacyStatus"</span>: <span class="s">"public"</span>, <span class="p">"isLive"</span>: <span class="k">true</span>, <span class="p">"noTarget"</span>: <span class="k">false</span> },
+  <span class="p">"target"</span>: { <span class="p">"id"</span>: <span class="s">"abcd1234"</span>, <span class="p">"isLive"</span>: <span class="k">true</span> },
   <span class="p">"resolvedVars"</span>: [
     { <span class="p">"name"</span>: <span class="s">"lesson"</span>, <span class="p">"value"</span>: <span class="s">"41"</span>, <span class="p">"source"</span>: <span class="s">"provided"</span> }
   ]
@@ -116,7 +138,11 @@
               ><span class="path">/api/action/privacy</span>
             </div>
             <div class="ep__body">
-              <p>Flip privacy only, leaving everything else untouched.</p>
+              <p>
+                Flip privacy only, leaving everything else untouched. Leave
+                <code>status</code> out (or send <code>"mode": "toggle"</code>)
+                to swap private and public.
+              </p>
               <pre>{ <span class="p">"status"</span>: <span class="s">"private"</span> }  <span class="c">// public | unlisted | private</span></pre>
             </div>
           </div>
@@ -166,7 +192,10 @@
                 Force an immediate live GET from YouTube and repopulate the
                 cache, bypassing the TTL. Bind this to a manual "Refresh from YouTube" key
                 for on-demand confirmation right after you change something in
-                YouTube Studio.
+                YouTube Studio. Answers <code>success: true</code> with the
+                full dashboard state, the same object as
+                <code>GET /api/dashboard/state</code>. Returns
+                <code>SERVICE_DISABLED</code> while the API switch is off.
               </p>
             </div>
           </div>
@@ -215,7 +244,9 @@
           <h2><span class="no">07</span> Feedback endpoints</h2>
           <p class="lede">
             Read-only, cache-served, zero YouTube quota. Poll these from
-            Companion as often as you like.
+            Companion as often as you like. They take the device token the
+            same way the action endpoints do; <code>/health</code> answers
+            without one.
           </p>
 
           <div class="ep">
@@ -270,6 +301,7 @@
   <span class="p">"noTarget"</span>: <span class="k">false</span>,
   <span class="p">"busy"</span>: <span class="k">false</span>,
   <span class="p">"health"</span>: <span class="s">"ok"</span>,
+  <span class="p">"apiEnabled"</span>: <span class="k">true</span>,       <span class="c">// false = API switch off, no YouTube calls</span>
   <span class="p">"quotaRemaining"</span>: <span class="n">8760</span>
 }</pre>
               <div class="callout tip">
@@ -367,6 +399,7 @@
               <pre>{
   <span class="p">"status"</span>: <span class="s">"ok"</span>,          <span class="c">// ok | degraded | offline | auth_error</span>
   <span class="p">"authenticated"</span>: <span class="k">true</span>,
+  <span class="p">"apiEnabled"</span>: <span class="k">true</span>,
   <span class="p">"message"</span>: <span class="k">null</span>,
   <span class="p">"quotaUsed"</span>: <span class="n">1240</span>, <span class="p">"quotaLimit"</span>: <span class="n">10000</span>, <span class="p">"quotaRemaining"</span>: <span class="n">8760</span>
 }</pre>
@@ -420,9 +453,12 @@
               <p>
                 Health only escalates after
                 <code>HEALTH_FAILURE_THRESHOLD</code> consecutive failures, so a
-                single network blip won't flash your key red. This endpoint is
-                also served unauthenticated at the top level as a liveness
-                check.
+                single network blip won't flash your key red. This endpoint
+                needs no token, so it works as a liveness check. Before setup is
+                finished it still answers, with <code>status:
+                "setup_required"</code> and <code>setupRequired: true</code>;
+                every other <code>/api</code> route answers <code>503</code>
+                <code>SETUP_REQUIRED</code> until then.
               </p>
             </div>
           </div>
@@ -457,9 +493,13 @@
               </p>
               <pre>{ <span class="p">"event"</span>: <span class="s">"state"</span>, <span class="p">"state"</span>: { <span class="p">"status"</span>: { … }, <span class="p">"activePresetId"</span>: <span class="s">"gaming_main"</span>, <span class="p">"displayLabel"</span>: <span class="s">"Gaming"</span>, <span class="p">"slugPng"</span>: <span class="s">"…"</span>, <span class="p">"titlePng"</span>: <span class="s">"…"</span>, … } }</pre>
               <p>
-                Also mounted at <code>/api/dashboard/ws</code> (same handler). SSE
+                Also mounted at <code>/api/dashboard/ws</code> (same handler,
+                but that one needs a sign-in or a device token). SSE
                 and 5-second polling remain fully supported — WebSocket is an
                 additional transport, not a replacement. Pick one per client.
+                The device token rides on the handshake; once an admin turns on
+                <strong>Require a key</strong>, a handshake without one is
+                refused with <code>401</code>.
               </p>
               <p>
                 <strong>Resync.</strong> The connection persists across button edits,
@@ -479,6 +519,12 @@
           <h2><span class="no">08</span> Dashboard endpoints</h2>
           <p class="lede">
             What the web UI talks to. You can script these directly too.
+            They sit behind the sign-in: where accounts exist, a signed-in
+            browser or a device token gets through and anything else gets
+            <code>401</code>. On a local install with no accounts nothing is
+            checked. Unlike the action endpoints, these report errors with an
+            HTTP status (<code>400</code> for a bad body, <code>404</code> for
+            an unknown id) as well as the <code>error</code> body.
           </p>
           <div class="tw">
             <table>
@@ -503,7 +549,7 @@
                 <tr>
                   <td><span class="m put">PUT</span></td>
                   <td><code>/api/dashboard/presets/:id</code></td>
-                  <td>Update a preset.</td>
+                  <td>Replace a preset. Every field is rewritten, so one left out is cleared.</td>
                 </tr>
                 <tr>
                   <td><span class="m del">DEL</span></td>
@@ -524,7 +570,7 @@
                   <td>
                     <span class="m get">GET</span> /
                     <span class="m put">PUT</span> /
-                    <span class="m put">PATCH</span>
+                    <span class="m patch">PATCH</span>
                   </td>
                   <td><code>/api/dashboard/settings</code></td>
                   <td>
@@ -536,7 +582,7 @@
                   <td>
                     <span class="m get">GET</span> /
                     <span class="m put">PUT</span> /
-                    <span class="m put">PATCH</span>
+                    <span class="m patch">PATCH</span>
                   </td>
                   <td><code>/api/dashboard/notify</code></td>
                   <td>
@@ -547,7 +593,33 @@
                 <tr>
                   <td><span class="m get">GET</span></td>
                   <td><code>/api/dashboard/state</code></td>
-                  <td>Full current state snapshot.</td>
+                  <td>
+                    Full current state snapshot. <code>status.broadcastId</code> is the
+                    value for <code>expectTargetId</code>; <code>undo.capturedAt</code> is
+                    the value for <code>expectUndoAt</code>.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <span class="m get">GET</span> /
+                    <span class="m put">PUT</span>
+                  </td>
+                  <td><code>/api/dashboard/service</code></td>
+                  <td>
+                    Read / set the master API switch: <code>{ "apiEnabled": false }</code>
+                    stops every YouTube call, and actions answer
+                    <code>SERVICE_DISABLED</code> until it is back on. Companion's
+                    <em>API switch</em> action uses it.
+                  </td>
+                </tr>
+                <tr>
+                  <td><span class="m get">GET</span></td>
+                  <td><code>/api/dashboard/base-url</code></td>
+                  <td>
+                    Where other machines reach this app: <code>url</code> for fill links,
+                    <code>companion.url</code> for Companion's <em>Middleware base URL</em>,
+                    each with the <code>source</code> it came from.
+                  </td>
                 </tr>
                 <tr>
                   <td><span class="m get">GET</span></td>
@@ -585,6 +657,47 @@
                   </td>
                 </tr>
                 <tr>
+                  <td><span class="m post">POST</span></td>
+                  <td><code>/api/dashboard/fill-request</code></td>
+                  <td>
+                    <code>{ "presetId": "…" }</code>. Asks every open dashboard to pop the
+                    fill dialog for that preset, and pushes the phone when ntfy is set.
+                    Companion's <em>Request fill</em> action. Always HTTP 200, like the
+                    action endpoints.
+                  </td>
+                </tr>
+                <tr>
+                  <td><span class="m post">POST</span></td>
+                  <td><code>/api/dashboard/broadcasts/prepare</code></td>
+                  <td>
+                    Create tonight's broadcast on YouTube ahead of time and bind it to a
+                    stream key. A <code>presetId</code> (with optional <code>vars</code>)
+                    and/or <code>title</code>, <code>description</code>,
+                    <code>privacyStatus</code>, <code>category</code>,
+                    <code>streamId</code>; <code>scheduledStartTime</code> (ISO-8601) is
+                    required. Privacy left out is the preset's, else
+                    <code>public</code>. Answers
+                    <code>{ prepared, quotaUnits, warning }</code>. Creates a real
+                    broadcast with a link, so test with <code>unlisted</code> or
+                    <code>private</code>.
+                  </td>
+                </tr>
+                <tr>
+                  <td><span class="m post">POST</span></td>
+                  <td><code>/api/dashboard/broadcasts/prepare-and-go</code></td>
+                  <td>
+                    Make sure a broadcast is bound to the key with auto-start on (reuse
+                    one this app made, else create one from the preset), then say whether
+                    OBS may start. Same body as <code>prepare</code>, with
+                    <code>scheduledStartTime</code> optional (now). Every answer carries
+                    <code>go: { state, message, reused, broadcast, leftovers }</code>;
+                    <code>state</code> is <code>ready</code> (200), <code>refused</code>
+                    (400/409, <code>GO_REFUSED</code> when something public could air
+                    that nothing asked for) or <code>failed</code> (502/409). It never
+                    starts OBS itself.
+                  </td>
+                </tr>
+                <tr>
                   <td><span class="m get">GET</span></td>
                   <td><code>/api/dashboard/stream</code></td>
                   <td>SSE state stream: the events of <code>/api/feedback/stream</code>, plus the full state re-sent on every ~25&nbsp;s heartbeat.</td>
@@ -615,8 +728,11 @@
 <section id="errors">
           <h2><span class="no">09</span> Error codes</h2>
           <p class="lede">
-            Delivered in the body with HTTP 200. Shape:
-            <code>{ success:false, error:{ code, message } }</code>.
+            Shape: <code>{ success:false, error:{ code, message } }</code>.
+            The action endpoints and the fill request deliver it with HTTP
+            200; every other route sends the same body with an HTTP status.
+            The <code>message</code> is written for the operator, so it is
+            safe to show on a key.
           </p>
           <div class="tw">
             <table>
@@ -696,7 +812,162 @@
                 <tr>
                   <td><code>INVALID_REQUEST</code></td>
                   <td>
-                    Malformed body — the message names the first bad field.
+                    Malformed body — the message names the first bad field. Also
+                    a body that is not valid JSON (400), too large (413), or not
+                    sent as <code>application/json</code> (415).
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>SERVICE_DISABLED</code></td>
+                  <td>
+                    The API switch is off, so no YouTube call is made. Turn it
+                    back on from the dashboard or Companion's
+                    <em>API switch</em> action.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>NETWORK_ERROR</code></td>
+                  <td>
+                    Could not reach YouTube: a firewall or network problem, not
+                    a sign-in problem.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>BROADCAST_WRITE_UNSAFE</code></td>
+                  <td>
+                    The write was stopped before it left the app because it
+                    would have deleted fields the broadcast has. Nothing was
+                    sent.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>BROADCAST_STATE_LOCKED</code></td>
+                  <td>
+                    YouTube will not change this part of the broadcast (its
+                    stream key, say) once an encoder has bound to it. Stop the
+                    encoder, or change only the fields that stay editable.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>UNAUTHENTICATED</code></td>
+                  <td>
+                    HTTP 401: no sign-in or device token where one is needed, or
+                    a token that was revoked or mistyped.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>FORBIDDEN</code></td>
+                  <td>
+                    HTTP 403: the caller is known but may not do this (an
+                    admin-only route), or cross-site protection refused a
+                    request from another website.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>SERVER_ERROR</code></td>
+                  <td>HTTP 500: the server could not complete the request.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Other routes</h3>
+          <p>
+            These come from the dashboard, sign-in, setup and update routes,
+            not from the action endpoints.
+          </p>
+          <div class="tw">
+            <table>
+              <thead>
+                <tr>
+                  <th>Code</th>
+                  <th>Meaning</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>SETUP_REQUIRED</code></td>
+                  <td>
+                    HTTP 503 from every <code>/api</code> route except
+                    <code>/api/feedback/health</code> until YouTube is
+                    connected.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>LIVE_NOT_ELIGIBLE</code></td>
+                  <td>
+                    YouTube will not let this channel create or start
+                    broadcasts. Reconnecting does not change it.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>BROADCAST_LIMIT_REACHED</code></td>
+                  <td>
+                    The channel holds as many live and scheduled broadcasts as
+                    YouTube allows. Delete the ones you will not use, then try
+                    again.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>GO_REFUSED</code></td>
+                  <td>
+                    Prepare-and-go will not let OBS start: something public
+                    could air that nothing asked to be public.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>CONFIRMATION_REQUIRED</code></td>
+                  <td>
+                    The act is destructive or outward-facing and the request did
+                    not confirm it. The message carries the question to ask.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>NO_IMAGE</code></td>
+                  <td>
+                    HTTP 404 from <code>/api/feedback/title.png</code>: there is
+                    no title to draw.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>INVALID_CREDENTIALS</code></td>
+                  <td>Sign-in: wrong username or password.</td>
+                </tr>
+                <tr>
+                  <td><code>TOO_MANY_ATTEMPTS</code></td>
+                  <td>Sign-in: too many attempts, try again later.</td>
+                </tr>
+                <tr>
+                  <td><code>INVITE_INVALID</code></td>
+                  <td>
+                    The invite link is unknown, used or expired. Ask an admin
+                    for a new one.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>OAUTH_FAILED</code></td>
+                  <td>The YouTube sign-in flow did not complete.</td>
+                </tr>
+                <tr>
+                  <td><code>OAUTH_NO_REFRESH_TOKEN</code></td>
+                  <td>
+                    Google returned no refresh token. Remove the app at
+                    myaccount.google.com/permissions and connect again.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>UPDATE_UNSUPPORTED</code></td>
+                  <td>This version of the app does not update itself.</td>
+                </tr>
+                <tr>
+                  <td><code>NO_UPDATE_STAGED</code></td>
+                  <td>No downloaded update to install. Check for updates first.</td>
+                </tr>
+                <tr>
+                  <td><code>UPDATE_CHECK_FAILED</code></td>
+                  <td>
+                    Could not check for updates. You stay on the current
+                    version.
                   </td>
                 </tr>
               </tbody>
@@ -705,7 +976,9 @@
         </section>
 
         <footer>
-          LAN-only. No auth. Keep it off the open internet.<br />
+          Companion routes take a device token where the deployment issues
+          them. Keep the app off the open internet unless it runs with
+          accounts.<br />
           Interactive API console at <code>/docs</code> · dashboard at
           <code>/</code>.
         </footer>
