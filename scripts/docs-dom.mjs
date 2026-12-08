@@ -19,8 +19,9 @@ export function render(/** @type {string} */ page) {
   const file = path.join(publicDir, page);
   const dir = path.dirname(file);
   let html = fs.readFileSync(file, "utf8");
-  // jsdom will not fetch `./assets/x.js` off the filesystem, so inline the scripts it would load.
-  html = html.replace(/<script src="\.\/([^"]+)"><\/script>/g, (_m, src) => {
+  // jsdom will not fetch `./assets/x.js` or `../theme/shell.js` off the filesystem, so inline the
+  // scripts it would load.
+  html = html.replace(/<script src="(\.\.?\/[^"]+)"><\/script>/g, (_m, src) => {
     return `<script>${fs.readFileSync(path.join(dir, src), "utf8")}</script>`;
   });
   const virtualConsole = new VirtualConsole();
