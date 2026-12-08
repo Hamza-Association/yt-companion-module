@@ -3,27 +3,28 @@ import { z } from "zod";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
 import { buildDashboardState } from "../core/snapshot.js";
-import { privacyStatusSchema } from "../storage/schema.js";
+import { nonEmptyText, privacy, requiredText, templateVars, text } from "./fields.js";
 import type { MetadataPayload } from "../core/resolve.js";
 
+// Companion sends these, so each field carries a short message of its own — see ./fields.ts.
 const presetBody = z.object({
-  presetId: z.string().min(1),
+  presetId: requiredText("presetId"),
   // Optional fill-in values for `{name}` template variables (PRD §4).
-  vars: z.record(z.string(), z.string()).optional(),
+  vars: templateVars().optional(),
 });
 
 const updateBody = z.object({
-  title: z.string().min(1),
-  description: z.string().optional(),
-  privacyStatus: privacyStatusSchema.optional(),
-  category: z.string().min(1).nullable().optional(),
-  streamBoundId: z.string().min(1).nullable().optional(),
+  title: requiredText("title"),
+  description: text("description").optional(),
+  privacyStatus: privacy("privacyStatus").optional(),
+  category: nonEmptyText("category").nullable().optional(),
+  streamBoundId: nonEmptyText("streamBoundId").nullable().optional(),
 });
 
 // `status` sets an explicit privacy; omit it (or pass mode:"toggle") to flip private<->public.
 const privacyBody = z.object({
-  status: privacyStatusSchema.optional(),
-  mode: z.literal("toggle").optional(),
+  status: privacy("status").optional(),
+  mode: z.literal("toggle", { error: 'mode can only be "toggle".' }).optional(),
 });
 
 /**

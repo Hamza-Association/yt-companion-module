@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -70,7 +70,12 @@ describe("the hosted connect flow", () => {
 
   const build = (
     factory: OAuthClientFactory,
-    extra: { bundledClient?: { clientId: string; clientSecret: string }; ttlMs?: number; now?: () => number } = {},
+    extra: {
+      bundledClient?: { clientId: string; clientSecret: string };
+      ttlMs?: number;
+      now?: () => number;
+      applyCredentials?: (c: CredentialsState) => void;
+    } = {},
   ) =>
     new HostedOAuth({
       store,
@@ -162,12 +167,41 @@ describe("the hosted connect flow", () => {
     const { factory } = fakeFactory({ refreshToken: "1//fresh" });
     const oauth = build(factory);
     const state = new URL(oauth.authorize().url).searchParams.get("state")!;
+    const writes = vi.spyOn(store, "update");
 
     await oauth.complete({ code: "auth-code", state });
 
     // The reconnect may well be to a different channel, and carrying the refusal over would
     // disable broadcast creation on a channel that has never refused anything (issue 061).
     expect(store.get().liveEligibility.mode).toBe("unknown");
+    // One write, so the two cannot part: never the new channel's credentials beside the old
+    // channel's refusal.
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(store.get().credentials.refreshToken).toBe("1//fresh");
+  });
+
+  it("says the credentials are saved and a restart applies them when only the apply fails", async () => {
+    // The connect itself worked and is on disk. "The sign-in did not complete" would send the
+    // admin round the consent screen again for nothing.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { factory } = fakeFactory({ refreshToken: "1//fresh" });
+    const oauth = build(factory, {
+      bundledClient: { clientId: "b.apps", clientSecret: "b" },
+      applyCredentials: () => {
+        throw new Error("client rebuild blew up");
+      },
+    });
+    const state = new URL(oauth.authorize().url).searchParams.get("state")!;
+
+    const err = await oauth.complete({ code: "auth-code", state }).catch((e) => e);
+
+    expect(err).toBeInstanceOf(AppError);
+    expect(err.code).toBe("SERVER_ERROR");
+    expect(err.message).toMatch(/saved/);
+    expect(err.message).toMatch(/restart/i);
+    expect(store.get().credentials.refreshToken).toBe("1//fresh");
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
   });
 
   describe("guarding the callback", () => {

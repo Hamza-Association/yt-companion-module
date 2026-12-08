@@ -6,9 +6,11 @@ import { notifySchema } from "../storage/schema.js";
 import { pushFillNotification } from "../core/ntfy.js";
 import { phoneBaseUrl } from "../core/baseUrl.js";
 import { isolate } from "@app/shared";
+import { requiredText } from "./fields.js";
 
+// Companion sends this (its Request fill action), so the field says what it takes — see ./fields.ts.
 const requestBody = z.object({
-  presetId: z.string().min(1),
+  presetId: requiredText("presetId"),
 });
 
 /**
