@@ -234,6 +234,16 @@ soonest scheduled — and writes to the winner. That may not be the one you star
 the two presses look identical. The **Broadcasts page** on the dashboard shows the same evidence
 and is where the guess is settled: pin the right broadcast and `target_state` reads `pinned`.
 
+**Making a broadcast public off air needs a chosen broadcast.** A public preset, *Privacy set*
+public, a *Privacy toggle* from private, an *Update* that sets public, or an *Undo* that would put
+public back: off air, these go ahead only on the broadcast pinned on the Broadcasts page or the one
+this app prepared (Schedule, or *Prepare and go*). On a guess the whole press is refused, nothing is
+written (not even the title), and `$(ytmeta:last_error)` reads `PUBLIC_NEEDS_NAMED_TARGET: Not made
+public: nothing is on air and no broadcast is chosen. Choose one on Broadcasts, or go live first.`
+On air they work as before, so starting unlisted and pressing public once live still works. When the
+app is riding along (broadcasts made in Studio), it prepares none, so off air only a pin counts.
+Presses that make nothing public are unchanged.
+
 *Apply preset*, *Update live metadata*, *Privacy toggle* and *Privacy set* each take an **Only when
 on air** option, off by default. With it on, a press while nothing is airing sends nothing at all:
 the refusal is logged and lands on `$(ytmeta:last_error)` naming the broadcast it would have

@@ -35,10 +35,10 @@ window.BUSES = [
   },
   {
     id: "action", name: "Action bus", auth: "open",
-    desc: "One-shot control actions. Each performs YouTube's read-modify-write dance internally. Always HTTP 200: success or failure is in the body, <code>{ success:false, error:{ code, message } }</code>. One handler on two bases, split by caller: /api/action/* is the Companion base, /api/dashboard/action/* is the dashboard base. The Companion base takes a device token the same way the feedback bus does (tokenless callers let in until <em>Require a key</em> is on); the dashboard base sits behind the session guard wherever an admin is seeded. Both intentional and supported.",
+    desc: "One-shot control actions. Each performs YouTube's read-modify-write dance internally. Always HTTP 200: success or failure is in the body, <code>{ success:false, error:{ code, message } }</code>. One handler on two bases, split by caller: /api/action/* is the Companion base, /api/dashboard/action/* is the dashboard base. The Companion base takes a device token the same way the feedback bus does (tokenless callers let in until <em>Require a key</em> is on); the dashboard base sits behind the session guard wherever an admin is seeded. Both intentional and supported. Without <code>expectTargetId</code>, while nothing is on air, a press that would make the target public is refused with <code>PUBLIC_NEEDS_NAMED_TARGET</code> (nothing written) unless the target is pinned on Broadcasts or the one this app prepared.",
     endpoints: [
       { m:"POST", path:"/api/action/preset", changes:"it applies this preset to the broadcast on YouTube", cost:"live", auth:false,
-        desc:"Apply a saved preset to the active broadcast. Get an id from <code>GET /api/dashboard/presets</code>. Template variables go in an optional <code>vars</code> object (<code>{ \"lesson\": \"41\" }</code>). Applied while nothing is live, it is re-applied to a broadcast YouTube starts by itself on the same stream key — never as public (see the guide's <em>Changes made before going live</em>). Refuses with <code>MISSING_TEMPLATE_VARS</code> when a variable is unresolved and its field has no fallback.",
+        desc:"Apply a saved preset to the active broadcast. Get an id from <code>GET /api/dashboard/presets</code>. Template variables go in an optional <code>vars</code> object (<code>{ \"lesson\": \"41\" }</code>). Applied while nothing is live, it is re-applied to a broadcast YouTube starts by itself on the same stream key — never as public (see the guide's <em>Changes made before going live</em>). Refuses with <code>MISSING_TEMPLATE_VARS</code> when a variable is unresolved and its field has no fallback. A public preset off air needs a chosen broadcast (<code>PUBLIC_NEEDS_NAMED_TARGET</code>, see the bus).",
         body:[
           {k:"presetId", t:"text", req:true, hint:"preset id"},
           {k:"vars", t:"json", hint:"JSON object, e.g. {\"lesson\": \"41\"} — blank uses defaults and fallbacks"},
@@ -46,7 +46,7 @@ window.BUSES = [
         ],
         resp:'{ success, status: { broadcastId, title, privacyStatus, isLive, noTarget }, target: { id, isLive }, resolvedVars: [{ name, value, source }] }' },
       { m:"POST", path:"/api/action/update", changes:"it rewrites the broadcast's title and details on YouTube", cost:"live", auth:false,
-        desc:"Ad-hoc metadata override. Only <code>title</code> is required; blank optional fields inherit app defaults. Applied while nothing is live, it is re-applied to a broadcast YouTube starts by itself on the same stream key — never as public (see the guide's <em>Changes made before going live</em>).",
+        desc:"Ad-hoc metadata override. Only <code>title</code> is required; blank optional fields inherit app defaults. Applied while nothing is live, it is re-applied to a broadcast YouTube starts by itself on the same stream key — never as public (see the guide's <em>Changes made before going live</em>). Setting public off air needs a chosen broadcast (<code>PUBLIC_NEEDS_NAMED_TARGET</code>, see the bus).",
         body:[
           {k:"title", t:"text", req:true},
           {k:"description", t:"textarea"},
@@ -57,14 +57,14 @@ window.BUSES = [
         ],
         resp:'{ success, status: { broadcastId, title, privacyStatus, isLive, noTarget }, target: { id, isLive } }' },
       { m:"POST", path:"/api/action/privacy", changes:"it changes who can see the broadcast on YouTube", cost:"live", auth:false,
-        desc:"Flip visibility mid-stream. Choose an explicit status, or <code>(toggle)</code> to swap private↔public. Does not re-apply the default category or re-bind the stream.",
+        desc:"Flip visibility mid-stream. Choose an explicit status, or <code>(toggle)</code> to swap private↔public. Does not re-apply the default category or re-bind the stream. Public off air (set, or toggled from private) needs a chosen broadcast (<code>PUBLIC_NEEDS_NAMED_TARGET</code>, see the bus).",
         body:[
           {k:"status", t:"select", opts:["(toggle)","public","unlisted","private"], req:true, hint:"(toggle) flips private↔public"},
           {k:"expectTargetId", t:"text", hint:"target id you saw (state's status.broadcastId) — refuses with TARGET_CHANGED if another broadcast is the target now"},
         ],
         resp:'{ success, status: { broadcastId, title, privacyStatus, isLive, noTarget }, target: { id, isLive } }' },
       { m:"POST", path:"/api/action/undo", changes:"it puts the broadcast's last change back on YouTube", cost:"live", auth:false,
-        desc:"Restore the title / description / privacy / stream binding captured before the last change, and the category when that change replaced it (on the broadcast, with <code>videos.update</code> as the fallback — 51 more units, <code>videos.list</code> 1 + <code>videos.update</code> 50, where the broadcast does not take it) — only ever on the broadcast that change was made to. Returns <code>NO_UNDO_AVAILABLE</code> if nothing has changed yet, and <code>UNDO_TARGET_CHANGED</code> (nothing written) if another broadcast is the target now; the state's <code>undo</code> is null while either holds. A change YouTube refused is not the one undone: Undo reverts the change before it. An empty body is valid; both checks below are optional.",
+        desc:"Restore the title / description / privacy / stream binding captured before the last change, and the category when that change replaced it (on the broadcast, with <code>videos.update</code> as the fallback — 51 more units, <code>videos.list</code> 1 + <code>videos.update</code> 50, where the broadcast does not take it) — only ever on the broadcast that change was made to. Returns <code>NO_UNDO_AVAILABLE</code> if nothing has changed yet, and <code>UNDO_TARGET_CHANGED</code> (nothing written) if another broadcast is the target now; the state's <code>undo</code> is null while either holds. A change YouTube refused is not the one undone: Undo reverts the change before it. An empty body is valid; both checks below are optional. An Undo that would restore public off air needs a chosen broadcast (<code>PUBLIC_NEEDS_NAMED_TARGET</code>, see the bus).",
         body:[
           {k:"expectTargetId", t:"text", hint:"target id you saw (state's status.broadcastId) — refuses with TARGET_CHANGED if another broadcast is the target now"},
           {k:"expectUndoAt", t:"text", hint:"state's undo.capturedAt — refuses with UNDO_CHANGED if another change has landed since"},
