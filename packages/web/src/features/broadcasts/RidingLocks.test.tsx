@@ -27,7 +27,7 @@ const entry = (over: Partial<BroadcastListEntry> = {}): BroadcastListEntry => ({
   autoStart: true,
   isLive: false,
   willAir: true,
-  reason: "Attached to the encoder's key with auto-start on.",
+  reason: "On “Main hall”, the encoder's key, with auto-start on. It starts when the encoder does.",
   appCreated: false,
   leftover: true,
   ...over,

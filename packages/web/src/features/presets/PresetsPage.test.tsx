@@ -315,6 +315,12 @@ describe("what Companion is given", () => {
     expect((screen.getByLabelText("Fill link") as HTMLInputElement).value).toBe("https://masjid.tail1234.ts.net/fill?preset=isha");
   });
 
+  it("leaves no empty hint under the address when it is not known where the address came from", () => {
+    withLibrary([preset()], fakeDashboard({ baseUrl: { url: "http://192.168.1.37:8080", source: null, companion: { url: "http://192.168.1.37:8080", source: null } } }));
+    const field = screen.getByLabelText("This app's address, for Companion and phones");
+    expect(field.getAttribute("aria-describedby")).toBeNull();
+  });
+
   it("offers no fill link when no other machine can reach the app, and says what to do", () => {
     withLibrary([preset()], fakeDashboard({ baseUrl: { url: null, source: null, companion: { url: null, source: null } } }));
     expect(screen.getByText(NO_REACHABLE_ADDRESS)).toBeTruthy();

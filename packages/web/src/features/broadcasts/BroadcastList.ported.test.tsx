@@ -30,7 +30,7 @@ function entry(over: Partial<BroadcastListEntry>): BroadcastListEntry {
     autoStart: true,
     isLive: false,
     willAir: false,
-    reason: "Attached to the encoder's key with auto-start on.",
+    reason: "On “Main hall”, the encoder's key, with auto-start on. It starts when the encoder does.",
     appCreated: true,
     leftover: false,
     ...over,
@@ -52,7 +52,7 @@ const listing = (entries: BroadcastListEntry[], over: Partial<BroadcastListing> 
 
 const TWO = [
   entry({ id: "b1", title: "Friday khutbah", willAir: true }),
-  entry({ id: "b2", title: "Tafsir night", boundStreamId: null, boundStreamTitle: null, autoStart: false, reason: "Not attached to any ingestion key." }),
+  entry({ id: "b2", title: "Tafsir night", boundStreamId: null, boundStreamTitle: null, autoStart: false, reason: "No stream key, so no encoder can feed it." }),
 ];
 
 const list = () => vi.spyOn(api.broadcasts, "list");

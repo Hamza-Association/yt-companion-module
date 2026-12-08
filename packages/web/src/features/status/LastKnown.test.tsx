@@ -112,20 +112,20 @@ describe("the verdict, last known", () => {
         { id: "b1", title: "Friday khutbah", isLive: true, willAir: false, reason: "", lifeCycleStatus: "live", privacyStatus: "public",
           scheduledStartTime: null, boundStreamId: "s1", boundStreamTitle: "Main hall", autoStart: true, appCreated: true, leftover: false },
       ],
-      verdict: "On air now: “Friday khutbah”, which viewers are watching.",
+      verdict: "On air now: “Friday khutbah”.",
       contested: false,
       air: { state: "on-air" },
       quotaUnits: 3,
     } as unknown as BroadcastListing);
     const { container, rerender } = show(<WhatWillAir />, fakeDashboard({ state: onAir() }));
-    await screen.findByText(/which viewers are watching/);
+    await screen.findByText(/On air now: “Friday khutbah”\./);
     expect(container.querySelector("svg.lucide-circle-check")).toBeTruthy();
     rerender(
       <WithDashboard value={fakeDashboard({ state: onAir(), liveness: lost })}>
         <WhatWillAir />
       </WithDashboard>,
     );
-    expect(screen.getByText(/which viewers are watching/)).toBeTruthy();
+    expect(screen.getByText(/On air now: “Friday khutbah”\./)).toBeTruthy();
     expect(container.querySelector("svg.lucide-circle-check")).toBeNull();
     expect(screen.getByText(/^Last known, as of \d{2}:\d{2}:\d{2}\.$/)).toBeTruthy();
   });

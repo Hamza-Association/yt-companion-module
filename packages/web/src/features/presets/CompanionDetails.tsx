@@ -31,11 +31,7 @@ export function AppAddress() {
   if (!baseUrl) {
     return <p className="text-sm text-muted-foreground">Address not known yet, so fill links are hidden.</p>;
   }
-  const phonesHint = (
-    <>
-      {baseUrl.source ? SOURCE[baseUrl.source] : null}
-    </>
-  );
+  const phonesHint = baseUrl.source ? SOURCE[baseUrl.source] : undefined;
   if (baseUrl.companion.url === baseUrl.url) {
     if (!baseUrl.url) return <Unreachable />;
     return (
