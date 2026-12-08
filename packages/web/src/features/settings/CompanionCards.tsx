@@ -237,9 +237,10 @@ function PresetLinkList({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
  * applying, and where every fill-page refusal points (`COMPANION_ADDRESS_HELP`). Admin only. Saves
  * when left, like the other Settings fields; empty clears. Only an http(s) origin is saved;
  * anything else is refused with the reason, checked here first with the server's own rule, and the
- * saved address is kept.
+ * saved address is kept. This app's own address is named beside it, and refused as an answer: it
+ * is the commonest mix-up.
  */
-export function CompanionAddressCard() {
+export function CompanionAddressCard({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
   const [saved, setSaved] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
@@ -255,7 +256,7 @@ export function CompanionAddressCard() {
   }, []);
 
   const commit = async (draft: string): Promise<CommitResult> => {
-    const c = companionAddressCommit(draft, saved);
+    const c = companionAddressCommit(draft, saved, [baseUrl?.companion.url, baseUrl?.url, window.location.origin]);
     if (c.kind === "unchanged") return { ok: true, saved: saved ?? "" };
     if (c.kind === "invalid") return { ok: false, error: c.reason };
     try {
@@ -269,16 +270,34 @@ export function CompanionAddressCard() {
     }
   };
 
+  // The address Companion reaches this app on; the phones' one if that is all there is.
+  const ownAddress = baseUrl?.companion.url ?? baseUrl?.url ?? null;
+
   return (
     <SectionCard
       id="companion-address"
       description={
         <>
-          Phones return here after a fill link. Use Companion's address, like{" "}
-          <code dir="ltr" className="font-mono text-xs">
-            http://companion.local:8000
-          </code>
-          .
+          <p>
+            Only needed if you open Companion by a domain name, like{" "}
+            <code dir="ltr" className="font-mono text-xs">
+              http://companion.example.org:8000
+            </code>
+            . Local and LAN addresses work without it.
+          </p>
+          <p className="mt-1">
+            Enter Companion's address, not this app's
+            {ownAddress && (
+              <>
+                {" ("}
+                <code dir="ltr" className="font-mono text-xs">
+                  {ownAddress}
+                </code>
+                {")"}
+              </>
+            )}
+            .
+          </p>
         </>
       }
     >

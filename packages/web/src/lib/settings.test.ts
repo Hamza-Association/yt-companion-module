@@ -4,6 +4,7 @@ import { ApiError } from "../api.js";
 import {
   CROSS_SITE_OVERRIDDEN,
   NO_REACHABLE_ADDRESS,
+  OWN_ADDRESS_REFUSAL,
   baseUrlSourceLine,
   companionAddressCommit,
   crossSiteEvidence,
@@ -300,6 +301,18 @@ describe("fields that save when left", () => {
     });
     expect(companionAddressCommit("  ", "http://companion.local:8000")).toEqual({ kind: "save", value: null });
     expect(companionAddressCommit("", null)).toEqual({ kind: "unchanged" });
+  });
+
+  it("refuses this app's own address, compared as an origin", () => {
+    const own = ["http://192.168.1.20:8080", "https://masjid.tail1234.ts.net/", null, undefined, "not a url"];
+    const refused = { kind: "invalid", reason: OWN_ADDRESS_REFUSAL };
+    expect(OWN_ADDRESS_REFUSAL).toBe("That's this app's address. Enter Companion's.");
+    expect(companionAddressCommit("HTTP://192.168.1.20:8080/", null, own)).toEqual(refused);
+    expect(companionAddressCommit("https://masjid.tail1234.ts.net", null, own)).toEqual(refused);
+    // Same host, another port: Companion beside the app on the same machine.
+    expect(companionAddressCommit("http://192.168.1.20:8000", null, own)).toEqual({ kind: "save", value: "http://192.168.1.20:8000" });
+    // Clearing is never this app's address.
+    expect(companionAddressCommit("", "http://companion.local:8000", own)).toEqual({ kind: "save", value: null });
   });
 });
 

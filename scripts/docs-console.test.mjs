@@ -137,6 +137,9 @@ describe("what the doc sites say about fill requests", () => {
     const upgrading = [...doc.querySelectorAll(".callout")].find((c) => text(c).includes("Upgrading?"));
     expect(text(upgrading)).toContain("until an admin saves that address in Settings → Companion address");
     expect(text(upgrading)).toContain("The preset still applies");
+    const tailscale = [...doc.querySelectorAll("p")].find((p) => text(p).includes("Over Tailscale by name?"));
+    expect(text(tailscale)).toContain("save it in Settings → Companion address");
+    expect(tailscale?.innerHTML).toMatch(/<strong>Settings → Companion\s+address<\/strong>/);
     expect(section).toContain("PUT /api/dashboard/companion-address");
     expect(section).toContain("API console");
 

@@ -264,13 +264,45 @@ describe("the Companion address", () => {
     expect(within(await card()).getByText(/Not set/)).toBeTruthy();
   });
 
-  it("gives one line of hint, with a local example and no real domain", async () => {
+  it("says when it is needed, and that it is Companion's address, not this app's", async () => {
     page("no-accounts");
     const region = await card();
     expect(region.textContent).toContain(
-      "Phones return here after a fill link. Use Companion's address, like http://companion.local:8000.",
+      "Only needed if you open Companion by a domain name, like http://companion.example.org:8000. Local and LAN addresses work without it.",
     );
-    expect(region.textContent).not.toMatch(/hamzacami/);
+    await waitFor(() =>
+      expect(region.textContent).toContain("Enter Companion's address, not this app's (http://192.168.1.20:8080)."),
+    );
+    expect(region.textContent).not.toMatch(/hamzacami|Phones return here/);
+  });
+
+  it("leaves this app's address out of the hint when it is not known", async () => {
+    const none = { url: null, source: null, companion: { url: null, source: null } };
+    api.baseUrl.mockResolvedValue(none);
+    page("no-accounts", "/settings", { baseUrl: none });
+    const region = await card();
+    await field();
+    expect(region.textContent).toContain("Enter Companion's address, not this app's.");
+    expect(region.textContent).not.toContain("not this app's (");
+  });
+
+  it("refuses this app's own address before sending it, and keeps the saved one", async () => {
+    api.companionAddress.mockResolvedValue({ companionAddress: "http://companion.local:8000" });
+    page("no-accounts");
+    const input = await field();
+    await waitFor(() => expect(input.value).toBe("http://companion.local:8000"));
+    fireEvent.change(input, { target: { value: "HTTP://192.168.1.20:8080/" } });
+    fireEvent.blur(input);
+    expect(await screen.findByText("That's this app's address. Enter Companion's.")).toBeTruthy();
+    expect(api.saveCompanionAddress).not.toHaveBeenCalled();
+    expect(within(await card()).getByText("http://companion.local:8000", { selector: "span" })).toBeTruthy();
+  });
+
+  it("is where /settings#companion-address lands for an admin: its heading takes focus", async () => {
+    page("admin", "/settings#companion-address");
+    const heading = await screen.findByRole("heading", { name: "Companion address" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(heading.closest("[role=region]")?.id).toBe("companion-address");
   });
 
   it("saves the normalised origin when the field is left", async () => {
