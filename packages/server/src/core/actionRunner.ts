@@ -201,13 +201,16 @@ type UndoablePoint = UndoSnapshot & { targetId: string };
 /**
  * An Undo running or queued: `point` is the one it undoes, null if it ended without one. `asked`
  * is what its caller expected, so a press that joins it knows whether that Undo's refusal of those
- * expectations is its own answer too (see joinUndo).
+ * expectations is its own answer too (see joinUndo). `pointWhenRefused` is the saved point's
+ * `capturedAt` as it ended refused, read while it still held the queue (null when none was saved),
+ * so a press that runs on its own is for that point and not one a later change saved.
  */
 interface UndoInFlight {
   started: boolean;
   asked: UndoOptions;
   point: Promise<UndoablePoint | null>;
   result: Promise<ActionResult>;
+  pointWhenRefused?: string | null;
 }
 
 /** The refusals only a caller's own expectations raise: its picture was stale, nothing else. */
@@ -409,38 +412,19 @@ export class ActionRunner {
     // is not the saved point now never will be.
     if (!this.busy || this.queued || opts.expectUndoAt !== undefined) this.undoablePoint(opts.expectUndoAt);
     let found!: (point: UndoablePoint | null) => void;
-    const undo = {
+    const undo: Omit<UndoInFlight, "result"> = {
       started: false,
       asked: { expectTargetId: opts.expectTargetId, expectUndoAt: opts.expectUndoAt },
       point: new Promise<UndoablePoint | null>((resolve) => (found = resolve)),
     };
     const result = this.enqueue(async () => {
-      undo.started = true;
-      // Read when its turn comes: an undo queued behind an action must undo that action — and
-      // a point is only saved once a write lands, so one YouTube refused has not replaced it.
-      // Unless the caller named the point it saw: then a press that landed meanwhile refuses it
-      // here, before the target is resolved, so it costs no YouTube call and writes nothing.
-      const point = this.undoablePoint(opts.expectUndoAt);
-      found(point);
-      // skipDefaults so undo restores exactly the captured values and doesn't re-inject
-      // the app-default category/stream.
-      const result = await this.applyPayload(point.payload, {
-        skipDefaults: true,
-        // The caller's guard is checked before the point's own, so its TARGET_CHANGED wins.
-        onlyOnto: this.expected(opts),
-        undoing: point,
-      });
-      await this.cache.setActivePreset(null);
-      if (point.categoryUnknown) {
-        this.logger?.push({
-          level: "warn",
-          category: "action",
-          code: null,
-          message:
-            "Undo restored the title, description and privacy, but not the category: the category before the last change could not be read. Set it again if it is wrong.",
-        });
+      try {
+        return await this.undoNow(opts, found, undo);
+      } catch (err) {
+        // Still inside the queue slot, so no later change has saved a point yet.
+        undo.pointWhenRefused = this.store.get().cache.undoSnapshot?.capturedAt ?? null;
+        throw err;
       }
-      return result;
     });
     this.undo = Object.assign(undo, { result });
     try {
@@ -452,6 +436,40 @@ export class ActionRunner {
     }
   }
 
+  /** The body of one Undo, run when its turn in the queue comes (see runUndo). */
+  private async undoNow(
+    opts: UndoOptions,
+    found: (point: UndoablePoint | null) => void,
+    undo: { started: boolean },
+  ): Promise<ActionResult> {
+    undo.started = true;
+    // Read when its turn comes: an undo queued behind an action must undo that action — and
+    // a point is only saved once a write lands, so one YouTube refused has not replaced it.
+    // Unless the caller named the point it saw: then a press that landed meanwhile refuses it
+    // here, before the target is resolved, so it costs no YouTube call and writes nothing.
+    const point = this.undoablePoint(opts.expectUndoAt);
+    found(point);
+    // skipDefaults so undo restores exactly the captured values and doesn't re-inject
+    // the app-default category/stream.
+    const result = await this.applyPayload(point.payload, {
+      skipDefaults: true,
+      // The caller's guard is checked before the point's own, so its TARGET_CHANGED wins.
+      onlyOnto: this.expected(opts),
+      undoing: point,
+    });
+    await this.cache.setActivePreset(null);
+    if (point.categoryUnknown) {
+      this.logger?.push({
+        level: "warn",
+        category: "action",
+        code: null,
+        message:
+          "Undo restored the title, description and privacy, but not the category: the category before the last change could not be read. Set it again if it is wrong.",
+      });
+    }
+    return result;
+  }
+
   /**
    * The answer to an Undo pressed while `undo` runs or waits: that one's result, if it is the Undo
    * this press is for. Which point it undoes is only known once its turn comes, since the action
@@ -461,7 +479,11 @@ export class ActionRunner {
    * Except a refusal of that Undo's own expectations (UNDO_CHANGED, TARGET_CHANGED) when this
    * press expected something else. That refusal is about the other caller's stale picture: a
    * plain Companion press handed it would write nothing, and a public misfire would stay public.
-   * So this press runs as its own Undo, through runUndo and every check there.
+   * So this press runs as its own Undo, through runUndo and every check there — for the point that
+   * was current when that Undo was refused. A change queued behind it may save a newer point
+   * before this one's turn, and undoing that would put back what the operator just took away:
+   * this press then refuses with UNDO_CHANGED instead. With no point then, there was nothing to
+   * undo.
    */
   private async joinUndo(undo: UndoInFlight, opts: UndoOptions): Promise<ActionResult> {
     const point = await undo.point;
@@ -479,7 +501,9 @@ export class ActionRunner {
       if (!theirs) throw err;
       // That Undo is over; let this one queue rather than join it again.
       if (this.undo === undo) this.undo = null;
-      return this.runUndo(opts);
+      const at = opts.expectUndoAt ?? undo.pointWhenRefused;
+      if (!at) throw new AppError("NO_UNDO_AVAILABLE");
+      return this.runUndo({ ...opts, expectUndoAt: at });
     }
   }
 
