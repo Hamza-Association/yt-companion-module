@@ -48,7 +48,7 @@ const preset = (over: Partial<Preset> = {}): Preset => ({
   ...over,
 });
 
-const streams: StreamInfo[] = [{ id: "stream-A", title: "OBS key", streamName: "abcd-efgh" }];
+const streams: StreamInfo[] = [{ id: "stream-A", title: "OBS key", keyHint: "…efgh" }];
 
 const made = (over: Partial<PreparedBroadcast> = {}): PreparedBroadcast => ({
   id: "made-1",
@@ -396,7 +396,7 @@ describe("PrepareBroadcast", () => {
       const details = screen.getByTestId("prep-made-details").textContent ?? "";
       expect(details).toContain(isoToLocalInput("2026-09-04T18:00:00.000Z").replace("T", ", "));
       expect(details).toContain("unlisted");
-      expect(details).toContain("OBS key — abcd-efgh");
+      expect(details).toContain("OBS key — …efgh");
     });
 
     it("says what did not land, next to the link that did", async () => {

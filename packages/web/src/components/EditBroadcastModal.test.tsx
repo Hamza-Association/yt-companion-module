@@ -13,8 +13,8 @@ vi.mock("../api.js", async (importOriginal) => ({
 }));
 
 const streams: StreamInfo[] = [
-  { id: "s1", title: "OBS key", streamName: "abcd-efgh" },
-  { id: "s2", title: "Spare key", streamName: "ijkl-mnop" },
+  { id: "s1", title: "OBS key", keyHint: "…efgh" },
+  { id: "s2", title: "Spare key", keyHint: "…mnop" },
 ];
 const categories: Category[] = [
   { id: "22", title: "People & Blogs" },
