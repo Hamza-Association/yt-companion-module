@@ -199,6 +199,32 @@ describe("redaction", () => {
     expect(redact({ url: "" }).url).toBe("");
   });
 
+  it("hides an ntfy topic's value but keeps that it was set", () => {
+    // On a public ntfy server the topic name is the only lock: anyone who knows it can subscribe
+    // and read every fill link pushed to it.
+    const out = redact({ ntfyTopic: "masjid-fill-x7k2", nested: { ntfy_topic: "masjid-fill-x7k2" } });
+    expect(JSON.stringify(out)).not.toContain("masjid-fill-x7k2");
+    expect(out.ntfyTopic).toBe("[redacted]");
+    expect((out.nested as Record<string, unknown>).ntfy_topic).toBe("[redacted]");
+    // Cleared is not a secret, and "" is how the route turns the push off — the one change an
+    // admin can still tell apart from the rest.
+    expect(redact({ ntfyTopic: "" }).ntfyTopic).toBe("");
+  });
+
+  it("leaves what sits beside the topic readable, including a preset variable called topic", () => {
+    const out = redact({
+      ntfyServer: "https://ntfy.sh",
+      publicBaseUrl: "http://studio.tail1234.ts.net:8080",
+      // "Lesson {topic}": the lesson's subject, sent in `vars` on every preset action.
+      vars: { topic: "Tafsir of Surah al-Kahf" },
+      presetId: "p1",
+    });
+    expect(out.ntfyServer).toBe("https://ntfy.sh");
+    expect(out.publicBaseUrl).toBe("http://studio.tail1234.ts.net:8080");
+    expect((out.vars as Record<string, unknown>).topic).toBe("Tafsir of Surah al-Kahf");
+    expect(out.presetId).toBe("p1");
+  });
+
   it("does not recurse forever on a cyclic body", () => {
     const body: Record<string, unknown> = { title: "ok" };
     body.self = body;
