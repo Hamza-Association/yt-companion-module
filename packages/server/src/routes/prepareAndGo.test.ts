@@ -6,6 +6,9 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import type { youtube_v3 } from "googleapis";
 import { prepareAndGoRouter } from "./prepareAndGo.js";
+import { auditTrail } from "../audit/middleware.js";
+import type { Auth } from "../auth/actor.js";
+import type { AuditLog } from "../audit/log.js";
 import type { AppContext } from "./context.js";
 import { JsonStore } from "../storage/jsonStore.js";
 import type { Preset, PreparedBroadcast } from "../storage/schema.js";
@@ -28,6 +31,9 @@ interface Channel {
   holdInsert?: Promise<void>;
   insertError?: unknown;
   bindError?: unknown;
+  updateError?: unknown;
+  /** Lay each update over the listed broadcast, so a later press sees what the earlier one wrote. */
+  applyUpdates?: boolean;
 }
 
 function fakeYt(ch: Channel): youtube_v3.Youtube {
@@ -46,6 +52,21 @@ function fakeYt(ch: Channel): youtube_v3.Youtube {
       },
       update: async (params: any) => {
         ch.updates.push(params);
+        if (ch.updateError) throw ch.updateError;
+        if (ch.applyUpdates) {
+          const body = params.requestBody as youtube_v3.Schema$LiveBroadcast;
+          ch.upcoming = ch.upcoming.map((b) =>
+            b.id !== body.id
+              ? b
+              : {
+                  ...b,
+                  snippet: { ...b.snippet, ...body.snippet },
+                  // An omitted privacyStatus keeps its value, as the update reference says.
+                  status: { ...b.status, ...body.status },
+                  contentDetails: { ...b.contentDetails, ...body.contentDetails },
+                },
+          );
+        }
         return { data: params.requestBody };
       },
       insert: async (params: any) => {
@@ -109,17 +130,28 @@ let dir: string;
 let store: JsonStore;
 let close: (() => Promise<void>) | null = null;
 
+let logged: ReturnType<typeof vi.fn>;
+let audited: ReturnType<typeof vi.fn>;
+
 async function mount(ch: Channel) {
+  logged = vi.fn();
+  audited = vi.fn();
   const ctx = {
     yt: fakeYt(ch),
     store,
-    logger: { push: vi.fn() },
+    logger: { push: logged },
     cache: { refresh: vi.fn(async () => {}) },
     audit: { record: vi.fn(async () => {}) },
     quota: { snapshot: () => ({ used: 0 }) },
   } as unknown as AppContext;
   const app = express();
   app.use(express.json());
+  app.use(
+    auditTrail({
+      audit: { record: audited } as unknown as AuditLog,
+      auth: { callerOf: () => null } as unknown as Auth,
+    }),
+  );
   app.use("/api/dashboard/broadcasts/prepare-and-go", prepareAndGoRouter(ctx));
   const server = http.createServer(app);
   await new Promise<void>((r) => server.listen(0, r));
@@ -151,6 +183,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await close?.();
   close = null;
   await fs.rm(dir, { recursive: true, force: true });
@@ -330,6 +363,237 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       expect(body.go.message).toContain("Sunday");
       expect(ch.updates).toHaveLength(0);
       expect(ch.inserts).toHaveLength(0);
+    });
+  });
+
+  describe("a broadcast of ours on the key whose start is far off (Sunday's, made early for its link)", () => {
+    const FRIDAY_PRESS = "2026-12-11T18:55:00Z";
+    const SUNDAY_START = "2026-12-13T17:00:00Z";
+    const sunday = (over: Partial<youtube_v3.Schema$LiveBroadcast> = {}): youtube_v3.Schema$LiveBroadcast => ({
+      id: "sun",
+      snippet: { title: "Sunday tafsir", description: "Link shared on Tuesday", scheduledStartTime: SUNDAY_START },
+      status: { lifeCycleStatus: "ready", privacyStatus: "unlisted", selfDeclaredMadeForKids: false },
+      contentDetails: { boundStreamId: KEY, enableAutoStart: true, enableDvr: true },
+      ...over,
+    });
+    const oursSunday = () =>
+      store.update((s) => {
+        s.presets = [preset(), preset({ id: "sunday", title: "Sunday tafsir", slug: "SUN" })];
+        s.preparedBroadcasts = [
+          record("sun", {
+            title: "Sunday tafsir",
+            scheduledStartTime: SUNDAY_START,
+            createdAt: "2026-12-08T10:00:00Z",
+            presetId: "sunday",
+          }),
+        ];
+      });
+    const at = (iso: string) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(iso));
+    };
+    const parkUpdates = (ch: Channel) =>
+      ch.updates.filter((u) => u.requestBody.id === "sun" && u.requestBody.contentDetails?.enableAutoStart === false);
+
+    it("Friday's press sets Sunday's aside, auto-start off and nothing else, then makes Friday's own", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const ch = channel({ upcoming: [sunday()] });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(200);
+      expect(body.go).toMatchObject({ state: "ready", reused: false, broadcast: { id: "new-1", title: "Friday night" } });
+      expect(ch.inserts).toHaveLength(1);
+      expect(ch.updates).toHaveLength(1);
+      const sent = ch.updates[0].requestBody as youtube_v3.Schema$LiveBroadcast;
+      expect(sent.id).toBe("sun");
+      expect(sent.contentDetails?.enableAutoStart).toBe(false);
+      // Nothing else on it moves: its title, time, description, key and setup go back as read.
+      expect(sent.snippet).toMatchObject({
+        title: "Sunday tafsir",
+        description: "Link shared on Tuesday",
+        scheduledStartTime: SUNDAY_START,
+      });
+      expect(sent.contentDetails).toMatchObject({ boundStreamId: KEY, enableDvr: true });
+      expect(sent.status?.selfDeclaredMadeForKids).toBe(false);
+      // Its link is the same broadcast id, and nothing was deleted (the fake's delete throws).
+      expect(store.get().preparedBroadcasts.find((p) => p.id === "sun")?.watchUrl).toBe(
+        "https://www.youtube.com/watch?v=sun",
+      );
+    });
+
+    it("never writes privacy on the broadcast it sets aside", async () => {
+      // Left out, it keeps its value (the update reference: "Omitting status.privacyStatus
+      // preserves its existing value"), so setting one aside can never make anything public.
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const ch = channel({ upcoming: [sunday()] });
+      const url = await mount(ch);
+
+      await press(url);
+
+      const sent = parkUpdates(ch)[0].requestBody as youtube_v3.Schema$LiveBroadcast;
+      expect(sent.status).toBeDefined();
+      expect(sent.status).not.toHaveProperty("privacyStatus");
+    });
+
+    it("says so in go_message, short: the title and its start, and logs a warning in the activity feed", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const ch = channel({ upcoming: [sunday()] });
+      const url = await mount(ch);
+
+      const { body } = await press(url);
+
+      expect(body.go.message).toBe(
+        "Prepared “⁨Friday night⁩” and attached it to the key. Starting OBS airs it. Set aside “⁨Sunday tafsir⁩” (Sun 13 Dec 17:00 UTC): auto-start off, link kept.",
+      );
+      const entries = logged.mock.calls.map(([e]) => e as { level: string; category: string; message: string });
+      const setAside = entries.find((e) => e.message.startsWith("Prepare and go set aside"));
+      expect(setAside).toMatchObject({ level: "warn", category: "action" });
+      expect(setAside?.message).toContain("Sunday tafsir");
+      expect(setAside?.message).toContain("Sun 13 Dec 17:00 UTC");
+    });
+
+    it("names what it set aside in the audit entry for the press", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const ch = channel({ upcoming: [sunday()] });
+      const url = await mount(ch);
+
+      await press(url);
+
+      await vi.waitFor(() => expect(audited).toHaveBeenCalled());
+      expect(audited.mock.calls[0][0]).toMatchObject({
+        action: "went live, setting aside a broadcast prepared for later",
+        target: "sun",
+        notable: false,
+      });
+    });
+
+    it("answers failed when YouTube refuses the set-aside: nothing made, and the message says what to do", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const ch = channel({ upcoming: [sunday()], updateError: { response: { status: 500 } } });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(502);
+      // Anything but ready leaves OBS alone (the Companion group's If).
+      expect(body.go.state).toBe("failed");
+      expect(body.go.message).toBe(
+        "Not going live: “⁨Sunday tafsir⁩” (Sun 13 Dec 17:00 UTC) could air instead, and its auto-start could not be turned off. Untick Start when the encoder starts on it on the Broadcasts page, then press again.",
+      );
+      expect(ch.inserts).toHaveLength(0);
+      expect(ch.binds).toHaveLength(0);
+    });
+
+    it("answers failed, writing nothing, when YouTube has Sunday's setup locked", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const ch = channel({ upcoming: [sunday({ status: { lifeCycleStatus: "testing", privacyStatus: "unlisted" } })] });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(409);
+      expect(body.go.state).toBe("failed");
+      expect(body.go.message).toContain("Sunday tafsir");
+      expect(ch.updates).toHaveLength(0);
+      expect(ch.inserts).toHaveLength(0);
+    });
+
+    it("sets nothing aside when the press is refused for another reason", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const ch = channel({ upcoming: [sunday()] });
+      const url = await mount(ch);
+
+      // No preset and no privacy: it would create a public broadcast nobody chose.
+      const { body } = await press(url, { title: "Ad-hoc show", streamId: KEY });
+
+      expect(body.go.state).toBe("refused");
+      expect(ch.updates).toHaveLength(0);
+      expect(ch.inserts).toHaveLength(0);
+    });
+
+    it("leaves a Studio-made broadcast alone, however far off", async () => {
+      at(FRIDAY_PRESS);
+      const ch = channel({ upcoming: [sunday()] });
+      const url = await mount(ch);
+
+      const { body } = await press(url);
+
+      expect(body.go.state).toBe("ready");
+      expect(ch.updates).toHaveLength(0);
+      expect(ch.inserts).toHaveLength(1);
+    });
+
+    it("leaves one of ours on another key alone", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const ch = channel({ upcoming: [sunday({ contentDetails: { boundStreamId: "stream-other", enableAutoStart: true } })] });
+      const url = await mount(ch);
+
+      const { body } = await press(url);
+
+      expect(body.go.state).toBe("ready");
+      expect(ch.updates).toHaveLength(0);
+    });
+
+    it("writes nothing when the fresh read shows its auto-start already off", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const ch = channel({
+        upcoming: [sunday()],
+        byId: { sun: sunday({ contentDetails: { boundStreamId: KEY, enableAutoStart: false } }) },
+      });
+      const url = await mount(ch);
+
+      const { body } = await press(url);
+
+      expect(body.go.state).toBe("ready");
+      expect(ch.updates).toHaveLength(0);
+      expect(body.go.message).not.toContain("Set aside");
+    });
+
+    it("keeps today's behaviour in riding mode: Sunday's is reused, and nothing is written", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      await store.update((s) => {
+        s.liveEligibility = { mode: "riding", reason: "liveStreamingNotEnabled", message: null, checkedAt: FRIDAY_PRESS };
+      });
+      const ch = channel({ upcoming: [sunday()] });
+      const url = await mount(ch);
+
+      const { body } = await press(url);
+
+      expect(body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "sun" } });
+      expect(ch.updates).toHaveLength(0);
+      expect(ch.inserts).toHaveLength(0);
+    });
+
+    it("Sunday's own press within 3 h wakes it, the same broadcast and link, though Friday turned auto-start off", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const ch = channel({ upcoming: [sunday()], applyUpdates: true });
+      const url = await mount(ch);
+      await press(url);
+      // Friday's press left Sunday's on the key, parked, and as private as it was.
+      expect(ch.upcoming.find((b) => b.id === "sun")?.contentDetails?.enableAutoStart).toBe(false);
+      expect(ch.upcoming.find((b) => b.id === "sun")?.status?.privacyStatus).toBe("unlisted");
+
+      vi.setSystemTime(new Date("2026-12-13T15:30:00Z"));
+      const { status, body } = await press(url, { presetId: "sunday" });
+
+      expect(status).toBe(200);
+      expect(body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "sun" } });
+      expect((body.go.broadcast as { watchUrl?: string }).watchUrl).toBe("https://www.youtube.com/watch?v=sun");
+      expect(ch.inserts).toHaveLength(1); // Friday's only.
+      expect(ch.updates.at(-1)?.requestBody.contentDetails.enableAutoStart).toBe(true);
     });
   });
 

@@ -6,11 +6,17 @@
  *
  * - **On air already**: nothing to prepare.
  * - **Reuse before create**: a broadcast this app made, still standing, bound to the key with
- *   auto-start on, is used as it is, when it is the only one of ours there. Prepared earlier the
- *   same day, or days ahead for a share link, it is the one that airs.
- * - **Two of ours on the key are a contest**: both start when OBS does, and YouTube picks which.
- *   Tonight's broadcast and next week's, prepared ahead for its link, is the usual way to get
- *   there. What a press does then is `judgeContest`'s call (for now: refuse, naming both).
+ *   auto-start on, and starting within `WAKE_WINDOW_MS` of now, is used as it is, when it is the
+ *   only one of ours there.
+ * - **Far off is another show's, and is set aside (parked)**: ours, on the key, auto-start on, but
+ *   starting more than `WAKE_WINDOW_MS` away: Sunday's, made days early so its link could be
+ *   shared. Reusing it would air tonight's show on Sunday's link, under Sunday's title. The press
+ *   turns its auto-start off (the route does that; this only lists them in `park`) and goes on as
+ *   if it were not there. Its own press, near its start, wakes it with its link. Not in riding
+ *   mode, where this app's edits may be refused: there the press behaves as it did before parking.
+ * - **Two of ours near their start on the key are a contest**: both start when OBS does, and
+ *   YouTube picks which. What a press does then is `judgeContest`'s call (for now: refuse, naming
+ *   both).
  * - **A parked broadcast is woken near its start**: ours, on the key, auto-start off (how the
  *   contested refusal tells the operator to keep the other one's link). A press within
  *   `WAKE_WINDOW_MS` of its start turns auto-start back on and uses it, rather than make a new
@@ -70,13 +76,24 @@ export interface GoBroadcast {
   watchUrl: string;
 }
 
+/** A broadcast of ours a press sets aside: auto-start off, everything else as it is. */
+export interface GoParked {
+  id: string;
+  title: string;
+  scheduledStartTime: string | null;
+}
+
+/**
+ * `park`, on every decision that goes ahead: ours on the key with auto-start on whose start is far
+ * off, to have auto-start turned off before the press does anything else. Empty in riding mode.
+ */
 export type GoDecision =
   | { kind: "on-air"; broadcast: GoBroadcast }
   /** `warning`: something the operator should hear while going ahead (`judgeContest`), or null. */
-  | { kind: "reuse"; broadcast: GoBroadcast; leftovers: AirLeftover[]; warning?: string | null }
+  | { kind: "reuse"; broadcast: GoBroadcast; leftovers: AirLeftover[]; park: GoParked[]; warning?: string | null }
   /** Ours, on the key, parked with auto-start off: reuse it, turning auto-start back on first. */
-  | { kind: "wake"; broadcast: GoBroadcast; leftovers: AirLeftover[] }
-  | { kind: "insert"; leftovers: AirLeftover[] }
+  | { kind: "wake"; broadcast: GoBroadcast; leftovers: AirLeftover[]; park: GoParked[] }
+  | { kind: "insert"; leftovers: AirLeftover[]; park: GoParked[] }
   | { kind: "refuse"; reason: "public-leftover" | "public-unasked" | "contested" | "unbound-recent"; message: string };
 
 export function decideGo(input: GoInput): GoDecision {
@@ -120,14 +137,25 @@ export function decideGo(input: GoInput): GoDecision {
     };
   }
 
-  const listed = input.upcoming
+  const ours = input.upcoming
     .filter((b) => onKey(b) && autoStart(b) && standing.has(b.id ?? ""))
     .sort((a, b) => startKey(a).localeCompare(startKey(b)));
-  // Every one of ours on the key can air, not only the soonest, so every one is checked.
-  for (const b of listed) {
+  // Every one of ours on the key can air, not only the soonest, so every one is checked, the far
+  // off ones too: they are only set aside once the press goes ahead, and a refusal writes nothing.
+  for (const b of ours) {
     const unasked = publicUnasked(b, standing.get(b.id!)!, input.askedPublic);
     if (unasked) return unasked;
   }
+  // Far off is another show's (WAKE_WINDOW_MS, the same window that decides a wake). Riding mode
+  // keeps every one of them in play, as before parking existed: this app's edits may be refused
+  // there, so a press that depended on one would fail where it used to go ahead.
+  const park: GoParked[] = input.riding
+    ? []
+    : ours
+        .filter((b) => farOff(b, input.nowMs))
+        .map((b) => ({ id: b.id!, title: b.snippet?.title ?? b.id!, scheduledStartTime: b.snippet?.scheduledStartTime ?? null }));
+  const parking = new Set(park.map((p) => p.id));
+  const listed = ours.filter((b) => !parking.has(b.id!));
   let warning: string | null = null;
   if (listed.length > 1) {
     const verdict = judgeContest(listed, input.nowMs);
@@ -137,7 +165,7 @@ export function decideGo(input: GoInput): GoDecision {
   const candidate = listed[0];
   if (candidate) {
     const record = standing.get(candidate.id!)!;
-    return { kind: "reuse", broadcast: { ...fromResource(candidate), watchUrl: record.watchUrl }, leftovers, warning };
+    return { kind: "reuse", broadcast: { ...fromResource(candidate), watchUrl: record.watchUrl }, leftovers, park, warning };
   }
 
   // The list may not show a broadcast made seconds ago, or may show it before it shows the bind.
@@ -157,12 +185,15 @@ export function decideGo(input: GoInput): GoDecision {
       kind: "reuse",
       broadcast: { id: fresh.id, title: fresh.title, privacyStatus: fresh.privacyStatus, watchUrl: fresh.watchUrl },
       leftovers,
+      park,
     };
   }
 
   // Ours, on the key, with auto-start off: parked, the way the contested refusal tells the
   // operator to park the other one so its link survives. As it is, it airs nothing. Only reached
-  // when nothing of ours with auto-start on is there (that one is reused, or contested, above).
+  // when nothing of ours with auto-start on is near its start (that one is reused, or contested,
+  // above). One an earlier press set aside is woken here by its own press, the same way: the wake
+  // only asks that auto-start be off, not who turned it off.
   // Near its start (WAKE_WINDOW_MS) it is this show's broadcast: the press wakes it rather than
   // make a new one, which would leave its shared link dead. A press that names a preset wakes only
   // one made from that preset: another preset's (or one made without a preset) is another show's,
@@ -180,7 +211,7 @@ export function decideGo(input: GoInput): GoDecision {
     const record = standing.get(toWake.id!)!;
     const unasked = publicUnasked(toWake, record, input.askedPublic);
     if (unasked) return unasked;
-    return { kind: "wake", broadcast: { ...fromResource(toWake), watchUrl: record.watchUrl }, leftovers };
+    return { kind: "wake", broadcast: { ...fromResource(toWake), watchUrl: record.watchUrl }, leftovers, park };
   }
 
   // A press whose bind failed left a broadcast on the channel with a link and no key. Inserting
@@ -197,22 +228,22 @@ export function decideGo(input: GoInput): GoDecision {
     };
   }
 
-  return { kind: "insert", leftovers };
+  return { kind: "insert", leftovers, park };
 }
 
 export type ContestVerdict = { kind: "refuse"; message: string } | { kind: "go"; warning: string | null };
 
 /**
- * What a press does when more than one broadcast this app made is on the key with auto-start on:
- * the one place that policy lives. `listed` is soonest first; going ahead reuses `listed[0]`.
+ * What a press does when more than one broadcast this app made is on the key with auto-start on
+ * and near its start (far off ones are set aside before this, outside riding mode): the one place
+ * that policy lives. `listed` is soonest first; going ahead reuses `listed[0]`.
  *
  * Both start when OBS does, and YouTube, not this app, picks which one airs. The policy for now
  * is to refuse, always, naming each with its start, because going ahead would be a guess about
  * which title airs. Neither is called the wrong one: either may already have its link out.
  *
  * To change it, change only this function. To warn instead, return `{ kind: "go", warning }`;
- * the press reuses the soonest and the warning is added to its answer. To refuse only when the
- * next one starts soon, compare `listed[1]`'s start with `nowMs` and go when it is far enough off.
+ * the press reuses the soonest and the warning is added to its answer.
  */
 export function judgeContest(listed: youtube_v3.Schema$LiveBroadcast[], _nowMs: number): ContestVerdict {
   const named = listed.map((b) => `“${isolate(b.snippet?.title ?? b.id)}” (${startsAt(b)})`).join(", ");
@@ -245,6 +276,32 @@ export function publicUnasked(
 function nearStart(b: youtube_v3.Schema$LiveBroadcast, nowMs: number): boolean {
   const at = Date.parse(b.snippet?.scheduledStartTime ?? "");
   return !Number.isNaN(at) && Math.abs(at - nowMs) <= WAKE_WINDOW_MS;
+}
+
+/**
+ * Whether a broadcast is scheduled to start more than WAKE_WINDOW_MS from now, either way. One with
+ * no start time is not: how far off it is cannot be told, so it is left as it was.
+ */
+function farOff(b: youtube_v3.Schema$LiveBroadcast, nowMs: number): boolean {
+  const at = Date.parse(b.snippet?.scheduledStartTime ?? "");
+  return !Number.isNaN(at) && Math.abs(at - nowMs) > WAKE_WINDOW_MS;
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * A start short enough for a Companion button's message, in UTC like the contest's wording, so it
+ * reads the same on every machine: `Sun 13 Dec 17:00 UTC`. The weekday is what tells Sunday's
+ * from tonight's at a glance; the date tells this Sunday from next.
+ */
+export function shortStart(iso: string | null): string {
+  const at = Date.parse(iso ?? "");
+  if (Number.isNaN(at)) return "no start time";
+  const d = new Date(at);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${hh}:${mm} UTC`;
 }
 
 /** When a broadcast is scheduled to start, in UTC, which reads the same on every machine. */
