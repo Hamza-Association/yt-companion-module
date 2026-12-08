@@ -62,7 +62,7 @@ describe("listWhatWillAir", () => {
           contentDetails: { boundStreamId: "stream-A", enableAutoStart: true },
         },
       ],
-      streams: [{ id: "stream-A", title: "OBS key", streamName: "abcd-efgh" }],
+      streams: [{ id: "stream-A", title: "OBS key", keyHint: "…efgh" }],
       defaultStreamBoundId: "stream-A",
     });
 
@@ -90,8 +90,8 @@ describe("listWhatWillAir", () => {
         { id: "unbound", snippet: { title: "not attached" }, contentDetails: {} },
       ],
       streams: [
-        { id: "stream-A", title: "OBS key", streamName: "abcd" },
-        { id: "stream-B", title: "Spare key", streamName: "efgh" },
+        { id: "stream-A", title: "OBS key", keyHint: "…abcd" },
+        { id: "stream-B", title: "Spare key", keyHint: "…efgh" },
       ],
       defaultStreamBoundId: "stream-A",
     });
@@ -126,7 +126,7 @@ describe("listWhatWillAir", () => {
           contentDetails: { boundStreamId: "stream-A", enableAutoStart: true },
         },
       ],
-      streams: [{ id: "stream-A", title: "OBS key", streamName: "abcd" }],
+      streams: [{ id: "stream-A", title: "OBS key", keyHint: "…abcd" }],
       defaultStreamBoundId: "stream-A",
     });
 
@@ -153,7 +153,7 @@ describe("listWhatWillAir", () => {
           contentDetails: { boundStreamId: "stream-A", enableAutoStart: true },
         },
       ],
-      streams: [{ id: "stream-A", title: "OBS key", streamName: "abcd" }],
+      streams: [{ id: "stream-A", title: "OBS key", keyHint: "…abcd" }],
       defaultStreamBoundId: null,
     });
 
@@ -173,8 +173,8 @@ describe("listWhatWillAir", () => {
         },
       ],
       streams: [
-        { id: "stream-A", title: "OBS key", streamName: "abcd" },
-        { id: "stream-B", title: "Spare key", streamName: "efgh" },
+        { id: "stream-A", title: "OBS key", keyHint: "…abcd" },
+        { id: "stream-B", title: "Spare key", keyHint: "…efgh" },
       ],
       defaultStreamBoundId: null,
     });
@@ -194,7 +194,7 @@ describe("listWhatWillAir", () => {
  * that would have said so before the show rather than after it.
  */
 describe("listWhatWillAir against the recorded sessions", () => {
-  const streams = [{ id: "stream-A", title: "OBS key", streamName: "abcd-efgh" }];
+  const streams = [{ id: "stream-A", title: "OBS key", keyHint: "…efgh" }];
 
   it("2026-08-05: says nothing will air, because the scheduled event is on no key", () => {
     const listing = listWhatWillAir({
@@ -320,8 +320,8 @@ describe("listWhatWillAir against the recorded sessions", () => {
         },
       ],
       streams: [
-        { id: "stream-A", title: "OBS key", streamName: "abcd" },
-        { id: "stream-B", title: "Spare key", streamName: "efgh" },
+        { id: "stream-A", title: "OBS key", keyHint: "…abcd" },
+        { id: "stream-B", title: "Spare key", keyHint: "…efgh" },
       ],
       defaultStreamBoundId: null,
     });
@@ -336,8 +336,8 @@ describe("listWhatWillAir against the recorded sessions", () => {
       active: [{ id: "on-air", snippet: { title: "tonight's show" } }],
       upcoming: [],
       streams: [
-        { id: "stream-A", title: "OBS key", streamName: "abcd" },
-        { id: "stream-B", title: "Spare key", streamName: "efgh" },
+        { id: "stream-A", title: "OBS key", keyHint: "…abcd" },
+        { id: "stream-B", title: "Spare key", keyHint: "…efgh" },
       ],
       defaultStreamBoundId: null,
     });
@@ -349,8 +349,8 @@ describe("listWhatWillAir against the recorded sessions", () => {
 
 describe("listWhatWillAir where the encoder's key is the pivot", () => {
   const twoKeys = [
-    { id: "stream-A", title: "OBS key", streamName: "abcd" },
-    { id: "stream-B", title: "Spare key", streamName: "efgh" },
+    { id: "stream-A", title: "OBS key", keyHint: "…abcd" },
+    { id: "stream-B", title: "Spare key", keyHint: "…efgh" },
   ];
 
   it("does not let a broadcast live on another key suppress the one the encoder will start", () => {

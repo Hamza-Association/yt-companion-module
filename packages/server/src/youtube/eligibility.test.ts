@@ -10,7 +10,7 @@ import {
   isEligibilityError,
   noteDriving,
   noteRidingMode,
-  resetEligibility,
+  forgetEligibility,
 } from "./eligibility.js";
 
 /** A GaxiosError-shaped refusal, the shape googleapis hands back from liveBroadcasts.insert. */
@@ -117,7 +117,7 @@ describe("the recorded mode", () => {
   it("resets to unknown when the connection changes", async () => {
     const store = await freshStore();
     await noteRidingMode(store, { reason: "livePermissionBlocked", message: "no", now: "2026-09-01T00:00:00.000Z" });
-    await resetEligibility(store);
+    await store.update(forgetEligibility);
     expect(store.get().liveEligibility.mode).toBe("unknown");
     expect(store.get().liveEligibility.checkedAt).toBeNull();
   });

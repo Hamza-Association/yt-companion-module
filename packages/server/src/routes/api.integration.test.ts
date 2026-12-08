@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import http from "node:http";
 import os from "node:os";
@@ -18,6 +18,7 @@ import { attachStateSocket } from "./socket.js";
 import WebSocket from "ws";
 import type { AppContext } from "./context.js";
 import { Auth, SESSION_COOKIE } from "../auth/actor.js";
+import { createAccount } from "../auth/accounts.js";
 
 /**
  * Route integration tests (PRD-05 §2.1): the real route table from app.ts, over real HTTP, with a
@@ -136,9 +137,22 @@ interface Harness {
   state: FakeState;
   /** Exposed so the socket tests can drive a push without going through an action. */
   events: StateEvents;
+  /** Exposed so a test can wait for the action queue to fill, rather than guess how long it takes. */
+  runner: ActionRunner;
+  /**
+   * Resolves once every cache refresh started so far has finished, the ones a route fires and
+   * does not await included (the pin, a prepare). A test waits for exactly those instead of a
+   * fixed sleep that a slow machine outlasts.
+   */
+  refreshesSettled: () => Promise<void>;
   regionCode: string;
+  /** Exposed so a test can wait for the trail: entries are written after the response is sent. */
+  audit: AuditLog;
   close: () => Promise<void>;
 }
+
+/** How long a test waits on a condition before failing: generous, because CI machines are slow. */
+const WAIT = { timeout: 5000, interval: 10 };
 
 /**
  * `categories.ts` caches per region for the process lifetime, so every boot gets its own region
@@ -167,6 +181,17 @@ async function boot(): Promise<Harness> {
     events,
     logger,
   );
+  // Every refresh the cache starts is recorded as it starts, so `refreshesSettled` can await the
+  // ones a route fires and forgets. Same arguments, same promise back: an observer, not a change.
+  const refreshes = new Set<Promise<void>>();
+  const refresh = cache.refresh.bind(cache);
+  cache.refresh = (opts) => {
+    const run = refresh(opts);
+    refreshes.add(run);
+    const forget = () => refreshes.delete(run);
+    run.then(forget, forget);
+    return run;
+  };
   const runner = new ActionRunner(yt, store, cache, events, logger);
   const fills = new FillRequests(events);
   // No admin seeded: authentication is dormant, exactly as it is on a desktop/LAN install, so
@@ -211,7 +236,13 @@ async function boot(): Promise<Harness> {
     auth,
     state,
     events,
+    runner,
+    refreshesSettled: async () => {
+      // Looped: a refresh can start another (a forced one chains behind the one in flight).
+      while (refreshes.size > 0) await Promise.allSettled([...refreshes]);
+    },
     regionCode,
+    audit,
     close: async () => {
       // Sockets are dropped first: an open connection keeps server.close from ever calling back.
       for (const client of wss.clients) client.terminate();
@@ -309,6 +340,41 @@ describe("action routes: always 200, success/error in the body (PRD-01 §7)", ()
     });
   });
 
+  it("refuses Companion's Undo once the show it was saved on has ended, and hides it", async () => {
+    h.state.broadcast = {
+      ...liveBroadcast(),
+      snippet: { title: "Jumu'ah Khutbah", description: "desc" },
+      status: { privacyStatus: "public", lifeCycleStatus: "live" },
+    };
+    await call("POST", "/api/action/update", { title: "Jumu'ah Khutbah — name fixed" });
+    expect((await call("GET", "/api/dashboard/state")).body.undo).not.toBeNull();
+    // The show ends; a private test broadcast is next.
+    const test = {
+      id: "bc2",
+      snippet: {
+        title: "Test stream",
+        description: "",
+        scheduledStartTime: new Date(Date.now() + 3600_000).toISOString(),
+      },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    };
+    h.state.broadcast = null;
+    h.state.upcoming = [test];
+    await call("POST", "/api/action/refresh");
+
+    // The Companion base: no confirmation step stands in front of this key.
+    const res = await call("POST", "/api/action/undo");
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      success: false,
+      error: { code: "UNDO_TARGET_CHANGED", message: expect.stringContaining("nothing changed") },
+    });
+    expect(h.state.upcoming[0]).toEqual(test);
+    expect((await call("GET", "/api/dashboard/state")).body.undo).toBeNull();
+  });
+
   it("refreshes the cache from YouTube", async () => {
     const res = await call("POST", "/api/action/refresh");
     expect(res.status).toBe(200);
@@ -387,6 +453,43 @@ describe("action routes: always 200, success/error in the body (PRD-01 §7)", ()
   });
 });
 
+/**
+ * Companion shows `error.message` as it stands, in its log and on button-sized variables. zod 4's
+ * own wording ("Invalid input: expected string, received undefined") is long and names no field,
+ * so the bodies Companion sends carry short messages of their own (#73 review).
+ */
+describe("the messages Companion shows for a body it got wrong", () => {
+  const PRIVACY = "must be public, unlisted or private.";
+  it.each([
+    ["POST", "/api/action/preset", {}, "presetId is required."],
+    ["POST", "/api/action/preset", { presetId: "" }, "presetId is required."],
+    ["POST", "/api/action/preset", { presetId: 7 }, "presetId must be text."],
+    ["POST", "/api/action/preset", { presetId: "p", vars: { speaker: 1 } }, "Each var must be text."],
+    ["POST", "/api/action/preset", { presetId: "p", vars: "speaker" }, "vars must be an object of names to text."],
+    ["POST", "/api/action/update", {}, "title is required."],
+    ["POST", "/api/action/update", { title: "" }, "title is required."],
+    ["POST", "/api/action/update", { title: "T", description: 3 }, "description must be text."],
+    ["POST", "/api/action/update", { title: "T", privacyStatus: "secret" }, `privacyStatus ${PRIVACY}`],
+    ["POST", "/api/action/update", { title: "T", category: "" }, "category must not be empty."],
+    ["POST", "/api/action/update", { title: "T", streamBoundId: "" }, "streamBoundId must not be empty."],
+    ["POST", "/api/action/privacy", { status: "hidden" }, `status ${PRIVACY}`],
+    ["POST", "/api/action/privacy", { mode: "flip" }, 'mode can only be "toggle".'],
+    ["POST", "/api/dashboard/fill-request", {}, "presetId is required."],
+    ["PUT", "/api/dashboard/service", { apiEnabled: "yes" }, "apiEnabled must be true or false."],
+    ["POST", "/api/dashboard/broadcasts/prepare", {}, "scheduledStartTime is required."],
+    [
+      "POST",
+      "/api/dashboard/broadcasts/prepare",
+      { scheduledStartTime: "2026-12-07T18:00:00Z", privacyStatus: "nope" },
+      `privacyStatus ${PRIVACY}`,
+    ],
+    ["POST", "/api/dashboard/broadcasts/prepare-and-go", { title: "" }, "title must not be empty."],
+  ] as const)("%s %s %j → %s", async (method, route, body, message) => {
+    const res = await call(method, route, body);
+    expect(res.body.error).toEqual({ code: "INVALID_REQUEST", message });
+  });
+});
+
 describe("action routes: YouTube error mapping survives the round trip", () => {
   it("maps a 401 to YOUTUBE_AUTH_ERROR", async () => {
     h.state.error = httpError(401);
@@ -418,8 +521,11 @@ describe("action routes: YouTube error mapping survives the round trip", () => {
     });
     const first = call("POST", "/api/action/update", { title: "a" });
     const second = call("POST", "/api/action/update", { title: "b" });
-    // Let both requests reach the runner and take the in-flight + queued slots.
-    await new Promise((r) => setTimeout(r, 50));
+    // Wait for both requests to reach the runner and take the in-flight + queued slots. The queue
+    // slot has no public reading; this is the one test that needs to see it.
+    await vi.waitFor(() => {
+      expect((h.runner as unknown as { queued: unknown }).queued).not.toBeNull();
+    }, WAIT);
     const third = await call("POST", "/api/action/update", { title: "c" });
     expect(third.status).toBe(200);
     expect(third.body.error.code).toBe("BUSY_TRY_AGAIN");
@@ -501,6 +607,25 @@ describe("feedback routes (cache-served, zero quota)", () => {
     });
     expect(res.body.activePreset.id).toBe(id);
     expect(typeof res.body.slugPng).toBe("string");
+  });
+
+  it("stops naming the preset everywhere once another broadcast is the target", async () => {
+    const id = await createPreset({ title: "Fajr", slug: "FAJR", privacyStatus: "public" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    const slugPng = async () =>
+      Buffer.from(await (await fetch(`${h.url}/api/feedback/slug.png`)).arrayBuffer()).toString("base64");
+    const lit = await slugPng();
+
+    await h.store.update((s) => {
+      s.cache.status.broadcastId = "another-broadcast";
+    });
+
+    const feedback = await call("GET", "/api/feedback/active-preset");
+    expect(feedback.body).toMatchObject({ activePresetId: null, activePreset: null, displayLabel: "Custom" });
+    const state = await call("GET", "/api/dashboard/state");
+    expect(state.body).toMatchObject({ activePresetId: null, displayLabel: "Custom" });
+    expect(state.body.slugPng).toBe(feedback.body.slugPng);
+    expect(await slugPng()).not.toBe(lit);
   });
 
   it("serves status and busy", async () => {
@@ -618,7 +743,7 @@ describe("dashboard routes", () => {
     expect(bad.body.error.code).toBe("INVALID_REQUEST");
   });
 
-  it("lists the channel's streams, and 502s a YouTube failure", async () => {
+  it("lists the channel's streams with a key hint, never a key, and 502s a YouTube failure", async () => {
     // Error first: a failed list is never cached, so the success below still hits YouTube. The
     // reverse order would be served from the router's 30s cache and prove nothing.
     h.state.error = httpError(401);
@@ -626,17 +751,34 @@ describe("dashboard routes", () => {
     expect(failed.status).toBe(502);
     expect(failed.body.error.code).toBe("YOUTUBE_AUTH_ERROR");
 
+    // The stream key is a credential: anyone who reads it off a screen, a screenshot or a screen
+    // share can push their own video onto the channel. Only a hint of its last characters leaves.
+    const KEYS = ["abcd-efgh-ijkl-mnop-qrst", "wxyz-1234-5678-9abc-defg", "short-key"];
     h.state.error = undefined;
-    h.state.streams = [
-      {
-        id: "s1",
-        snippet: { title: "Main" },
-        cdn: { ingestionInfo: { streamName: "key-1" } },
+    h.state.streams = KEYS.map((key, i) => ({
+      id: `s${i}`,
+      snippet: { title: `Key ${i}` },
+      cdn: {
+        ingestionInfo: {
+          streamName: key,
+          ingestionAddress: "rtmp://a.rtmp.youtube.com/live2",
+          rtmpsIngestionAddress: "rtmps://a.rtmps.youtube.com:443/live2",
+        },
       },
-    ];
+    }));
     const ok = await call("GET", "/api/dashboard/streams");
     expect(ok.status).toBe(200);
-    expect(ok.body).toEqual([{ id: "s1", title: "Main", streamName: "key-1" }]);
+    expect(ok.body).toEqual([
+      { id: "s0", title: "Key 0", keyHint: "…qrst" },
+      { id: "s1", title: "Key 1", keyHint: "…defg" },
+      // Too short for four characters to be only a hint.
+      { id: "s2", title: "Key 2", keyHint: null },
+    ]);
+
+    const raw = JSON.stringify(ok.body);
+    for (const key of KEYS) expect(raw).not.toContain(key);
+    expect(raw).not.toContain("streamName");
+    expect(raw).not.toContain("rtmp");
   });
 
   it("records actions on the activity feed", async () => {
@@ -817,8 +959,9 @@ describe("edit target pin", () => {
       label: "The one I want",
     });
     // No second explicit refresh here: the PUT fires its own, and that first post-pin refresh is
-    // exactly where the false banner appeared.
-    await new Promise((r) => setTimeout(r, 50));
+    // exactly where the false banner appeared. Waited for itself, not for a guessed 50 ms: a
+    // second refresh could clear a banner the first one raised, and hide the bug.
+    await h.refreshesSettled();
 
     // The target did change — because the operator said so. Reporting that back as "something
     // else is creating broadcasts, close Studio's stream page" accuses them of their own choice.
@@ -827,7 +970,7 @@ describe("edit target pin", () => {
 
     // Same on the way back to automatic.
     await call("PUT", "/api/dashboard/target", { id: null });
-    await new Promise((r) => setTimeout(r, 50));
+    await h.refreshesSettled();
     const cleared = await call("GET", "/api/dashboard/state");
     expect(cleared.body.targetConflict?.code ?? null).not.toBe("TARGET_DRIFT");
     // Unpinned with two upcoming, the ordinary ambiguity warning is the only one expected.
@@ -987,7 +1130,7 @@ describe("webhook route", () => {
 async function openSocket(path: string): Promise<{
   ws: WebSocket;
   frames: any[];
-  settle: () => Promise<void>;
+  roundTrip: () => Promise<void>;
 }> {
   const ws = new WebSocket(`${h.url.replace("http://", "ws://")}${path}`);
   const frames: any[] = [];
@@ -996,9 +1139,17 @@ async function openSocket(path: string): Promise<{
     ws.once("open", () => resolve());
     ws.once("error", reject);
   });
-  const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 50));
-  await settle();
-  return { ws, frames, settle };
+  // Every frame the server queued before it answers this ping has arrived when the pong does:
+  // one socket, in order, and ws answers pings itself (autoPong). So "nothing else came" can be
+  // asserted without waiting a guessed while for it not to.
+  const roundTrip = (): Promise<void> =>
+    new Promise((resolve) => {
+      ws.once("pong", () => resolve());
+      ws.ping();
+    });
+  // The state frame is sent on connect, before any ping can be answered.
+  await roundTrip();
+  return { ws, frames, roundTrip };
 }
 
 describe("state push socket", () => {
@@ -1029,26 +1180,26 @@ describe("state push socket", () => {
 
   it("pushes on a real change and stays quiet on a no-op tick", async () => {
     await call("POST", "/api/action/refresh");
-    const { ws, frames, settle } = await openSocket("/api/feedback/ws");
+    const { ws, frames, roundTrip } = await openSocket("/api/feedback/ws");
     // Producers emit liberally; the socket dedupes by signature, so this must not reach anyone.
+    // emitChange is synchronous, so a frame it caused would be queued before the ping goes out.
     h.events.emitChange();
-    await settle();
+    await roundTrip();
     expect(frames).toHaveLength(1);
 
     await call("POST", "/api/action/update", { title: "Pushed" });
-    await settle();
+    await vi.waitFor(() => expect(frames.at(-1).state.status.title).toBe("Pushed"), WAIT);
     expect(frames.length).toBeGreaterThan(1);
-    expect(frames.at(-1).state.status.title).toBe("Pushed");
     ws.close();
   });
 
   it("re-sends unchanged state when the client asks", async () => {
     await call("POST", "/api/action/refresh");
-    const { ws, frames, settle } = await openSocket("/api/feedback/ws");
+    const { ws, frames, roundTrip } = await openSocket("/api/feedback/ws");
     // A button configured after connect pulls state on demand instead of waiting for a change;
-    // the content of the frame is ignored.
+    // the content of the frame is ignored. The ping follows it, so its answer comes after.
     ws.send("resync");
-    await settle();
+    await roundTrip();
     expect(frames).toHaveLength(2);
     expect(frames[1].state.status.title).toBe("Original title");
     ws.close();
@@ -1060,8 +1211,7 @@ describe("state push socket", () => {
     expect(h.events.listenerCount("change")).toBe(before + 1);
     ws.close();
     // Without the close teardown the subscription (and its heartbeat) leaks for the process life.
-    await new Promise((r) => setTimeout(r, 100));
-    expect(h.events.listenerCount("change")).toBe(before);
+    await vi.waitFor(() => expect(h.events.listenerCount("change")).toBe(before), WAIT);
   });
 });
 
@@ -1112,6 +1262,25 @@ describe("the guarded route", () => {
     });
     expect(write.status).toBe(200);
     expect(h.store.get().defaults.defaultCategory).toBe("20");
+  });
+
+  it("guards the partial-update PATCHes exactly as their PUTs", async () => {
+    await h.auth.seed({ name: "operator", password: "a-long-enough-secret" });
+    const cookie = await signIn();
+    const patches = [
+      { route: "/api/dashboard/settings", body: { defaultCategory: "20" } },
+      { route: "/api/dashboard/notify", body: { ntfyTopic: "masjid-fill" } },
+    ];
+    for (const { route, body } of patches) {
+      const init = { method: "PATCH", body: JSON.stringify(body) };
+      const json = { "content-type": "application/json" };
+      const signedOut = await fetch(`${h.url}${route}`, { ...init, headers: json });
+      expect(`${route} signed out → ${signedOut.status}`).toBe(`${route} signed out → 401`);
+      const signedIn = await fetch(`${h.url}${route}`, { ...init, headers: { ...json, cookie } });
+      expect(`${route} signed in → ${signedIn.status}`).toBe(`${route} signed in → 200`);
+    }
+    expect(h.store.get().defaults.defaultCategory).toBe("20");
+    expect(h.store.get().notify.ntfyTopic).toBe("masjid-fill");
   });
 
   it("leaves the Companion-facing routes open — the guard stops at /api/dashboard", async () => {
@@ -1190,5 +1359,134 @@ describe("prepare and go through the real route table (PRD-18)", () => {
     const second = await call("POST", "/api/dashboard/broadcasts/prepare-and-go", { presetId: id });
     expect(second.body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "made-1" } });
     expect(h.state.inserts).toHaveLength(1);
+  });
+});
+
+/**
+ * The "Companion address" setting (owner's decision, 2026-12-07): where the fill page may send the
+ * operator back to. Through the real route table, because the split it draws lives in the
+ * mounting — any session reads it (the fill page checks redirects against it), only an admin
+ * changes it.
+ */
+describe("the Companion address setting", () => {
+  const ADMIN = { name: "operator", password: "a-long-enough-secret" };
+  const USER = { name: "camera", password: "another-long-secret", role: "user" as const };
+
+  async function cookieOf(who: { name: string; password: string }): Promise<string> {
+    const res = await fetch(`${h.url}/api/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: who.name, password: who.password }),
+    });
+    expect(res.status).toBe(200);
+    return res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`))!.split(";")[0];
+  }
+
+  async function as(
+    cookie: string,
+    method: "GET" | "PUT",
+    route: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: any }> {
+    const res = await fetch(`${h.url}${route}`, {
+      method,
+      headers: { cookie, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+  }
+
+  const ROUTE = "/api/dashboard/companion-address";
+
+  it("starts unset", async () => {
+    const res = await call("GET", ROUTE);
+    expect(res).toEqual({ status: 200, body: { companionAddress: null } });
+  });
+
+  it("saves the origin, normalised, and reads it back", async () => {
+    const put = await call("PUT", ROUTE, { companionAddress: " http://Companion.HamzaCami.org:8000/ " });
+    expect(put).toEqual({ status: 200, body: { companionAddress: "http://companion.hamzacami.org:8000" } });
+    expect((await call("GET", ROUTE)).body).toEqual({ companionAddress: "http://companion.hamzacami.org:8000" });
+    expect(h.store.get().companionAddress).toBe("http://companion.hamzacami.org:8000");
+  });
+
+  it("clears it with an empty value or null", async () => {
+    await call("PUT", ROUTE, { companionAddress: "http://companion.local:8000" });
+    expect((await call("PUT", ROUTE, { companionAddress: "" })).body).toEqual({ companionAddress: null });
+    await call("PUT", ROUTE, { companionAddress: "http://companion.local:8000" });
+    expect((await call("PUT", ROUTE, { companionAddress: null })).body).toEqual({ companionAddress: null });
+  });
+
+  it("refuses anything but an origin with the reason, and keeps what was saved", async () => {
+    await call("PUT", ROUTE, { companionAddress: "http://companion.local:8000" });
+    const res = await call("PUT", ROUTE, { companionAddress: "http://companion.local:8000/tablet" });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("INVALID_REQUEST");
+    expect(res.body.error.message).toMatch(/without a path/i);
+    expect(h.store.get().companionAddress).toBe("http://companion.local:8000");
+  });
+
+  it("refuses a body that does not name the field, rather than reading it as a clear", async () => {
+    await call("PUT", ROUTE, { companionAddress: "http://companion.local:8000" });
+    const res = await call("PUT", ROUTE, {});
+    expect(res.status).toBe(400);
+    expect(h.store.get().companionAddress).toBe("http://companion.local:8000");
+  });
+
+  it("lets any session read it but only an admin change it", async () => {
+    await h.auth.seed(ADMIN);
+    await createAccount(h.store, USER);
+    const admin = await cookieOf(ADMIN);
+    const user = await cookieOf(USER);
+
+    expect((await as(admin, "PUT", ROUTE, { companionAddress: "http://companion.local:8000" })).status).toBe(200);
+    // The fill page runs under whoever opened the link — often the user account on a phone.
+    expect(await as(user, "GET", ROUTE)).toEqual({
+      status: 200,
+      body: { companionAddress: "http://companion.local:8000" },
+    });
+    const refused = await as(user, "PUT", ROUTE, { companionAddress: "https://evil.example" });
+    expect(refused.status).toBe(403);
+    expect(h.store.get().companionAddress).toBe("http://companion.local:8000");
+    // And a signed-out caller reads nothing.
+    expect((await call("GET", ROUTE)).status).toBe(401);
+  });
+
+  it("records who changed it, and to what, in the audit log", async () => {
+    await h.auth.seed(ADMIN);
+    const admin = await cookieOf(ADMIN);
+    await as(admin, "PUT", ROUTE, { companionAddress: "http://companion.local:8000" });
+    await as(admin, "PUT", ROUTE, { companionAddress: "" });
+    await new Promise((r) => setImmediate(r));
+    await h.audit.settled();
+
+    const log = await as(admin, "GET", "/api/dashboard/audit");
+    // Newest first. Same path both times: the note is what tells setting from clearing.
+    const [cleared, set] = log.body.entries;
+    expect(cleared).toMatchObject({ action: "cleared the Companion address", notable: true });
+    expect(set).toMatchObject({
+      action: "set the Companion address",
+      target: "http://companion.local:8000",
+      notable: true,
+      actor: { name: "operator" },
+    });
+  });
+
+  it("logs a refused attempt as an attempt, not as a change", async () => {
+    await h.auth.seed(ADMIN);
+    await createAccount(h.store, USER);
+    const admin = await cookieOf(ADMIN);
+    const user = await cookieOf(USER);
+    await as(admin, "PUT", ROUTE, { companionAddress: "http://companion.local:8000/tablet" });
+    await as(user, "PUT", ROUTE, { companionAddress: "https://evil.example" });
+    await new Promise((r) => setImmediate(r));
+    await h.audit.settled();
+
+    const log = await as(admin, "GET", "/api/dashboard/audit");
+    const [forbidden, invalid] = log.body.entries;
+    expect(forbidden).toMatchObject({ action: "tried to change the Companion address", outcome: "refused", status: 403 });
+    expect(invalid).toMatchObject({ action: "tried to change the Companion address", outcome: "failed", status: 400 });
+    for (const entry of [forbidden, invalid]) expect(entry.action).not.toMatch(/^(changed|set|cleared)\b/);
   });
 });

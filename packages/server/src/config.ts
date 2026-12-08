@@ -1,6 +1,7 @@
 import { config as loadEnv } from "dotenv";
 import path from "node:path";
 import { rememberSecret } from "./core/secrets.js";
+import { positiveInt, refreshIntervalMsFromEnv } from "./envNumbers.js";
 import type { CredentialsState } from "./storage/schema.js";
 
 loadEnv();
@@ -16,21 +17,6 @@ function optionalInt(name: string, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-/**
- * A count or a duration that only means something above zero. Anything else falls back to the
- * default and says so, rather than being honoured: `REFRESH_INTERVAL_SECONDS=0` (or a negative
- * number, which a timer treats the same way) made the poll loop reschedule itself with no delay
- * and spend the day's YouTube quota in minutes, and a threshold or budget of zero is never what
- * the person who typed it meant.
- */
-function positiveInt(name: string, fallback: number): number {
-  const raw = process.env[name]?.trim();
-  if (!raw) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  if (Number.isFinite(parsed) && parsed > 0) return parsed;
-  console.warn(`[config] ${name}=${raw} is not a positive whole number — using the default (${fallback})`);
-  return fallback;
-}
 
 export interface AppConfig {
   youtube: {
@@ -69,6 +55,14 @@ export interface AppConfig {
    * OAuth client exactly — see {@link hostedRedirectUri}.
    */
   publicOrigin: string;
+  /**
+   * CROSS_SITE_GUARD=off. Disables cross-site protection from the operator's side of the server,
+   * whatever the dashboard switch says. It exists because that switch is itself a request the
+   * guard can refuse: when the guard misjudges the dashboard (a proxy that rewrites Host with no
+   * PUBLIC_ORIGIN, and a browser that sends no Sec-Fetch-Site), nothing in the dashboard can turn
+   * it off. See auth/crossSite.ts.
+   */
+  crossSiteGuardOff: boolean;
 }
 
 /**
@@ -87,14 +81,30 @@ export function loadConfig(): AppConfig {
     port: optionalInt("PORT", 8080),
     dataDir,
     storePath: path.join(dataDir, "store.json"),
-    refreshIntervalMs: positiveInt("REFRESH_INTERVAL_SECONDS", 60) * 1000,
+    refreshIntervalMs: refreshIntervalMsFromEnv(),
     healthFailureThreshold: positiveInt("HEALTH_FAILURE_THRESHOLD", 3),
     regionCode: (process.env.YT_REGION_CODE?.trim() || "US").toUpperCase(),
     quotaLimit: positiveInt("YT_QUOTA_LIMIT", 10000),
     admin: adminSeed(),
     trustProxy: trustProxySetting(),
     publicOrigin: publicOrigin(),
+    crossSiteGuardOff: crossSiteGuardOff(),
   };
+}
+
+/**
+ * CROSS_SITE_GUARD: unset or `on` leaves the guard to its dashboard switch; `off` disables it.
+ * Anything else stops the boot. This is a security control with exactly one value that turns it
+ * off, and a typo read as "off" — or, just as bad, a deliberate `off` misspelt and ignored while
+ * the operator is locked out — is not something to guess about.
+ */
+function crossSiteGuardOff(): boolean {
+  const raw = optional("CROSS_SITE_GUARD").toLowerCase();
+  if (!raw || raw === "on") return false;
+  if (raw === "off") return true;
+  throw new Error(
+    `CROSS_SITE_GUARD must be "on" or "off", not "${raw}" — leave it unset to keep cross-site protection on`,
+  );
 }
 
 /**

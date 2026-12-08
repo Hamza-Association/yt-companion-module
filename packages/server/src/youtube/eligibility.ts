@@ -1,4 +1,5 @@
 import type { JsonStore } from "../storage/jsonStore.js";
+import type { Store } from "../storage/schema.js";
 import { AppError } from "../core/errors.js";
 
 /**
@@ -100,10 +101,12 @@ export async function noteDriving(store: JsonStore, now: string): Promise<void> 
  * Forgets what was learned, because it was learned about a different connection. Called when the
  * credentials change: reconnecting is often reconnecting to another channel, and carrying the old
  * channel's refusal across would disable creation on a channel that never refused anything.
+ *
+ * A mutator for the store draft, not a write of its own: every caller changes the credentials in
+ * the same `store.update`, so the two land together or not at all. As two writes they could part
+ * — the new channel's credentials on disk beside the old channel's refusal, or a disconnect that
+ * wiped the credentials, failed on the reset, and so never asked for the restart.
  */
-export async function resetEligibility(store: JsonStore): Promise<void> {
-  if (store.get().liveEligibility.mode === "unknown") return;
-  await store.update((s) => {
-    s.liveEligibility = { mode: "unknown", reason: null, message: null, checkedAt: null };
-  });
+export function forgetEligibility(s: Store): void {
+  s.liveEligibility = { mode: "unknown", reason: null, message: null, checkedAt: null };
 }

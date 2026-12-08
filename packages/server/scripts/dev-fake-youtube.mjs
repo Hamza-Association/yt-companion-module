@@ -55,12 +55,14 @@ const { QuotaTracker, instrumentQuota } = await imp("core/quota.js");
 const { StateEvents } = await imp("core/events.js");
 const { Logger } = await imp("core/logger.js");
 const { FillRequests } = await imp("core/fillRequests.js");
-const { mountApiRoutes, mountAuditTrail, mountBootRoutes, mountWebApp } = await imp("app.js");
+const { mountApiRoutes, mountAuditTrail, mountBootRoutes, mountCrossSiteGuard, mountWebApp } =
+  await imp("app.js");
 const { mountDocsRoutes } = await imp("routes/docs.js");
 const { attachStateSocket } = await imp("routes/socket.js");
 const { Auth } = await imp("auth/actor.js");
 const { AuditLog } = await imp("audit/log.js");
 const { loadChangelog } = await imp("core/changelog.js");
+const { refreshIntervalMsFromEnv } = await imp("envNumbers.js");
 
 const port = Number.parseInt(process.env.PORT ?? "18081", 10);
 const dataDir = path.resolve(process.env.DATA_DIR);
@@ -365,7 +367,8 @@ const yt = instrumentQuota(/** @type {any} */ (fakeYouTube), quota);
 const cache = new StateCache(
   yt,
   store,
-  { refreshIntervalMs: Number(process.env.REFRESH_INTERVAL_SECONDS ?? 60) * 1000, healthFailureThreshold: 3 },
+  // The same checked reader as the real server, so a value it refuses is refused here too.
+  { refreshIntervalMs: refreshIntervalMsFromEnv(), healthFailureThreshold: 3 },
   events,
   logger,
 );
@@ -387,6 +390,8 @@ const ctx = {
 };
 
 const app = express();
+// Same order as server.ts: the cross-site guard first, then the body parser and the audit trail.
+mountCrossSiteGuard(app, auth);
 app.use(express.json());
 mountAuditTrail(app, { audit, auth });
 mountBootRoutes(app, {

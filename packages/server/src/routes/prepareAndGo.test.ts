@@ -21,6 +21,9 @@ interface Channel {
   upcoming: youtube_v3.Schema$LiveBroadcast[];
   inserts: any[];
   binds: any[];
+  updates: any[];
+  /** What a read by id returns, when it should differ from the lists (it changed in between). */
+  byId?: Record<string, youtube_v3.Schema$LiveBroadcast>;
   /** Resolves the in-flight insert, so a test can hold it open and press again. */
   holdInsert?: Promise<void>;
   insertError?: unknown;
@@ -33,7 +36,17 @@ function fakeYt(ch: Channel): youtube_v3.Youtube {
       list: async (params: youtube_v3.Params$Resource$Livebroadcasts$List) => {
         if (params.broadcastStatus === "active") return { data: { items: ch.active } };
         if (params.broadcastStatus === "upcoming") return { data: { items: ch.upcoming } };
+        if (params.id) {
+          const ids = ([] as string[]).concat(params.id);
+          const changed = ids.map((id) => ch.byId?.[id]).filter((b) => b !== undefined);
+          if (changed.length > 0) return { data: { items: changed } };
+          return { data: { items: [...ch.active, ...ch.upcoming].filter((b) => ids.includes(b.id ?? "")) } };
+        }
         return { data: { items: [] } };
+      },
+      update: async (params: any) => {
+        ch.updates.push(params);
+        return { data: params.requestBody };
       },
       insert: async (params: any) => {
         ch.inserts.push(params);
@@ -125,7 +138,7 @@ const press = async (url: string, body: unknown = { presetId: "friday" }) => {
   return { status: res.status, body: (await res.json()) as GoReply };
 };
 
-const channel = (over: Partial<Channel> = {}): Channel => ({ active: [], upcoming: [], inserts: [], binds: [], ...over });
+const channel = (over: Partial<Channel> = {}): Channel => ({ active: [], upcoming: [], inserts: [], binds: [], updates: [], ...over });
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "prepare-and-go-"));
@@ -193,6 +206,157 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
     const third = await press(url);
     expect(ch.inserts).toHaveLength(1);
     expect(third.body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "new-1" } });
+  });
+
+  it("never hands a press another press's answer when it asked for something different", async () => {
+    // The press that asked for public may go ahead past a public leftover; the one that did not
+    // must be refused. Joining the first would have given the second a `ready`, and OBS would
+    // have started with a public broadcast nobody on that key chose.
+    let release!: () => void;
+    const ch = channel({
+      upcoming: [bound("aEFaAs2qXvM", "Last week's show", "public")],
+      holdInsert: new Promise<void>((r) => (release = r)),
+    });
+    const url = await mount(ch);
+
+    const askedPublic = press(url, { presetId: "friday", privacyStatus: "public" });
+    await vi.waitFor(() => expect(ch.inserts).toHaveLength(1));
+    const didNotAsk = press(url, { presetId: "friday" });
+    release();
+    const [a, b] = await Promise.all([askedPublic, didNotAsk]);
+
+    expect(a.body.go.state).toBe("ready");
+    expect(b.status).toBe(409);
+    expect(b.body.go.state).toBe("refused");
+    expect(ch.inserts).toHaveLength(1);
+  });
+
+  it.each([
+    ["template vars", { presetId: "friday", vars: { imam: "Sh. Saad" } }, { presetId: "friday", vars: { imam: "Sh. Omar" } }],
+    [
+      "explicit start times",
+      { presetId: "friday", scheduledStartTime: "2026-12-07T19:00:00.000Z" },
+      { presetId: "friday", scheduledStartTime: "2026-12-08T19:00:00.000Z" },
+    ],
+  ])("does not join presses whose %s differ: the second decides for itself", async (_what, first, second) => {
+    let release!: () => void;
+    const ch = channel({ holdInsert: new Promise<void>((r) => (release = r)) });
+    const url = await mount(ch);
+
+    const a = press(url, first);
+    await vi.waitFor(() => expect(ch.inserts).toHaveLength(1));
+    const b = press(url, second);
+    release();
+    const [ra, rb] = await Promise.all([a, b]);
+
+    expect(ra.body.go).toMatchObject({ state: "ready", reused: false });
+    // Its own decision, made once the first had finished: it finds that broadcast and says so,
+    // rather than repeating the first press's "made it".
+    expect(rb.body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "new-1" } });
+    expect(ch.inserts).toHaveLength(1);
+  });
+
+  describe("a broadcast of ours parked on the key with auto-start off", () => {
+    const parked = (over: { privacy?: string; life?: string } = {}): youtube_v3.Schema$LiveBroadcast => ({
+      id: "sun",
+      snippet: { title: "Sunday", scheduledStartTime: new Date(Date.now() + 5 * 60_000).toISOString() },
+      status: { lifeCycleStatus: over.life ?? "ready", privacyStatus: over.privacy ?? "unlisted" },
+      contentDetails: { boundStreamId: KEY, enableAutoStart: false, enableDvr: true },
+    });
+    const ours = () =>
+      store.update((s) => {
+        s.preparedBroadcasts = [record("sun", { title: "Sunday", presetId: "friday" })];
+      });
+
+    it("is woken: auto-start back on through the guarded write, same id and link, no new broadcast", async () => {
+      await ours();
+      const ch = channel({ upcoming: [parked()] });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(200);
+      expect(body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "sun" } });
+      expect((body.go.broadcast as { watchUrl?: string }).watchUrl).toBe("https://www.youtube.com/watch?v=sun");
+      expect(ch.inserts).toHaveLength(0);
+      expect(ch.updates).toHaveLength(1);
+      const sent = ch.updates[0].requestBody as youtube_v3.Schema$LiveBroadcast;
+      expect(sent.id).toBe("sun");
+      expect(sent.contentDetails?.enableAutoStart).toBe(true);
+      // The rest of the setup is re-sent as it was, not reset.
+      expect(sent.contentDetails?.enableDvr).toBe(true);
+      expect(sent.snippet?.title).toBe("Sunday");
+    });
+
+    it("is not woken when it turned public and nothing asked for public: refused, nothing written", async () => {
+      await ours();
+      const ch = channel({ upcoming: [parked({ privacy: "public" })] });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(409);
+      expect(body.go.state).toBe("refused");
+      expect(ch.updates).toHaveLength(0);
+      expect(ch.inserts).toHaveLength(0);
+    });
+
+    it.each([
+      ["turned public", { status: { lifeCycleStatus: "ready", privacyStatus: "public" } }],
+      ["moved to another key", { contentDetails: { boundStreamId: "stream-other", enableAutoStart: false } }],
+    ])("is not woken when the fresh read shows it %s since the list: refused, nothing written", async (_what, change) => {
+      await ours();
+      const ch = channel({ upcoming: [parked()], byId: { sun: { ...parked(), ...change } } });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(409);
+      expect(body.go.state).toBe("refused");
+      expect(body.go.message).toContain("Sunday");
+      expect(ch.updates).toHaveLength(0);
+      expect(ch.inserts).toHaveLength(0);
+    });
+
+    it("fails, writing nothing, when YouTube has its setup locked", async () => {
+      await ours();
+      const ch = channel({ upcoming: [parked({ life: "testing" })] });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(409);
+      expect(body.go.state).toBe("failed");
+      expect(body.go.message).toContain("Sunday");
+      expect(ch.updates).toHaveLength(0);
+      expect(ch.inserts).toHaveLength(0);
+    });
+  });
+
+  it("answers failed, rather than leaving the press hanging, when something past YouTube throws", async () => {
+    // An ineligible channel makes the route note riding mode in the store; a store that cannot be
+    // written then throws out of the handler. Unanswered, the Companion group would wait on
+    // `working` forever, and every press after it would join the one that never ends.
+    const ch = channel({
+      insertError: Object.assign(new Error("Live streaming is not enabled"), {
+        response: { status: 403, data: { error: { errors: [{ reason: "liveStreamingNotEnabled" }] } } },
+      }),
+    });
+    const url = await mount(ch);
+    vi.spyOn(store, "update").mockRejectedValue(new Error("disk full"));
+
+    const answer = await Promise.race([
+      press(url),
+      new Promise<null>((r) => setTimeout(() => r(null), 2000)),
+    ]);
+
+    expect(answer).not.toBeNull();
+    expect(answer!.body.go.state).toBe("failed");
+    // YouTube's refusal is the answer, not the disk error behind it.
+    expect(answer!.body.error?.code).toBe("LIVE_NOT_ELIGIBLE");
+    // And the next press is not stuck behind it.
+    const next = await Promise.race([press(url), new Promise<null>((r) => setTimeout(() => r(null), 2000))]);
+    expect(next?.body.go.state).toBe("failed");
   });
 
   it("refuses, and creates nothing, when Studio has left a public auto-start broadcast on the key", async () => {

@@ -3,7 +3,7 @@ import type { JsonStore } from "../storage/jsonStore.js";
 import type { CacheState, PendingMetadata, TargetConflict } from "../storage/schema.js";
 import { getBroadcast, listBroadcasts, resolveTarget, toStatus } from "../youtube/broadcasts.js";
 import { isAuthError, isNetworkError, mapYouTubeError } from "../youtube/client.js";
-import { initialHealth, onFailure, onSuccess, type HealthState } from "./health.js";
+import { failurePersists, initialHealth, onFailure, onSuccess, type HealthState } from "./health.js";
 import type { StateEvents } from "./events.js";
 import { categoryForCode, levelForCode, type Logger } from "./logger.js";
 import { isFastWindow, pollIntervalMs, type CadenceInput } from "./pollCadence.js";
@@ -32,6 +32,65 @@ interface ListsRead {
  * never lands on tonight's stream.
  */
 const PENDING_TTL_MS = 6 * 60 * 60 * 1000;
+
+/** The broadcast a refresh found as the target, with the stream key it is bound to (null: none). */
+type OnAir = { id: string; isLive: boolean; boundStreamId: string | null };
+
+/** Said on the activity feed when a replay left privacy alone instead of making it public. */
+const PUBLIC_LEFT =
+  "privacy was left as YouTube set it — make it public from the dashboard if you meant to.";
+
+/**
+ * What of a latched payload may replay. A replay never makes a broadcast public: it is a write
+ * nobody pressed, onto a broadcast nobody picked, so `privacyStatus: "public"` is dropped and
+ * `publicDropped` says so. Private and unlisted still replay; neither makes anything public.
+ */
+export function replayablePayload(payload: PendingMetadata["payload"]): {
+  payload: PendingMetadata["payload"];
+  publicDropped: boolean;
+} {
+  if (payload.privacyStatus !== "public") return { payload, publicDropped: false };
+  const { privacyStatus: _public, ...rest } = payload;
+  return { payload: rest, publicDropped: true };
+}
+
+/** Whether a latched payload carries anything to write at all. */
+export function hasReplayableField(payload: PendingMetadata["payload"]): boolean {
+  return Object.values(payload).some((v) => v !== undefined);
+}
+
+/** Whether a latched intent is still inside its limit. */
+function isFresh(pending: PendingMetadata): boolean {
+  return Date.parse(pending.capturedAt) >= Date.now() - PENDING_TTL_MS;
+}
+
+/**
+ * Whether a latched intent is meant for this broadcast, once it is live: not the one it was
+ * written to, but bound to the same stream key, and the latch is still fresh.
+ *
+ * The key check is what keeps the replay on the broadcast it is for. A broadcast YouTube
+ * auto-starts for the operator's encoder is bound to the key the latched broadcast was; a test
+ * on another key going live is not that broadcast, and replaying there once made a private test
+ * public under the show's title. A key unknown on either side matches nothing.
+ */
+function replaysOnto(pending: PendingMetadata, id: string | null, boundStreamId: string | null): boolean {
+  if (id === pending.targetId) return false;
+  if (!pending.boundStreamId || pending.boundStreamId !== boundStreamId) return false;
+  return isFresh(pending);
+}
+
+/**
+ * Thrown by the runner when the broadcast a replay was checked against is no longer the target,
+ * live, or on the latch's key by the time it runs. Nothing was written, so the latch is kept for
+ * another look, up to MAX_REPLAY_REFUSALS.
+ */
+export class ReplayRefused extends Error {}
+
+/**
+ * How often one latch may be refused before it is dropped. At go-live YouTube's active list and its
+ * GET can briefly disagree about a broadcast; if they keep disagreeing, every refresh would retry.
+ */
+const MAX_REPLAY_REFUSALS = 3;
 
 /**
  * How long one refresh may take before it is abandoned as hung.
@@ -103,7 +162,11 @@ export class StateCache {
   /** The refresh currently in flight, if any — see the note on refresh(). */
   private inFlight: Promise<void> | null = null;
   /** Set post-construction via setReplayHandler — see the note there on the runner/cache cycle. */
-  private replay: ((pending: PendingMetadata) => Promise<unknown>) | null = null;
+  private replay: ((pending: PendingMetadata, targetId: string) => Promise<unknown>) | null = null;
+  /** The latch being replayed right now; it is off the cache by then. See activePresetId. */
+  private replaying: PendingMetadata | null = null;
+  /** How often the latch captured at `capturedAt` has been refused (see MAX_REPLAY_REFUSALS). */
+  private refusals = { capturedAt: "", count: 0 };
   /**
    * No refresh has reached YouTube yet in this process. `lastTargetId` is persisted in the store,
    * so after a restart it names last session's target — comparing against it would raise a
@@ -190,6 +253,11 @@ export class StateCache {
     return this.store.get().cache;
   }
 
+  /** Whether refreshes have been failing long enough that cached readings are stale (`health.ts`). */
+  failurePersists(): boolean {
+    return failurePersists(this.health, this.opts.healthFailureThreshold);
+  }
+
   /**
    * Perform a live GET and repopulate the cache. Updates health on success/failure.
    *
@@ -256,6 +324,7 @@ export class StateCache {
       // The key the broadcast about to air is actually bound to — which is not always the one
       // named as the default. See refreshIngestion.
       this.boundStreamId = broadcast.contentDetails?.boundStreamId ?? null;
+      const onAir: OnAir = { id: target.id, isLive: target.isLive, boundStreamId: this.boundStreamId };
       this.health = onSuccess(this.health);
       this.logRecovery(wasUnhealthy);
       const previous = this.snapshot();
@@ -263,9 +332,9 @@ export class StateCache {
       this.firstRefresh = false;
       // A latched replay about to land the operator's metadata on this freshly minted broadcast
       // means the title just read is YouTube's placeholder, not evidence the preset came off air.
-      // Skipping the reconcile leaves the preset lit; if the replay fails, the next refresh (with
-      // the latch now cleared) reconciles and drops it.
-      const replaying = this.replayEligible(previous, target);
+      // Skipping the reconcile leaves the preset lit; if the replay fails, activePresetId stops
+      // reporting it, because the preset is not on this broadcast.
+      const replaying = this.replayEligible(previous, onAir);
       await this.writeCache({
         status: { ...status, noTarget: false },
         health: "ok",
@@ -281,9 +350,10 @@ export class StateCache {
           ? {}
           : this.reconcileActivePreset(status.title ?? null, presetEpoch, target.id)),
       });
+      await this.followLatchedKey(onAir);
       // Ordered after the cache write so the dashboard reflects the live broadcast even if the
       // replay itself fails; the replay writes the cache again on success.
-      await this.replayPendingIfNeeded(previous, target);
+      await this.replayPendingIfNeeded(previous, onAir);
       await this.noteGoLive(target);
     } catch (err) {
       const mapped = mapYouTubeError(err);
@@ -498,11 +568,11 @@ export class StateCache {
    * the broadcast we wrote to, and a latched intent is still fresh. The replay is cleared
    * whether it succeeds or fails — a stuck latch would re-fire every refresh for the rest of the
    * show, which is far worse than one missed title.
+   *
+   * A live broadcast the latch is not for drops it too, with a warning. Kept armed instead, it
+   * outlived a show that aired on another key and renamed the next show on its own.
    */
-  private async replayPendingIfNeeded(
-    previous: CacheState,
-    target: { id: string; isLive: boolean },
-  ): Promise<void> {
+  private async replayPendingIfNeeded(previous: CacheState, target: OnAir): Promise<void> {
     const pending = previous.pendingMetadata;
     if (!pending || !this.replay) return;
     if (!target.isLive) return;
@@ -511,26 +581,69 @@ export class StateCache {
     // onto the next show started inside the TTL.
     if (!this.replayEligible(previous, target)) {
       await this.writeCache({ pendingMetadata: null });
+      // Its own broadcast airing needs no replay, and an expired change is not one to apply again.
+      if (target.id === pending.targetId || !isFresh(pending)) return;
+      this.logger?.push({
+        level: "warn",
+        category: "action",
+        code: null,
+        message:
+          "The broadcast now live is not known to be on the stream key of the one you changed, so your change will not be re-applied — apply the preset again if the show needs it.",
+      });
       return;
     }
+    this.replaying = pending;
+    try {
+      await this.replayOnto(pending, target);
+    } finally {
+      this.replaying = null;
+      // The preset it carried is either on this broadcast now or not reported any more.
+      this.events?.emitChange();
+    }
+  }
+
+  /** Takes the latch off the cache and replays it onto `target`, the live broadcast it is for. */
+  private async replayOnto(pending: PendingMetadata, target: OnAir): Promise<void> {
+    if (!this.replay) return;
     await this.writeCache({ pendingMetadata: null });
+    const { payload, publicDropped } = replayablePayload(pending.payload);
+    if (!hasReplayableField(payload)) {
+      // Public was all there was to re-apply, and a replay never makes a broadcast public.
+      this.logger?.push({
+        level: "warn",
+        category: "action",
+        code: null,
+        message: `YouTube started a new broadcast — ${PUBLIC_LEFT}`,
+      });
+      return;
+    }
     try {
       // null means the runner dropped the replay because a newer operator action already wrote to
       // the broadcast that aired. Nothing was applied, and nothing should be said about it.
-      if ((await this.replay(pending)) === null) return;
-      await this.adoptReplayedTarget(target.id, pending.payload.title ?? null);
+      if ((await this.replay({ ...pending, payload }, target.id)) === null) return;
+      await this.adoptReplayedTarget(target.id, payload.title ?? null);
       this.logger?.push({
-        level: "info",
+        level: publicDropped ? "warn" : "info",
         category: "action",
         code: null,
-        message: `YouTube started a new broadcast — re-applied your metadata${pending.payload.title ? ` (“${isolate(pending.payload.title)}”)` : ""}`,
+        message: `YouTube started a new broadcast — re-applied your metadata${payload.title ? ` (“${isolate(payload.title)}”)` : ""}${publicDropped ? `; ${PUBLIC_LEFT}` : ""}`,
       });
     } catch (err) {
+      if (err instanceof ReplayRefused && this.refusedTooOften(pending)) {
+        this.logger?.push({
+          level: "warn",
+          category: "action",
+          code: null,
+          message:
+            "Your change was not re-applied: the app could not confirm the new broadcast is live on the same stream key — apply the preset again if the show needs it.",
+        });
+        return;
+      }
       const mapped = mapYouTubeError(err);
-      // These two are rejected by the runner before it touches YouTube — the busy queue was full,
-      // or the API is switched off. Nothing was written, so re-arm and let the next refresh try
-      // again; only a failure that actually reached YouTube burns the latch.
-      if (mapped.code === "BUSY_TRY_AGAIN" || mapped.code === "SERVICE_DISABLED") {
+      // The runner wrote nothing: the busy queue was full, the API is switched off, or this is no
+      // longer the broadcast that was checked. Re-arm and let the next refresh look again; only a
+      // failure YouTube answered with burns the latch.
+      if (err instanceof ReplayRefused || mapped.code === "BUSY_TRY_AGAIN" || mapped.code === "SERVICE_DISABLED") {
         // Only if nothing newer was latched while we were away. An action that ran meanwhile
         // arms its own latch describing the operator's current intent; writing the pre-failure
         // payload back over it would revert their edit on the next refresh.
@@ -544,6 +657,27 @@ export class StateCache {
         message: `Could not re-apply your metadata to the new broadcast: ${mapped.message}`,
       });
     }
+  }
+
+  /** Counts a refusal of this latch, and says whether it was the last one allowed. */
+  private refusedTooOften({ capturedAt }: PendingMetadata): boolean {
+    const count = this.refusals.capturedAt === capturedAt ? this.refusals.count + 1 : 1;
+    this.refusals = { capturedAt, count };
+    return count >= MAX_REPLAY_REFUSALS;
+  }
+
+  /**
+   * Keeps the latch on the key its broadcast is bound to: re-bound in Studio before the show, the
+   * broadcast YouTube auto-starts is on the new key. Changes the key only, inside the update, so a
+   * newer latch written meanwhile keeps its own payload.
+   */
+  private async followLatchedKey(target: OnAir): Promise<void> {
+    const isBehind = (p: CacheState["pendingMetadata"]): p is PendingMetadata =>
+      !!p && !target.isLive && p.targetId === target.id && p.boundStreamId !== target.boundStreamId;
+    if (!target.boundStreamId || !isBehind(this.snapshot().pendingMetadata)) return;
+    await this.store.update((s) => {
+      if (isBehind(s.cache.pendingMetadata)) s.cache.pendingMetadata.boundStreamId = target.boundStreamId;
+    });
   }
 
   /**
@@ -583,16 +717,34 @@ export class StateCache {
   }
 
   /**
-   * Whether a latched intent will actually be replayed onto `target`: something is live now, it
-   * is not the broadcast we wrote to, and the latch is still fresh. Shared with runRefresh, which
-   * has to know a replay is coming *before* it reconciles the active preset.
+   * Whether a latched intent will actually be replayed onto `target`: it is live now, and it is
+   * the broadcast the latch is for (replaysOnto). Shared with runRefresh, which has to know a
+   * replay is coming *before* it reconciles the active preset.
    */
-  private replayEligible(previous: CacheState, target: { id: string; isLive: boolean }): boolean {
+  private replayEligible(previous: CacheState, target: OnAir): boolean {
     const pending = previous.pendingMetadata;
     if (!pending || !this.replay) return false;
-    if (!target.isLive) return false;
-    if (target.id === pending.targetId) return false;
-    return Date.parse(pending.capturedAt) >= Date.now() - PENDING_TTL_MS;
+    return target.isLive && replaysOnto(pending, target.id, target.boundStreamId);
+  }
+
+  /**
+   * The active preset as reported to Companion and the dashboard: only while the broadcast it was
+   * written to is the target, or a replay is about to carry it to the one that is. The record
+   * itself is kept through a target switch (see reconcileActivePreset), so reporting it as it
+   * stands would light the preset over a test broadcast that never had it.
+   *
+   * With no target in sight — the list is briefly empty at the go-live handover — an armed latch
+   * is still about to carry it.
+   */
+  activePresetId(): string | null {
+    const c = this.snapshot();
+    if (c.activePresetTargetId === null || c.activePresetTargetId === c.status.broadcastId) return c.activePresetId;
+    const pending = c.pendingMetadata ?? this.replaying;
+    if (pending?.targetId !== c.activePresetTargetId) return null;
+    const carried = c.status.noTarget
+      ? isFresh(pending)
+      : replaysOnto(pending, c.status.broadcastId, this.boundStreamId);
+    return carried ? c.activePresetId : null;
   }
 
   /**
@@ -661,7 +813,7 @@ export class StateCache {
    * Wires the replay callback after construction. The runner needs the cache and the cache needs
    * the runner, so the cycle is broken here rather than in either constructor.
    */
-  setReplayHandler(replay: (pending: PendingMetadata) => Promise<unknown>): void {
+  setReplayHandler(replay: (pending: PendingMetadata, targetId: string) => Promise<unknown>): void {
     this.replay = replay;
   }
 

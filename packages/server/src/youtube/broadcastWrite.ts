@@ -23,11 +23,15 @@ export const BROADCAST_PARTS = ["id", "snippet", "status", "contentDetails"];
  * Sends the full merged resource back, having checked that it is in fact full. Returns YouTube's
  * answer — the resource as it now stands — or null when the reply carried none, so a caller can
  * check what actually landed (the category fallback reads it, PRD-18).
+ *
+ * `beforeCall` runs only once the guard has passed, immediately before the request leaves: a
+ * caller that counts quota counts the call that was made, never one the guard refused.
  */
 export async function writeBroadcast(
   yt: youtube_v3.Youtube,
   current: BroadcastResource,
   next: BroadcastResource,
+  beforeCall?: () => void,
 ): Promise<youtube_v3.Schema$LiveBroadcast | null> {
   // Guard before the defaults go in: withMonitorStream cannot tell a monitorStream the caller
   // dropped from one the GET never had, so it must not get the chance to backfill over a loss.
@@ -41,6 +45,7 @@ export async function writeBroadcast(
   }
 
   const body = withMonitorStream(next);
+  beforeCall?.();
   try {
     const res = await yt.liveBroadcasts.update({
       part: BROADCAST_PARTS,

@@ -23,8 +23,12 @@ import { STREAM_TAB_WARNING, STREAM_TAB_WARNING_RIDING } from "./glossary.js";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const SOURCES = ["packages/server/src", "packages/shared/src"];
 
-/** "in Studio", "into YouTube Studio", "open Studio", "Make the change in YouTube Studio", … */
-const SENDS = /\b(?:in|into|open|opening|from|via|using|through)\s+(?:YouTube\s+)?Studio\b/gi;
+/**
+ * "in Studio", "into YouTube Studio", "open Studio", "Make the change in YouTube Studio", … Not
+ * "set in Studio" or "made in Studio": those say where something was done, and send no one there.
+ */
+const SENDS =
+  /(?<!\b(?:set|made|created|chosen|scheduled|edited)\s)\b(?:in|into|open|opening|from|via|using|through)\s+(?:YouTube\s+)?Studio\b/gi;
 
 function filesUnder(target: string): string[] {
   const abs = path.join(repoRoot, target);
@@ -171,6 +175,9 @@ describe("copy that sends the operator into YouTube Studio", () => {
     expect(offenders("const m = `Bind it in Studio. ` +\n  `${STREAM_TAB_WARNING_RIDING} Or not.`;")).toEqual([]);
     expect(offenders(`const m = "Delete it in YouTube Studio under Content.";`)).toEqual([]);
     expect(offenders(`// Close it in Studio, says this comment.\nconst m = 1;`)).toEqual([]);
+    // Where something was done is not an instruction to go there.
+    expect(offenders(`const m = "This may be YouTube's default rather than the one set in Studio.";`)).toEqual([]);
+    expect(offenders(`const m = "It follows a broadcast made in YouTube Studio.";`)).toEqual([]);
   });
 
   it("does not let a warning or a Content page in another string or sentence excuse the phrase", () => {

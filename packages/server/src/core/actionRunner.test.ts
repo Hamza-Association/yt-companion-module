@@ -1,13 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
 import type { youtube_v3 } from "googleapis";
-import { ActionRunner, togglePrivacy, snapshotOf, mergePending } from "./actionRunner.js";
+import { ActionRunner, togglePrivacy, snapshotOf, mergePending, latchAfterUndo } from "./actionRunner.js";
 import type { BroadcastResource } from "./resolve.js";
 import { AppError } from "./errors.js";
 import { JsonStore } from "../storage/jsonStore.js";
 import { StateCache } from "./stateCache.js";
+import { QuotaTracker, instrumentQuota } from "./quota.js";
+import { Logger } from "./logger.js";
 import type { Preset } from "../storage/schema.js";
 
 describe("togglePrivacy", () => {
@@ -58,6 +60,18 @@ describe("snapshotOf (undo capture)", () => {
     const snap = snapshotOf({ ...broadcast, contentDetails: {} });
     expect(snap.payload.streamBoundId).toBeUndefined();
   });
+
+  it("captures the category the change is about to replace, so undo can put it back", () => {
+    expect(snapshotOf(broadcast, "27").payload.category).toBe("27");
+  });
+
+  it("captures no category when the change leaves it alone — undo then never writes one", () => {
+    expect(snapshotOf(broadcast).payload).not.toHaveProperty("category");
+  });
+
+  it("names the broadcast it was read from, so undo can only ever land back there", () => {
+    expect(snapshotOf(broadcast).targetId).toBe("v1");
+  });
 });
 
 describe("mergePending (latch accumulation while idle)", () => {
@@ -70,7 +84,7 @@ describe("mergePending (latch accumulation while idle)", () => {
   it("keeps earlier fields when a narrower action follows", () => {
     // Set a title, then flip privacy: the latch has to describe the ghost broadcast's final
     // owned state, or the replay lands privacy and leaves YouTube's default title on air.
-    const merged = mergePending(armed, { privacyStatus: "public" }, "ghost");
+    const merged = mergePending(armed, { privacyStatus: "public" }, "ghost", "stream-main");
     expect(merged?.payload).toEqual({
       title: "Tonight",
       description: "Doors at 7",
@@ -80,15 +94,15 @@ describe("mergePending (latch accumulation while idle)", () => {
   });
 
   it("lets a later action overwrite a field it does carry", () => {
-    expect(mergePending(armed, { title: "New title" }, "ghost")?.payload.title).toBe("New title");
+    expect(mergePending(armed, { title: "New title" }, "ghost", "stream-main")?.payload.title).toBe("New title");
   });
 
   it("leaves the latch standing when the action carries nothing replayable", () => {
-    expect(mergePending(armed, { streamBoundId: "stream-9" }, "ghost")).toEqual(armed);
+    expect(mergePending(armed, { streamBoundId: "stream-9" }, "ghost", "stream-main")).toEqual(armed);
   });
 
   it("starts fresh when the target changed — another broadcast holds the old fields", () => {
-    const merged = mergePending(armed, { privacyStatus: "public" }, "other");
+    const merged = mergePending(armed, { privacyStatus: "public" }, "other", "stream-main");
     expect(merged?.targetId).toBe("other");
     expect(merged?.payload.title).toBeUndefined();
   });
@@ -96,11 +110,33 @@ describe("mergePending (latch accumulation while idle)", () => {
   it("leaves the latch standing when a bare re-bind runs against another broadcast", () => {
     // Nothing replayable was carried, so nothing was said about tonight's title — whichever
     // broadcast the re-bind touched. Wiping the latch here would lose a still-valid intent.
-    expect(mergePending(armed, { streamBoundId: "stream-9" }, "other")).toEqual(armed);
+    expect(mergePending(armed, { streamBoundId: "stream-9" }, "other", "stream-main")).toEqual(armed);
   });
 
   it("arms nothing when there is no latch and no replayable field", () => {
-    expect(mergePending(null, { streamBoundId: "stream-9" }, "ghost")).toBeNull();
+    expect(mergePending(null, { streamBoundId: "stream-9" }, "ghost", "stream-main")).toBeNull();
+  });
+
+  it("records the key the newest action left the broadcast bound to", () => {
+    expect(mergePending(null, { title: "Tonight" }, "ghost", "stream-main")?.boundStreamId).toBe("stream-main");
+    const rebound = { ...armed, boundStreamId: "stream-main" };
+    expect(mergePending(rebound, { title: "Tonight" }, "ghost", "stream-backup")?.boundStreamId).toBe(
+      "stream-backup",
+    );
+  });
+});
+
+describe("latchAfterUndo (the latch Undo leaves)", () => {
+  const forBc2 = { payload: { title: "Eid Khutbah" }, targetId: "bc2", capturedAt: "2026-12-01T17:05:00.000Z" };
+  const forBcX = { payload: { title: "Old show" }, targetId: "bcX", capturedAt: "2026-12-01T09:00:00.000Z" };
+
+  it("drops the latch standing for the broadcast it restored", () => {
+    expect(latchAfterUndo(forBc2, "bc2")).toBeNull();
+  });
+
+  it("leaves a latch for another broadcast as it is, and arms none", () => {
+    expect(latchAfterUndo(forBcX, "bc2")).toBe(forBcX);
+    expect(latchAfterUndo(null, "bc2")).toBeNull();
   });
 });
 
@@ -206,33 +242,6 @@ describe("ActionRunner cache writes", () => {
     expect(store.get().cache.pendingMetadata).toBeNull();
   });
 
-  it("drops a replay the operator has already overtaken", async () => {
-    // The replay queues behind operator actions. If one landed after the latch was captured, the
-    // operator's newer edit is what should be on screen — replaying the older payload on top
-    // would revert them just as they are fixing it.
-    const runner = runnerFor();
-    await runner.runUpdate({ title: "Operator's fix" });
-    const stale = {
-      payload: { title: "Latched earlier" },
-      targetId: "ghost",
-      capturedAt: new Date(Date.now() - 60_000).toISOString(),
-    };
-
-    expect(await runner.replayPending(stale)).toBeNull();
-  });
-
-  it("still replays a latch newer than the last operator action", async () => {
-    const runner = runnerFor();
-    await runner.runUpdate({ title: "Earlier" });
-    const fresh = {
-      payload: { title: "Latched after" },
-      targetId: "ghost",
-      capturedAt: new Date(Date.now() + 1000).toISOString(),
-    };
-
-    expect(await runner.replayPending(fresh)).not.toBeNull();
-  });
-
   it("keeps a drift warning standing — applying a preset does not delete the stray broadcasts", async () => {
     await store.update((s) => {
       s.cache.targetConflict = { code: "TARGET_DRIFT", message: "drifted", ids: ["a", "b"] };
@@ -240,5 +249,1263 @@ describe("ActionRunner cache writes", () => {
 
     await runnerFor().runUpdate({ title: "Tonight" });
     expect(store.get().cache.targetConflict?.code).toBe("TARGET_DRIFT");
+  });
+});
+
+/**
+ * Undo puts the category back (owner's decision, 2026-12-07), through the same write as every
+ * other category change: on the broadcast's `snippet.categoryId` inside the guarded
+ * `liveBroadcasts.update`, with `videos.update` as the fallback when YouTube does not take the
+ * field (PRD-18). Driven through the runner against a fake channel whose calls are metered by the
+ * real quota tracker, so the units asserted are the ones the dashboard would print.
+ */
+describe("ActionRunner.runUndo — the category", () => {
+  let store: JsonStore;
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "undo-category-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+
+  /**
+   * One live broadcast whose category starts at 27 (Education).
+   *
+   * `takesCategory: true` is a channel where YouTube reports and accepts `snippet.categoryId` on
+   * the broadcast. `false` is one where it does neither — the GET never carries it and a write
+   * that sends it comes back without it — so the category lives on the video alone.
+   * `reportsCategory` overrides the GET half on its own, for a channel that takes the field on a
+   * write but leaves it out of the read. `staleCategory` is a GET that reports a category that is
+   * not the video's. `bindFails` fails the stream bind, after the metadata write has landed, and
+   * `control.updateFails` fails the broadcast write itself from the moment it is set.
+   */
+  function channel(
+    takesCategory: boolean,
+    opts: {
+      reportsCategory?: boolean;
+      videoListFails?: boolean;
+      staleCategory?: string;
+      bindFails?: boolean;
+    } = {},
+  ) {
+    const reportsCategory = opts.reportsCategory ?? takesCategory;
+    const state = { category: "27", title: "Old" };
+    const control = { updateFails: false };
+    const calls: string[] = [];
+    const updates: any[] = [];
+    const view = () => ({
+      id: "live-1",
+      snippet: {
+        title: state.title,
+        description: "",
+        ...(opts.staleCategory !== undefined
+          ? { categoryId: opts.staleCategory }
+          : reportsCategory
+            ? { categoryId: state.category }
+            : {}),
+      },
+      status: { privacyStatus: "public", lifeCycleStatus: "live" },
+      contentDetails: {},
+    });
+    const raw = {
+      liveBroadcasts: {
+        list: async (p: youtube_v3.Params$Resource$Livebroadcasts$List) => {
+          calls.push("liveBroadcasts.list");
+          return { data: { items: p.broadcastStatus === "upcoming" ? [] : [view()] } };
+        },
+        update: async (p: { requestBody?: any }) => {
+          calls.push("liveBroadcasts.update");
+          if (control.updateFails) {
+            throw Object.assign(new Error("Backend Error"), { response: { status: 503 } });
+          }
+          const body = structuredClone(p.requestBody);
+          updates.push(body);
+          state.title = body.snippet.title;
+          if (!takesCategory) delete body.snippet.categoryId;
+          else if (body.snippet.categoryId) state.category = body.snippet.categoryId;
+          return { data: body };
+        },
+        bind: async () => {
+          calls.push("liveBroadcasts.bind");
+          if (opts.bindFails) {
+            throw Object.assign(new Error("Backend Error"), { response: { status: 503 } });
+          }
+          return { data: {} };
+        },
+        insert: async () => ({ data: {} }),
+        delete: async () => ({ data: {} }),
+      },
+      videos: {
+        list: async () => {
+          calls.push("videos.list");
+          if (opts.videoListFails) {
+            throw Object.assign(new Error("Backend Error"), { response: { status: 503 } });
+          }
+          return { data: { items: [{ snippet: { title: state.title, categoryId: state.category } }] } };
+        },
+        update: async (p: { requestBody?: any }) => {
+          calls.push("videos.update");
+          state.category = p.requestBody.snippet.categoryId;
+          return { data: {} };
+        },
+      },
+    } as unknown as youtube_v3.Youtube;
+    const quota = new QuotaTracker(store, 10_000);
+    quota.init();
+    const yt = instrumentQuota(raw, quota);
+    const cache = new StateCache(yt, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    const logger = new Logger();
+    const runner = new ActionRunner(yt, store, cache, undefined, logger);
+    /** Runs `fn` and reports the YouTube calls it made and the units they cost. */
+    const measure = async (fn: () => Promise<unknown>) => {
+      const before = quota.snapshot().used;
+      calls.length = 0;
+      await fn();
+      return { calls: [...calls], units: quota.snapshot().used - before };
+    };
+    /** The activity feed's warnings, oldest first. */
+    const warnings = () =>
+      logger
+        .list()
+        .filter((e) => e.level === "warn")
+        .map((e) => e.message)
+        .reverse();
+    return { state, control, updates, runner, measure, warnings };
+  }
+
+  it("keeps the video's category for undo when the write proves the broadcast's is not the real one", async () => {
+    // The GET says 1, but the write falls back to the video, whose category is 27: the fallback
+    // is the proof that the broadcast's value is not where the category lives.
+    const c = channel(false, { staleCategory: "1" });
+    await c.runner.runUpdate({ title: "New", category: "22" });
+    expect(c.state.category).toBe("22");
+
+    await c.runner.runUndo();
+
+    expect(c.state).toEqual({ category: "27", title: "Old" });
+  });
+
+  it("leaves the category alone on undo when the video fallback failed and the GET's value was not the real one", async () => {
+    // The broadcast write lands, then reading the video fails: the category never changed. Undo
+    // must not write the broadcast's stale value over the video's.
+    const c = channel(false, { staleCategory: "1", videoListFails: true });
+    await expect(c.runner.runUpdate({ title: "New", category: "22" })).rejects.toThrow();
+    expect(c.state).toEqual({ category: "27", title: "New" });
+
+    await c.runner.runUndo();
+
+    expect(c.state).toEqual({ category: "27", title: "Old" });
+  });
+
+  it("keeps the replaced category for undo even when a later step of the same press fails", async () => {
+    // The video write lands, then the stream bind fails. The category has changed on YouTube, so
+    // undo must still know what it was.
+    const c = channel(false, { bindFails: true });
+    await expect(
+      c.runner.runUpdate({ title: "New", category: "22", streamBoundId: "stream-2" }),
+    ).rejects.toThrow();
+    expect(c.state.category).toBe("22");
+
+    await c.runner.runUndo();
+
+    expect(c.state).toEqual({ category: "27", title: "Old" });
+  });
+
+  it("keeps the undo point when a press fails before its write lands", async () => {
+    const c = channel(true);
+    await c.runner.runUpdate({ title: "Misfire" });
+    c.control.updateFails = true;
+    await expect(c.runner.runUpdate({ title: "Fix attempt" })).rejects.toThrow();
+    c.control.updateFails = false;
+
+    await c.runner.runUndo();
+
+    // The failed press changed nothing on YouTube, so it must not have replaced the undo point.
+    expect(c.state.title).toBe("Old");
+  });
+
+  it("answers an Undo with nothing to undo at once, without flashing busy", async () => {
+    const c = channel(true);
+    const setBusy = vi.spyOn(c.runner as unknown as { setBusy: (v: boolean) => void }, "setBusy");
+
+    await expect(c.runner.runUndo()).rejects.toMatchObject({ code: "NO_UNDO_AVAILABLE" });
+
+    expect(setBusy).not.toHaveBeenCalled();
+  });
+
+  it("says there is nothing to undo, not busy, when the queue is full and nothing has landed yet", async () => {
+    const c = channel(true);
+    const first = c.runner.runUpdate({ title: "First" });
+    const second = c.runner.runUpdate({ title: "Second" });
+
+    await expect(c.runner.runUndo()).rejects.toMatchObject({ code: "NO_UNDO_AVAILABLE" });
+    await Promise.all([first, second]);
+  });
+
+  it("undoes the change in front of it in the queue, not the one before", async () => {
+    // An undo pressed while another action is still running waits its turn. It must undo what
+    // that action did, so it reads the undo point when its turn comes, not when it was pressed.
+    const c = channel(true);
+    await c.runner.runUpdate({ title: "First" });
+
+    const second = c.runner.runUpdate({ title: "Second" });
+    const undo = c.runner.runUndo();
+    await second;
+    await undo;
+
+    expect(c.state.title).toBe("First");
+  });
+
+  it("does not warn about the category on a press that never asked for one", async () => {
+    // Only the app default category rode along. Warning on every such press buries the warning.
+    await store.update((s) => {
+      s.defaults.defaultCategory = "22";
+    });
+    const c = channel(true, { reportsCategory: false });
+
+    await c.runner.runUpdate({ title: "New" });
+
+    expect(c.warnings()).toEqual([]);
+  });
+
+  it("puts back a category the last change replaced, inside the broadcast write, for no extra units", async () => {
+    const c = channel(true);
+    const change = await c.measure(() => c.runner.runUpdate({ title: "New", category: "22" }));
+    // The GET already said what the category was: nothing extra was read to remember it.
+    expect(change.calls).not.toContain("videos.list");
+
+    const undo = await c.measure(() => c.runner.runUndo());
+
+    expect(c.state).toEqual({ category: "27", title: "Old" });
+    expect(c.updates.at(-1).snippet.categoryId).toBe("27");
+    // Find the live broadcast (1), read it (1), write it back with the category riding along (1).
+    expect(undo).toEqual({
+      calls: ["liveBroadcasts.list", "liveBroadcasts.list", "liveBroadcasts.update"],
+      units: 3,
+    });
+  });
+
+  it("falls back to the video write when YouTube does not take the category on the broadcast", async () => {
+    const c = channel(false);
+    await c.runner.runUpdate({ title: "New", category: "22" });
+    expect(c.state.category).toBe("22");
+
+    const undo = await c.measure(() => c.runner.runUndo());
+
+    expect(c.state).toEqual({ category: "27", title: "Old" });
+    expect(undo.calls.filter((m) => m === "videos.update")).toHaveLength(1);
+    // 3 for the undo itself and the fallback's videos.list + videos.update (1 + 50). The category
+    // the undo replaces — kept so the undo can be undone — comes off that same read.
+    expect(undo.units).toBe(54);
+  });
+
+  it("charges a category press on such a channel what it did before: one video read, not two", async () => {
+    const c = channel(false);
+
+    const change = await c.measure(() => c.runner.runUpdate({ title: "New", category: "22" }));
+
+    // Remembering the old category rides on the fallback's own read of the video.
+    expect(change.calls.filter((m) => m === "videos.list")).toHaveLength(1);
+    expect(change.units).toBe(54);
+  });
+
+  it("fails the press before the category changes when the video cannot be read, leaving undo nothing to miss", async () => {
+    const c = channel(false, { videoListFails: true });
+
+    await expect(c.runner.runUpdate({ title: "New", category: "22" })).rejects.toThrow();
+    expect(c.state.category).toBe("27");
+  });
+
+  it("says so when it cannot learn the category it replaced, and undo says it did not restore it", async () => {
+    // Takes the field on a write but leaves it out of the read: the write lands on the broadcast,
+    // so no video read ever says what the category was.
+    const c = channel(true, { reportsCategory: false });
+    await c.runner.runUpdate({ title: "New", category: "22" });
+    expect(c.warnings()).toEqual([expect.stringMatching(/Undo will not put the category back/)]);
+
+    const undo = await c.measure(() => c.runner.runUndo());
+
+    expect(c.state).toEqual({ category: "22", title: "Old" });
+    expect(undo.calls).not.toContain("videos.update");
+    expect(c.warnings().at(-1)).toMatch(/not the category/);
+  });
+
+  it.each([
+    ["takes the category on the broadcast", true],
+    ["does not take the category on the broadcast", false],
+  ])(
+    "writes nothing extra undoing a change that left the category alone (channel %s)",
+    async (_label, takesCategory) => {
+      const c = channel(takesCategory);
+      await c.runner.runUpdate({ title: "New" });
+
+      const undo = await c.measure(() => c.runner.runUndo());
+
+      expect(c.state).toEqual({ category: "27", title: "Old" });
+      expect(undo).toEqual({
+        calls: ["liveBroadcasts.list", "liveBroadcasts.list", "liveBroadcasts.update"],
+        units: 3,
+      });
+    },
+  );
+
+  it("writes nothing extra undoing a change that set the category the broadcast already had", async () => {
+    // A preset whose category is the one already on air. It changed nothing about the category,
+    // so its undo must not pay the 51-unit fallback to "restore" the same value.
+    const c = channel(false);
+    await c.runner.runUpdate({ title: "New", category: "27" });
+
+    const undo = await c.measure(() => c.runner.runUndo());
+
+    expect(undo.calls).not.toContain("videos.update");
+    expect(undo.units).toBe(3);
+  });
+});
+
+/**
+ * Undo is tied to the broadcast its point was saved on. Before, the point carried no broadcast
+ * and undo wrote it onto whatever resolved next — so a title fix on a public show, undone after
+ * the show ended, made the private test broadcast behind it public.
+ */
+describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", () => {
+  let store: JsonStore;
+  let dir: string;
+  let broadcasts: Record<string, youtube_v3.Schema$LiveBroadcast>;
+  /** Every broadcast write YouTube received, in order. */
+  let writes: youtube_v3.Schema$LiveBroadcast[];
+  /** Every YouTube call of any kind, so "refused before YouTube" can be checked. */
+  let calls: number;
+  /** When set, YouTube refuses the next broadcast write (or bind) with it, once. */
+  let refuseNextUpdate: unknown;
+  let refuseNextBind: unknown;
+  /** Every bind YouTube accepted, as "broadcast -> stream". */
+  let binds: string[];
+  /** What a GET by id answers instead of `broadcasts`, where the two have come apart. */
+  let readById: Record<string, youtube_v3.Schema$LiveBroadcast>;
+  /** When set, the next broadcast write waits for it — an action still running. */
+  let holdNextUpdate: Promise<void> | null;
+
+  const UPCOMING = new Set(["created", "ready", "testing"]);
+  /** The shape of YouTube refusing a write: a 403. */
+  const forbidden = (reason = "forbidden") =>
+    Object.assign(new Error("Forbidden"), {
+      response: { status: 403, data: { error: { message: "Forbidden", errors: [{ reason }] } } },
+    });
+
+  function yt(): youtube_v3.Youtube {
+    return {
+      liveBroadcasts: {
+        list: async (p: youtube_v3.Params$Resource$Livebroadcasts$List) => {
+          calls++;
+          const all = Object.values(broadcasts);
+          const items = p.id
+            ? all.filter((b) => (p.id as string[]).includes(b.id!)).map((b) => readById[b.id!] ?? b)
+            : p.broadcastStatus === "active"
+              ? all.filter((b) => b.status?.lifeCycleStatus === "live")
+              : p.broadcastStatus === "upcoming"
+                ? all.filter((b) => UPCOMING.has(b.status?.lifeCycleStatus ?? ""))
+                : [];
+          return { data: { items: structuredClone(items) } };
+        },
+        update: async (p: youtube_v3.Params$Resource$Livebroadcasts$Update) => {
+          calls++;
+          if (holdNextUpdate) {
+            const hold = holdNextUpdate;
+            holdNextUpdate = null;
+            await hold;
+          }
+          if (refuseNextUpdate) {
+            const err = refuseNextUpdate;
+            refuseNextUpdate = null;
+            throw err;
+          }
+          const body = p.requestBody as youtube_v3.Schema$LiveBroadcast;
+          writes.push(body);
+          broadcasts[body.id!] = structuredClone(body);
+          return { data: body };
+        },
+        bind: async (p: youtube_v3.Params$Resource$Livebroadcasts$Bind) => {
+          calls++;
+          if (refuseNextBind) {
+            const err = refuseNextBind;
+            refuseNextBind = null;
+            throw err;
+          }
+          const bound = broadcasts[p.id!];
+          // "The current status of the live broadcast does not allow it to be bound to a stream."
+          if (bound.status?.lifeCycleStatus === "live") throw forbidden("liveBroadcastBindingNotAllowed");
+          bound.contentDetails = { ...bound.contentDetails, boundStreamId: p.streamId };
+          binds.push(`${p.id} -> ${p.streamId}`);
+          return { data: {} };
+        },
+      },
+      // Read by a refresh's ingestion check; nothing here depends on it.
+      liveStreams: { list: async () => ({ data: { items: [] } }) },
+    } as unknown as youtube_v3.Youtube;
+  }
+
+  let logger: Logger;
+  let cache: StateCache;
+
+  function runner(): ActionRunner {
+    const client = yt();
+    cache = new StateCache(client, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 }, undefined, logger);
+    const r = new ActionRunner(client, store, cache, undefined, logger);
+    // Wired as server.ts wires it, so a refresh that sees an auto-started broadcast replays the latch.
+    cache.setReplayHandler((pending, targetId) => r.replayPending(pending, targetId));
+    return r;
+  }
+
+  /**
+   * YouTube auto-starts a broadcast of its own on the main key (the case the latch is for), and a
+   * refresh sees it.
+   */
+  async function autoStart(privacyStatus = "private", key = "stream-main"): Promise<void> {
+    broadcasts.bc3 = {
+      id: "bc3",
+      snippet: { title: "Live stream", description: "" },
+      status: { lifeCycleStatus: "live", privacyStatus },
+      contentDetails: { boundStreamId: key },
+    };
+    await cache.refresh();
+  }
+
+  /** A private encoder test on its own key goes live, and a refresh sees it. */
+  async function startTest(): Promise<void> {
+    broadcasts.bc4 = {
+      id: "bc4",
+      snippet: { title: "Encoder test", description: "" },
+      status: { lifeCycleStatus: "live", privacyStatus: "private" },
+      contentDetails: { boundStreamId: "stream-test" },
+    };
+    await cache.refresh();
+  }
+
+  async function endTest(): Promise<void> {
+    broadcasts.bc4.status!.lifeCycleStatus = "complete";
+    await cache.refresh();
+  }
+
+  async function addEidPreset(over: Partial<Preset> = {}): Promise<void> {
+    const eid: Preset = {
+      id: "eid",
+      title: "Eid Khutbah",
+      slug: "",
+      description: "Eid prayer and khutbah",
+      privacyStatus: "unlisted",
+      category: null,
+      streamBoundId: null,
+      titleFallback: null,
+      descriptionFallback: null,
+      ...over,
+    };
+    await store.update((s) => {
+      s.presets = [eid];
+    });
+  }
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "runner-undo-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    writes = [];
+    calls = 0;
+    refuseNextUpdate = null;
+    refuseNextBind = null;
+    binds = [];
+    readById = {};
+    holdNextUpdate = null;
+    logger = new Logger();
+    broadcasts = {
+      bc1: {
+        id: "bc1",
+        snippet: { title: "Jumu'ah Khutbah", description: "Live from the masjid" },
+        status: { lifeCycleStatus: "live", privacyStatus: "public" },
+        contentDetails: { boundStreamId: "stream-main" },
+      },
+      bc2: {
+        id: "bc2",
+        snippet: {
+          title: "Test stream",
+          description: "Checking the encoder",
+          scheduledStartTime: new Date(Date.now() + 2 * 3600_000).toISOString(),
+        },
+        status: { lifeCycleStatus: "ready", privacyStatus: "private" },
+        contentDetails: { boundStreamId: "stream-main" },
+      },
+    };
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it("refuses to write a public show's undo point onto the private test broadcast that follows it", async () => {
+    const r = runner();
+    await r.runUpdate({ title: "Jumu'ah Khutbah — the imam's name fixed" });
+    expect(store.get().cache.undoSnapshot?.payload.privacyStatus).toBe("public");
+    // The show ends; the private test broadcast is what resolves now.
+    broadcasts.bc1.status!.lifeCycleStatus = "complete";
+    const before = writes.length;
+
+    const err = await r.runUndo().catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(AppError);
+    expect((err as AppError).code).toBe("UNDO_TARGET_CHANGED");
+    // Named by the title the show had once the change landed — what the operator last saw it
+    // called — not the title from before the change.
+    expect((err as AppError).message).toBe(
+      "Undo was for “⁨Jumu'ah Khutbah — the imam's name fixed⁩”, which is no longer the target — nothing changed.",
+    );
+    expect(writes.length).toBe(before);
+    expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+    expect(broadcasts.bc2.snippet?.title).toBe("Test stream");
+    // Said on the activity feed as the safety check it is: a warning with the actions, not a
+    // failure in the system lane.
+    expect(logger.list()[0]).toMatchObject({
+      level: "warn",
+      category: "action",
+      code: "UNDO_TARGET_CHANGED",
+      message: (err as AppError).message,
+    });
+  });
+
+  it("names a broadcast whose title it does not know as the broadcast you changed", async () => {
+    await store.update((s) => {
+      s.cache.undoSnapshot = {
+        payload: { title: "Jumu'ah Khutbah", privacyStatus: "public" },
+        label: "Jumu'ah Khutbah",
+        capturedAt: new Date().toISOString(),
+        targetId: "bc1",
+        targetTitle: null,
+      };
+    });
+    broadcasts.bc1.status!.lifeCycleStatus = "complete";
+
+    const err = await runner().runUndo().catch((e: unknown) => e);
+
+    expect((err as AppError).message).toBe(
+      "Undo was for the broadcast you changed, which is no longer the target — nothing changed.",
+    );
+  });
+
+  it("keeps the real undo point when YouTube refuses the next change", async () => {
+    await addEidPreset();
+    const r = runner();
+    await r.runUpdate({ title: "Jumu'ah Khutbah — part 2" });
+    refuseNextUpdate = forbidden();
+    await expect(r.runPreset("eid")).rejects.toThrow();
+    expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah — part 2");
+
+    await r.runUndo();
+
+    expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+  });
+
+  it("undoes the change before a refused one when the Undo was queued behind it", async () => {
+    await addEidPreset();
+    const r = runner();
+    await r.runUpdate({ title: "Jumu'ah Khutbah — part 2" });
+    refuseNextUpdate = forbidden();
+
+    // Pressed while the preset is still running: the Undo waits its turn behind it.
+    const preset = r.runPreset("eid").catch((e: unknown) => e);
+    const undo = r.runUndo();
+
+    expect(await preset).toBeInstanceOf(Error);
+    await undo;
+    expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+  });
+
+  it("still keeps an undo point when the broadcast write landed and only the bind after it failed", async () => {
+    const r = runner();
+    refuseNextBind = new Error("bind refused");
+    await expect(r.runUpdate({ title: "Changed", streamBoundId: "stream-backup" })).rejects.toThrow();
+    expect(broadcasts.bc1.snippet?.title).toBe("Changed");
+
+    await r.runUndo();
+
+    expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+  });
+
+  it("does not re-bind a live broadcast to the key it is already on, which YouTube refuses", async () => {
+    const r = runner();
+    await r.runUpdate({ title: "Changed" });
+
+    await r.runUndo();
+
+    expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+    expect(binds).toEqual([]);
+  });
+
+  it("never puts a misfired public preset back with a second Undo, after one that only partly landed", async () => {
+    // Review of 02704a2: Undo restored the title and private, then its re-bind failed. The undo
+    // point had become the misfired state, so pressing Undo again made the broadcast public.
+    broadcasts.bc1.status!.lifeCycleStatus = "complete";
+    await addEidPreset({ privacyStatus: "public", streamBoundId: "stream-backup" });
+    const r = runner();
+    await r.runPreset("eid");
+    expect(broadcasts.bc2.status?.privacyStatus).toBe("public");
+    refuseNextBind = new Error("bind refused");
+    await expect(r.runUndo()).rejects.toThrow();
+    expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+
+    await r.runUndo();
+
+    expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+    expect(broadcasts.bc2.snippet?.title).toBe("Test stream");
+    expect(broadcasts.bc2.contentDetails?.boundStreamId).toBe("stream-main");
+  });
+
+  it("queues an Undo pressed while the first change is still running, instead of refusing it", async () => {
+    // No point yet when Undo is pressed — the running change is about to save the one it is for.
+    const r = runner();
+    let release!: () => void;
+    holdNextUpdate = new Promise<void>((resolve) => (release = resolve));
+
+    const update = r.runUpdate({ title: "Changed" });
+    const undo = r.runUndo();
+    release();
+    await update;
+    await undo;
+
+    expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+  });
+
+  /**
+   * Companion's Undo key has no busy guard. Check of bc389d8: the second press queued behind the
+   * first and read its point late — the state the first had just taken back — so a private test
+   * made public by a misfire went private, then public again.
+   */
+  describe("pressed twice", () => {
+    /** Holds the next write until released; `started` settles once YouTube has been asked. */
+    function holdWrite(): { started: Promise<void>; release: () => void } {
+      let release!: () => void;
+      let begin!: () => void;
+      const started = new Promise<void>((resolve) => (begin = resolve));
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      holdNextUpdate = { then: (...args: Parameters<Promise<void>["then"]>) => (begin(), gate.then(...args)) } as Promise<void>;
+      return { started, release };
+    }
+
+    beforeEach(() => {
+      broadcasts.bc1.status!.lifeCycleStatus = "complete";
+    });
+
+    it("undoes once when both presses come at once", async () => {
+      const r = runner();
+      await r.runPrivacy({ status: "public" });
+
+      const results = await Promise.all([r.runUndo(), r.runUndo()]);
+
+      expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+      expect(writes).toHaveLength(2);
+      expect(results[1]).toBe(results[0]);
+    });
+
+    it("undoes once when the second press comes during the first one's write", async () => {
+      const r = runner();
+      await r.runPrivacy({ status: "public" });
+      const { started, release } = holdWrite();
+      const first = r.runUndo();
+      await started;
+      const second = r.runUndo();
+      release();
+      await Promise.all([first, second]);
+
+      expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+      expect(writes).toHaveLength(2);
+    });
+
+    it("undoes the action once when both presses queue behind it", async () => {
+      const r = runner();
+      const { started, release } = holdWrite();
+      const misfire = r.runPrivacy({ status: "public" });
+      await started;
+      const presses = [r.runUndo(), r.runUndo()];
+      release();
+      await Promise.all([misfire, ...presses]);
+
+      expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+      expect(writes).toHaveLength(2);
+    });
+
+    it("is busy, not done, when a newer change is already waiting behind the first Undo", async () => {
+      // That second press is for the newer change. The first Undo's result would claim it undone.
+      const r = runner();
+      await r.runPrivacy({ status: "public" });
+      const { started, release } = holdWrite();
+      const first = r.runUndo();
+      await started;
+      const newer = r.runUpdate({ title: "Newer" });
+      await expect(r.runUndo()).rejects.toMatchObject({ code: "BUSY_TRY_AGAIN" });
+      release();
+      await Promise.all([first, newer]);
+
+      expect(broadcasts.bc2.snippet?.title).toBe("Newer");
+    });
+
+    it("gives both presses the failure, and the next press tries again", async () => {
+      const r = runner();
+      await r.runPrivacy({ status: "public" });
+      refuseNextUpdate = forbidden();
+      const results = await Promise.allSettled([r.runUndo(), r.runUndo()]);
+      expect(results.map((x) => x.status)).toEqual(["rejected", "rejected"]);
+
+      await r.runUndo();
+
+      expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+    });
+  });
+
+  it("lets a partly landed change overtake an older latch, as a fully landed one does", async () => {
+    // Review of 5d4025f: the title landed, the bind failed, and lastAppliedAt was not stamped — so
+    // a queued replay of an older latch would have written over the operator's fix.
+    const r = runner();
+    const latchedEarlier = {
+      payload: { title: "Latched earlier" },
+      targetId: "ghost",
+      capturedAt: new Date(Date.now() - 60_000).toISOString(),
+      boundStreamId: "stream-main",
+    };
+    refuseNextBind = new Error("bind refused");
+    await expect(r.runUpdate({ title: "Operator's fix", streamBoundId: "stream-backup" })).rejects.toThrow();
+
+    expect(await r.replayPending(latchedEarlier, "bc1")).toBeNull();
+    expect(broadcasts.bc1.snippet?.title).toBe("Operator's fix");
+  });
+
+  it("drops a replay a newer change has overtaken, and runs one newer than the last change", async () => {
+    // The replay queues behind operator actions. If one landed after the latch was captured, the
+    // operator's newer edit is what should be on screen — replaying the older payload on top
+    // would revert them just as they are fixing it.
+    const r = runner();
+    await r.runUpdate({ title: "Operator's fix" });
+    const latched = (at: number) => ({
+      payload: { title: "Latched" },
+      targetId: "ghost",
+      capturedAt: new Date(Date.now() + at).toISOString(),
+      boundStreamId: "stream-main",
+    });
+
+    expect(await r.replayPending(latched(-60_000), "bc1")).toBeNull();
+    expect(broadcasts.bc1.snippet?.title).toBe("Operator's fix");
+
+    expect(await r.replayPending(latched(1000), "bc1")).not.toBeNull();
+    expect(broadcasts.bc1.snippet?.title).toBe("Latched");
+  });
+
+  it("keeps the refused point, which can still only ever land on its own broadcast", async () => {
+    const r = runner();
+    await r.runUpdate({ title: "Changed on the show" });
+    broadcasts.bc1.status!.lifeCycleStatus = "complete";
+    await r.runUndo().catch(() => undefined);
+
+    expect(store.get().cache.undoSnapshot?.targetId).toBe("bc1");
+  });
+
+  it("still undoes on the broadcast the change was made to", async () => {
+    const r = runner();
+    await r.runUpdate({ title: "Mistake", privacyStatus: "unlisted" });
+
+    const result = await r.runUndo();
+
+    expect(result.target.id).toBe("bc1");
+    expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+    expect(broadcasts.bc1.status?.privacyStatus).toBe("public");
+    expect(writes.every((w) => w.id === "bc1")).toBe(true);
+    // Undo saves its own point on the same broadcast, so pressing it again still lands there.
+    expect(store.get().cache.undoSnapshot?.targetId).toBe("bc1");
+  });
+
+  it("treats a point saved before points named their broadcast as nothing to undo, before asking YouTube", async () => {
+    await store.update((s) => {
+      s.cache.undoSnapshot = {
+        payload: { title: "Jumu'ah Khutbah", privacyStatus: "public" },
+        label: "Jumu'ah Khutbah",
+        capturedAt: new Date().toISOString(),
+      };
+    });
+
+    const err = await runner().runUndo().catch((e: unknown) => e);
+
+    expect((err as AppError).code).toBe("NO_UNDO_AVAILABLE");
+    expect(calls).toBe(0);
+    expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+  });
+
+  it("still loads a store holding a point saved before points named their broadcast", async () => {
+    const file = path.join(dir, "old-store.json");
+    const old = {
+      cache: {
+        undoSnapshot: {
+          payload: { title: "Old", privacyStatus: "public" },
+          label: "Old",
+          capturedAt: "2026-11-01T18:00:00.000Z",
+        },
+      },
+    };
+    await fs.writeFile(file, JSON.stringify(old));
+    const loaded = new JsonStore(file);
+
+    await loaded.init();
+
+    expect(loaded.get().cache.undoSnapshot?.label).toBe("Old");
+    expect(loaded.get().cache.undoSnapshot?.targetId).toBeUndefined();
+  });
+
+  /**
+   * The latch: metadata set while idle, replayed if YouTube auto-starts a broadcast of its own.
+   * Undo must not reach that broadcast through it — neither with what it restores (the whole
+   * point, privacy included) nor by leaving standing what the undone change latched.
+   */
+  describe("and never reaches another broadcast through the latch", () => {
+    beforeEach(() => {
+      // The show is over, so the idle test broadcast is the target and the latch is in play.
+      broadcasts.bc1.status!.lifeCycleStatus = "complete";
+    });
+
+    const toBc3 = () => writes.filter((w) => w.id === "bc3");
+
+    it("still latches a normal change made while idle, and replays it onto the broadcast that auto-starts", async () => {
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's lesson" });
+      expect(store.get().cache.pendingMetadata).toMatchObject({
+        targetId: "bc2",
+        payload: { title: "Tonight's lesson" },
+      });
+
+      await autoStart();
+
+      expect(toBc3()).toHaveLength(1);
+      expect(broadcasts.bc3.snippet?.title).toBe("Tonight's lesson");
+    });
+
+    it("latches nothing it restores, so the broadcast that auto-starts gets no write", async () => {
+      // A change that latches nothing (a bare re-bind): its undo point holds the broadcast's whole
+      // state, privacy included, and there is no latch for Undo to put back.
+      broadcasts.bc2.status!.privacyStatus = "unlisted";
+      const r = runner();
+      await r.runUpdate({ streamBoundId: "stream-backup" });
+      expect(store.get().cache.pendingMetadata).toBeNull();
+
+      await r.runUndo();
+      expect(store.get().cache.pendingMetadata).toBeNull();
+      await autoStart();
+
+      expect(toBc3()).toHaveLength(0);
+      expect(broadcasts.bc3.status?.privacyStatus).toBe("private");
+    });
+
+    it("takes back what an undone preset latched, so the preset does not replay onto the broadcast that auto-starts", async () => {
+      await addEidPreset();
+      const r = runner();
+      await r.runPreset("eid");
+      expect(store.get().cache.pendingMetadata?.payload.title).toBe("Eid Khutbah");
+
+      await r.runUndo();
+      expect(store.get().cache.pendingMetadata).toBeNull();
+      await autoStart();
+
+      expect(toBc3()).toHaveLength(0);
+      expect(broadcasts.bc3.snippet?.title).toBe("Live stream");
+      expect(broadcasts.bc3.status?.privacyStatus).toBe("private");
+    });
+
+    it("drops the latch for that broadcast entirely, with the earlier change merged into it", async () => {
+      // Undo puts no older latch back: it could belong to another broadcast or have outlived its
+      // TTL. The title set first is still on bc2; it just no longer replays.
+      await addEidPreset();
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's lesson" });
+      await r.runPreset("eid");
+
+      await r.runUndo();
+      expect(store.get().cache.pendingMetadata).toBeNull();
+      await autoStart();
+
+      expect(toBc3()).toHaveLength(0);
+    });
+
+    it("never brings back another broadcast's old latch as fresh", async () => {
+      // Review of 5d4025f: a stale latch for bcX stood; an edit to idle bc2 replaced it, and Undo
+      // put it back stamped now — so when bc2 went live it got bcX's title (and public).
+      await store.update((s) => {
+        s.cache.pendingMetadata = {
+          payload: { title: "Last week's show", privacyStatus: "public" },
+          targetId: "bcX",
+          capturedAt: new Date(Date.now() - 5 * 3600_000).toISOString(),
+          boundStreamId: "stream-main",
+        };
+      });
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's lesson" });
+
+      await r.runUndo();
+      expect(store.get().cache.pendingMetadata).toBeNull();
+      const before = writes.length;
+      broadcasts.bc2.status!.lifeCycleStatus = "live";
+      await cache.refresh();
+
+      expect(writes.length).toBe(before);
+      expect(broadcasts.bc2.snippet?.title).toBe("Test stream");
+      expect(broadcasts.bc2.status?.privacyStatus).toBe("private");
+    });
+
+    it("takes back the undone preset's latch even when Undo's re-bind fails after its write landed", async () => {
+      // Review of 5d4025f: when Undo's re-bind failed, the latch step never ran, and the Eid latch
+      // replayed onto the auto-started broadcast.
+      await addEidPreset({ streamBoundId: "stream-backup" });
+      const r = runner();
+      await r.runPreset("eid");
+      refuseNextBind = new Error("bind refused");
+
+      await expect(r.runUndo()).rejects.toThrow();
+      expect(broadcasts.bc2.snippet?.title).toBe("Test stream");
+      expect(store.get().cache.pendingMetadata).toBeNull();
+      await autoStart("private", "stream-backup");
+
+      expect(toBc3()).toHaveLength(0);
+    });
+
+    it("keeps the undo point of a landed write when the store fails at the latch step", async () => {
+      const r = runner();
+      cache.setPendingMetadata = async () => {
+        throw new Error("disk full");
+      };
+
+      await expect(r.runUpdate({ title: "Tonight's lesson" })).rejects.toThrow("disk full");
+
+      expect(store.get().cache.undoSnapshot).toMatchObject({ targetId: "bc2", targetTitle: "Tonight's lesson" });
+    });
+
+    /**
+     * Found by the #85 recheck: while idle, a public title confirmed for tonight's show (bc2, on
+     * the main key); then a private test broadcast on another key went live, became the target,
+     * and the next refresh replayed the latch onto it — public, under the show's title.
+     */
+    it("does not replay onto a private test broadcast on another key that goes live", async () => {
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's show", privacyStatus: "public" });
+
+      await startTest();
+
+      expect(writes.filter((w) => w.id === "bc4")).toHaveLength(0);
+      expect(broadcasts.bc4.status?.privacyStatus).toBe("private");
+      expect(broadcasts.bc4.snippet?.title).toBe("Encoder test");
+    });
+
+    /** Check of bc389d8: a latch kept armed past another broadcast renamed a later show. */
+    describe("never puts tonight's title on a later show on the same key", () => {
+      const dropped =
+        "The broadcast now live is not known to be on the stream key of the one you changed, so your change will not be re-applied — apply the preset again if the show needs it.";
+
+      it("when the show aired on another key and was re-applied live", async () => {
+        const r = runner();
+        await r.runUpdate({ title: "Tonight", privacyStatus: "private" });
+        await startTest();
+        expect(store.get().cache.pendingMetadata).toBeNull();
+        expect(logger.list()).toContainEqual(expect.objectContaining({ level: "warn", message: dropped }));
+        await r.runUpdate({ title: "Tonight", privacyStatus: "public" });
+        await endTest();
+
+        await autoStart("public");
+
+        expect(toBc3()).toHaveLength(0);
+        expect(broadcasts.bc3.snippet?.title).toBe("Live stream");
+        expect(broadcasts.bc3.status?.privacyStatus).toBe("public");
+      });
+
+      it("when the show aired while a later-started test was the target", async () => {
+        const r = runner();
+        await r.runUpdate({ title: "Tonight" });
+        broadcasts.bc2.status!.lifeCycleStatus = "live";
+        broadcasts.bc2.snippet!.actualStartTime = "2026-12-07T18:00:00Z";
+        broadcasts.bc4 = {
+          id: "bc4",
+          snippet: { title: "Encoder test", description: "", actualStartTime: "2026-12-07T18:00:20Z" },
+          status: { lifeCycleStatus: "live", privacyStatus: "private" },
+          contentDetails: { boundStreamId: "stream-test" },
+        };
+        await cache.refresh();
+        expect(store.get().cache.status.broadcastId).toBe("bc4");
+        broadcasts.bc2.status!.lifeCycleStatus = "complete";
+        await endTest();
+
+        await autoStart();
+
+        expect(toBc3()).toHaveLength(0);
+      });
+    });
+
+    it("lets a change made on the live show end the latch", async () => {
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's show" });
+      broadcasts.bc3 = {
+        id: "bc3",
+        snippet: { title: "Live stream", description: "" },
+        status: { lifeCycleStatus: "live", privacyStatus: "private" },
+        contentDetails: { boundStreamId: "stream-main" },
+      };
+      await r.runUpdate({ title: "Fixed on air" });
+      expect(store.get().cache.pendingMetadata).toBeNull();
+
+      await cache.refresh();
+
+      expect(broadcasts.bc3.snippet?.title).toBe("Fixed on air");
+    });
+
+    it("follows the broadcast to a new key when it is re-bound in Studio", async () => {
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's show" });
+      broadcasts.bc2.contentDetails!.boundStreamId = "stream-new";
+      await cache.refresh();
+
+      await autoStart("private", "stream-new");
+
+      expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+    });
+
+    it("keeps the title when the broadcast is re-bound from the app", async () => {
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's show" });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await r.runUpdate({ streamBoundId: "stream-new" });
+      await cache.refresh();
+
+      await autoStart("private", "stream-new");
+
+      expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+    });
+
+    /**
+     * The cache checks the broadcast, then the replay queues and resolves the target again. Review
+     * of 02704a2: that second resolve could pick another broadcast, on another key, and write there.
+     */
+    describe("a replay lands only on the broadcast that was checked", () => {
+      const refusals: Array<[string, () => void]> = [
+        [
+          "another broadcast is the target by then",
+          () => {
+            broadcasts.bc3.status!.lifeCycleStatus = "complete";
+            broadcasts.bc4 = {
+              id: "bc4",
+              snippet: { title: "Another show", description: "" },
+              status: { lifeCycleStatus: "live", privacyStatus: "private" },
+              contentDetails: { boundStreamId: "stream-main" },
+            };
+          },
+        ],
+        [
+          "it is on another key by then",
+          () => {
+            broadcasts.bc3.contentDetails!.boundStreamId = "stream-test";
+          },
+        ],
+        [
+          "it is no longer live by then",
+          () => {
+            readById.bc3 = { ...broadcasts.bc3, status: { lifeCycleStatus: "complete", privacyStatus: "private" } };
+          },
+        ],
+      ];
+
+      it.each(refusals)("writes nothing when %s, and keeps the latch", async (_when, between) => {
+        await addEidPreset();
+        const r = runner();
+        await r.runPreset("eid");
+        writes = [];
+        // After the cache's check, before the runner's turn.
+        cache.setReplayHandler((pending, targetId) => {
+          between();
+          return r.replayPending(pending, targetId);
+        });
+
+        await autoStart();
+
+        expect(writes).toEqual([]);
+        expect(store.get().cache.pendingMetadata).toMatchObject({ targetId: "bc2", payload: { title: "Eid Khutbah" } });
+        expect(store.get().cache.activePresetTargetId).toBe("bc2");
+        expect(logger.list().filter((e) => e.level !== "info")).toEqual([]);
+        expect(logger.list().map((e) => e.message).join()).not.toContain("re-applied");
+      });
+
+      it("gives up after 3 refusals with a warning, when YouTube's list and its GET keep disagreeing", async () => {
+        const r = runner();
+        await r.runUpdate({ title: "Tonight's show" });
+        readById.bc3 = {
+          id: "bc3",
+          snippet: { title: "Live stream", description: "" },
+          status: { lifeCycleStatus: "testing", privacyStatus: "private" },
+          contentDetails: { boundStreamId: "stream-main" },
+        };
+        await autoStart();
+        await cache.refresh();
+        expect(store.get().cache.pendingMetadata).not.toBeNull();
+
+        await cache.refresh();
+
+        expect(store.get().cache.pendingMetadata).toBeNull();
+        expect(toBc3()).toHaveLength(0);
+        expect(logger.list()).toContainEqual(
+          expect.objectContaining({ level: "warn", message: expect.stringContaining("could not confirm the new broadcast") }),
+        );
+      });
+
+      it("still replays after a brief disagreement at go-live", async () => {
+        const r = runner();
+        await r.runUpdate({ title: "Tonight's show" });
+        readById.bc3 = {
+          id: "bc3",
+          snippet: { title: "Live stream", description: "" },
+          status: { lifeCycleStatus: "testing", privacyStatus: "private" },
+          contentDetails: { boundStreamId: "stream-main" },
+        };
+        await autoStart();
+        await cache.refresh();
+        readById = {};
+
+        await cache.refresh();
+
+        expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+      });
+    });
+
+    /** A change whose title landed while its re-bind failed arms no latch, but outdates the old one. */
+    describe("a change that only partly lands while idle", () => {
+      it("clears the latch it outdates and says so, so a restart cannot replay the old title", async () => {
+        const r = runner();
+        await r.runUpdate({ title: "Old title" });
+        refuseNextBind = new Error("bind refused");
+        await expect(r.runUpdate({ title: "New title", streamBoundId: "stream-backup" })).rejects.toThrow();
+
+        expect(store.get().cache.pendingMetadata).toBeNull();
+        expect(logger.list().map((e) => e.message)).toContain(
+          "Only part of the last change landed, so nothing will be re-applied if YouTube starts a new broadcast — make the change again.",
+        );
+        runner(); // a restart: nothing remembered in memory
+        await autoStart();
+
+        expect(toBc3()).toHaveLength(0);
+      });
+
+      it("leaves the latch when YouTube refused the whole change", async () => {
+        const r = runner();
+        await r.runUpdate({ title: "Tonight's show" });
+        refuseNextUpdate = forbidden();
+        await expect(r.runUpdate({ title: "Refused" })).rejects.toThrow();
+
+        await autoStart();
+
+        expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+      });
+
+      it("leaves the latch when it changed no metadata, only tried to re-bind", async () => {
+        const r = runner();
+        await r.runUpdate({ title: "Tonight's show" });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        refuseNextBind = new Error("bind refused");
+        await expect(r.runUpdate({ streamBoundId: "stream-backup" })).rejects.toThrow();
+
+        await autoStart();
+
+        expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+      });
+    });
+
+    /** What Companion reads: the preset is lit only where it is, or where a replay is taking it. */
+    describe("and the active preset Companion is told", () => {
+      it("goes dark while a test on another key is live, and comes back with its broadcast", async () => {
+        await addEidPreset();
+        const r = runner();
+        await r.runPreset("eid");
+        expect(cache.activePresetId()).toBe("eid");
+
+        await startTest();
+        expect(cache.activePresetId()).toBeNull();
+
+        await endTest();
+        expect(cache.activePresetId()).toBe("eid");
+      });
+
+      it("stays lit all through a replay", async () => {
+        await addEidPreset();
+        const r = runner();
+        await r.runPreset("eid");
+        const seen: Array<string | null> = [];
+        const write = cache.writeCache.bind(cache);
+        cache.writeCache = async (patch) => {
+          await write(patch);
+          seen.push(cache.activePresetId());
+        };
+
+        await autoStart();
+
+        expect(seen.length).toBeGreaterThan(2);
+        expect(new Set(seen)).toEqual(new Set(["eid"]));
+      });
+
+      it("goes dark when the replay fails", async () => {
+        await addEidPreset();
+        const r = runner();
+        await r.runPreset("eid");
+        refuseNextUpdate = forbidden();
+
+        await autoStart();
+
+        expect(cache.activePresetId()).toBeNull();
+      });
+    });
+
+    it("replays the title onto the broadcast auto-started on the same key, but not public, and says so", async () => {
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's show", privacyStatus: "public" });
+
+      await autoStart();
+
+      expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+      expect(broadcasts.bc3.status?.privacyStatus).toBe("private");
+      expect(logger.list().map((e) => e.message)).toContain(
+        "YouTube started a new broadcast — re-applied your metadata (“⁨Tonight's show⁩”); privacy was left as YouTube set it — make it public from the dashboard if you meant to.",
+      );
+    });
+
+    it("strips public at the write too, whoever hands the runner a latch", async () => {
+      const r = runner();
+      broadcasts.bc3 = {
+        id: "bc3",
+        snippet: { title: "Live stream", description: "" },
+        status: { lifeCycleStatus: "live", privacyStatus: "private" },
+        contentDetails: { boundStreamId: "stream-main" },
+      };
+      const latched = {
+        payload: { title: "Tonight's show", privacyStatus: "public" as const },
+        targetId: "bc2",
+        capturedAt: new Date().toISOString(),
+        boundStreamId: "stream-main",
+      };
+
+      await r.replayPending(latched, "bc3");
+
+      expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+      expect(broadcasts.bc3.status?.privacyStatus).toBe("private");
+      expect(await r.replayPending({ ...latched, payload: { privacyStatus: "public" } }, "bc3")).toBeNull();
+    });
+
+    it.each(["unlisted", "private"] as const)("still replays %s privacy onto the broadcast auto-started on the same key", async (privacy) => {
+      const r = runner();
+      await r.runUpdate({ title: "Tonight's show", privacyStatus: privacy });
+
+      // As Studio's Stream tab makes it: public. Lowering it is safe, so it still replays.
+      await autoStart("public");
+
+      expect(broadcasts.bc3.snippet?.title).toBe("Tonight's show");
+      expect(broadcasts.bc3.status?.privacyStatus).toBe(privacy);
+    });
   });
 });

@@ -62,6 +62,34 @@ export function airVariables(state) {
   };
 }
 
+/** U+2066 LRI, U+2067 RLI, U+2068 FSI, U+2069 PDI. */
+const BIDI_ISOLATES = /[⁦-⁩]/g;
+
+/**
+ * The variables worded by the server: sentences into which it embeds titles wrapped in
+ * U+2068…U+2069, so an Arabic title keeps its quotes in place in a browser. The prepare-and-go
+ * answer, action errors, the health message and the target-pick explanation.
+ */
+const SERVER_SENTENCE_VARIABLES = new Set(['go_message', 'last_error', 'health_message', 'target_conflict_message']);
+
+/**
+ * Variable values with the server's bidi isolates taken out of its sentences (PRD-18 review). A
+ * Companion key is not a browser: it can draw those invisible characters as boxes, and a message
+ * compared against plain text would never match. Only the server-worded messages are touched.
+ * Titles and every other value pass through as they came, because an isolate in a title was
+ * typed there by an operator, and may be there on purpose.
+ * @param {Record<string, any>} values
+ * @returns {Record<string, any>}
+ */
+export function plainVariables(values) {
+  /** @type {Record<string, any>} */
+  const out = {};
+  for (const [key, value] of Object.entries(values)) {
+    out[key] = SERVER_SENTENCE_VARIABLES.has(key) && typeof value === 'string' ? value.replace(BIDI_ISOLATES, '') : value;
+  }
+  return out;
+}
+
 /**
  * The red key (PRD-18): true only on an explicit "nothing will air". Unknown is not nothing. A key
  * that turns red whenever the app has not read the channel yet is a key the operator learns to
@@ -346,22 +374,34 @@ export function prepareBody(options, nowMs) {
  * The prepare-and-go request (PRD-18). The same fields as `prepareBody`, except that neither a
  * preset nor a title is required: a broadcast already prepared and bound is reused without one,
  * and the server refuses, saying why, when there is nothing to reuse and nothing to make one from.
+ *
+ * A start of `now` is sent as no start time at all: the app then uses its own now. Resolved here,
+ * two presses of one key would differ by milliseconds, and the app could not tell a double press
+ * (which joins the press already running) from two different requests. An explicit time is sent.
  * @param {Record<string, any>} options
  * @param {number} nowMs
  * @returns {{ body?: Record<string, any>, error?: string, warning?: string }}
  */
 export function goBody(options, nowMs) {
   const text = (/** @type {unknown} */ v) => (typeof v === 'string' ? v.trim() : '');
-  if (text(options?.presetId) || text(options?.title)) return prepareBody(options, nowMs);
-  const { iso, error } = resolveScheduledStart(options?.start, nowMs);
-  if (error) return { error };
-  /** @type {Record<string, any>} */
-  const body = { scheduledStartTime: iso };
-  for (const key of ['privacyStatus', 'category', 'streamId']) {
-    const value = text(options?.[key]);
-    if (value) body[key] = value;
+  const isNow = text(options?.start).toLowerCase() === 'now';
+  /** @type {{ body?: Record<string, any>, error?: string, warning?: string }} */
+  let result;
+  if (text(options?.presetId) || text(options?.title)) {
+    result = prepareBody(options, nowMs);
+  } else {
+    const { iso, error } = resolveScheduledStart(options?.start, nowMs);
+    if (error) return { error };
+    /** @type {Record<string, any>} */
+    const body = { scheduledStartTime: iso };
+    for (const key of ['privacyStatus', 'category', 'streamId']) {
+      const value = text(options?.[key]);
+      if (value) body[key] = value;
+    }
+    result = { body };
   }
-  return { body };
+  if (isNow && result.body) delete result.body.scheduledStartTime;
+  return result;
 }
 
 /**

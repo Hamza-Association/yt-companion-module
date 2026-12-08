@@ -9,9 +9,12 @@ export function isStaleBinding(boundId: string | null, streams: StreamInfo[]): b
   return boundId != null && streams.length > 0 && !streams.some((s) => s.id === boundId);
 }
 
-/** Human label for a stream option: `title — streamName`, dropping the key when absent. */
+/**
+ * Human label for a stream option: `title — …mnop`, with the key hint to tell similarly named
+ * keys apart, or the title alone when there is none. The key itself never reaches the browser.
+ */
 export function streamOptionLabel(stream: StreamInfo): string {
-  return stream.streamName ? `${stream.title} — ${stream.streamName}` : stream.title;
+  return stream.keyHint ? `${stream.title} — ${stream.keyHint}` : stream.title;
 }
 
 /**
