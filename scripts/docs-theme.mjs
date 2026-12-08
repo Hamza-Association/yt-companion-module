@@ -54,10 +54,12 @@ function families(/** @type {string} */ stack) {
 
 /**
  * Everything the theme folder should hold, computed from the dashboard without writing anything.
+ * `opts.source` stands in for index.css's text (tests).
+ * @param {{ source?: string }} [opts]
  * @returns {{ css: string, files: { name: string, from: string }[] }}
  */
-export function renderTheme() {
-  const css = fs.readFileSync(sourceCss, "utf8");
+export function renderTheme(opts = {}) {
+  const css = opts.source ?? fs.readFileSync(sourceCss, "utf8");
   const theme = Object.fromEntries(declarations(block(css, "@theme inline")));
 
   const sans = theme["--font-sans"];
@@ -74,13 +76,18 @@ export function renderTheme() {
   /** @type {{ name: string, from: string }[]} */
   const files = [];
   const faces = [];
+  /** Adds a file once: two imports from one package share its licence, and may share files. */
+  const add = (/** @type {string} */ name, /** @type {string} */ from) => {
+    if (!files.some((f) => f.name === name)) files.push({ name, from });
+  };
   for (const [, spec] of css.matchAll(/@import\s+"(@fontsource[^"]+)"/g)) {
     const entry = require.resolve(spec.endsWith(".css") ? spec : `${spec}/index.css`);
-    const pkgDir = path.dirname(require.resolve(`${spec.split("/").slice(0, 2).join("/")}/package.json`));
-    const pkg = path.basename(pkgDir);
-    files.push({ name: `${pkg}.LICENSE.txt`, from: path.join(pkgDir, "LICENSE") });
+    // The full scoped name: @fontsource/x and @fontsource-variable/x are different packages.
+    const pkg = spec.split("/").slice(0, 2).join("/");
+    const pkgDir = path.dirname(require.resolve(`${pkg}/package.json`));
+    add(`${pkg.replace(/^@/, "").replace("/", "-")}.LICENSE.txt`, path.join(pkgDir, "LICENSE"));
     const rules = fs.readFileSync(entry, "utf8").replace(/url\(\.\/files\/([^)]+)\)/g, (_m, file) => {
-      files.push({ name: file, from: path.join(pkgDir, "files", file) });
+      add(file, path.join(pkgDir, "files", file));
       return `url(./fonts/${file})`;
     });
     faces.push(`/* ${spec} */\n${rules.trim()}`);

@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { renderTheme, themeDir } from "./docs-theme.mjs";
+import { renderTheme, sourceCss, themeDir } from "./docs-theme.mjs";
 import { publicDir, render } from "./docs-dom.mjs";
 
 /**
@@ -26,9 +26,27 @@ describe("the doc sites' theme", () => {
     expect(fs.readdirSync(path.join(themeDir, "fonts")).sort()).toEqual(files.map((f) => f.name).sort());
   });
 
+  it("copies each font package's licence once, named by the package's full scoped name", () => {
+    // Two imports from one package (the dashboard importing it twice, as a weights-only font
+    // does once per weight) still mean one licence.
+    const real = read(sourceCss);
+    const first = String(real.match(/@import\s+"@fontsource[^"]+";/)?.[0]);
+    const { files } = renderTheme({ source: real.replace(first, `${first}\n${first}`) });
+    const names = files.map((f) => f.name);
+    expect(names.length).toBe(new Set(names).size);
+    const pkgs = new Set([...real.matchAll(/@import\s+"(@fontsource[^/]*\/[^/"]+)/g)].map((m) => m[1]));
+    // Named by the full scoped name: @fontsource/x and @fontsource-variable/x would otherwise clash.
+    expect(names.filter((n) => n.endsWith(".LICENSE.txt")).sort()).toEqual(
+      [...pkgs].map((p) => `${p.slice(1).replace("/", "-")}.LICENSE.txt`).sort(),
+    );
+  });
+
   it("names its fonts once, as custom properties, Latin then Arabic", () => {
-    expect(tokens).toMatch(/--font-latin:\s*'Inter Variable';/);
-    expect(tokens).toMatch(/--font-arabic:\s*'Noto Sans Arabic Variable';/);
+    // Whatever the dashboard names first and second in its --font-sans, so a font change there
+    // needs no change here.
+    const stack = String(read(sourceCss).match(/--font-sans:\s*([^;]+);/)?.[1]).split(",").map((f) => f.trim());
+    expect(tokens).toContain(`--font-latin: ${stack[0]};`);
+    expect(tokens).toContain(`--font-arabic: ${stack[1]};`);
     expect(tokens).toMatch(/--font-sans:\s*var\(--font-latin\),\s*var\(--font-arabic\),/);
     // Everything else uses the properties, never a family name of its own.
     for (const file of ["theme/shell.css", "guide/assets/guide.css", "docs/assets/console.css"]) {
@@ -41,7 +59,8 @@ describe("the doc sites' theme", () => {
   it("loads its fonts from this server, never from a font host", () => {
     const urls = [...tokens.matchAll(/url\(([^)]+)\)/g)].map((m) => m[1]);
     expect(urls.length).toBeGreaterThan(0);
-    for (const u of urls) expect(u).toMatch(/^\.\/fonts\/[\w.-]+\.woff2$/);
+    // woff2, and the woff fallback that static @fontsource packages also list.
+    for (const u of urls) expect(u).toMatch(/^\.\/fonts\/[\w.-]+\.woff2?$/);
     for (const file of fs.readdirSync(themeDir).filter((f) => /\.(css|js)$/.test(f))) {
       expect([file, /fonts\.googleapis|fonts\.gstatic|use\.typekit|url\(\s*["']?https?:/i.test(read(path.join(themeDir, file)))]).toEqual([file, false]);
     }
