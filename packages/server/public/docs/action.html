@@ -47,16 +47,16 @@
     </header>
 
     <div class="layout">
-      <aside class="status" id="status" aria-labelledby="status-title">
-        <h2 class="status__title" id="status-title">Status</h2>
-        <dl class="status__grid" aria-label="What the server reports">
+      <aside class="status-panel" id="status" aria-labelledby="status-title">
+        <h2 class="status-panel__title" id="status-title">Status</h2>
+        <dl class="status-panel__grid" aria-label="What the server reports">
           <div class="lamp" id="lamp-air"><dt>On air</dt><dd id="v-air">—</dd></div>
           <div class="lamp" id="lamp-health"><dt>Health</dt><dd id="v-health">Unknown</dd></div>
           <div class="lamp" id="lamp-busy"><dt>Pipeline</dt><dd id="v-busy">—</dd></div>
           <div class="lamp" id="lamp-quota"><dt>Quota today</dt><dd id="v-quota">—</dd></div>
           <div class="lamp lamp--wide" id="lamp-title"><dt>Title</dt><dd id="v-title" dir="auto">—</dd></div>
         </dl>
-        <div class="status__base">
+        <div class="status-panel__base">
           <label class="label" for="base">Base URL</label>
           <input class="input" id="base" spellcheck="false" autocomplete="off" />
           <p class="hint">Requests and this panel go to this server unless you change it.</p>

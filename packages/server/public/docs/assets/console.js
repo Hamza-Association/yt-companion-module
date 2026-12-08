@@ -211,7 +211,10 @@
 
   function followAnchor() {
     const anchor = location.hash.slice(1);
-    if (!anchor || document.getElementById(anchor)) return;
+    if (!anchor) return;
+    const here = document.getElementById(anchor);
+    // An endpoint on this page: open it, so the link lands on its form rather than a closed strip.
+    if (here) { if (here.openStrip) here.openStrip(); return; }
     const owner = busOwning(anchor);
     if (owner && owner.id !== pageBus) location.replace("./" + owner.id + ".html#" + anchor);
   }
@@ -227,8 +230,9 @@
   for (const bus of BUSES) {
     const isPage = bus.id === pageBus;
 
-    // Rail group. On the current bus, its endpoints; on the others, a link to their page — so the
-    // rail stays a full index of the API rather than a stub of whatever page you happen to be on.
+    // Rail group. A link to the bus's page, and under it endpoints: on a bus page its own (in-page
+    // links); on the index, every bus's, each linking to its place on its bus page. Other buses
+    // stay one link each on a bus page, so the rail is a full index without crowding the page.
     const rg = el("div", "side-group rail__grp");
     const list = el("ul", "side-list");
     const item = el("li");
@@ -236,12 +240,12 @@
     heading.href = "./" + bus.id + ".html";
     if (isPage) { heading.classList.add("is-on"); heading.setAttribute("aria-current", "page"); }
     item.appendChild(heading);
-    if (isPage) {
+    if (isPage || !pageBus) {
       const sub = el("ul", "side-sub");
       for (const ep of bus.endpoints) {
         const li = el("li");
         const a = el("a", "side-link rail__ep");
-        a.href = "#" + slug(ep);
+        a.href = (isPage ? "" : "./" + bus.id + ".html") + "#" + slug(ep);
         a.appendChild(el("span", "jack jack--sm jack--" + methodClass(ep.m), ep.m));
         a.appendChild(el("span", "rail__path", ep.path.replace("/api/", "").replace(/^dashboard\//, "…/")));
         li.appendChild(a);
@@ -322,6 +326,7 @@
       strip.classList.toggle("is-open", open);
       head.setAttribute("aria-expanded", String(open));
     };
+    strip.openStrip = () => setOpen(true);
     head.addEventListener("click", () => setOpen(!strip.classList.contains("is-open")));
     h.appendChild(head);
     strip.appendChild(h);
@@ -365,9 +370,10 @@
 
     // monitor
     const mon = el("div", "monitor");
-    mon.setAttribute("aria-live", "polite");
     const bar = el("div", "monitor__bar");
-    bar.appendChild(el("span", "status", ""));
+    const statusLine = el("span", "status", "");
+    statusLine.setAttribute("aria-live", "polite");
+    bar.appendChild(statusLine);
     bar.appendChild(el("span", "meta", ""));
     mon.appendChild(bar);
     mon.appendChild(el("pre"));
@@ -448,7 +454,8 @@
     } catch (e) {
       const signIn = e && e.message === "401";
       setLamp("lamp-health", signIn ? "warn" : "err", signIn ? "Sign in on the dashboard to read" : "No contact");
-      $("#v-air").textContent = "—";
+      setLamp("lamp-air", "off", "—");
+      $("#v-air").classList.remove("is-live");
       setTally("idle", signIn ? "Not signed in" : "No contact");
     }
   }

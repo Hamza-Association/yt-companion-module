@@ -14,8 +14,14 @@ import { JSDOM, VirtualConsole } from "jsdom";
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const publicDir = path.resolve(here, "..", "packages", "server", "public");
 
-/** Load a doc page with its scripts executed, resolving relative `./assets/*` against disk. */
-export function render(/** @type {string} */ page) {
+/**
+ * Load a doc page with its scripts executed, resolving relative `./assets/*` against disk.
+ * `opts.fetch` stands in for the network from the first line of script on (the console polls the
+ * server as soon as it loads).
+ * @param {string} page
+ * @param {{ fetch?: (url: string, init?: any) => Promise<any> }} [opts]
+ */
+export function render(page, opts = {}) {
   const file = path.join(publicDir, page);
   const dir = path.dirname(file);
   let html = fs.readFileSync(file, "utf8");
@@ -42,6 +48,8 @@ export function render(/** @type {string} */ page) {
         observe() {}
         disconnect() {}
       };
+      // @ts-expect-error — the test's stand-in for the network.
+      if (opts.fetch) window.fetch = opts.fetch;
     },
   });
   return { doc: dom.window.document, window: dom.window, errors };

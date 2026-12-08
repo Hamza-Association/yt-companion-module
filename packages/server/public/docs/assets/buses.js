@@ -159,7 +159,7 @@ window.BUSES = [
           sample:'{\n  "url": "https://example.com/hook"\n}' },
         resp:'{ url }' },
       { m:"POST", path:"/api/dashboard/fill-request", cost:"local", auth:true,
-        desc:"Raise a fill request for a preset (the Companion <em>Request fill</em> action). Surfaced as <code>fillRequest</code> on the state push, and broadcast — <em>every</em> open dashboard pops its own fill dialog (not an exclusive claim), so the popup reaches whichever surface the operator is watching; with an ntfy topic configured the phone is also notified. Single slot — a new request replaces a pending one; a request expires after 60s. Always HTTP 200, success/error in the body.",
+        desc:"Raise a fill request for a preset (the Companion <em>Request fill</em> action). Surfaced as <code>fillRequest</code> on the state push, and broadcast — <em>every</em> open dashboard pops its own fill dialog (not an exclusive claim), so the popup reaches whichever surface the operator is watching; with an ntfy topic configured the phone is also notified. Single slot — a new request replaces a pending one; a request expires after 30s. Always HTTP 200, success/error in the body.",
         body:[ {k:"presetId", t:"text", req:true, hint:"preset id"} ],
         resp:'{ success, id }' },
       { m:"GET", path:"/api/dashboard/notify", cost:"local", auth:true,

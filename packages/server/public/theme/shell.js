@@ -142,7 +142,8 @@
       }
     });
     document.addEventListener("click", function (e) {
-      if (!anchor.contains(e.target)) close(false);
+      // The anchor also holds the bar's other buttons (the console's Status): pressing one closes it.
+      if (!menu.contains(e.target) && !button.contains(e.target)) close(false);
     });
   }
 

@@ -3,8 +3,9 @@
  * ../theme/shell.css (the dashboard's frame and components). Every colour is a dashboard token.
  *
  * Layout follows the dashboard's: the page list on the left, the work in the middle, and the
- * Status panel on the right on a wide screen. Below that width the Status panel sits above the
- * endpoints as a card, so the Base URL is always one look away.
+ * Status panel (.status-panel) on the right from 1280px. Narrower, the panel is hidden and the top
+ * bar's Status button (.status-toggle, wired in console.js) opens it as a card above the endpoints,
+ * by setting html[data-status="open"]. `.status` alone is an endpoint's response label, not this.
  */
 
 /* ---- Layout ---------------------------------------------------------------------------------- */
@@ -19,7 +20,7 @@
   max-width: 56rem;
   padding-bottom: 4rem;
 }
-.status {
+.status-panel {
   margin: 1rem 1rem 0;
   padding: 1.25rem 1.5rem;
   border-radius: var(--radius-xl);
@@ -27,7 +28,7 @@
   box-shadow: var(--shadow-xs), var(--card-edge);
 }
 @media (min-width: 1024px) {
-  .status {
+  .status-panel {
     margin: 1.5rem 1.5rem 0;
   }
 }
@@ -36,7 +37,7 @@
     flex-direction: row-reverse;
     align-items: flex-start;
   }
-  .status {
+  .status-panel {
     position: sticky;
     top: var(--bar-height);
     width: 20rem;
@@ -55,10 +56,10 @@
 }
 /* Below the wide layout, Status opens from the bar's Status button, as on the dashboard. */
 @media (max-width: 1279.98px) {
-  .status {
+  .status-panel {
     display: none;
   }
-  html[data-status="open"] .status {
+  html[data-status="open"] .status-panel {
     display: block;
   }
 }
@@ -67,14 +68,14 @@
     display: none;
   }
 }
-.status__title {
+.status-panel__title {
   margin: 0 0 1rem;
   font-size: 0.875rem;
   font-weight: 600;
 }
 
 /* The readouts, as the dashboard's Status panel: a small uppercase label over its value. */
-.status__grid {
+.status-panel__grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1rem;
@@ -149,18 +150,18 @@
   height: 0.375rem;
   background: currentColor;
 }
-.status__base {
+.status-panel__base {
   display: grid;
   gap: 0.5rem;
   margin-top: 1.25rem;
   padding-top: 1.25rem;
   border-top: 1px solid var(--border);
 }
-.status__base .hint {
+.status-panel__base .hint {
   margin: 0;
   font-size: 0.75rem;
 }
-.status__base .input {
+.status-panel__base .input {
   font-family: var(--font-mono);
   font-size: 0.8125rem;
 }
