@@ -55,6 +55,14 @@ export interface AppConfig {
    * OAuth client exactly — see {@link hostedRedirectUri}.
    */
   publicOrigin: string;
+  /**
+   * CROSS_SITE_GUARD=off. Disables cross-site protection from the operator's side of the server,
+   * whatever the dashboard switch says. It exists because that switch is itself a request the
+   * guard can refuse: when the guard misjudges the dashboard (a proxy that rewrites Host with no
+   * PUBLIC_ORIGIN, and a browser that sends no Sec-Fetch-Site), nothing in the dashboard can turn
+   * it off. See auth/crossSite.ts.
+   */
+  crossSiteGuardOff: boolean;
 }
 
 /**
@@ -80,7 +88,23 @@ export function loadConfig(): AppConfig {
     admin: adminSeed(),
     trustProxy: trustProxySetting(),
     publicOrigin: publicOrigin(),
+    crossSiteGuardOff: crossSiteGuardOff(),
   };
+}
+
+/**
+ * CROSS_SITE_GUARD: unset or `on` leaves the guard to its dashboard switch; `off` disables it.
+ * Anything else stops the boot. This is a security control with exactly one value that turns it
+ * off, and a typo read as "off" — or, just as bad, a deliberate `off` misspelt and ignored while
+ * the operator is locked out — is not something to guess about.
+ */
+function crossSiteGuardOff(): boolean {
+  const raw = optional("CROSS_SITE_GUARD").toLowerCase();
+  if (!raw || raw === "on") return false;
+  if (raw === "off") return true;
+  throw new Error(
+    `CROSS_SITE_GUARD must be "on" or "off", not "${raw}" — leave it unset to keep cross-site protection on`,
+  );
 }
 
 /**

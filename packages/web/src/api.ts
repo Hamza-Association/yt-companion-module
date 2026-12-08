@@ -41,6 +41,7 @@ export type {
   DeviceSession,
   DeviceTokenSummary,
   GraceReadout,
+  CrossSiteReadout,
   AuditEntry,
   AuditActor,
   AuditOutcome,
@@ -75,6 +76,7 @@ import type {
   DeviceSession,
   DeviceTokenSummary,
   GraceReadout,
+  CrossSiteReadout,
   AuditEntry,
 } from "@app/shared";
 
@@ -264,6 +266,19 @@ export const api = {
      */
     setEnforcing: (enforcing: boolean) =>
       req<GraceReadout>("/api/dashboard/devices/grace", {
+        method: "PUT",
+        body: JSON.stringify({ enforcing }),
+      }),
+  },
+  /**
+   * Cross-site protection: whether requests a browser marks as coming from another website are
+   * refused, and what has been refused so far. On by default; the switch is the rollback if it
+   * ever refuses something it should not. Works on an install with no accounts.
+   */
+  crossSite: {
+    readout: () => req<CrossSiteReadout>("/api/dashboard/cross-site"),
+    setEnforcing: (enforcing: boolean) =>
+      req<CrossSiteReadout>("/api/dashboard/cross-site", {
         method: "PUT",
         body: JSON.stringify({ enforcing }),
       }),
@@ -518,9 +533,16 @@ export const api = {
   /** Version, bundled release notes, and what the desktop updater is doing (PRD-09 §B.2). */
   app: {
     info: () => req<AppInfo>("/api/dashboard/app"),
-    /** Installs the staged update and restarts. Only ever called from an explicit operator click. */
+    /**
+     * Installs the staged update and restarts. Only ever called from an explicit operator click,
+     * after they have confirmed it — the server refuses the request without `confirm: true`, and
+     * only an admin may send it.
+     */
     install: () =>
-      req<{ installing: boolean }>("/api/dashboard/app/update/install", { method: "POST" }),
+      req<{ installing: boolean }>("/api/dashboard/app/update/install", {
+        method: "POST",
+        body: JSON.stringify({ confirm: true }),
+      }),
     /**
      * Operator-triggered update re-check; resolves once the check settles. `checked` is false when
      * the request was a no-op (a check or download was already running).

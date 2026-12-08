@@ -22,6 +22,7 @@ import {
   mountApiRoutes,
   mountAuditTrail,
   mountBootRoutes,
+  mountCrossSiteGuard,
   mountErrorHandler,
   mountWebApp,
 } from "./app.js";
@@ -92,6 +93,10 @@ async function bootOnce(
   const app = express();
   // Nothing reads the header, and it tells a stranger which framework to look up advisories for.
   app.disable("x-powered-by");
+  // Refuses requests that a browser marks as coming from another website. First of all — ahead
+  // of the body parser, so a refused request's body is never read, and ahead of the audit trail
+  // — see mountCrossSiteGuard.
+  mountCrossSiteGuard(app, auth);
   app.use(express.json());
   // Cloudflare (PRD-15) terminates TLS and proxies to this origin, so the client address and
   // scheme arrive in X-Forwarded-*. Trusting them is opt-in (TRUST_PROXY): when nothing is in
@@ -324,6 +329,23 @@ export async function startServer(options: StartServerOptions = {}): Promise<Boo
   // not sign everyone out. Seeding is idempotent and a no-op when no admin is configured, which is
   // how the desktop and LAN installs keep behaving exactly as they do today (issue 043).
   const auth = new Auth(store);
+  // The cross-site guard compares a browser's Origin with the host it reached this server on. A
+  // hosted deployment may be reached under a name the server never sees in `Host` (a proxy that
+  // rewrites it), so it is also told its public origin, and reads X-Forwarded-Host on the same
+  // terms TRUST_PROXY sets for X-Forwarded-For — from a peer express would trust, and no other.
+  // CROSS_SITE_GUARD=off is the operator's way out when the guard refuses the dashboard itself.
+  auth.crossSite.configure({
+    publicOrigin: config.publicOrigin,
+    trustProxy: config.trustProxy,
+    disabledByOperator: config.crossSiteGuardOff,
+  });
+  if (config.crossSiteGuardOff) {
+    console.warn(
+      "[server] CROSS_SITE_GUARD=off — cross-site protection is disabled. Any web page open in a " +
+        "browser that can reach this server can change the stream. Remove it once PUBLIC_ORIGIN " +
+        "(or the proxy's Host header) is right.",
+    );
+  }
   const seeded = await auth.seed(config.admin);
   // Built once and shared across restarts for the same reason as Auth — and a JSONL file beside
   // the store rather than a slice of it: every store write rewrites the whole document, and one

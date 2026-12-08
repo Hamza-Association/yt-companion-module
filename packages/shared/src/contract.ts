@@ -466,6 +466,45 @@ export interface GraceReadout {
 }
 
 /**
+ * What the cross-site guard has seen, for the switch that turns it on and off.
+ *
+ * The evidence sits beside the switch for the same reason grace mode's does: the person deciding
+ * whether the guard can stay on needs to see what it refused. Counted since the server started —
+ * not persisted, because a hostile page can produce these as fast as it likes and each one would
+ * otherwise be a write to the store.
+ */
+export interface CrossSiteReadout {
+  /** True while requests a browser marks as cross-site are refused. False: counted, let through. */
+  enforcing: boolean;
+  /**
+   * True when the server was started with CROSS_SITE_GUARD=off. `enforcing` is then false
+   * whatever the switch was last set to, and the switch has no effect until the variable is
+   * removed — said here so Settings can explain why nothing is being refused.
+   */
+  disabledByOperator: boolean;
+  /** Requests actually refused since the server started. */
+  refusedCount: number;
+  /**
+   * Requests that would have been refused but were let through, because the guard was switched
+   * off (or overridden) when they arrived. A separate number, not one count relabelled by the
+   * switch's current state: that mislabels everything counted before the switch last changed.
+   */
+  letThroughCount: number;
+  /** The most recent one. Null when there has been none since the server started. */
+  lastRefused: {
+    at: string;
+    /** The `Origin` the browser reported, or null when it sent none. */
+    origin: string | null;
+    /** The route it was aimed at. */
+    route: string;
+    /** `cross-site`: another website. `content-type`: a body that was not sent as JSON. */
+    reason: "cross-site" | "content-type";
+    /** True when this one was refused; false when it was let through with the guard off. */
+    enforced: boolean;
+  } | null;
+}
+
+/**
  * Who did the thing, as the audit log records them (issue 050, PRD-15 §3).
  *
  * A machine is named by its device token's name, never as "unknown" — a log that cannot tell one

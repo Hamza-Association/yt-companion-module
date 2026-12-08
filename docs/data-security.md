@@ -57,6 +57,43 @@ the server logs a `could not set permissions` warning **once** and starts anyway
 refusing to boot — the same for a read-only or mode-less mount. The file is then only as protected
 as the mount you gave it, so fix the ownership.
 
+## Other websites on the network
+
+A desktop or LAN install has no accounts, so anything that can reach the port can run the show.
+That is the design ("LAN trust"), but it has one consequence that is easy to miss: a **browser** on
+that network will send requests to the app on behalf of any web page it has open. A page does not
+need permission to send a POST with no body, and "toggle privacy" is one.
+
+The server therefore refuses state-changing requests, and WebSocket connections, that a browser
+marks as coming from another website (**cross-site protection**, on by default). It also refuses a
+request body that is not sent as JSON, **from any caller**.
+
+Reads are left alone, with one exception: the few that cost YouTube quota on every call (the
+broadcast list and its edit form, the ingestion check, the stream-key and category lists). A page
+can request those in a loop without asking and empty the day's quota in seconds, so another
+website's GET on them is refused too. Key images, health and cached state can still be fetched
+from anywhere.
+
+What counts as "this server" for the check is the address in the request's `Host` header and
+`PUBLIC_ORIGIN`. Nothing set in the dashboard widens it.
+
+Requests that carry no browser markings at all — the Companion module, Companion's HTTP module,
+`curl`, scripts — are exempt from the "which website sent this" check. They are not exempt from
+the JSON rule: a script that sends a body must send it with `Content-Type: application/json`.
+(The Companion module always has.)
+
+| | |
+| --- | --- |
+| Where the switch is | Dashboard → Settings → **Cross-site protection** (admin only where accounts exist). It also shows what was refused since the app started. |
+| What a refusal looks like | `403` "this request came from another website", or `415` asking for a JSON body. |
+| When to turn it off | Only if it refused something that should have worked. It takes effect at once; the same control turns it back on. |
+| If the dashboard itself is refused | The switch is a request too, so a dashboard the guard refuses cannot press it. Start the server with `CROSS_SITE_GUARD=off` (an environment variable, read at startup). That disables the guard whatever the switch says, and Settings shows that it was done on the server. Fix the cause (next row), then remove it. |
+| Behind a reverse proxy | Set `PUBLIC_ORIGIN`, or keep the proxy from rewriting `Host`. An old browser that sends no `Sec-Fetch-Site` (Safari before 16.4) is otherwise judged by comparing `Origin` with `Host`, and behind a Host-rewriting proxy that comparison fails for every write the dashboard makes. `X-Forwarded-Host` is believed only from a proxy `TRUST_PROXY` trusts. |
+
+What it does **not** stop: another *program* on the LAN (that is LAN trust, and accounts plus the
+key requirement are the answer), and DNS rebinding, where a page's own hostname is re-pointed at
+this server.
+
 ## Backups and snapshots are secret too
 
 A backup of the data volume is a copy of the refresh token. A VPS snapshot is a copy of the whole

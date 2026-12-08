@@ -6,7 +6,7 @@ import { loadConfig } from "./config.js";
  * guarded at all — so the failure modes worth testing are the ones that fail *open*.
  */
 
-const KEYS = ["ADMIN_USERNAME", "ADMIN_PASSWORD", "TRUST_PROXY", "PUBLIC_ORIGIN"] as const;
+const KEYS = ["ADMIN_USERNAME", "ADMIN_PASSWORD", "TRUST_PROXY", "PUBLIC_ORIGIN", "CROSS_SITE_GUARD"] as const;
 let saved: Record<string, string | undefined>;
 
 beforeEach(() => {
@@ -80,6 +80,33 @@ describe("PUBLIC_ORIGIN", () => {
     expect(() => loadConfig()).toThrow(/PUBLIC_ORIGIN/);
     process.env.PUBLIC_ORIGIN = "ftp://live.example.org";
     expect(() => loadConfig()).toThrow(/PUBLIC_ORIGIN/);
+  });
+});
+
+/**
+ * CROSS_SITE_GUARD is the way out when the guard refuses the dashboard itself, switch included —
+ * so the value that matters is `off`, and a typo must not be read as it. A security control that
+ * a misspelt variable silently disables is not one.
+ */
+describe("CROSS_SITE_GUARD", () => {
+  it("leaves the guard to its switch unless told otherwise", () => {
+    expect(loadConfig().crossSiteGuardOff).toBe(false);
+    process.env.CROSS_SITE_GUARD = "on";
+    expect(loadConfig().crossSiteGuardOff).toBe(false);
+  });
+
+  it("turns the guard off for `off`, whatever the case", () => {
+    process.env.CROSS_SITE_GUARD = "off";
+    expect(loadConfig().crossSiteGuardOff).toBe(true);
+    process.env.CROSS_SITE_GUARD = " OFF ";
+    expect(loadConfig().crossSiteGuardOff).toBe(true);
+  });
+
+  it("refuses to boot on any other value rather than guessing", () => {
+    for (const value of ["false", "0", "disabled", "of"]) {
+      process.env.CROSS_SITE_GUARD = value;
+      expect(() => loadConfig(), value).toThrow(/CROSS_SITE_GUARD/);
+    }
   });
 });
 

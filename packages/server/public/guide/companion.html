@@ -90,6 +90,22 @@
             connection, and the same control turns it back off if a machine
             turns out to have been missed.
           </p>
+          <p>
+            Separately, the app refuses changes that come from
+            <strong>another website</strong> open in a browser on the network
+            (<strong>cross-site protection</strong>, on by default). Companion
+            is not a website, so that check does not apply to it, with or
+            without a key. One rule applies to every caller: a request body
+            must be sent as JSON, which the module always does. If a
+            key or a custom integration that used to work now answers
+            <code>403</code> with "this request came from another website", or
+            <code>415</code> asking for a JSON body, an admin can see what was
+            refused and turn the protection off under
+            <strong>Settings &rarr; Cross-site protection</strong>. It takes
+            effect at once, and the same control turns it back on. If the
+            dashboard itself is refused, the switch cannot be pressed: start
+            the server with <code>CROSS_SITE_GUARD=off</code> instead.
+          </p>
           <div class="callout tip">
             <p>
               Watch the status pill: it goes <strong>Connecting → OK</strong>
