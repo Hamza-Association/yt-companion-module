@@ -3,9 +3,9 @@
  * renders and tests against — one page per bus, all of them from this one list, so an endpoint is
  * described in exactly one place. Loaded as a plain <script src> before console.js.
  *
- * body[].t: "text" | "textarea" | "select". The form sends every field as a string and leaves a
- * blank one out. A body that needs a boolean, an object, null or an empty string to mean
- * something takes `raw` (a JSON textarea) instead.
+ * body[].t: "text" | "textarea" | "select" | "json". The form sends text fields as strings and
+ * leaves a blank one out; a "json" field is parsed and sent as the value it spells (an object,
+ * true, null). A body where an empty string means something takes `raw` (a JSON textarea).
  */
 window.BUSES = [
   {
@@ -35,9 +35,10 @@ window.BUSES = [
     desc: "One-shot control actions. Each performs YouTube's read-modify-write dance internally. Always HTTP 200: success or failure is in the body, <code>{ success:false, error:{ code, message } }</code>. One handler on two bases, split by caller: /api/action/* is the Companion base, /api/dashboard/action/* is the dashboard base. The Companion base takes a device token the same way the feedback bus does (tokenless callers let in until <em>Require a key</em> is on); the dashboard base sits behind the session guard wherever an admin is seeded. Both intentional and supported.",
     endpoints: [
       { m:"POST", path:"/api/action/preset", cost:"live", auth:false,
-        desc:"Apply a saved preset to the active broadcast. Get an id from <code>GET /api/dashboard/presets</code>. Template variables go in an optional <code>vars</code> object (<code>{ \"lesson\": \"41\" }</code>); this form cannot send an object, so use curl for that. Applied while nothing is live, it is re-applied to a broadcast YouTube starts by itself on the same stream key — never as public (see the guide's <em>Changes made before going live</em>). Refuses with <code>MISSING_TEMPLATE_VARS</code> when a variable is unresolved and its field has no fallback.",
+        desc:"Apply a saved preset to the active broadcast. Get an id from <code>GET /api/dashboard/presets</code>. Template variables go in an optional <code>vars</code> object (<code>{ \"lesson\": \"41\" }</code>). Applied while nothing is live, it is re-applied to a broadcast YouTube starts by itself on the same stream key — never as public (see the guide's <em>Changes made before going live</em>). Refuses with <code>MISSING_TEMPLATE_VARS</code> when a variable is unresolved and its field has no fallback.",
         body:[
           {k:"presetId", t:"text", req:true, hint:"preset id"},
+          {k:"vars", t:"json", hint:"JSON object, e.g. {\"lesson\": \"41\"} — blank uses defaults and fallbacks"},
           {k:"expectTargetId", t:"text", hint:"target id you saw (state's status.broadcastId) — refuses with TARGET_CHANGED if another broadcast is the target now"},
         ],
         resp:'{ success, status: { broadcastId, title, privacyStatus, isLive, noTarget }, target: { id, isLive }, resolvedVars: [{ name, value, source }] }' },
