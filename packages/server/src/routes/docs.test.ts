@@ -60,8 +60,8 @@ describe("mountDocsRoutes", () => {
       "/theme/tokens.css",
       "/theme/shell.css",
       "/theme/shell.js",
-      "/theme/fonts/inter-latin-wght-normal.woff2",
-      "/theme/fonts/noto-sans-arabic-arabic-wght-normal.woff2",
+      "/theme/fonts/readex-pro-latin-wght-normal.woff2",
+      "/theme/fonts/readex-pro-arabic-wght-normal.woff2",
     ];
     for (const p of paths) {
       const res = await fetch(base + p);
