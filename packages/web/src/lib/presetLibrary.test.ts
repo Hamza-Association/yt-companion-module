@@ -271,7 +271,7 @@ describe("applyBlockedReason", () => {
     expect(applyBlockedReason(state(), { apiKnown: true, apiEnabled: false })).toBe("YouTube API is paused");
     expect(applyBlockedReason(state({}, { busy: true }), on)).toBe("Busy with a change. Wait a moment.");
     expect(applyBlockedReason(state({ noTarget: true }), on)).toBe(
-      "No broadcast. Prepare one on Schedule.",
+      "No broadcast. Prepare one on Schedule, or go live.",
     );
   });
   it("is free otherwise", () => {

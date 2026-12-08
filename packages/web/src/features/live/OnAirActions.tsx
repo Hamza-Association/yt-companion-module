@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { useDashboard } from "../../app/dashboard.js";
-import { decidedTarget, decidedUndo, type DecidedTarget, type DecidedUndo } from "../../lib/decidedTarget.js";
+import { NO_BROADCAST_HINT, decidedTarget, decidedUndo, type DecidedTarget, type DecidedUndo } from "../../lib/decidedTarget.js";
 import { makesPublic } from "../../lib/presetLibrary.js";
 import { AdHocDialog } from "./AdHocDialog.js";
 import { ConfirmPublic } from "./ConfirmPublic.js";
@@ -66,7 +66,7 @@ export function OnAirActions() {
       : busy
         ? "Busy with a change. Wait a moment."
         : noTarget
-          ? "No broadcast. Prepare one on Schedule."
+          ? NO_BROADCAST_HINT
           : null;
   // The privacy the press sets, decided here and sent as such: public becomes private, anything
   // else (or not known) becomes public, which asks first. The server's own toggle is never used.
@@ -83,7 +83,7 @@ export function OnAirActions() {
     : paused
       ? "YouTube API is paused"
       : noTarget
-        ? "No broadcast. Prepare one on Schedule."
+        ? NO_BROADCAST_HINT
         : null;
 
   return (

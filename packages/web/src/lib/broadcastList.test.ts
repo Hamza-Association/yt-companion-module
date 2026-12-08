@@ -119,7 +119,7 @@ describe("row markers and delete", () => {
 describe("whereActionsLand", () => {
   it("says the pin is gone when it is no longer on the channel", () => {
     expect(whereActionsLand([entry()], pin("gone", ARABIC))).toBe(
-      `Edits go to “${isolate(ARABIC)}”, which is no longer on the channel. Pick another broadcast, or choose automatically.`,
+      `You chose “${isolate(ARABIC)}”, which is gone. Edits go to the broadcast the app picks.`,
     );
   });
   it("says edits go to the live broadcast when the pin is not the one on air", () => {
@@ -153,13 +153,13 @@ describe("privacyChangedMessage", () => {
 
 describe("liveRowReason", () => {
   it("says what airing means for edits, without repeating the verdict", () => {
-    const live = entry({ isLive: true, reason: "On air now — this is what viewers are watching." });
+    const live = entry({ isLive: true, reason: "On air now. Viewers are watching this." });
     expect(liveRowReason(live, 1)).toBe("On air. Edits go to the live broadcast, whatever is chosen.");
   });
   it("keeps the server's warning when more than one is on air", () => {
-    const live = entry({ isLive: true, reason: "On air now — and so is another broadcast." });
+    const live = entry({ isLive: true, reason: "On air now, and so is another broadcast. Only one is the encoder's." });
     expect(liveRowReason(live, 2)).toBe(
-      "On air. Edits go to the live broadcast, whatever is chosen. On air now — and so is another broadcast.",
+      "On air. Edits go to the live broadcast, whatever is chosen. On air now, and so is another broadcast. Only one is the encoder's.",
     );
   });
 });
@@ -177,9 +177,9 @@ describe("paused and aftermath lines", () => {
   it("says the list is not being read, and where actions will go", () => {
     expect(pausedLines(null, false)).toEqual([
       "The YouTube API is paused. Turn it on to see which broadcast will air.",
-      "Edits will go to the broadcast the app picks.",
+      "Once it's on, edits go to the broadcast the app picks.",
     ]);
-    expect(pausedLines(pin("p", ARABIC), true)[1]).toBe(`Edits will go to “${isolate(ARABIC)}”.`);
+    expect(pausedLines(pin("p", ARABIC), true)[1]).toBe(`Once it's on, edits go to “${isolate(ARABIC)}”.`);
   });
   it("says deleting the target cleared it, never picking another quietly", () => {
     expect(pinClearedLine(ARABIC)).toBe(

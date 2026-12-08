@@ -140,7 +140,7 @@ export function whereActionsLand(entries: BroadcastListEntry[], pin: TargetPin |
     const name = pinName(pin);
     const pinned = entries.find((e) => e.id === pin.id);
     if (!pinned) {
-      return `Edits go to ${quote(name)}, which is no longer on the channel. Pick another broadcast, or choose automatically.`;
+      return `You chose ${quote(name)}, which is gone. Edits go to the broadcast the app picks.`;
     }
     if (live.length > 0 && !pinned.isLive) {
       const verb = live.length === 1 ? "is" : "are";
@@ -163,8 +163,8 @@ export function pausedLines(pin: TargetPin | null, manage: boolean): [string, st
   return [
     `The YouTube API is paused. Turn it on to see ${what}.`,
     pin
-      ? `Edits will go to ${quote(pinName(pin))}.`
-      : "Edits will go to the broadcast the app picks.",
+      ? `Once it's on, edits go to ${quote(pinName(pin))}.`
+      : "Once it's on, edits go to the broadcast the app picks.",
   ];
 }
 

@@ -9,7 +9,7 @@ import { Bidi } from "@/components/bidi";
 import { cn } from "@/lib/utils";
 import { api, type DashboardState, type Preset } from "../../api.js";
 import { announce, useAnnouncement, type Politeness } from "../../lib/announcer.js";
-import type { DecidedTarget } from "../../lib/decidedTarget.js";
+import { NO_BROADCAST_HINT, type DecidedTarget } from "../../lib/decidedTarget.js";
 import { messageOf } from "../../lib/flash.js";
 import { alreadyFilled, fillOnceKey, markFilled, navigationKind, releaseFill, sessionStore } from "../../lib/fillOnce.js";
 import { decideReturn, needsSavedAddress, returnLabel } from "../../lib/fillReturn.js";
@@ -342,12 +342,12 @@ function TargetLanding({ target, checking }: { target: DecidedTarget; checking: 
 }
 
 const NO_TARGET_TITLE = "No broadcast to change";
-const NO_TARGET_HINT = "Nothing was applied. Prepare a broadcast on Schedule, then press the button again.";
+const NO_TARGET_HINT = "Nothing was applied. Prepare a broadcast on Schedule or go live, then press the button again.";
 
 /** Why Apply is held, or null when it can be pressed. */
 function applyHeld(target: DecidedTarget, checking: boolean): string | null {
   if (checking) return "Apply comes back once the broadcast is named above";
-  return target.id ? null : "No broadcast. Prepare one on Schedule.";
+  return target.id ? null : NO_BROADCAST_HINT;
 }
 
 function FillCard({

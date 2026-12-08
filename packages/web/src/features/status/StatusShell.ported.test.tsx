@@ -208,7 +208,7 @@ describe("Ad-hoc update (ported from AdHocModal)", () => {
     show(<OnAirActions />, fakeDashboard({ state: status({ noTarget: true }) }));
     const none = screen.getByRole("button", { name: /Ad-hoc update/ });
     expect(none.hasAttribute("disabled")).toBe(true);
-    expect(document.getElementById(none.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/No broadcast\. Prepare one on Schedule/);
+    expect(document.getElementById(none.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/No broadcast\. Prepare one on Schedule, or go live/);
   });
 });
 

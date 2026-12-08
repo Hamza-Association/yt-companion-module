@@ -16,7 +16,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import type { PrivacyStatus } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
-import { decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
+import { NO_BROADCAST_HINT, decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
 import { isStaleBinding, streamOptionLabel } from "../../lib/streamBinding.js";
 import { ConfirmPublic } from "./ConfirmPublic.js";
 import { makesPublic } from "../../lib/presetLibrary.js";
@@ -179,7 +179,7 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           </FieldGroup>
           {noBroadcast && (
             <p id={`${id}-no-broadcast`} className="text-sm text-muted-foreground">
-              No broadcast. Prepare one on Schedule. Nothing will be sent.
+              {NO_BROADCAST_HINT} Nothing will be sent.
             </p>
           )}
           <DialogFooter>

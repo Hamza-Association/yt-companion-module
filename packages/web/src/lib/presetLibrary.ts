@@ -1,5 +1,6 @@
 import type { BaseUrlInfo } from "@app/shared";
 import type { Category, DashboardState, DefaultSettings, Preset, PresetInput, PrivacyStatus, StreamInfo } from "../api.js";
+import { NO_BROADCAST_HINT } from "./decidedTarget.js";
 import { buildFillUrl } from "./fillRoute.js";
 import { bindingLabel, isStaleBinding } from "./streamBinding.js";
 import type { Liveness } from "./liveness.js";
@@ -196,6 +197,6 @@ export function applyBlockedReason(
   if (!api.apiEnabled) return "YouTube API is paused";
   if (state.busy) return "Busy with a change. Wait a moment.";
   // No id is "no broadcast" too, known or not yet read (the cache before its first refresh).
-  if (state.status.noTarget || !state.status.broadcastId) return "No broadcast. Prepare one on Schedule.";
+  if (state.status.noTarget || !state.status.broadcastId) return NO_BROADCAST_HINT;
   return null;
 }

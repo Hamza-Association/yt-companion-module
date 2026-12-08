@@ -620,7 +620,7 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
       readState.mockResolvedValueOnce(stateWith("b1")).mockResolvedValueOnce(stateWith("b1"));
       readState.mockResolvedValue(stateWith(null, null, LATER));
       show({ presetId: "khutbah", redirect: null });
-      expect(await onScreen(/No broadcast. Prepare one on Schedule/)).toBeTruthy();
+      expect(await onScreen(/No broadcast. Prepare one on Schedule, or go live/)).toBeTruthy();
       expect(applyButton().disabled).toBe(true);
     });
   });
