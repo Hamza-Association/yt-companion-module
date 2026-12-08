@@ -8,7 +8,7 @@ import { renderTextPng } from "./titleImage.js";
 export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
 import { summarizePrepared, type IngestionSnapshot } from "@app/shared";
-import { describeAir, type CacheState } from "@app/shared";
+import { describeAir, type AirReadout, type AirSnapshot, type CacheState } from "@app/shared";
 
 /** Assembles the current state from its sources — the single source of truth for the state
  *  route, the SSE stream, and webhook payloads. */
@@ -46,10 +46,29 @@ export function buildDashboardState(
     // Read from the ownership record, not from YouTube: it is free, so the answer to "is tonight
     // ready?" can ride every push instead of being a button somebody has to remember to press.
     prepared: summarizePrepared(store.get().preparedBroadcasts, Date.now()),
-    // Cached by the refresh, worded here (PRD-18). Not shown while the switch is off: the app
-    // has stopped reading the channel, so the last answer would be presented as if current.
-    air: store.get().service.apiEnabled && c.air ? describeAir(c.air) : null,
+    air: airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt),
   };
+}
+
+/**
+ * The air readout as the surfaces show it (PRD-18). Cached by the refresh, worded here.
+ *
+ * Not shown while the switch is off: the app has stopped reading the channel, so the last answer
+ * would be presented as if current. It reads "Not known" once refreshes have kept failing
+ * (`failurePersists`: offline, sign-in broken, or a run of failures past the threshold): "Will
+ * air" from before an outage is not a fact about now. Through a single failed refresh it keeps
+ * the last answer, as health does with the buttons, so one YouTube 5xx does not clear a red
+ * "Nothing will air". Either way it carries when the channel was last read, for its age.
+ */
+export function airReadout(
+  air: AirSnapshot | null,
+  apiEnabled: boolean,
+  failurePersisted: boolean,
+  refreshedAt: string | null,
+): AirReadout | null {
+  if (!apiEnabled || !air) return null;
+  if (failurePersisted) return describeAir({ state: "unknown", id: null, title: null, leftovers: null }, refreshedAt);
+  return describeAir(air, refreshedAt);
 }
 
 /**
@@ -146,8 +165,11 @@ export function changeSignature(s: DashboardState): string {
     // one already stands leaves the state unchanged while the link on the key — and the thing the
     // operator is about to send the audience — is a different one.
     [s.prepared.state, s.prepared.id],
-    // The state, the broadcast it names, and which leftovers sit on the key. A leftover appearing
-    // under an unchanged state (still "contested") is exactly what the deck must hear about.
-    s.air ? [s.air.state, s.air.id, s.air.leftovers?.map((l) => [l.id, l.privacyStatus]) ?? null] : null,
+    // The state, the broadcast and its title, and which leftovers sit on the key with theirs. A
+    // leftover appearing under an unchanged state (still "contested") is exactly what the deck must
+    // hear about, and so is a retitle: the key shows the title.
+    s.air
+      ? [s.air.state, s.air.id, s.air.title, s.air.leftovers?.map((l) => [l.id, l.title, l.privacyStatus]) ?? null]
+      : null,
   ]);
 }

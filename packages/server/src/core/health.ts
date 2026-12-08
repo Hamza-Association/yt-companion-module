@@ -11,6 +11,16 @@ export function initialHealth(): HealthState {
   return { status: "ok", message: null, consecutiveFailures: 0 };
 }
 
+/**
+ * Whether the failures have gone on long enough that a reading taken before them is no longer a
+ * fact about now: offline, an auth failure, or a run of failures of any kind reaching `threshold`
+ * (a run of 5xx stays `degraded` forever, so the status alone never says so). Before that it is a
+ * blip, and the same rule as the buttons applies: a single blip flips nothing.
+ */
+export function failurePersists(state: HealthState, threshold: number): boolean {
+  return state.status === "offline" || state.status === "auth_error" || state.consecutiveFailures >= threshold;
+}
+
 /** A successful refresh clears everything back to healthy. */
 export function onSuccess(_prev: HealthState): HealthState {
   return { status: "ok", message: null, consecutiveFailures: 0 };

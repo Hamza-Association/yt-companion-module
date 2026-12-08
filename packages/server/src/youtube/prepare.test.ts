@@ -224,6 +224,28 @@ describe("prepareBroadcast", () => {
     expect(result.warning).toContain("could not be bound");
   });
 
+  it("says the category is missing too when the bind fails after an insert that left it unset", async () => {
+    const { yt } = fakeYt({
+      insert: () => ({ data: { id: "new-1" } }),
+      bind: () => {
+        throw new Error("bind exploded");
+      },
+    });
+    const result = await prepareBroadcast(yt, { ...INPUT, categoryId: "24" }, { now: "2026-09-03T10:00:00.000Z" });
+    expect(result.warning).toContain("could not be bound");
+    expect(result.warning).toMatch(/category/i);
+  });
+
+  it("counts each video call as it is made, not the pair up front", async () => {
+    // The answer carries no category, so the video fallback runs, and the video is not found:
+    // the read happened, the write never did.
+    const { yt, spy } = fakeYt({ insert: () => ({ data: { id: "new-1" } }) });
+    spy.videos.list.mockResolvedValue({ data: { items: [] } } as never);
+    const result = await prepareBroadcast(yt, { ...INPUT, categoryId: "24" }, { now: "2026-09-03T10:00:00.000Z" });
+    expect(result.warning).toMatch(/category/i);
+    expect(result.quotaUnits).toBe(3); // insert 1 + bind 1 + videos.list 1
+  });
+
   it("records the bound key once the bind has actually landed", async () => {
     const seen: Array<string | null> = [];
     const { yt } = fakeYt();

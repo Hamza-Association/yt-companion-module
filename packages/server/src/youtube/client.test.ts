@@ -20,6 +20,25 @@ describe("mapYouTubeError", () => {
     expect(mapYouTubeError(original)).toBe(original);
   });
 
+  it("carries YouTube's reasons and locations on whatever code the refusal maps to", () => {
+    // A caller that sees only the AppError (the category retry, after writeBroadcast mapped it)
+    // still needs to know what YouTube refused.
+    const err = {
+      response: {
+        status: 403,
+        data: { error: { errors: [{ reason: "invalidCategoryId", location: "snippet.categoryId" }, { reason: "forbidden" }] } },
+      },
+      message: "Forbidden",
+    };
+    const mapped = mapYouTubeError(err);
+    expect(mapped.code).toBe("YOUTUBE_AUTH_ERROR");
+    expect(mapped.youtubeErrors).toEqual([
+      { reason: "invalidCategoryId", location: "snippet.categoryId" },
+      { reason: "forbidden", location: null },
+    ]);
+    expect(mapYouTubeError(new Error("socket hang up")).youtubeErrors).toEqual([]);
+  });
+
   it("maps a 403 quotaExceeded to YOUTUBE_QUOTA_EXCEEDED", () => {
     expect(mapYouTubeError(ytError(403, ["quotaExceeded"])).code).toBe("YOUTUBE_QUOTA_EXCEEDED");
   });

@@ -32,6 +32,7 @@ function view(over: Partial<BroadcastEditView> = {}): BroadcastEditView {
     lifeCycleStatus: "ready",
     boundStreamId: "s1",
     category: "22",
+    categoryNote: null,
     enableAutoStart: true,
     enableAutoStop: true,
     enableDvr: true,
@@ -72,6 +73,22 @@ describe("EditBroadcastModal", () => {
     fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(edit).toHaveBeenCalledWith("b1", { title: "Harvest service" }));
+  });
+
+  it("says beside the category when it may be YouTube's default rather than the real one", async () => {
+    const note = "YouTube did not answer for this video's category, so this is the broadcast's own, which may be YouTube's default.";
+    editable.mockResolvedValue(view({ category: "24", categoryNote: note }));
+    mount();
+
+    expect(await screen.findByText(note)).toBeTruthy();
+  });
+
+  it("shows no category note when the category was read off the video", async () => {
+    editable.mockResolvedValue(view());
+    mount();
+
+    await screen.findByLabelText("Title");
+    expect(screen.queryByText(/YouTube's default/)).toBeNull();
   });
 
   it("locks the setup once an encoder has bound, and says why rather than greying in silence", async () => {

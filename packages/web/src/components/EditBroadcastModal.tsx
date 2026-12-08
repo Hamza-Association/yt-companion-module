@@ -225,6 +225,8 @@ export function EditBroadcastModal({ broadcastId, streams, categories, onClose, 
                       onChange={(v) => set("category", v)}
                       blankLabel="— as YouTube has it —"
                     />
+                    {/* Set when the video read failed and the broadcast's own field stood in. */}
+                    {view?.categoryNote ? <p className="field-warn">{view.categoryNote}</p> : null}
                   </div>
                 </div>
               </fieldset>

@@ -110,12 +110,30 @@ export class AppError extends Error {
    * defeat the point of detecting rather than guessing.
    */
   readonly reason?: string;
-  constructor(code: ErrorCode, message?: string, opts?: { reason?: string }) {
+  /**
+   * Every entry of YouTube's `errors[]` (reason and location), carried for the same reason as
+   * `reason`: a caller that has to tell refusals apart after the call site mapped the error (the
+   * category retry, PRD-18) has nothing else to read. Empty when the error did not come from
+   * YouTube.
+   */
+  readonly youtubeErrors: ReadonlyArray<YouTubeErrorDetail>;
+  constructor(
+    code: ErrorCode,
+    message?: string,
+    opts?: { reason?: string; youtubeErrors?: ReadonlyArray<YouTubeErrorDetail> },
+  ) {
     super(message ?? DEFAULT_MESSAGES[code]);
     this.name = "AppError";
     this.code = code;
     this.reason = opts?.reason;
+    this.youtubeErrors = opts?.youtubeErrors ?? [];
   }
+}
+
+/** One entry of a YouTube error body's `errors[]`. */
+export interface YouTubeErrorDetail {
+  reason: string;
+  location: string | null;
 }
 
 export interface ErrorBody {

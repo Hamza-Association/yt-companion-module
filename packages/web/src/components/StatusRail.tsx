@@ -137,7 +137,7 @@ export function StatusRail({
             {state?.status.privacyStatus ?? "—"}
           </span>
         </div>
-        {state?.air ? <AirReadoutRow air={state.air} /> : null}
+        {state?.air ? <AirReadoutRow air={state.air} stale={state.health !== "ok"} /> : null}
         <div className="readout readout--health">
           <span className="readout__label">Health</span>
           <span className="readout__value">
@@ -221,8 +221,11 @@ const AIR_LAMP: Record<AirState, string> = {
  * "If OBS starts now, what airs?" (PRD-18). Only a broadcast on the encoder's key with auto-start
  * on airs. Test 4 round 0 was the encoder going active with none, and nothing on the dashboard
  * saying so. The words come from the shared glossary; the full sentence is on hover.
+ *
+ * While refreshes are failing the server keeps the last answer through a blip, so its age is
+ * shown beside it: an answer from two minutes ago reads differently from one taken just now.
  */
-function AirReadoutRow({ air }: { air: AirReadout }) {
+function AirReadoutRow({ air, stale }: { air: AirReadout; stale: boolean }) {
   const leftovers = air.leftovers?.length ?? 0;
   return (
     <div className="readout">
@@ -231,6 +234,7 @@ function AirReadoutRow({ air }: { air: AirReadout }) {
         <span className={`lamp ${AIR_LAMP[air.state]}`} />
         {air.label}
         {leftovers > 0 ? ` · ${leftovers} not made here` : null}
+        {stale && air.refreshedAt ? ` · as of ${new Date(air.refreshedAt).toLocaleTimeString()}` : null}
       </span>
     </div>
   );

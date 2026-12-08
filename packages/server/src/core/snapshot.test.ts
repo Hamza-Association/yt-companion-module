@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeSignature, resolveDisplayLabel, undoReadout, type DashboardState } from "./snapshot.js";
+import { airReadout, changeSignature, resolveDisplayLabel, undoReadout, type DashboardState } from "./snapshot.js";
 import type { JsonStore } from "../storage/jsonStore.js";
 import type { Preset, PreparedBroadcast, Store } from "../storage/schema.js";
 import { describeAir, describeTargetState, summarizePrepared, type AirSnapshot } from "@app/shared";
@@ -258,6 +258,61 @@ describe("changeSignature and the air readout (PRD-18)", () => {
     expect(changeSignature(state({ air: air({ state: "contested" }) }))).not.toBe(
       changeSignature(state({ air: air({ state: "contested", leftovers: [leftover] }) })),
     );
+  });
+
+  it("changes when the broadcast that will air is retitled, so the key shows the new title", () => {
+    expect(changeSignature(state({ air: air({ state: "will-air", id: "b1", title: "Tonight" }) }))).not.toBe(
+      changeSignature(state({ air: air({ state: "will-air", id: "b1", title: "Tonight — Sh. Saad" }) })),
+    );
+  });
+
+  it("changes when a leftover is retitled", () => {
+    const leftover = { id: "studio", title: "Last week", privacyStatus: "public", autoStart: true };
+    expect(changeSignature(state({ air: air({ state: "contested", leftovers: [leftover] }) }))).not.toBe(
+      changeSignature(state({ air: air({ state: "contested", leftovers: [{ ...leftover, title: "Tonight" }] }) })),
+    );
+  });
+});
+
+// PRD-18 review: the readout is the answer from the last refresh that reached YouTube. Through a
+// blip it is still the best answer there is, so it stays, with its age. Once failures persist it
+// is not a fact about now, and "Will air" must not be shown as if it were.
+describe("airReadout", () => {
+  const willAir: AirSnapshot = {
+    state: "will-air",
+    id: "b1",
+    title: "Tonight",
+    leftovers: [{ id: "studio", title: "Last week", privacyStatus: "private", autoStart: true }],
+  };
+  const AT = "2026-12-07T18:57:00.000Z";
+
+  it("passes the cached answer through, with when it was read", () => {
+    expect(airReadout(willAir, true, false, AT)).toMatchObject({
+      state: "will-air",
+      title: "Tonight",
+      label: "Will air",
+      refreshedAt: AT,
+    });
+  });
+
+  it("keeps a red nothing-will-air through a single failed refresh", () => {
+    const nothing: AirSnapshot = { state: "nothing", id: null, title: null, leftovers: [] };
+    expect(airReadout(nothing, true, false, AT)).toMatchObject({ state: "nothing", refreshedAt: AT });
+  });
+
+  it("says not known, with no leftovers, once failures persist", () => {
+    expect(airReadout(willAir, true, true, AT)).toMatchObject({
+      state: "unknown",
+      id: null,
+      title: null,
+      leftovers: null,
+      refreshedAt: AT,
+    });
+  });
+
+  it("shows nothing while the API switch is off, or before the first answer", () => {
+    expect(airReadout(willAir, false, false, AT)).toBeNull();
+    expect(airReadout(null, true, false, null)).toBeNull();
   });
 });
 
