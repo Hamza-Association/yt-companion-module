@@ -193,13 +193,15 @@ words rather than the press quietly doing nothing.
 
 **Prepare and go** — makes sure the show will air, without opening Studio. It reuses a broadcast
 this app already prepared that is on OBS's key with auto-start on and starts within 3 hours (or
-has already passed its start). One it made for a later show (its start more than 3 hours ahead,
-like Sunday's made early for its link) is **set aside**: its auto-start is turned off, so tonight's
-show cannot air on it, and nothing else changes (not its privacy, title, time or link).
-`go_message` names it. A press whose preset made it is the same show pressed early, so within 12
-hours of its start it is reused instead. If one cannot be set aside, `go_state` reads `failed` and
-OBS stays off; a broadcast the press just made for tonight is kept, and pressing again uses it.
-One of its own on the key with
+started up to 12 hours ago, for a late show). One it made for another show is **set aside**: its
+start is more than 3 hours ahead (like Sunday's, made early for its link) or more than 12 hours
+past (one that never aired). Its auto-start is turned off, so tonight's show cannot air on it, and
+nothing else changes (not its privacy, title, time or link). `go_message` names it. **Press within
+3 hours of a show's start:** a press earlier than that sets that show's own broadcast aside too and
+makes a new one, so the link you shared for it stops working. If YouTube will not let one be set
+aside, the press refuses before making anything. If setting aside fails after tonight's was made,
+`go_state` reads `failed`, tonight's is kept with its auto-start off, and nothing airs until you
+fix it and press again. One of its own on the key with
 auto-start off is used too when the press is within 3 hours of its start, and, if the button names
 a preset, was made from that preset: auto-start is turned back on, and the link stays the same.
 Only when there is none does it create one from the chosen preset
