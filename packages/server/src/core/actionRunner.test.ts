@@ -2080,6 +2080,27 @@ describe("ActionRunner.runUndo only undoes the point the caller saw (expectUndoA
       expect(broadcasts.bc1.status?.privacyStatus).toBe("private");
     });
 
+    // The rerun is for the change the press was made about: the point current when the Undo it
+    // joined was refused. A change queued meanwhile replaces that point, and undoing the new one
+    // would put back what the operator just took away.
+    it("refuses Companion's own Undo when a change queued behind the stale one replaced the point", async () => {
+      const r = runner();
+      await misfired(r);
+      const release = holdWrites();
+      const dashboard = settled(r.runUndo({ expectTargetId: "bc2" }));
+      const companion = settled(r.runUndo());
+      // Companion's next key, "privacy private", queued behind the dashboard Undo.
+      const fixed = r.runPrivacy({ status: "private" });
+      release();
+
+      expect(await dashboard).toMatchObject({ code: "TARGET_CHANGED" });
+      await fixed;
+      expect(await companion).toMatchObject(UNDO_CHANGED);
+      // Only the privacy press wrote; the rerun restored nothing.
+      expect(writes).toHaveLength(1);
+      expect(broadcasts.bc1.status?.privacyStatus).toBe("private");
+    });
+
     it("still refuses a second press with the same stale expectations, and writes nothing", async () => {
       const r = runner();
       await misfired(r);
