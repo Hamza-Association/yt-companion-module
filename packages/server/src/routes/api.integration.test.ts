@@ -376,6 +376,38 @@ describe("action routes: always 200, success/error in the body (PRD-01 §7)", ()
     expect((await call("GET", "/api/dashboard/state")).body.undo).toBeNull();
   });
 
+  it("refuses Companion's public press off air on a guessed target, and lets the dashboard's through", async () => {
+    const guess = {
+      id: "bc2",
+      snippet: {
+        title: "Test stream",
+        description: "",
+        scheduledStartTime: new Date(Date.now() + 3600_000).toISOString(),
+      },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    };
+    h.state.broadcast = null;
+    h.state.upcoming = [structuredClone(guess)];
+
+    const res = await call("POST", "/api/action/privacy", { status: "public" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      success: false,
+      error: {
+        code: "PUBLIC_NEEDS_NAMED_TARGET",
+        message:
+          "Not made public: nothing is on air and no broadcast is chosen. Choose one on Broadcasts, or go live first.",
+      },
+    });
+    expect(h.state.upcoming[0]).toEqual(guess);
+
+    // The dashboard names the broadcast it shows, so its press goes ahead as before.
+    const dash = await call("POST", "/api/dashboard/action/privacy", { status: "public", expectTargetId: "bc2" });
+    expect(dash.body).toMatchObject({ success: true, status: { privacyStatus: "public" } });
+  });
+
   it("refreshes the cache from YouTube", async () => {
     const res = await call("POST", "/api/action/refresh");
     expect(res.status).toBe(200);

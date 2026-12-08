@@ -16,6 +16,7 @@ import { categoryForCode, isRefusal, levelForCode, type Logger } from "./logger.
 import { mapYouTubeError } from "../youtube/client.js";
 import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
 import { isolate } from "@app/shared";
+import { makesPublic, namedBy, publicNeedsNamedTarget } from "./publicNeedsNamed.js";
 
 /**
  * A payload, or a function that builds one from the freshly-GET'd broadcast. The function
@@ -162,7 +163,9 @@ export function mergePending(
  * writing and refuses with TARGET_CHANGED, writing nothing, when they differ (review item 2).
  * `null` means the caller showed no broadcast at all: any target that resolves is one it did not
  * mean, so the press refuses the same way (and with none, there is nothing to write to anyway).
- * Absent, the action runs exactly as it always has: Companion never sends it.
+ * Absent, the action runs as it always has (Companion never sends it), with one exception: off
+ * air, a press that would make the target public is refused with PUBLIC_NEEDS_NAMED_TARGET,
+ * writing nothing, unless the target is pinned or the one prepared here (see publicNeedsNamed).
  */
 export interface ActionOptions {
   expectTargetId?: string | null;
@@ -213,8 +216,21 @@ interface UndoInFlight {
   pointWhenRefused?: string | null;
 }
 
-/** The refusals only a caller's own expectations raise: its picture was stale, nothing else. */
-const EXPECTATION_REFUSALS: ReadonlySet<string> = new Set(["UNDO_CHANGED", "TARGET_CHANGED"]);
+/**
+ * The refusals that are about the caller, not the state: its own expectations were stale
+ * (UNDO_CHANGED, TARGET_CHANGED), or it named no broadcast for a public restore off air
+ * (PUBLIC_NEEDS_NAMED_TARGET). A press that asked differently may get another answer (joinUndo).
+ */
+const EXPECTATION_REFUSALS: ReadonlySet<string> = new Set([
+  "UNDO_CHANGED",
+  "TARGET_CHANGED",
+  "PUBLIC_NEEDS_NAMED_TARGET",
+]);
+
+/** The caller named no broadcast: Companion's press, which sends no `expectTargetId`. */
+function unnamed(opts: ActionOptions): boolean {
+  return opts.expectTargetId === undefined;
+}
 
 /** Whether two Undo presses expected the same: the same point, on the same broadcast. */
 function sameAsk(a: UndoOptions, b: UndoOptions): boolean {
@@ -306,7 +322,10 @@ export class ActionRunner {
       const payload = presetToPayload(preset);
       payload.title = resolved.title;
       payload.description = resolved.description;
-      const result = await this.applyPayload(payload, { onlyOnto: this.expected(opts) });
+      const result = await this.applyPayload(payload, {
+        onlyOnto: this.expected(opts),
+        unnamed: unnamed(opts),
+      });
       // The title this action actually put on the broadcast, templates resolved — taken from the
       // merged plan (what we sent), since the PUT response is not read back. A refresh compares
       // against it to notice the metadata being changed outside this app; the comparison trims,
@@ -327,7 +346,10 @@ export class ActionRunner {
   async runUpdate(payload: MetadataPayload, opts: ActionOptions = {}): Promise<ActionResult> {
     this.assertEnabled();
     return this.enqueue(async () => {
-      const result = await this.applyPayload(payload, { onlyOnto: this.expected(opts) });
+      const result = await this.applyPayload(payload, {
+        onlyOnto: this.expected(opts),
+        unnamed: unnamed(opts),
+      });
       await this.cache.setActivePreset(null);
       return result;
     });
@@ -348,7 +370,7 @@ export class ActionRunner {
         }),
         // A privacy flip must not silently re-apply the default category or re-bind the
         // default stream mid-broadcast — touch privacy only.
-        { skipDefaults: true, onlyOnto: this.expected(arg) },
+        { skipDefaults: true, onlyOnto: this.expected(arg), unnamed: unnamed(arg) },
       );
       await this.cache.setActivePreset(null);
       return result;
@@ -456,6 +478,7 @@ export class ActionRunner {
       // The caller's guard is checked before the point's own, so its TARGET_CHANGED wins.
       onlyOnto: this.expected(opts),
       undoing: point,
+      unnamed: unnamed(opts),
     });
     await this.cache.setActivePreset(null);
     if (point.categoryUnknown) {
@@ -696,6 +719,14 @@ export class ActionRunner {
        * latches nothing, dropping the latch for its broadcast (see latchAfterUndo).
        */
       undoing?: UndoablePoint;
+      /**
+       * The caller named no broadcast (Companion's press). Off air, the write may then make the
+       * target public only if the operator named it another way — pinned, or prepared here — else
+       * it refuses with PUBLIC_NEEDS_NAMED_TARGET before any write. After the target checks above,
+       * so those keep their answers; before the GET when the payload is fixed, after it when the
+       * payload is read from the broadcast (the privacy toggle).
+       */
+      unnamed?: boolean;
     } = {},
   ): Promise<ActionResult> {
     try {
@@ -720,12 +751,15 @@ export class ActionRunner {
       const missed = guards.find((guard) => guard.id !== target.id);
       if (missed) throw missed.refusal();
       if (opts.replay && target.id !== opts.replay.targetId) throw new ReplayRefused();
+      const guessed = opts.unnamed === true && namedBy(target, this.store.get(), Date.now()) === "inferred";
+      if (guessed && typeof input !== "function" && makesPublic(input)) throw publicNeedsNamedTarget();
       const current = await getBroadcast(this.yt, target.id);
       const currentKey = current.contentDetails?.boundStreamId ?? null;
       if (opts.replay && !(toStatus(current).isLive && currentKey && currentKey === opts.replay.boundStreamId)) {
         throw new ReplayRefused();
       }
       const payload = typeof input === "function" ? input(current as BroadcastResource) : input;
+      if (guessed && makesPublic(payload)) throw publicNeedsNamedTarget();
       // skipDefaults suppresses the app-default fallback for category/stream binding (an
       // explicit payload value still wins) — so a targeted action like privacy-toggle or
       // undo doesn't drag in the default category/stream it never meant to touch.
