@@ -241,13 +241,13 @@ export function FillStep({
         </h3>
         <dl className="grid gap-3 text-sm">
           <div className="grid gap-1">
-            <dt className="text-xs font-medium text-muted-foreground">Resolved title</dt>
+            <dt className="text-xs font-medium text-muted-foreground">Title preview</dt>
             <dd className="font-medium">
               {view.title ? <Bidi className="block">{view.title}</Bidi> : <Empty missing={view.titleMissing} />}
             </dd>
           </div>
           <div className="grid gap-1">
-            <dt className="text-xs font-medium text-muted-foreground">Resolved description</dt>
+            <dt className="text-xs font-medium text-muted-foreground">Description preview</dt>
             <dd>{view.description ? (
                 <BidiLines className="text-foreground">{view.description}</BidiLines>
               ) : (
@@ -311,7 +311,7 @@ function usePreviewAnnouncement(title: string, description: string) {
       return;
     }
     const t = setTimeout(() => {
-      announce(title ? `Resolved title: ${isolate(title)}` : "Resolved title: nothing yet, a value is missing.");
+      announce(title ? `Title preview: ${isolate(title)}` : "Title preview: nothing yet, a value is missing.");
     }, PREVIEW_ANNOUNCE_MS);
     return () => clearTimeout(t);
     // The description is part of the preview, but reading it out on every keystroke is noise.

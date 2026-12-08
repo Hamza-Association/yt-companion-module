@@ -135,7 +135,7 @@ export function onNetworkFailure(handler: () => void): () => void {
 
 /** The sentence a request that never reached the app fails with, in place of "Failed to fetch". */
 export const UNREACHABLE_MESSAGE =
-  "Could not reach the app. Check that it is still running and this device is on its network, then try again.";
+  "Can't reach the app. Check it is running and this device is on its network.";
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -176,7 +176,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   // `T` would fail later, somewhere with no idea a request was involved. Say it here instead.
   if (!parsed) {
     throw new ApiError(
-      `The server replied with something other than data (${res.status}). Check that the app is reachable, then try again.`,
+      `The app sent an unexpected reply (${res.status}). Check it is reachable, then try again.`,
       null,
     );
   }

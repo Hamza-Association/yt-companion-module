@@ -75,7 +75,7 @@ export function isPastStart(value: string, now: Date): boolean {
 
 /** The zone the control reads against. Takes the name so a test does not depend on the machine. */
 export function timeZoneHint(zone: string | undefined): string {
-  return zone ? `Your own clock — ${zone}.` : "Your own clock.";
+  return zone ? `Your time zone: ${zone}.` : "Your local time.";
 }
 
 /** What the browser says the operator's zone is, where it will say. */
@@ -136,7 +136,7 @@ export function dateTimeHint(input: {
   const typed = timeText.trim();
   const time = typed === "" ? null : parseTimeOfDay(typed);
   if (typed !== "" && time === null)
-    return { text: "Type the time as hours and minutes on a 24-hour clock, for example 19:30.", tone: "invalid" };
+    return { text: "Type a 24-hour time, like 19:30.", tone: "invalid" };
   if (day && time === null)
     return { text: subject === "start" ? "Add a start time." : "Add an end time.", tone: "warning" };
   if (!day && time !== null) return { text: "Pick a day for this time.", tone: "warning" };

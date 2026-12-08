@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { useDashboard } from "../../app/dashboard.js";
-import { decidedTarget, decidedUndo, type DecidedTarget, type DecidedUndo } from "../../lib/decidedTarget.js";
+import { NO_BROADCAST_HINT, decidedTarget, decidedUndo, type DecidedTarget, type DecidedUndo } from "../../lib/decidedTarget.js";
 import { makesPublic } from "../../lib/presetLibrary.js";
 import { AdHocDialog } from "./AdHocDialog.js";
 import { ConfirmPublic } from "./ConfirmPublic.js";
@@ -33,7 +33,7 @@ export function OnAirActions() {
     : paused
       ? "YouTube API is paused"
       : busy
-        ? "Wait — a change is still being processed"
+        ? "Busy with a change. Wait a moment."
         : !s.undo
           ? "Nothing to undo on this broadcast"
           : null;
@@ -43,11 +43,11 @@ export function OnAirActions() {
   const undoPrivacy = s?.undo?.privacy ?? null;
   const undoGoesPublic = makesPublic(undoPrivacy ?? undefined, s, d.liveness);
   const undoHint = s?.undo
-    ? `Revert the last change (was “${isolate(s.undo.label ?? "untitled")}”).` +
+    ? `Back to “${isolate(s.undo.label ?? "untitled")}”.` +
       (undoGoesPublic
-        ? " It makes the target public again, so this asks first."
+        ? " This makes it public again, so it asks first."
         : undoPrivacy
-          ? ` It also sets the privacy back to ${undoPrivacy}.`
+          ? ` Privacy goes back to ${undoPrivacy}.`
           : "")
     : "Nothing to undo on this broadcast";
   // The undo point shown is the one undone: its capturedAt is sent with the broadcast, so an undo
@@ -64,9 +64,9 @@ export function OnAirActions() {
     : paused
       ? "YouTube API is paused"
       : busy
-        ? "Wait — a change is still being processed"
+        ? "Busy with a change. Wait a moment."
         : noTarget
-          ? "No broadcast to change — prepare one on Schedule, or go live"
+          ? NO_BROADCAST_HINT
           : null;
   // The privacy the press sets, decided here and sent as such: public becomes private, anything
   // else (or not known) becomes public, which asks first. The server's own toggle is never used.
@@ -83,7 +83,7 @@ export function OnAirActions() {
     : paused
       ? "YouTube API is paused"
       : noTarget
-        ? "No broadcast to update — prepare one on Schedule, or go live"
+        ? NO_BROADCAST_HINT
         : null;
 
   return (
@@ -92,9 +92,7 @@ export function OnAirActions() {
         <CardTitle>
           <h2 className="text-base font-semibold">On-air actions</h2>
         </CardTitle>
-        <CardDescription>
-          These write straight to the broadcast above, without a preset. Undo reverts the last change this app made.
-        </CardDescription>
+        <CardDescription>Change the broadcast above directly.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4 sm:grid-cols-3">
         <Action
@@ -114,9 +112,9 @@ export function OnAirActions() {
           hint={
             goesPublic
               ? privacyNow
-                ? "Makes the target public. It is not public now, so this asks before making it public."
-                : "Makes the target public. Its privacy is not known yet, so this asks before making it public."
-              : "Makes the target private. It is public now."
+                ? "Makes it public. Asks first."
+                : "Privacy not known. Makes it public. Asks first."
+              : "Public now. Makes it private."
           }
           button={
             <Button
@@ -133,7 +131,7 @@ export function OnAirActions() {
         <Action
           id={`${id}-adhoc`}
           reason={adHocReason}
-          hint="Set a title and description now, without a preset."
+          hint="Set a title and description now."
           button={
             <Button variant="outline" className="w-full" disabled={!!adHocReason} onClick={() => setAdHoc(true)}>
               <PenLine data-icon="inline-start" aria-hidden />
@@ -153,7 +151,7 @@ export function OnAirActions() {
         open={undoQuestion.open}
         onOpenChange={(open) => setUndoQuestion((q) => ({ ...q, open }))}
         title={undoQuestion.target.title}
-        detail="Undo puts back the privacy it had before the last change, which was public."
+        detail="Undo sets it back to public, as it was before the last change."
         onConfirm={() => d.undo(undoQuestion.undo)}
       />
     </Card>

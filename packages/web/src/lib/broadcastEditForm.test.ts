@@ -70,18 +70,18 @@ describe("editDiff", () => {
 describe("describeEditCost", () => {
   it("names the read the whole resource has to be re-sent from, and the write", () => {
     expect(describeEditCost({ title: "Harvest service" })).toBe(
-      "Costs 2 of the day's 10,000 quota units — read the broadcast, write it back whole.",
+      "Uses 2 of the day's 10,000 quota units.",
     );
   });
 
   it("puts the category in the broadcast write, and names the 51 the video fallback would add", () => {
     const text = describeEditCost({ category: "29" });
-    expect(text).toContain("Costs 2 of the day's 10,000 quota units");
-    expect(text).toContain("51 more");
+    expect(text).toContain("Uses 2 of the day's 10,000 quota units");
+    expect(text).toContain("53 at most");
   });
 
   it("adds 1 for a rebind", () => {
-    expect(describeEditCost({ streamId: "s2" })).toContain("Costs 2 of");
+    expect(describeEditCost({ streamId: "s2" })).toContain("Uses 2 of");
   });
 });
 
@@ -126,7 +126,7 @@ describe("saveBlocker", () => {
   it("refuses an empty title, and half a time rather than reading it as cleared", () => {
     expect(saveBlocker({ ...ok, diff: { title: "" }, form: form({ title: "  " }) })).toBe("A broadcast needs a title.");
     expect(saveBlocker({ ...ok, startStatus: "partial", diff: { title: "x" }, form: form({ title: "x" }) })).toBe(
-      "Finish the start: it needs a day and a time.",
+      "The start needs both a day and a time.",
     );
     expect(saveBlocker({ ...ok, endStatus: "partial", diff: { title: "x" }, form: form({ title: "x" }) })).toBe(
       "Finish the end time, or clear it.",

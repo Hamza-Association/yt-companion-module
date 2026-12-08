@@ -15,11 +15,11 @@ import { ConfirmDialog, CopyValue, Disclosure, InlineError, SectionCard } from "
 
 /** Spec 4.16.1, exact. */
 export const ENV_GUIDANCE =
-  "This connection is managed outside the app — set YT_CLIENT_ID, YT_CLIENT_SECRET and YT_REFRESH_TOKEN in the environment, or run the token script, then restart. See the operator guide.";
+  "Set outside the app, in YT_CLIENT_ID, YT_CLIENT_SECRET and YT_REFRESH_TOKEN. Change them and restart.";
 export const MANUAL_GUIDANCE =
-  "A connection saved here wins over YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN in the environment, which is ignored while one is saved. Disconnect first if the environment should win.";
+  "A connection saved here overrides YT_CLIENT_ID, YT_CLIENT_SECRET and YT_REFRESH_TOKEN. Disconnect to use those instead.";
 const NOT_BACK =
-  "The app has not come back after 15 seconds. Reload this page once it is running again.";
+  "The app hasn't restarted after 15 seconds. Reload this page when it is back.";
 
 type Phase = "browser" | "finishing" | "google" | "disconnecting" | "restarting";
 
@@ -65,7 +65,7 @@ export function ConnectionCard() {
   const view = status ? describeConnection(status) : null;
 
   return (
-    <SectionCard id="youtube-connection" description="The YouTube channel this app controls, and how it signs in.">
+    <SectionCard id="youtube-connection" description="The YouTube channel this app controls.">
       {!view ? (
         checking ? (
           <p className="flex items-center gap-2 text-muted-foreground">
@@ -73,7 +73,7 @@ export function ConnectionCard() {
           </p>
         ) : (
           <div className="flex flex-col items-start gap-2">
-            <InlineError>Could not read the connection. {readError}</InlineError>
+            <InlineError>Couldn't read the connection. {readError}</InlineError>
             <Button variant="outline" size="sm" onClick={() => void reread()}>
               <RefreshCw data-icon="inline-start" aria-hidden />
               Try again
@@ -342,7 +342,7 @@ function OwnClient({
           value={redirectUri}
           what="redirect URI"
           copiedMessage="Redirect URI copied"
-          handCopyMessage="Could not reach the clipboard — select the redirect URI above and copy it by hand"
+          handCopyMessage="Couldn't copy. Select the redirect URI above and copy it by hand"
         />
       </div>
       <div className="grid gap-1.5">

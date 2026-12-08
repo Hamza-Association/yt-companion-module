@@ -53,8 +53,8 @@ afterEach(() => {
 
 describe("compact rows", () => {
   const rows = [
-    entry({ id: "pinned", title: "Pinned one", reason: "Attached to the encoder's key with auto-start on." }),
-    entry({ id: "other", title: TITLE, reason: "Not attached to any ingestion key, so no encoder can feed it.", leftover: true }),
+    entry({ id: "pinned", title: "Pinned one", reason: "On “Main hall”, the encoder's key, with auto-start on. It starts when the encoder does." }),
+    entry({ id: "other", title: TITLE, reason: "No stream key, so no encoder can feed it.", leftover: true }),
   ];
 
   it("shows the reason on the target row only, and still gives every radio its reason", async () => {
@@ -68,7 +68,7 @@ describe("compact rows", () => {
     const other = await screen.findByRole("radio", { name: new RegExp(TITLE) });
     const reasonOf = (radio: HTMLElement) => document.getElementById(radio.getAttribute("aria-describedby")!.split(" ")[1])!;
     expect(reasonOf(other).className).toContain("sr-only");
-    expect(reasonOf(other).textContent).toBe("Not attached to any ingestion key, so no encoder can feed it.");
+    expect(reasonOf(other).textContent).toBe("No stream key, so no encoder can feed it.");
     const pinned = screen.getByRole("radio", { name: /Pinned one/ });
     expect(reasonOf(pinned).className).not.toContain("sr-only");
   });
@@ -108,7 +108,7 @@ describe("the conflict notice", () => {
   it("names the broadcasts by title, keeps the id quiet, and points at Broadcasts first", async () => {
     vi.spyOn(api.broadcasts, "list").mockResolvedValue(listing([entry({ id: "a", title: TITLE })]));
     const state = fakeState({
-      targetConflict: { code: "MULTIPLE_UPCOMING", message: "2 upcoming broadcasts exist.", ids: ["a", "b"] },
+      targetConflict: { code: "MULTIPLE_UPCOMING", message: "2 upcoming broadcasts. Edits go to “A”, which may not be the one you start. Delete the extra ones.", ids: ["a", "b"] },
     });
     render(
       <WithDashboard value={fakeDashboard({ state })}>

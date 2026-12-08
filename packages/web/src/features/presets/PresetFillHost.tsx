@@ -154,7 +154,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
             {fromCompanion && (
               <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                 <BellRing aria-hidden className="size-3.5" />
-                Asked for by a Companion key
+                From a Companion key
               </p>
             )}
             <DialogTitle className="font-normal">

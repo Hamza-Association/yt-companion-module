@@ -768,8 +768,7 @@ export function resolvePrepareInput(
     // which is the errand this whole feature exists to remove.
     throw new AppError(
       "INVALID_REQUEST",
-      "No ingestion key to bind — set one on the preset or as the app default. " +
-        "Preparing never creates a key, because OBS already holds one.",
+      "No stream key to use. Set one on the preset or in Settings.",
     );
   }
 

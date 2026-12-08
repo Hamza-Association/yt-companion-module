@@ -101,7 +101,7 @@ describe("the library's states", () => {
     vi.spyOn(api.presets, "list").mockRejectedValue(new Error("Could not reach the app."));
     show();
     expect(
-      await screen.findByText("Could not read the presets. Reload the page to try again — nothing has been lost."),
+      await screen.findByText("Couldn't read the presets. Reload the page. Nothing is lost."),
     ).toBeTruthy();
     expect(screen.queryByTestId("preset-skeleton")).toBeNull();
   });
@@ -112,8 +112,8 @@ describe("the library's states", () => {
     expect(within(row).getByText("صلاة العشاء")).toBeTruthy();
     expect(within(row).getByText("Unlisted")).toBeTruthy();
     expect(within(row).getByText("Education")).toBeTruthy();
-    expect(within(row).getByText(/this preset's own/)).toBeTruthy();
-    expect(within(row).getByText(/no default in Settings/)).toBeTruthy();
+    expect(within(row).getByText(/this preset's/)).toBeTruthy();
+    expect(within(row).getByText(/no default set/)).toBeTruthy();
     expect(screen.queryByTestId("preset-skeleton")).toBeNull();
   });
 
@@ -201,7 +201,7 @@ describe("Apply now", () => {
     withLibrary([preset()], fakeDashboard({ state: fakeState({ busy: true }) }));
     const button = screen.getByRole("button", { name: /^Apply now/ }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toMatch(/still being processed/);
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toMatch(/Busy with a change/);
   });
 
   const maghrib = preset({ id: "maghrib", title: "صلاة المغرب", slug: "Maghrib" });
@@ -313,6 +313,12 @@ describe("what Companion is given", () => {
     // Fill links are opened on phones, so they stay on the phones' address.
     fireEvent.click(screen.getByRole("button", { name: /^Companion setup/ }));
     expect((screen.getByLabelText("Fill link") as HTMLInputElement).value).toBe("https://masjid.tail1234.ts.net/fill?preset=isha");
+  });
+
+  it("leaves no empty hint under the address when it is not known where the address came from", () => {
+    withLibrary([preset()], fakeDashboard({ baseUrl: { url: "http://192.168.1.37:8080", source: null, companion: { url: "http://192.168.1.37:8080", source: null } } }));
+    const field = screen.getByLabelText("This app's address, for Companion and phones");
+    expect(field.getAttribute("aria-describedby")).toBeNull();
   });
 
   it("offers no fill link when no other machine can reach the app, and says what to do", () => {

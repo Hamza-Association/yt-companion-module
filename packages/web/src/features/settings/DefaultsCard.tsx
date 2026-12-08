@@ -57,7 +57,7 @@ export function DefaultsCard() {
   return (
     <SectionCard
       id="app-defaults"
-      description="Baseline used whenever a preset or ad-hoc update leaves category or stream binding blank."
+      description="Used when a preset or ad-hoc update leaves these blank."
     >
       <Field>
         <FieldLabel htmlFor={`${id}-category`}>Default category</FieldLabel>
@@ -78,7 +78,7 @@ export function DefaultsCard() {
             setCategoryDraft(null);
           }}
         >
-          <NativeSelectOption value="">— none (leave untouched) —</NativeSelectOption>
+          <NativeSelectOption value="">— none (don't change it) —</NativeSelectOption>
           {/* A saved category the list does not carry (not read yet, or retired) is still shown as saved. */}
           {!categoryKnown && saved.defaultCategory && (
             <NativeSelectOption value={saved.defaultCategory}>Category {saved.defaultCategory}</NativeSelectOption>
@@ -98,7 +98,7 @@ export function DefaultsCard() {
         onSave={(next) => save({ defaultStreamBoundId: next })}
       />
 
-      <p className="text-xs text-muted-foreground">The category saves when you leave the field; the stream binding asks first.</p>
+      <p className="text-xs text-muted-foreground">The category saves when you leave it. The stream key asks first.</p>
     </SectionCard>
   );
 }

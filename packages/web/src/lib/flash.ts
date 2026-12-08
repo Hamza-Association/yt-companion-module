@@ -20,7 +20,7 @@ export function flash(message: string, kind: FlashKind = "ok"): void {
  * system's own words on ("getaddrinfo ENOTFOUND …"), which mean nothing to the person at the desk.
  */
 export const NETWORK_SENTENCE =
-  "YouTube could not be reached — usually a network or firewall problem on this computer, not a sign-in one. Try again in a moment.";
+  "Can't reach YouTube. Usually a network or firewall problem, not a sign-in one. Try again in a moment.";
 
 /** The message a failed request carries, for a flash or an inline error. */
 export function messageOf(err: unknown): string {

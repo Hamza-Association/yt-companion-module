@@ -25,7 +25,7 @@ import { detectVars } from "../../lib/template.js";
 
 /** Spec 4.11, the warning for a key id no live stream on the channel carries. */
 export const STALE_KEY_WARNING =
-  "No live stream on this channel has that ID — the binding will fail when triggered. Pick one from the list or clear it.";
+  "This key isn't on the channel, so applying will fail. Pick one from the list or clear it.";
 
 /**
  * "New preset" and "Edit preset" (spec 4.11). Title first and focused; the button label, the
@@ -99,9 +99,8 @@ export function PresetEditor({
           <DialogHeader className="border-b px-6 pt-6 pb-4 pr-12">
             <DialogTitle className="text-base font-semibold">{preset ? "Edit preset" : "New preset"}</DialogTitle>
             <DialogDescription>
-              Write <Code>{"{name}"}</Code> where a value is asked for when the preset is applied, or{" "}
-              <Code>{"{name|default}"}</Code> to give it a default. Write <Code>{"{{"}</Code> and <Code>{"}}"}</Code> for
-              braces.
+              Use <Code>{"{name}"}</Code> for a value to fill in, or <Code>{"{name|default}"}</Code> to give it a
+              default. Use <Code>{"{{"}</Code> and <Code>{"}}"}</Code> for braces.
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 overflow-y-auto px-6 py-5">
@@ -127,11 +126,11 @@ export function PresetEditor({
                     dir="auto"
                     value={form.titleFallback}
                     onChange={field("titleFallback")}
-                    placeholder="Blank: the title's variables are required"
+                    placeholder="Blank: values are required"
                     aria-describedby={`${id}-title-fb-d`}
                   />
                   <FieldDescription id={`${id}-title-fb-d`} className="text-xs">
-                    Used whole if any title variable has no value. Blank means the variables are required.
+                    Used if a title value is missing.
                   </FieldDescription>
                 </Field>
               </div>
@@ -159,7 +158,7 @@ export function PresetEditor({
                     aria-describedby={`${id}-desc-fb-d`}
                   />
                   <FieldDescription id={`${id}-desc-fb-d`} className="text-xs">
-                    Used whole if any description variable has no value. Blank means the variables are required.
+                    Used if a description value is missing.
                   </FieldDescription>
                 </Field>
               </div>
@@ -219,7 +218,7 @@ export function PresetEditor({
                     </FieldDescription>
                   ) : (
                     <FieldDescription id={`${id}-stream-d`} className="text-xs">
-                      The ingestion key the broadcast is bound to when this preset is applied.
+                      The key the broadcast uses when this preset is applied.
                     </FieldDescription>
                   )}
                 </Field>
@@ -231,11 +230,11 @@ export function PresetEditor({
                   dir="auto"
                   value={form.slug}
                   onChange={field("slug")}
-                  placeholder="e.g. Anwar Al Sahih — blank uses the preset id"
+                  placeholder="e.g. Anwar Al Sahih"
                   aria-describedby={`${id}-slug-d`}
                 />
                 <FieldDescription id={`${id}-slug-d`} className="text-xs">
-                  Shown on the Companion button; blank uses the preset id. Avoids the Arabic title rendering as boxes.
+                  Shown on the Companion button, where Arabic can show as boxes. Blank uses the preset id.
                 </FieldDescription>
               </Field>
             </FieldGroup>
@@ -270,7 +269,7 @@ function VariableList({ id, text }: { id: string; text: string }) {
   }
   return (
     <FieldDescription id={id} className="text-xs">
-      {vars.length === 1 ? "Variable" : "Variables"}, asked for when applied:{" "}
+      To fill in:{" "}
       {vars.map((v, i) => (
         <span key={v.name}>
           <span className="font-medium text-foreground">

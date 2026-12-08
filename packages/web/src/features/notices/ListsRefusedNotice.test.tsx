@@ -17,7 +17,7 @@ describe("a refused read of the category and stream-key lists (#71)", () => {
         <Notices />
       </WithDashboard>,
     );
-    expect(screen.getByText("The app refused to read the category and stream-key lists")).toBeTruthy();
+    expect(screen.getByText("Couldn't read the category and stream key lists")).toBeTruthy();
     expect(screen.getByText(REFUSED)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Read them again" }));
     expect(value.rereadLists).toHaveBeenCalledOnce();

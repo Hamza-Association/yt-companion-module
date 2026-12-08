@@ -103,7 +103,7 @@ export function PeopleCard({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
             Remove <Bidi>{removing?.name ?? ""}</Bidi>?
           </>
         }
-        consequence="They are signed out everywhere immediately, and getting back in means a new invite."
+        consequence="They are signed out everywhere at once, and need a new invite to get back in."
         cancelLabel="Keep them"
         actionLabel="Remove"
         busyLabel="Removing…"
@@ -325,8 +325,7 @@ function Invites({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
       <div className="grid gap-1">
         <SubHeading id={`${id}-heading`}>Invites</SubHeading>
         <p className="text-muted-foreground">
-          Nothing is emailed. Create a link, then send it to that person however you normally would. It works once and expires
-          within a day.
+          Nothing is emailed. Create a link and send it yourself. It works once and expires within a day.
         </p>
       </div>
       <div className="flex flex-wrap items-end gap-2">
@@ -350,7 +349,7 @@ function Invites({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
             value={created.link}
             what="invite link"
             copiedMessage="Invite link copied"
-            handCopyMessage="Could not reach the clipboard — select the invite link above and copy it by hand"
+            handCopyMessage="Couldn't copy. Select the invite link above and copy it by hand"
           />
           <p className="text-sm">Copy this now — the link is not shown again. Losing it means creating another.</p>
           <Button variant="ghost" size="sm" className="-ml-2.5 w-fit" onClick={() => setCreated(null)}>

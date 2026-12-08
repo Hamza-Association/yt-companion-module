@@ -104,8 +104,8 @@ describe("a headless host with stored credentials", () => {
   it("offers the paste form, says a stored connection beats the environment, and still offers Disconnect", async () => {
     show();
     expect(await screen.findByLabelText("Refresh token")).toBeTruthy();
-    expect(screen.getByText(/wins over YT_CLIENT_ID \/ YT_CLIENT_SECRET \/ YT_REFRESH_TOKEN in the environment/)).toBeTruthy();
-    expect(screen.getByText(/Disconnect first if the environment should win\./)).toBeTruthy();
+    expect(screen.getByText(/overrides YT_CLIENT_ID, YT_CLIENT_SECRET and YT_REFRESH_TOKEN/)).toBeTruthy();
+    expect(screen.getByText(/Disconnect to use those instead\./)).toBeTruthy();
     expect(screen.getByRole("link", { name: /where do i get these/i }).getAttribute("href")).toBe("/guide");
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
     expect((screen.getByLabelText("Client secret") as HTMLInputElement).type).toBe("password");

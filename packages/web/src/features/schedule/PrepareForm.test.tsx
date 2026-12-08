@@ -100,7 +100,7 @@ describe("what may be created, and why not", () => {
     show({ state: fakeState({ liveEligibility: { mode: "riding", reason: null, message: null, checkedAt: null } }) });
     expect(screen.getAllByText(RIDING_REASON).length).toBeGreaterThan(0);
     // What to do instead is said once, in the opening: the Manage tab, and the Stream tab warning.
-    expect(screen.getByText(/Live Control Room, Manage tab, Schedule stream/)).toBeTruthy();
+    expect(screen.getByText(/Manage tab, Schedule stream/)).toBeTruthy();
     for (const control of [presetSelect(), titleInput(), privacySelect(), screen.getByRole("button", { name: /^Starts / })]) {
       expect((control as HTMLInputElement).disabled).toBe(true);
       expect(reasonOf(control)).toContain(RIDING_REASON);
@@ -134,7 +134,7 @@ describe("from a preset", () => {
     fireEvent.change(presetSelect(), { target: { value: "p1" } });
     expect(titleInput().readOnly).toBe(true);
     chooseStart();
-    expect(reasonOf(createButton())).toBe("Fill in topic and speaker — the preset needs them.");
+    expect(reasonOf(createButton())).toBe("Fill in topic and speaker.");
     fireEvent.change(screen.getByLabelText("topic"), { target: { value: "الصبر" } });
     fireEvent.change(screen.getByLabelText("speaker"), { target: { value: "الشيخ" } });
     expect(titleInput().value).toBe("خطبة الجمعة: الصبر — الشيخ");

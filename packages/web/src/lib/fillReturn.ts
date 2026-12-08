@@ -19,7 +19,7 @@ import {
 export const ADDRESS_TIMEOUT_MS = 3000;
 
 /** Why the page stayed when it needed the saved address and could not get it. */
-export const ADDRESS_UNREADABLE = `The fill page could not read the saved Companion address, so it did not return there. Press the button again, or check ${COMPANION_ADDRESS_HELP}.`;
+export const ADDRESS_UNREADABLE = `Couldn't read the saved Companion address, so it didn't return there. Press the button again, or check ${COMPANION_ADDRESS_HELP}.`;
 
 /**
  * Why the page stayed when the link named some other address that is not local, and the saved
@@ -27,7 +27,7 @@ export const ADDRESS_UNREADABLE = `The fill page could not read the saved Compan
  * the page does not send anyone to the Companion address setting over it.
  */
 export const NOT_LOCAL_UNREADABLE =
-  "It is not a local address, and the saved Companion address could not be read to check it against, so the fill page did not go there. Press the button again.";
+  "It is not a local address, and the saved Companion address couldn't be read to check it. Press the button again.";
 
 /** What the page is returning to: "Companion" for Companion's own address, else the host. */
 export function returnLabel(verdict: Extract<FillRedirectVerdict, { ok: true }>): string {

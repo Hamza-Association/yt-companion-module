@@ -32,6 +32,12 @@ export function decidedUndo(state: DashboardState | null): DecidedUndo {
   return { targetId: state?.status.broadcastId ?? null, undoAt: state?.undo?.capturedAt ?? null };
 }
 
+/**
+ * Beside a control that is off because there is no broadcast. The mode is not known here, so it
+ * names both ways out: Schedule refuses to prepare while riding along, and going live still works.
+ */
+export const NO_BROADCAST_HINT = "No broadcast. Prepare one on Schedule, or go live.";
+
 /** Said, with nothing sent, when a write has no broadcast to go to. */
 export const NO_BROADCAST = "There is no broadcast to change — prepare one on Schedule, or go live. Nothing was sent.";
 

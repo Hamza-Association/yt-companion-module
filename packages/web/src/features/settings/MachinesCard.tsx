@@ -37,7 +37,7 @@ export function MachinesCard() {
   return (
     <SectionCard
       id="machines"
-      description="Companion runs unattended, so it signs in with a key instead of a password. A key can run the show and nothing else — it can never manage people or the YouTube connection."
+      description="Companion signs in with a key, not a password. A key can run the show, but can't manage people or the YouTube connection."
     >
       <KeyRequirement />
       <Separator />
@@ -65,7 +65,7 @@ function KeyRequirement() {
       flash(
         enforcing
           ? "A key is now required on every Companion connection"
-          : "Key requirement off — connections without a key are accepted again",
+          : "Key requirement off. Connections without a key work again.",
       );
     } catch (err) {
       flash(messageOf(err), "err");
@@ -144,7 +144,7 @@ function KeyRequirement() {
           </Button>
         )}
         <p id={`${id}-note`} className="text-xs text-muted-foreground">
-          {g.enforcing ? "Turning this off accepts keyless connections again, at once." : "Takes effect on the next connection. No restart."}
+          {g.enforcing ? "Turning this off lets keyless connections in again, at once." : "Applies from the next connection."}
         </p>
       </div>
 
@@ -272,7 +272,7 @@ function Keys() {
             </Button>
           </div>
           <FieldDescription id={`${id}-why`}>
-            {problem && name !== "" ? problem : "Name the machine the key goes into, so it can be revoked with confidence later."}
+            {problem && name !== "" ? problem : "Name the machine, so you can revoke its key later."}
           </FieldDescription>
         </Field>
       </form>
@@ -286,7 +286,7 @@ function Keys() {
             value={created.token}
             what="key"
             copiedMessage="Key copied"
-            handCopyMessage="Could not reach the clipboard — select the key above and copy it by hand"
+            handCopyMessage="Couldn't copy. Select the key above and copy it by hand"
           />
           <p className="text-sm">
             Copy this now — the key is not shown again. Paste it into <Bidi>{created.name}</Bidi>’s Companion module settings. Losing it

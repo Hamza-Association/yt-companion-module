@@ -82,11 +82,11 @@ describe("fillStepView", () => {
     const blank = fillStepView(p, {});
     expect(byName(blank, "speaker").source).toBe("default");
     expect(byName(blank, "speaker").note).toBe(
-      `Blank, so it uses the default “${isolate("the imam")}”. The title uses the fallback text until every value in it is filled.`,
+      `Blank, so it uses the default “${isolate("the imam")}”. The title uses the fallback text until every value is filled.`,
     );
     const typed = fillStepView(p, { speaker: "Yusuf" });
     expect(byName(typed, "speaker").note).toBe(
-      "Uses what you typed. The title uses the fallback text until every value in it is filled.",
+      "Uses what you typed. The title uses the fallback text until every value is filled.",
     );
     const complete = fillStepView(p, { speaker: "Yusuf", topic: "Patience" });
     expect(byName(complete, "speaker").note).toBe("Uses what you typed.");
@@ -165,6 +165,6 @@ describe("missingWarning", () => {
 describe("the note", () => {
   it("no longer speaks of a greyed default", () => {
     expect(FILL_NOTE).not.toMatch(/grey/i);
-    expect(FILL_NOTE).toMatch(/^Fill the variables, then apply\./);
+    expect(FILL_NOTE).toMatch(/^A blank box uses the example shown in it\./);
   });
 });

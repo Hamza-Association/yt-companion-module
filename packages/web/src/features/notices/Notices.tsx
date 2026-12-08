@@ -81,7 +81,7 @@ function LostAppNotice() {
   const now = useNow(10_000);
   const headline = livenessHeadline(liveness);
   const wasDown = useRef(false);
-  useAnnouncement(headline ? `${headline}. What is shown may be out of date.` : null, "assertive");
+  useAnnouncement(headline ? `${headline}. This page may be out of date.` : null, "assertive");
   const [recovered, setRecovered] = useState<string | null>(null);
   useEffect(() => {
     if (headline) wasDown.current = true;
@@ -98,14 +98,8 @@ function LostAppNotice() {
       <AlertTitle>{headline}</AlertTitle>
       <AlertDescription className="grid gap-1.5 text-foreground/80">
         <p>{lastReceivedLine(liveness, now)}</p>
-        <p>
-          Everything shown here — what is on air, “If OBS starts” and the target — may be out of date.
-          Companion keys may be affected too, because Companion talks to the same app.
-        </p>
-        <p className="text-muted-foreground">
-          The dashboard keeps trying to reconnect on its own. Actions still go through if the app
-          answers; their result comes from its answer.
-        </p>
+        <p>What this page and the Companion keys show may be out of date.</p>
+        <p className="text-muted-foreground">Reconnecting on its own.</p>
       </AlertDescription>
     </Alert>
   );
@@ -131,8 +125,8 @@ function NothingWillAirNotice({ state }: { state: DashboardState }) {
           ))}
         </ul>
         <p>
-          Prepare a broadcast in this app, or press the prepare-and-go key on the Stream Deck. Opening
-          YouTube Studio is not the fix: its Stream tab puts last week's title and visibility on the key.
+          Prepare a broadcast here, or press prepare-and-go on the Stream Deck. Don't open Studio's
+          Stream tab: it puts last week's title and privacy on the key.
         </p>
         <div className="pt-1">
           <Button asChild size="sm" variant="secondary">
@@ -254,7 +248,7 @@ function UpdateNotice() {
           <AlertDialogHeader>
             <AlertDialogTitle>Install the update and restart now?</AlertDialogTitle>
             <AlertDialogDescription>
-              Companion loses its connection for a few seconds — do not do this mid-stream.
+              Companion disconnects for a few seconds. Don't do this during a stream.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -272,7 +266,7 @@ function UpdateNotice() {
 function ConnectionLostNotice() {
   const { admin, setup, refreshFromYouTube } = useDashboard();
   const [waiting, setWaiting] = useState(false);
-  useAnnouncement("YouTube connection lost. The saved sign-in stopped working.", "assertive");
+  useAnnouncement("YouTube connection lost. The sign-in stopped working.", "assertive");
   const mode = setup ? describeConnection(setup).mode : null;
 
   const reconnect = async () => {
@@ -304,8 +298,8 @@ function ConnectionLostNotice() {
       <AlertDescription className="grid gap-2">
         <p>
           {admin
-            ? "The saved sign-in stopped working. Reconnect to resume actions and status."
-            : "The saved sign-in stopped working. An admin has to reconnect the channel before actions and status resume."}
+            ? "The sign-in stopped working. Reconnect to carry on."
+            : "The sign-in stopped working. Ask an admin to reconnect."}
         </p>
         {admin && (
           <div>
@@ -338,7 +332,7 @@ function OfflineNotice() {
     const next = await refreshFromYouTube({ quiet: true });
     setTesting(false);
     if (next && next.health !== "offline") flash("Reached YouTube — connection restored");
-    else flash("Still can't reach YouTube. Work through the firewall steps below.", "err");
+    else flash("Still can't reach YouTube. Try the firewall steps below.", "err");
   };
 
   return (
@@ -388,7 +382,7 @@ function CommandLine({ command }: { command: string }) {
             flash("Command copied");
             setTimeout(() => setCopied(false), 2500);
           } else {
-            flash("Could not reach the clipboard — select the command and copy it by hand", "err");
+            flash("Couldn't copy. Select the command and copy it by hand.", "err");
           }
         }}
       >
@@ -425,7 +419,7 @@ function TargetConflictNotice({ conflict }: { conflict: NonNullable<DashboardSta
         <p className="font-medium text-foreground">{deletesRefused ? STRAYS_IN_STUDIO : term.remedy}</p>
         {involved.length > 0 && (
           <div className="grid gap-1">
-            <p className="text-muted-foreground">Broadcasts involved:</p>
+            <p className="text-muted-foreground">Broadcasts:</p>
             <ul className="grid gap-0.5">
               {involved.map((b) => (
                 <li key={b.id} className="flex flex-wrap items-baseline gap-x-2">
@@ -487,13 +481,13 @@ function RidingNotice({ state }: { state: DashboardState }) {
  */
 function ListsRefusedNotice({ message }: { message: string }) {
   const { rereadLists } = useDashboard();
-  useAnnouncement("The app refused to read the category and stream-key lists.", "polite");
+  useAnnouncement("Couldn't read the category and stream key lists.", "polite");
   return (
     <Alert variant="warning" role={undefined}>
       <ShieldAlert aria-hidden />
-      <AlertTitle>The app refused to read the category and stream-key lists</AlertTitle>
+      <AlertTitle>Couldn't read the category and stream key lists</AlertTitle>
       <AlertDescription className="grid gap-2">
-        <p>Their menus stay empty until this is fixed. The app said:</p>
+        <p>Those menus stay empty until this is fixed. The app said:</p>
         <p className="rounded-md bg-muted px-3 py-2 text-foreground">{message}</p>
         <div>
           <Button size="sm" variant="outline" onClick={rereadLists}>

@@ -48,14 +48,14 @@ describe("isoToLocalInput", () => {
 describe("describePrepareCost", () => {
   it("names the two calls a preparation always costs, at 1 unit each", () => {
     expect(describePrepareCost(false)).toBe(
-      "Costs 2 of the day's 10,000 quota units — create and bind.",
+      "Uses 2 of the day's 10,000 quota units.",
     );
   });
 
   it("sets the category at create, and names the 51 the video fallback would add", () => {
     const text = describePrepareCost(true);
-    expect(text).toContain("Costs 2 of the day's 10,000 quota units");
-    expect(text).toContain("51 more");
+    expect(text).toContain("Uses 2 of the day's 10,000 quota units");
+    expect(text).toContain("53 at most");
   });
 });
 
@@ -157,9 +157,9 @@ describe("openingText", () => {
     expect(openingText({ apiKnown: true, apiEnabled: false, riding: false })).toBe(OPENING.paused);
     expect(openingText({ apiKnown: true, apiEnabled: true, riding: false })).toBe(OPENING.ready);
     expect(OPENING.riding).toBe(
-      "YouTube will not let this channel create broadcasts, so there is nothing to prepare here. Schedule it in YouTube Studio (Live Control Room, Manage tab, Schedule stream), with the privacy you want, and this app will follow it. Opening Studio's Stream tab creates a public broadcast on the encoder's key; make it private or delete it afterwards in YouTube Studio under Content.",
+      "YouTube won't let this channel create broadcasts, so you can't prepare one here. Schedule it in YouTube Studio (Live Control Room, Manage tab, Schedule stream) with the privacy you want. Opening Studio's Stream tab creates a public broadcast on the encoder's key; make it private or delete it afterwards in YouTube Studio under Content.",
     );
-    expect(OPENING.paused).toBe("The YouTube API is paused. Resume it to create a broadcast.");
+    expect(OPENING.paused).toBe("The YouTube API is paused. Turn it on to create a broadcast.");
   });
 });
 
@@ -193,17 +193,17 @@ describe("createBlocker: Create is available only when every condition holds", (
   it("names the required variables still blank", () => {
     const p = preset({ title: "{topic} — {speaker}" });
     expect(createBlocker({ ...ready, draft: draft({ presetId: p.id, startsAt: "2026-09-04T19:00" }), preset: p })).toBe(
-      "Fill in topic and speaker — the preset needs them.",
+      "Fill in topic and speaker.",
     );
     const one = preset();
     expect(createBlocker({ ...ready, draft: draft({ presetId: one.id, startsAt: "2026-09-04T19:00" }), preset: one })).toBe(
-      "Fill in topic — the preset needs it.",
+      "Fill in topic.",
     );
   });
 
   it("refuses half a start time rather than reading it as none", () => {
     expect(createBlocker({ ...ready, startStatus: "partial", draft: { ...oneOff, startsAt: "" }, preset: null })).toBe(
-      "Finish the start: it needs a day and a time.",
+      "The start needs both a day and a time.",
     );
   });
 });
@@ -270,13 +270,13 @@ describe("describeRetire", () => {
 
   it("says the broadcasts filling the channel were not made here when nothing qualified", () => {
     expect(describeRetire({ retired: [], aired: [], gone: [], failed: [], quotaUnits: 1 })).toBe(NOTHING_OLD_ENOUGH);
-    expect(NOTHING_OLD_ENOUGH).toContain("Nothing here was old enough to remove.");
-    expect(NOTHING_OLD_ENOUGH).toContain("were not made by this app");
+    expect(NOTHING_OLD_ENOUGH).toContain("Nothing was old enough to remove.");
+    expect(NOTHING_OLD_ENOUGH).toContain("This app didn't make the broadcasts filling the channel");
   });
 
   it("counts what it removed and invites the press again", () => {
     expect(describeRetire({ retired: [record("a")], aired: [], gone: [], failed: [], quotaUnits: 2 })).toBe(
-      "Removed 1 old broadcast this app made and nobody used. Try creating again.",
+      "Removed 1 unused old broadcast. Try creating again.",
     );
     expect(
       describeRetire({
@@ -287,7 +287,7 @@ describe("describeRetire", () => {
         quotaUnits: 4,
       }),
     ).toBe(
-      "Removed 2 old broadcasts this app made and nobody used. Could not remove “⁨درس⁩”: Forbidden. Try creating again.",
+      "Removed 2 unused old broadcasts. Could not remove “⁨درس⁩”: Forbidden. Try creating again.",
     );
   });
 });

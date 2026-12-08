@@ -16,7 +16,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import type { PrivacyStatus } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
-import { decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
+import { NO_BROADCAST_HINT, decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
 import { isStaleBinding, streamOptionLabel } from "../../lib/streamBinding.js";
 import { ConfirmPublic } from "./ConfirmPublic.js";
 import { makesPublic } from "../../lib/presetLibrary.js";
@@ -152,7 +152,7 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               </Field>
             </div>
             <Field data-invalid={stream === INHERIT && staleDefault ? true : undefined}>
-              <FieldLabel htmlFor={`${id}-stream`}>Stream binding</FieldLabel>
+              <FieldLabel htmlFor={`${id}-stream`}>Stream key</FieldLabel>
               <NativeSelect
                 id={`${id}-stream`}
                 value={stream}
@@ -171,15 +171,15 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               </NativeSelect>
               {staleDefault && (
                 <FieldDescription id={`${id}-stale`} className="text-destructive">
-                  The default key (id {defaultStreamId}) is not one of this channel's live streams. Pick one here, or fix
-                  the default in Settings.
+                  The default key (id {defaultStreamId}) isn't on this channel. Pick one here, or fix the default in
+                  Settings.
                 </FieldDescription>
               )}
             </Field>
           </FieldGroup>
           {noBroadcast && (
             <p id={`${id}-no-broadcast`} className="text-sm text-muted-foreground">
-              No broadcast to update — prepare one on Schedule, or go live. Nothing will be pushed.
+              {NO_BROADCAST_HINT} Nothing will be sent.
             </p>
           )}
           <DialogFooter>

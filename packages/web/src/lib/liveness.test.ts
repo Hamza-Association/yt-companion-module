@@ -60,12 +60,12 @@ describe("what the operator is told", () => {
 
   it("states when the state was last received, as a time and an age", () => {
     const line = lastReceivedLine({ kind: "stale", receivedAt: now - 3 * 60_000 }, now);
-    expect(line).toMatch(/last received at \d{2}:\d{2}:\d{2}/);
+    expect(line).toMatch(/Last received at \d{2}:\d{2}:\d{2}/);
     expect(line).toMatch(/3 minutes ago/);
   });
 
   it("says plainly when nothing has ever been received", () => {
-    expect(lastReceivedLine({ kind: "lost", receivedAt: null }, now)).toMatch(/Nothing has been received/);
+    expect(lastReceivedLine({ kind: "lost", receivedAt: null }, now)).toMatch(/Nothing received/);
   });
 
   it("words ages the way people say them", () => {

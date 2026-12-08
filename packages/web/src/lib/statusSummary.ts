@@ -58,10 +58,9 @@ export function nothingWillAirUrgent(state: DashboardState | null, now: number):
 }
 
 export const TRIGGER_SENTENCE: Record<GoLiveTrigger, string> = {
-  "video-arriving":
-    "OBS is already streaming: YouTube is receiving video on the key, with no broadcast to put it on.",
-  "prepared-soon": "The broadcast you prepared is due within 30 minutes, or its start has passed.",
-  "title-waiting": "A title is waiting to land on the broadcast that goes live.",
+  "video-arriving": "OBS is already streaming, with no broadcast to put it on.",
+  "prepared-soon": "Your prepared broadcast is due within 30 minutes, or is late.",
+  "title-waiting": "A title is waiting for the broadcast that goes live.",
 };
 
 /** "Will air · 2 not made here": the air label, plus the count of Studio leftovers on the key. */

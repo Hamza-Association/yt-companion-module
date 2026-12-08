@@ -104,7 +104,7 @@ export function PresetRow({
             term="Stream key"
             value={stream.value}
             note={stream.note}
-            warning={stream.stale ? "No live stream on this channel has that ID — the binding will fail when applied." : null}
+            warning={stream.stale ? "This key isn't on the channel, so applying will fail." : null}
           />
         </dl>
 

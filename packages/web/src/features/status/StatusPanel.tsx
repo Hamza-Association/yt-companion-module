@@ -32,13 +32,13 @@ export function StatusPanel({ className }: { className?: string }) {
     <div className={cn("flex flex-col gap-5 text-sm", className)}>
       {stale && (
         <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-foreground">
-          Last known values{asOf != null ? `, ${asOfLabel(asOf)}` : ""} — the app has not confirmed them recently.
+          Last known values{asOf != null ? `, ${asOfLabel(asOf)}` : ""}. Not confirmed recently.
         </p>
       )}
       {d.state ? (
         <Readouts state={d.state} asOf={asOf} airAt={airAsOf(d.state, d.liveness)} />
       ) : (
-        <p className="text-muted-foreground">Awaiting first refresh…</p>
+        <p className="text-muted-foreground">Not read yet…</p>
       )}
       <Separator />
       <Controls />
@@ -83,7 +83,7 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
             <ToneIcon {...AIR_LOOK.unknown} />
             Not known
           </p>
-          <p className="mt-1 text-muted-foreground">The app has not worked out what would air yet.</p>
+          <p className="mt-1 text-muted-foreground">Not worked out yet.</p>
         </Readout>
       )}
       {air && (
@@ -197,7 +197,7 @@ function Controls() {
             YouTube API <span className="font-normal text-muted-foreground">· {on ? "Live" : "Paused"}</span>
           </label>
           <p id={noteId} className="text-muted-foreground">
-            {on ? "Actions and background polling active" : "No calls sent — quota untouched"}
+            {on ? "Sending actions and reading status" : "Paused. Nothing is sent to YouTube."}
           </p>
         </div>
         <Switch
@@ -222,12 +222,12 @@ function Controls() {
           {d.refreshing ? "Refreshing…" : ACTION_GLOSSARY.refreshState.label}
         </Button>
         <p id={`${noteId}-refresh`} className="text-xs text-muted-foreground">
-          {on ? "Re-fetch the current title, status and privacy live from YouTube" : "Enable the YouTube API to refresh"}
+          {on ? "Reads the title, status and privacy again" : "Turn the YouTube API on to refresh"}
         </p>
         <p className="text-xs text-muted-foreground">
           {d.state?.lastRefreshedAt
-            ? `Cache updated ${clockTime(Date.parse(d.state.lastRefreshedAt))}`
-            : "Awaiting first refresh…"}
+            ? `Last read ${clockTime(Date.parse(d.state.lastRefreshedAt))}`
+            : "Not read yet…"}
         </p>
       </div>
     </div>

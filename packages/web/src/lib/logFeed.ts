@@ -48,8 +48,8 @@ export function feedState(s: { read: boolean; error: boolean; entries: LogEntry[
 
 export const FEED_TEXT: Record<Exclude<FeedState, "list">, string> = {
   "first-read": "Reading the activity feed…",
-  failed: "Couldn’t reach the activity feed. It’ll reappear once the connection is back.",
-  empty: "Nothing yet. Auth, network, quota and action events will show up here.",
+  failed: "Couldn’t reach the activity feed. It comes back with the connection.",
+  empty: "Nothing yet.",
   "filtered-empty": "No events in this category.",
 };
 

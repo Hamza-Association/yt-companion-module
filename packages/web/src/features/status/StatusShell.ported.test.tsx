@@ -173,13 +173,13 @@ describe("notices (ported from SessionNotice, RidingModeNotice and the reconnect
 
   it("shows Connection lost only on an auth error: Reconnect for an admin, who can fix it for a user", () => {
     show(<Notices />, fakeDashboard({ state: panelState({ health: "offline" }) }));
-    expect(onScreen(/The saved sign-in stopped working/)).toHaveLength(0);
+    expect(onScreen(/The sign-in stopped working/)).toHaveLength(0);
     cleanup();
     show(<Notices />, fakeDashboard({ state: panelState({ health: "auth_error" }) }));
-    expect(onScreen(/Reconnect to resume actions and status/)).toHaveLength(1);
+    expect(onScreen(/Reconnect to carry on/)).toHaveLength(1);
     cleanup();
     show(<Notices />, fakeDashboard({ state: panelState({ health: "auth_error" }), admin: false }));
-    expect(onScreen(/An admin has to reconnect the channel/)).toHaveLength(1);
+    expect(onScreen(/Ask an admin to reconnect/)).toHaveLength(1);
     expect(screen.queryByRole("button", { name: /Reconnect/ })).toBeNull();
   });
 });
@@ -208,7 +208,7 @@ describe("Ad-hoc update (ported from AdHocModal)", () => {
     show(<OnAirActions />, fakeDashboard({ state: status({ noTarget: true }) }));
     const none = screen.getByRole("button", { name: /Ad-hoc update/ });
     expect(none.hasAttribute("disabled")).toBe(true);
-    expect(document.getElementById(none.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/No broadcast to update/);
+    expect(document.getElementById(none.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/No broadcast\. Prepare one on Schedule, or go live/);
   });
 });
 

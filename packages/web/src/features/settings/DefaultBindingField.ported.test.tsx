@@ -19,12 +19,12 @@ afterEach(() => {
 });
 
 const show = (saved: string | null) => render(<DefaultBindingField saved={saved} streams={streams} onSave={onSave} />);
-const field = () => screen.getByLabelText("Default stream binding") as HTMLInputElement;
+const field = () => screen.getByLabelText("Default stream key") as HTMLInputElement;
 const typeAndLeave = (next: string) => {
   fireEvent.change(field(), { target: { value: next } });
   fireEvent.blur(field());
 };
-const question = () => screen.queryByRole("alertdialog", { name: "Change the default stream binding?" });
+const question = () => screen.queryByRole("alertdialog", { name: "Change the default stream key?" });
 
 describe("the default binding (ported)", () => {
   it("saves nothing and asks nothing when the value is left alone", () => {
@@ -70,7 +70,7 @@ describe("the default binding (ported)", () => {
     show("a");
     typeAndLeave("");
     expect(question()!.textContent).toMatch(/To\s*not set/);
-    expect(screen.getByText(/Clearing it leaves presets and ad-hoc updates with no binding/)).toBeTruthy();
+    expect(screen.getByText(/Clearing it leaves presets and ad-hoc updates with no key/)).toBeTruthy();
     cleanup();
     show(null);
     typeAndLeave("a");

@@ -54,7 +54,7 @@ export function describeUpdate(
     const pct = typeof update.percent === "number" ? ` (${update.percent}%)` : "";
     return {
       title: `Update ${formatVersion(update.version)} downloading`,
-      note: `Downloading in the background${pct}. Nothing restarts until you say so.`,
+      note: `Downloading${pct}. Nothing restarts until you say so.`,
       installable: false,
       retryable: false,
     };
@@ -62,7 +62,7 @@ export function describeUpdate(
   if (update.status === "downloaded") {
     return {
       title: `Update ${formatVersion(update.version)} ready to install`,
-      note: "Installing restarts the app — Companion drops for a few seconds. Do this off air.",
+      note: "Installing restarts the app, and Companion disconnects for a few seconds. Do it off air.",
       installable: true,
       retryable: false,
     };
@@ -70,7 +70,7 @@ export function describeUpdate(
   if (update.status === "error" && update.version) {
     return {
       title: `Update ${formatVersion(update.version)} couldn't download`,
-      note: "The download failed — you're still on the current version. Retry when you're ready.",
+      note: "The download failed. You're still on the current version.",
       installable: false,
       retryable: true,
     };
@@ -105,7 +105,7 @@ export function checkOutcome(result: { update: UpdateState; checked: boolean }):
     return { message: `Update ${formatVersion(update.version)} found — downloading in the background`, ok: true };
   }
   if (update.status === "error") {
-    return { message: "Could not check for updates. You are still on the current version; try again later.", ok: false };
+    return { message: "Couldn't check for updates. Try again later.", ok: false };
   }
   return { message: "You're up to date", ok: true };
 }

@@ -108,7 +108,7 @@ describe("nothing that writes is offered while no broadcast is known", () => {
     show(<OnAirActions />, fakeDashboard({ state: state() }));
     const toggle = screen.getByRole("button", { name: "Toggle privacy" }) as HTMLButtonElement;
     expect(toggle.disabled).toBe(true);
-    expect(reasonOf(toggle)).toMatch(/No broadcast/);
+    expect(reasonOf(toggle)).toMatch(/No broadcast\. Prepare one on Schedule, or go live/);
     const adHoc = screen.getByRole("button", { name: /Ad-hoc update/ }) as HTMLButtonElement;
     expect(adHoc.disabled).toBe(true);
   });
@@ -120,7 +120,7 @@ describe("nothing that writes is offered while no broadcast is known", () => {
     show(<PresetsPage />, fakeDashboard({ state: unread() }));
     const apply = screen.getByRole("button", { name: /^Apply now/ }) as HTMLButtonElement;
     expect(apply.disabled).toBe(true);
-    expect(reasonOf(apply)).toMatch(/No broadcast/);
+    expect(reasonOf(apply)).toMatch(/No broadcast\. Prepare one on Schedule, or go live/);
   });
 
   it("the open Ad-hoc dialog stops offering Push once the target goes away", () => {
@@ -135,6 +135,6 @@ describe("nothing that writes is offered while no broadcast is known", () => {
     );
     const push = screen.getByRole("button", { name: "Push update" }) as HTMLButtonElement;
     expect(push.disabled).toBe(true);
-    expect(reasonOf(push)).toMatch(/No broadcast/);
+    expect(reasonOf(push)).toMatch(/No broadcast\. Prepare one on Schedule, or go live/);
   });
 });

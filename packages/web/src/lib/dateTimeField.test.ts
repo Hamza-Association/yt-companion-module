@@ -97,11 +97,11 @@ describe("timeZoneHint", () => {
     // "Your own clock" told the operator whose clock but never which one. On a hosted install
     // the browser and the server are not in the same place, and the difference is a service
     // scheduled hours out.
-    expect(timeZoneHint("Europe/London")).toBe("Your own clock — Europe/London.");
+    expect(timeZoneHint("Europe/London")).toBe("Your time zone: Europe/London.");
   });
 
   it("falls back to the promise alone where the browser will not name a zone", () => {
-    expect(timeZoneHint(undefined)).toBe("Your own clock.");
+    expect(timeZoneHint(undefined)).toBe("Your local time.");
   });
 });
 
@@ -148,11 +148,11 @@ describe("dateTimeHint", () => {
 
   it("names the clock while nothing is wrong", () => {
     expect(dateTimeHint({ day: new Date(2026, 8, 5), timeText: "19:00", now, zone, subject: "start" })).toEqual({
-      text: "Your own clock — Europe/Istanbul.",
+      text: "Your time zone: Europe/Istanbul.",
       tone: "muted",
     });
     expect(dateTimeHint({ day: null, timeText: "", now, zone, subject: "start" }).text).toBe(
-      "Your own clock — Europe/Istanbul.",
+      "Your time zone: Europe/Istanbul.",
     );
   });
 
@@ -176,7 +176,7 @@ describe("dateTimeHint", () => {
 
   it("explains the format when the typed time cannot be read", () => {
     expect(dateTimeHint({ day, timeText: "half seven", now, zone, subject: "start" })).toEqual({
-      text: "Type the time as hours and minutes on a 24-hour clock, for example 19:30.",
+      text: "Type a 24-hour time, like 19:30.",
       tone: "invalid",
     });
   });

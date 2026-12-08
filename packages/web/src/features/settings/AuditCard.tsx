@@ -57,7 +57,7 @@ export function AuditCard() {
   return (
     <SectionCard
       id="audit-log"
-      description="Who did what, kept on disk for 90 days. Separate from Activity, which is a live feed and starts fresh whenever the server restarts."
+      description="Who did what, kept for 90 days. Activity, unlike this, clears when the server restarts."
       action={
         <Button variant="outline" size="sm" disabled={reading} onClick={() => void read(filter)}>
           {reading ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" aria-hidden />}

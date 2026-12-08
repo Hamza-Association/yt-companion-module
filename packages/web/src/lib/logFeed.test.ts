@@ -89,8 +89,8 @@ describe("feedState", () => {
 
   it("uses the spec's words for each", () => {
     expect(FEED_TEXT["first-read"]).toBe("Reading the activity feed…");
-    expect(FEED_TEXT.failed).toBe("Couldn’t reach the activity feed. It’ll reappear once the connection is back.");
-    expect(FEED_TEXT.empty).toBe("Nothing yet. Auth, network, quota and action events will show up here.");
+    expect(FEED_TEXT.failed).toBe("Couldn’t reach the activity feed. It comes back with the connection.");
+    expect(FEED_TEXT.empty).toBe("Nothing yet.");
     expect(FEED_TEXT["filtered-empty"]).toBe("No events in this category.");
   });
 });

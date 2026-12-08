@@ -134,7 +134,7 @@ export function RowActions({
         ))}
       {fallback && (
         <p className="basis-full text-sm text-destructive">
-          Could not reach the clipboard — here is the link, copy it by hand:{" "}
+          Couldn't copy. Select the link and copy it by hand:{" "}
           <span className="font-mono text-foreground select-all">{fallback}</span>
         </p>
       )}

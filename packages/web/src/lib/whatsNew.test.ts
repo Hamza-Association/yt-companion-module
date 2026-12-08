@@ -37,7 +37,7 @@ describe("checkOutcome (spec 4.17's four outcomes)", () => {
   it("says a failed check in a sentence, never a status code", () => {
     const r = checkOutcome({ checked: true, update: { status: "error", error: "ENOTFOUND" } });
     expect(r.ok).toBe(false);
-    expect(r.message).toMatch(/Could not check for updates/);
+    expect(r.message).toMatch(/Couldn't check for updates/);
   });
 });
 

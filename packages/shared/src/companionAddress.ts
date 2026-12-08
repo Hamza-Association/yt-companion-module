@@ -54,7 +54,7 @@ export function parseCompanionAddress(raw: string | null | undefined): Companion
   if (url.pathname !== "/" || /[?#]/.test(stripped)) {
     return {
       ok: false,
-      reason: `Give only the address — scheme, host and port, like ${EXAMPLE_ADDRESS} — without a path, query or fragment.`,
+      reason: `Give only the address, like ${EXAMPLE_ADDRESS}, without a path, query or fragment.`,
     };
   }
   return { ok: true, value: url.origin };
@@ -136,13 +136,13 @@ export function checkFillRedirect(raw: string, ctx: FillRedirectContext): FillRe
   const saved = parsedSaved.ok ? parsedSaved.value : null;
   const refuse = (reason: string): FillRedirectVerdict => ({ ok: false, target: raw, reason });
   const notAllowed = saved
-    ? `It is not the saved Companion address or a local address, so the fill page will not go there. To allow it, an admin can save it as the Companion address: see ${COMPANION_ADDRESS_HELP}.`
-    : `No Companion address is saved and this is not a local address, so the fill page will not go there. An admin can set one: see ${COMPANION_ADDRESS_HELP}.`;
+    ? `It is not the saved Companion address or a local address. To allow it, an admin can save it in ${COMPANION_ADDRESS_HELP}.`
+    : `No Companion address is saved, and this is not a local address. An admin can set one in ${COMPANION_ADDRESS_HELP}.`;
 
   if (isCompanionShorthand(raw)) {
     if (!saved) {
       return refuse(
-        `The link asks to return to Companion, but no Companion address is saved. An admin can set one: see ${COMPANION_ADDRESS_HELP}.`,
+        `The link asks to return to Companion, but no Companion address is saved. An admin can set one in ${COMPANION_ADDRESS_HELP}.`,
       );
     }
     return { ok: true, url: new URL(saved).href, companion: true };
@@ -161,7 +161,7 @@ export function checkFillRedirect(raw: string, ctx: FillRedirectContext): FillRe
     ownOrigin = null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    return refuse(`Only an http or https address can be returned to. To allow Companion's address, see ${COMPANION_ADDRESS_HELP}.`);
+    return refuse(`It can only return to an http or https address. To allow Companion's address, see ${COMPANION_ADDRESS_HELP}.`);
   }
   if (url.origin === ownOrigin || url.origin === saved || isLocalHostname(url.hostname)) {
     return { ok: true, url: url.href, companion: url.origin === saved };

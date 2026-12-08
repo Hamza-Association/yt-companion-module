@@ -105,16 +105,6 @@ export function stateMovedOn(listing: BroadcastListing | null, state: DashboardS
 
 type ListModel = ReturnType<typeof useBroadcastList>;
 
-const COST_NOTE = (listing: BroadcastListing | null) =>
-  // Stated so nobody puts the list on a timer unknowingly (issue 057).
-  listing ? (
-    <>
-      Read on demand, never on a timer. The last read cost <span>{listing.quotaUnits} quota units</span>.
-    </>
-  ) : (
-    "Read on demand, never on a timer. Each read costs about 3 quota units."
-  );
-
 function RefreshButton({ m }: { m: ListModel }) {
   return (
     <Button size="sm" variant="outline" onClick={() => void readBroadcasts()} disabled={m.store.reading}>
@@ -137,7 +127,6 @@ export function WhatWillAir() {
             What will air
           </h2>
         </CardTitle>
-        <CardDescription className="text-xs">{m.ready ? COST_NOTE(m.listing) : null}</CardDescription>
         {m.ready && (
           <CardAction>
             <RefreshButton m={m} />
@@ -165,7 +154,7 @@ export function TargetList() {
             Where edits land
           </h2>
         </CardTitle>
-        <CardDescription>Choose the broadcast actions edit, or let the app choose. Picking changes nothing on YouTube.</CardDescription>
+        <CardDescription>Pick the broadcast edits go to. This changes nothing on YouTube.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {m.firstRead ? <ListSkeleton /> : <Rows m={m} manage={false} />}
@@ -187,10 +176,7 @@ export function BroadcastList() {
             Broadcasts
           </h2>
         </CardTitle>
-        <CardDescription className="grid gap-1">
-          <span>Every upcoming and live broadcast on the channel. Choose the one edits land on, or fix and clear them.</span>
-          {m.ready && <span className="text-xs">{COST_NOTE(m.listing)}</span>}
-        </CardDescription>
+        <CardDescription>Upcoming and live broadcasts on the channel.</CardDescription>
         {m.ready && (
           <CardAction>
             <RefreshButton m={m} />
@@ -266,7 +252,7 @@ function Verdict({ m }: { m: ListModel }) {
             {onlyKeyNote(listing) && <p className="text-muted-foreground">{onlyKeyNote(listing)}</p>}
             {m.movedOn ? (
               <p className="text-xs text-muted-foreground">
-                Out of date: what will air has changed since this was read. Press Refresh list to read the channel again. {readAt}
+                Out of date. Press Refresh list. {readAt}
               </p>
             ) : asOf != null ? (
               <p className="text-xs text-muted-foreground">Last known, {asOfLabel(asOf)}.</p>
@@ -331,7 +317,7 @@ function Rows({ m, manage }: { m: ListModel; manage: boolean }) {
         disabled={pinning}
         className="gap-2"
       >
-        {m.stale && <p className="text-xs text-warning">The choice marked here is the last one the app confirmed.</p>}
+        {m.stale && <p className="text-xs text-warning">Shows the last choice the app confirmed.</p>}
         <AutoRow checked={!pin} />
         {entries.map((entry) => (
           <BroadcastRow
@@ -350,7 +336,7 @@ function Rows({ m, manage }: { m: ListModel; manage: boolean }) {
       {listing && entries.length === 0 && <EmptyList riding={m.riding} />}
       {pin && listing && !entries.some((e) => e.id === pin.id) && (
         <p className="text-xs text-muted-foreground">
-          Pinned: <Bidi>{pinName(pin)}</Bidi> — not in this list.
+          Target: <Bidi>{pinName(pin)}</Bidi>, not in this list.
         </p>
       )}
     </>
@@ -370,7 +356,7 @@ function AutoRow({ checked }: { checked: boolean }) {
       <label htmlFor={id} className="grid flex-1 cursor-pointer gap-0.5 text-sm">
         <span className="font-medium">Choose automatically</span>
         <span id={`${id}-d`} className="text-muted-foreground">
-          Edits whichever broadcast is closest to going live.
+          Edits the broadcast closest to going live.
         </span>
       </label>
     </div>
@@ -409,7 +395,7 @@ function BroadcastRow({
   const reasonShown = pinned || entry.isLive || open;
   const facts = [
     whenLabel(entry.scheduledStartTime, now),
-    entry.boundStreamTitle ?? (entry.boundStreamId ? entry.boundStreamId : "No ingestion key"),
+    entry.boundStreamTitle ?? (entry.boundStreamId ? entry.boundStreamId : "No stream key"),
     entry.autoStart ? "Auto-start on" : "Auto-start off",
     privacyWord(entry.privacyStatus),
   ];
@@ -507,7 +493,7 @@ function MarkerBadge({ marker }: { marker: NonNullable<ReturnType<typeof rowMark
 function EmptyList({ riding }: { riding: boolean }) {
   return (
     <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed p-4 text-sm">
-      <p className="font-medium">No upcoming or live broadcasts on the channel.</p>
+      <p className="font-medium">No upcoming or live broadcasts.</p>
       {riding ? (
         <>
           <p className="text-muted-foreground">{RIDING_EMPTY}</p>
@@ -519,7 +505,6 @@ function EmptyList({ riding }: { riding: boolean }) {
         </>
       ) : (
         <>
-          <p className="text-muted-foreground">Prepare one in this app: it is created and bound to the encoder's key.</p>
           <Button size="sm" asChild>
             <Link to="/schedule">Prepare a broadcast</Link>
           </Button>

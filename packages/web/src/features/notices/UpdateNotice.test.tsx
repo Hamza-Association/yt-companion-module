@@ -57,7 +57,7 @@ describe("installing", () => {
     mount(true);
     fireEvent.click(screen.getByRole("button", { name: /install & restart/i }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toMatch(/mid-stream/);
+    expect(dialog.textContent).toMatch(/Don't do this during a stream/);
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Not now" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Not now" }));
     expect(install).not.toHaveBeenCalled();

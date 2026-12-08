@@ -7,8 +7,8 @@ import { describeWatch } from "../../lib/watch.js";
 
 /** Spec 4.9, exact; "above" reworded, because Signal in sits beside this card on a wide screen. */
 export const AUDIENCE_CAVEATS = [
-  "This is the audience's view, seconds to a minute behind. It answers whether the show is out and looks right — not whether the audio just cut. Signal in answers that.",
-  "Not on the encoder machine. Playing here costs the machine running OBS bandwidth and CPU, and the show's audio plays over itself.",
+  "Up to a minute behind, so it won't show that the sound just cut. Signal in will.",
+  "Don't play it on the OBS computer: it slows the stream and the sound echoes.",
 ];
 
 /**

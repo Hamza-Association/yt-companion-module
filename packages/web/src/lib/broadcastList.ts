@@ -71,7 +71,7 @@ export function privacyChangedMessage(status: { title: string | null; privacySta
  * the verdict already said. Several at once: the server's warning is the point, so it stays.
  */
 export function liveRowReason(entry: BroadcastListEntry, liveCount: number): string {
-  const lead = "On air — actions edit the live broadcast whatever is targeted.";
+  const lead = "On air. Edits go to the live broadcast, whatever is chosen.";
   return liveCount > 1 ? `${lead} ${entry.reason}` : lead;
 }
 
@@ -100,7 +100,7 @@ export function verdictTone(listing: BroadcastListing): VerdictTone {
 /** The note that the key was inferred, not chosen: the channel has only the one. */
 export function onlyKeyNote(listing: BroadcastListing): string | null {
   if (listing.encoderSource !== "only-key" || !listing.encoderStreamTitle) return null;
-  return `Read against ${quote(listing.encoderStreamTitle)}, the channel's only ingestion key.`;
+  return `Using ${quote(listing.encoderStreamTitle)}, the channel's only stream key.`;
 }
 
 export type RowMarker = "On air" | "Will air" | "Competing";
@@ -140,19 +140,19 @@ export function whereActionsLand(entries: BroadcastListEntry[], pin: TargetPin |
     const name = pinName(pin);
     const pinned = entries.find((e) => e.id === pin.id);
     if (!pinned) {
-      return `Actions target ${quote(name)}, which is no longer on the channel. Choose another broadcast below, or choose automatically.`;
+      return `You chose ${quote(name)}, which is gone. Edits go to the broadcast the app picks.`;
     }
     if (live.length > 0 && !pinned.isLive) {
       const verb = live.length === 1 ? "is" : "are";
-      return `Actions target ${quote(name)}, but ${list(live.map((e) => e.title))} ${verb} on air — edits go to the live broadcast until it ends, not to ${quote(name)}.`;
+      return `You chose ${quote(name)}, but ${list(live.map((e) => e.title))} ${verb} on air. Edits go to the live broadcast until it ends.`;
     }
     const airing = entries.filter((e) => e.willAir && !e.isLive);
     if (live.length === 0 && airing.length > 0 && !pinned.willAir) {
-      return `Actions target ${quote(name)}, but ${list(airing.map((e) => e.title))} ${airing.length === 1 ? "is" : "are"} what will air. Editing ${quote(name)} will not change what viewers see.`;
+      return `You chose ${quote(name)}, but ${list(airing.map((e) => e.title))} ${airing.length === 1 ? "is" : "are"} what will air. Editing ${quote(name)} won't change what viewers see.`;
     }
   }
   if (live.length > 0) {
-    return "You are on air. Edits go to the live broadcast until it ends, whatever is targeted here.";
+    return "You are on air. Edits go to the live broadcast until it ends.";
   }
   return null;
 }
@@ -161,16 +161,16 @@ export function whereActionsLand(entries: BroadcastListEntry[], pin: TargetPin |
 export function pausedLines(pin: TargetPin | null, manage: boolean): [string, string] {
   const what = manage ? "the channel's broadcasts" : "which broadcast will air";
   return [
-    `The YouTube API is paused, so the broadcast list is not being read. Resume it to see ${what}.`,
+    `The YouTube API is paused. Turn it on to see ${what}.`,
     pin
-      ? `Actions will target ${quote(pinName(pin))} once you resume.`
-      : "Nothing is pinned, so actions will choose automatically once you resume.",
+      ? `Once it's on, edits go to ${quote(pinName(pin))}.`
+      : "Once it's on, edits go to the broadcast the app picks.",
   ];
 }
 
 /** After deleting the pinned broadcast: say so, never quietly pick a different one. */
 export function pinClearedLine(title: string): string {
-  return `${quote(title)} was the target, so actions now choose automatically. Choose another broadcast if that is not what you want.`;
+  return `${quote(title)} was the target. Edits now go to the broadcast the app picks.`;
 }
 
 /** The radio label: title plus the markers, so a screen reader hears the row's standing. */

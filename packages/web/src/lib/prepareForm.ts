@@ -43,25 +43,24 @@ export function describePrepareCost(withCategory: boolean): string {
   // YouTube's quota table (PRD-18): insert and bind are 1 unit each. The category rides in the
   // create; the video write it used to need (51) is now only the fallback.
   return withCategory
-    ? "Costs 2 of the day's 10,000 quota units — create and bind, with the category set at create (51 more if YouTube needs it set on the video instead)."
-    : "Costs 2 of the day's 10,000 quota units — create and bind.";
+    ? "Uses 2 of the day's 10,000 quota units (53 at most, with a category)."
+    : "Uses 2 of the day's 10,000 quota units.";
 }
 
 /** Told before the press (spec 4.6, exact). */
-export const PREPARE_TERMS = "It starts when OBS starts, and ends when OBS stops. Nothing else has to be pressed.";
+export const PREPARE_TERMS = "It starts when OBS starts and ends when OBS stops. Nothing else to press.";
 
 /** The page's opening sentence, by state (spec 4.6). */
 /** Why nothing can be prepared while riding: the opening's first sentence, and each control's reason. */
-export const RIDING_REASON = "YouTube will not let this channel create broadcasts, so there is nothing to prepare here.";
+export const RIDING_REASON = "YouTube won't let this channel create broadcasts, so you can't prepare one here.";
 
 /** What to do instead, after the reason (PR #83's rule: the Manage tab, and the warning). */
 export const RIDING_INSTEAD = SCHEDULE_IN_STUDIO;
 
 export const OPENING = {
   riding: `${RIDING_REASON} ${RIDING_INSTEAD}`,
-  paused: "The YouTube API is paused. Resume it to create a broadcast.",
-  ready:
-    "Creates the broadcast now, with tonight's title already on it, bound to the key OBS already holds. The link is shareable the moment it exists.",
+  paused: "The YouTube API is paused. Turn it on to create a broadcast.",
+  ready: "Creates tonight's broadcast now, on the key OBS uses. Its link works straight away.",
 } as const;
 
 export function openingText(s: { apiKnown: boolean; apiEnabled: boolean; riding: boolean }): string {
@@ -172,10 +171,10 @@ export function createBlocker(s: {
   if (s.riding) return RIDING_REASON;
   if (s.creating) return "Creating the broadcast…";
   const { title, missing } = createdTitle(s.draft, s.preset);
-  if (missing.length > 0) return `Fill in ${names(missing)} — the preset needs ${missing.length > 1 ? "them" : "it"}.`;
+  if (missing.length > 0) return `Fill in ${names(missing)}.`;
   if (title.trim() === "")
-    return s.preset ? "The preset's title comes out empty. Fill in its variables." : "Add a title, or choose a preset.";
-  if (s.startStatus === "partial") return "Finish the start: it needs a day and a time.";
+    return s.preset ? "The title is empty. Fill in the variables." : "Add a title, or choose a preset.";
+  if (s.startStatus === "partial") return "The start needs both a day and a time.";
   if (localInputToIso(s.draft.startsAt) === null) return "Add the day and time it starts.";
   return null;
 }
@@ -210,7 +209,7 @@ export function spentDraft(draft: PrepareDraft): PrepareDraft {
 
 /** What "Clear old broadcasts" reports when nothing qualified (spec 4.6). */
 export const NOTHING_OLD_ENOUGH =
-  "Nothing here was old enough to remove. The broadcasts filling the channel were not made by this app — delete the ones you are not using on the Broadcasts page.";
+  "Nothing was old enough to remove. This app didn't make the broadcasts filling the channel. Delete unused ones on the Broadcasts page.";
 
 /** The sweep's answer, in one line. */
 export function describeRetire(result: {
@@ -223,7 +222,7 @@ export function describeRetire(result: {
   const n = result.retired.length;
   if (n === 0 && result.failed.length === 0) return NOTHING_OLD_ENOUGH;
   const parts: string[] = [];
-  if (n > 0) parts.push(`Removed ${n} old broadcast${n === 1 ? "" : "s"} this app made and nobody used.`);
+  if (n > 0) parts.push(`Removed ${n} unused old broadcast${n === 1 ? "" : "s"}.`);
   for (const f of result.failed) parts.push(`Could not remove “${isolate(f.title)}”: ${f.message.replace(/\.$/, "")}.`);
   parts.push("Try creating again.");
   return parts.join(" ");

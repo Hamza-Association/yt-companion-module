@@ -205,6 +205,8 @@ describe("pickUpcoming", () => {
     };
     const conflict = pickUpcoming([alsoFresh, tonight], NOW)?.conflict;
     expect(conflict?.code).toBe("SHARED_STREAM_KEY");
+    // Companion's target_conflict_message shows this sentence alone, with no remedy line.
+    expect(conflict?.message).toMatch(/Delete the extra ones\.$/);
     expect(conflict?.ids).toEqual(
       expect.arrayContaining(["X8tfFO-lL7w", "kn_lwgeVyNY"]),
     );
@@ -221,9 +223,10 @@ describe("pickUpcoming", () => {
       snippet: { scheduledStartTime: hoursAhead(2) },
       contentDetails: { boundStreamId: "stream-B" },
     };
-    expect(pickUpcoming([tonight, other], NOW)?.conflict?.code).toBe(
-      "MULTIPLE_UPCOMING",
-    );
+    const conflict = pickUpcoming([tonight, other], NOW)?.conflict;
+    expect(conflict?.code).toBe("MULTIPLE_UPCOMING");
+    // Companion's target_conflict_message shows this sentence alone, with no remedy line.
+    expect(conflict?.message).toMatch(/Delete the extra ones\.$/);
   });
 
   it("isolates an Arabic title in the conflict message, so the quotes stay on its own side", () => {
@@ -400,6 +403,7 @@ describe("resolveTarget with a pinned target", () => {
     expect(resolved.id).toBe("stray");
     expect(resolved.conflict?.code).toBe("PINNED_TARGET_GONE");
     expect(resolved.conflict?.ids).toContain("deleted");
+    expect(resolved.conflict?.message).toMatch(/Choose another on the Broadcasts page/);
   });
 
   it("does not go looking for a persistent broadcast when the pin is gone and nothing is upcoming", async () => {
@@ -416,6 +420,8 @@ describe("resolveTarget with a pinned target", () => {
       resolveTarget(fakeYt({}), NOW, "deleted"),
     ).rejects.toMatchObject({
       code: "NO_TARGET_FOUND",
+      // Companion shows this as last_error: it must name a way out that works while riding too.
+      message: expect.stringMatching(/or go live/),
     });
   });
 

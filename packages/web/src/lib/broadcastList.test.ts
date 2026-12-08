@@ -87,7 +87,7 @@ describe("verdictTone", () => {
 describe("onlyKeyNote", () => {
   it("says the key was inferred, with its name isolated", () => {
     expect(onlyKeyNote(listing({ encoderSource: "only-key", encoderStreamTitle: ARABIC }))).toBe(
-      `Read against “${isolate(ARABIC)}”, the channel's only ingestion key.`,
+      `Using “${isolate(ARABIC)}”, the channel's only stream key.`,
     );
   });
   it("says nothing when the key was chosen in settings", () => {
@@ -119,22 +119,22 @@ describe("row markers and delete", () => {
 describe("whereActionsLand", () => {
   it("says the pin is gone when it is no longer on the channel", () => {
     expect(whereActionsLand([entry()], pin("gone", ARABIC))).toBe(
-      `Actions target “${isolate(ARABIC)}”, which is no longer on the channel. Choose another broadcast below, or choose automatically.`,
+      `You chose “${isolate(ARABIC)}”, which is gone. Edits go to the broadcast the app picks.`,
     );
   });
   it("says edits go to the live broadcast when the pin is not the one on air", () => {
     const entries = [entry({ id: "p", title: "Pinned" }), entry({ id: "l", title: ARABIC, isLive: true })];
     expect(whereActionsLand(entries, pin("p", "Pinned"))).toBe(
-      `Actions target “${isolate("Pinned")}”, but “${isolate(ARABIC)}” is on air — edits go to the live broadcast until it ends, not to “${isolate("Pinned")}”.`,
+      `You chose “${isolate("Pinned")}”, but “${isolate(ARABIC)}” is on air. Edits go to the live broadcast until it ends.`,
     );
   });
   it("says another broadcast is what will air when the pin will not", () => {
     const entries = [entry({ id: "p", title: "Pinned" }), entry({ id: "w", title: "Other", willAir: true })];
-    expect(whereActionsLand(entries, pin("p", "Pinned"))).toMatch(/is what will air\. Editing .* will not change what viewers see\.$/);
+    expect(whereActionsLand(entries, pin("p", "Pinned"))).toMatch(/is what will air\. Editing .* won't change what viewers see\.$/);
   });
   it("says only the on-air sentence when nothing disagrees, and nothing when idle", () => {
     expect(whereActionsLand([entry({ isLive: true })], null)).toBe(
-      "You are on air. Edits go to the live broadcast until it ends, whatever is targeted here.",
+      "You are on air. Edits go to the live broadcast until it ends.",
     );
     expect(whereActionsLand([entry({ willAir: true })], null)).toBeNull();
   });
@@ -153,13 +153,13 @@ describe("privacyChangedMessage", () => {
 
 describe("liveRowReason", () => {
   it("says what airing means for edits, without repeating the verdict", () => {
-    const live = entry({ isLive: true, reason: "On air now — this is what viewers are watching." });
-    expect(liveRowReason(live, 1)).toBe("On air — actions edit the live broadcast whatever is targeted.");
+    const live = entry({ isLive: true, reason: "On air now. Viewers are watching this." });
+    expect(liveRowReason(live, 1)).toBe("On air. Edits go to the live broadcast, whatever is chosen.");
   });
   it("keeps the server's warning when more than one is on air", () => {
-    const live = entry({ isLive: true, reason: "On air now — and so is another broadcast." });
+    const live = entry({ isLive: true, reason: "On air now, and so is another broadcast. Only one is the encoder's." });
     expect(liveRowReason(live, 2)).toBe(
-      "On air — actions edit the live broadcast whatever is targeted. On air now — and so is another broadcast.",
+      "On air. Edits go to the live broadcast, whatever is chosen. On air now, and so is another broadcast. Only one is the encoder's.",
     );
   });
 });
@@ -176,14 +176,14 @@ describe("conflictBroadcasts", () => {
 describe("paused and aftermath lines", () => {
   it("says the list is not being read, and where actions will go", () => {
     expect(pausedLines(null, false)).toEqual([
-      "The YouTube API is paused, so the broadcast list is not being read. Resume it to see which broadcast will air.",
-      "Nothing is pinned, so actions will choose automatically once you resume.",
+      "The YouTube API is paused. Turn it on to see which broadcast will air.",
+      "Once it's on, edits go to the broadcast the app picks.",
     ]);
-    expect(pausedLines(pin("p", ARABIC), true)[1]).toBe(`Actions will target “${isolate(ARABIC)}” once you resume.`);
+    expect(pausedLines(pin("p", ARABIC), true)[1]).toBe(`Once it's on, edits go to “${isolate(ARABIC)}”.`);
   });
   it("says deleting the target cleared it, never picking another quietly", () => {
     expect(pinClearedLine(ARABIC)).toBe(
-      `“${isolate(ARABIC)}” was the target, so actions now choose automatically. Choose another broadcast if that is not what you want.`,
+      `“${isolate(ARABIC)}” was the target. Edits now go to the broadcast the app picks.`,
     );
   });
 });

@@ -43,7 +43,7 @@ import { ConfirmGoingPublic } from "./ConfirmGoingPublic.js";
 const INHERIT = "__inherit__";
 const ONE_OFF = "__one_off__";
 /** Spec 4.6: the blank choice for category and key. */
-const INHERIT_LABEL = "— the preset's, then the app default —";
+const INHERIT_LABEL = "— from the preset or default —";
 
 export interface PrepareOutcome {
   prepared: PreparedBroadcast;
@@ -123,7 +123,7 @@ export function PrepareForm({
       onCreated({ prepared: res.prepared, warning: res.warning });
       announce(
         res.warning
-          ? `Created “${isolate(res.prepared.title)}”, but not everything landed. See Share this.`
+          ? `Created “${isolate(res.prepared.title)}”, but not everything was saved. See Share this.`
           : `Created “${isolate(res.prepared.title)}”. Its link is ready to share.`,
         "polite",
       );
@@ -209,7 +209,7 @@ export function PrepareForm({
                   dir="auto"
                   readOnly
                   value={title.title}
-                  placeholder={missing.length > 0 ? "Fill in the variables below to see the title" : ""}
+                  placeholder={missing.length > 0 ? "Fill in the variables below" : ""}
                   aria-describedby={[`${id}-title-hint`, lockReason].filter(Boolean).join(" ")}
                   disabled={riding}
                   className="bg-muted/40"
@@ -228,7 +228,7 @@ export function PrepareForm({
               )}
               {preset && (
                 <FieldDescription id={`${id}-title-hint`}>
-                  As it will be created, with the variables filled in. Change the preset to change its wording.
+                  As it will be created.
                 </FieldDescription>
               )}
             </Field>
@@ -241,7 +241,7 @@ export function PrepareForm({
                   Variables
                 </FieldLegend>
                 <FieldDescription>
-                  Fill the preset's variables. A blank uses its default or the field's fallback.
+                  A blank box uses its default.
                 </FieldDescription>
                 <div className="grid gap-3 sm:grid-cols-2">
                   {fields.map((f) => {
@@ -298,7 +298,7 @@ export function PrepareForm({
                   <NativeSelectOption value="private">Private</NativeSelectOption>
                 </NativeSelect>
                 <FieldDescription id={`${id}-privacy-hint`}>
-                  {preset ? "Follows the preset; change it for this broadcast only." : "Public unless you choose otherwise."}
+                  {preset ? "From the preset." : "Public by default."}
                 </FieldDescription>
               </Field>
             </div>
@@ -351,8 +351,7 @@ export function PrepareForm({
                 {channelFull && (
                   <div className="grid gap-2 text-foreground">
                     <p className="text-muted-foreground">
-                      Clearing removes only broadcasts this app made that never went to air and whose start time passed more
-                      than 12 hours ago.
+                      Removes only broadcasts this app made that never aired and were due over 12 hours ago.
                     </p>
                     <div>
                       <Button type="button" size="sm" variant="outline" disabled={retiring} onClick={() => void retire()}>
@@ -377,7 +376,7 @@ export function PrepareForm({
             Create “<bdi dir="auto">{title.title.trim()}</bdi>” as a public broadcast?
           </>
         }
-        consequence="Anyone can find it on the channel and open its link as soon as it is created, and it airs publicly when OBS starts."
+        consequence="Anyone can find and open it as soon as it is created. It airs publicly when OBS starts."
         keepLabel="Keep editing"
         confirmLabel="Create public broadcast"
         onConfirm={create}
@@ -424,8 +423,8 @@ function PresetField({
       </NativeSelect>
       <FieldDescription id={hintId}>
         {value
-          ? "The preset's title and description are written at creation."
-          : "Or type a title for a broadcast that is not one of the usual ones."}
+          ? "Uses the preset's title and description."
+          : "Or type a one-off title below."}
         {presetsError && <span className="block text-destructive">Could not read the presets: {presetsError}</span>}
       </FieldDescription>
     </Field>
@@ -474,7 +473,7 @@ function CategoryField({
           ? "Chosen for this broadcast."
           : from.id
             ? `Now ${name(from.id)}, from ${from.source === "preset" ? "the preset" : "the app default"}.`
-            : "None set, so YouTube's own default."}
+            : "None set. YouTube's default applies."}
       </FieldDescription>
     </Field>
   );
@@ -506,7 +505,7 @@ function KeyField({
   };
   return (
     <Field data-invalid={stale || undefined}>
-      <FieldLabel htmlFor={`${id}-key`}>Ingestion key</FieldLabel>
+      <FieldLabel htmlFor={`${id}-key`}>Stream key</FieldLabel>
       <NativeSelect
         id={`${id}-key`}
         className="w-full"
@@ -524,14 +523,14 @@ function KeyField({
         ))}
       </NativeSelect>
       <FieldDescription id={hintId}>
-        <span className="block">The key OBS already holds. Preparing never makes a new one.</span>
+        <span className="block">The key OBS uses.</span>
         {value === null && (
           <span className={cn("block", (stale || none) && "text-warning")}>
             {stale
-              ? `The ${from.source === "preset" ? "preset's" : "default"} key (id ${from.id}) is not one of this channel's keys — choose one here.`
+              ? `The ${from.source === "preset" ? "preset's" : "default"} key (id ${from.id}) isn't on this channel. Choose one here.`
               : from.id
                 ? `Now ${label(from.id)}, from ${from.source === "preset" ? "the preset" : "the app default"}.`
-                : "None is set on the preset or as the app default — choose one here."}
+                : "No key on the preset or in Settings. Choose one here."}
           </span>
         )}
       </FieldDescription>

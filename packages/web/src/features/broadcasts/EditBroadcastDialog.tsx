@@ -44,7 +44,7 @@ const DateTimeField = lazy(() => import("@/components/date-time-field").then((m)
 /** Spec 4.4: the blank choice for category and key. */
 const AS_YOUTUBE_HAS_IT = "— as YouTube has it —";
 const BLANK = "__as_is__";
-export const START_HINT = "Moving the start time can change which broadcast airs. The list re-reads when you save.";
+export const START_HINT = "Moving the start time can change which broadcast airs.";
 
 /**
  * Edit a broadcast (spec 4.4): change any broadcast on the channel without opening YouTube Studio,
@@ -113,7 +113,7 @@ function EditBody({
           Edit “<Bidi>{view?.title ?? entry.title}</Bidi>”
         </DialogTitle>
         <DialogDescription>
-          Changes are written to YouTube when you save. Only what you change is sent.
+          Only what you change is sent, when you save.
         </DialogDescription>
       </DialogHeader>
       {view ? (
@@ -135,7 +135,7 @@ function EditBody({
           <Alert variant="destructive" role={undefined}>
             <TriangleAlert aria-hidden />
             <AlertDescription className="break-words text-destructive">
-              Could not read this broadcast: {readError}
+              Couldn't read this broadcast: {readError}
             </AlertDescription>
           </Alert>
           <DialogFooter>
@@ -381,7 +381,7 @@ function EditForm({
             <AlertDescription className="break-words text-destructive">
               {error}
               <span className="mt-1 block text-muted-foreground">
-                The form now shows the broadcast as YouTube has it, with your changes kept.
+                The form now shows YouTube's version, with your changes kept.
               </span>
             </AlertDescription>
           </Alert>
@@ -417,7 +417,7 @@ function EditForm({
             Make “<Bidi>{form.title.trim()}</Bidi>” public?
           </>
         }
-        consequence="Anyone can find and watch it on YouTube as soon as this is saved."
+        consequence="Anyone can find and watch it on YouTube as soon as you save."
         keepLabel="Keep it as it is"
         confirmLabel="Save and make public"
         onConfirm={save}
