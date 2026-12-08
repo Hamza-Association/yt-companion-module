@@ -9,8 +9,9 @@
  *   auto-start on, and starting within `WAKE_WINDOW_MS` of now, is used as it is, when it is the
  *   only one of ours there.
  * - **Far off is another show's, and is set aside (parked)**: ours, on the key, auto-start on, but
- *   starting more than `WAKE_WINDOW_MS` away: Sunday's, made days early so its link could be
- *   shared. Reusing it would air tonight's show on Sunday's link, under Sunday's title. The press
+ *   starting more than `WAKE_WINDOW_MS` ahead: Sunday's, made days early so its link could be
+ *   shared. Not when the press names its preset and it starts within `RETIRE_GRACE_MS`: that is
+ *   the same show pressed early, and it is reused. Reusing it would air tonight's show on Sunday's link, under Sunday's title. The press
  *   turns its auto-start off (the route does that; this only lists them in `park`) and goes on as
  *   if it were not there. Its own press, near its start, wakes it with its link. Not in riding
  *   mode, where this app's edits may be refused: there the press behaves as it did before parking.
@@ -31,7 +32,7 @@
  * with no client and no clock but the one passed in.
  */
 import type { youtube_v3 } from "googleapis";
-import { isolate, type AirLeftover, type PreparedBroadcast } from "@app/shared";
+import { isolate, RETIRE_GRACE_MS, type AirLeftover, type PreparedBroadcast } from "@app/shared";
 import { watchUrlFor } from "./prepare.js";
 
 /**
@@ -146,13 +147,22 @@ export function decideGo(input: GoInput): GoDecision {
     const unasked = publicUnasked(b, standing.get(b.id!)!, input.askedPublic);
     if (unasked) return unasked;
   }
-  // Far off is another show's (WAKE_WINDOW_MS, the same window that decides a wake). Riding mode
-  // keeps every one of them in play, as before parking existed: this app's edits may be refused
-  // there, so a press that depended on one would fail where it used to go ahead.
+  // Far off is another show's (WAKE_WINDOW_MS, the same window that decides a wake). Except the
+  // press's own show pressed early: same preset as the press, and starting within the 12 h after
+  // which an unused broadcast stops being that day's show (RETIRE_GRACE_MS). Setting that one
+  // aside would make a new one and leave the link already shared dead. The preset alone is not
+  // enough, because a weekly show's broadcasts share one: next week's is still days off and still
+  // set aside. A press that names no preset sets aside everything far off.
+  // Riding mode keeps every one of them in play, as before parking existed: this app's edits may
+  // be refused there, so a press that depended on one would fail where it used to go ahead.
+  const ownShowToday = (b: youtube_v3.Schema$LiveBroadcast) =>
+    input.presetId != null &&
+    standing.get(b.id!)!.presetId === input.presetId &&
+    startsWithin(b, input.nowMs, RETIRE_GRACE_MS);
   const park: GoParked[] = input.riding
     ? []
     : ours
-        .filter((b) => farOff(b, input.nowMs))
+        .filter((b) => farOff(b, input.nowMs) && !ownShowToday(b))
         .map((b) => ({ id: b.id!, title: b.snippet?.title ?? b.id!, scheduledStartTime: b.snippet?.scheduledStartTime ?? null }));
   const parking = new Set(park.map((p) => p.id));
   const listed = ours.filter((b) => !parking.has(b.id!));
@@ -279,12 +289,19 @@ function nearStart(b: youtube_v3.Schema$LiveBroadcast, nowMs: number): boolean {
 }
 
 /**
- * Whether a broadcast is scheduled to start more than WAKE_WINDOW_MS from now, either way. One with
- * no start time is not: how far off it is cannot be told, so it is left as it was.
+ * Whether a broadcast is scheduled to start more than WAKE_WINDOW_MS from now. Only a start ahead
+ * counts: an overdue one (a late show, or one prepared for "now" hours ago) is still tonight's,
+ * and is reused as before. One with no start time is not far off either: how far cannot be told.
  */
 function farOff(b: youtube_v3.Schema$LiveBroadcast, nowMs: number): boolean {
   const at = Date.parse(b.snippet?.scheduledStartTime ?? "");
-  return !Number.isNaN(at) && Math.abs(at - nowMs) > WAKE_WINDOW_MS;
+  return !Number.isNaN(at) && at - nowMs > WAKE_WINDOW_MS;
+}
+
+/** Whether a broadcast is scheduled to start no more than `windowMs` from now (ahead). */
+function startsWithin(b: youtube_v3.Schema$LiveBroadcast, nowMs: number, windowMs: number): boolean {
+  const at = Date.parse(b.snippet?.scheduledStartTime ?? "");
+  return !Number.isNaN(at) && at - nowMs <= windowMs;
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

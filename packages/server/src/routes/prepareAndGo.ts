@@ -100,13 +100,15 @@ export function prepareAndGoRouter(ctx: AppContext): Router {
     }
     // The press's audit entry (recorded by the audit middleware, as the dashboard edit's is) says
     // when it changed a broadcast nobody touched tonight, and which one.
+    // A press that failed after setting one aside did change it, so it is named either way.
     const parked = outcome.parked ?? [];
     if (parked.length > 0) {
+      const what = parked.length === 1 ? "a broadcast" : `${parked.length} broadcasts`;
       noteAudit(req, {
         action:
-          parked.length === 1
-            ? "went live, setting aside a broadcast prepared for later"
-            : `went live, setting aside ${parked.length} broadcasts prepared for later`,
+          outcome.go.state === "ready"
+            ? `went live, setting aside ${what} prepared for later`
+            : `did not go live; set aside ${what} prepared for later`,
         notable: false,
         target: parked.map((p) => p.id).join(", "),
       });
@@ -226,8 +228,9 @@ type SetAside = { ok: true; parked: GoParked[]; note: string } | { ok: false; ou
 /**
  * Sets aside each broadcast of ours on the key prepared for a later show (`decideGo`'s `park`):
  * turns its auto-start off, so OBS starting now cannot air tonight's show on it, and changes
- * nothing else. Run only once the press is going ahead, just before its own write, so a press
- * refused for any other reason has written nothing.
+ * nothing else. Run only once the press is going ahead, so a press refused for any other reason
+ * has written nothing. On the insert path it runs after tonight's is made and bound: an insert
+ * YouTube refuses (riding mode, a full channel) must not leave the channel with nothing that airs.
  *
  * The write is the dashboard edit's own: a fresh read, YouTube's setup lock checked first, and the
  * guarded `liveBroadcasts.update` that re-sends every other field as it was. Two things are left
@@ -238,10 +241,12 @@ type SetAside = { ok: true; parked: GoParked[]; note: string } | { ok: false; ou
  * Not an Undo point: Undo stays tied to the broadcast the press goes live on. The broadcast's own
  * press, within `WAKE_WINDOW_MS` of its start, turns auto-start back on (the wake).
  *
- * If one cannot be set aside, the press fails, before anything is made, and says which one. One
- * the fresh read shows already off, moved off the key, or gone no longer competes, and is skipped.
+ * If one cannot be set aside, the press fails and says which one, plus any it already set aside.
+ * `made` is tonight's, when the insert path has just made it: kept as it is, and named so the
+ * operator knows a second press reuses it. One the fresh read shows already off, moved off the
+ * key, or gone no longer competes, and is skipped.
  */
-async function setAside(ctx: AppContext, park: GoParked[], streamId: string): Promise<SetAside> {
+async function setAside(ctx: AppContext, park: GoParked[], streamId: string, made: GoBroadcast | null = null): Promise<SetAside> {
   const parked: GoParked[] = [];
   for (const p of park) {
     const named = `“${isolate(p.title)}” (${shortStart(p.scheduledStartTime)})`;
@@ -256,7 +261,7 @@ async function setAside(ctx: AppContext, park: GoParked[], streamId: string): Pr
       const read = current as youtube_v3.Schema$LiveBroadcast;
       if (read.contentDetails?.boundStreamId !== streamId || read.contentDetails?.enableAutoStart !== true) continue;
       const lock = lockOf(current);
-      if (lock.locked) return cannotSetAside(ctx, named, parked, "BROADCAST_STATE_LOCKED", 409, lock.reason ?? "");
+      if (lock.locked) return cannotSetAside(ctx, named, parked, made, "BROADCAST_STATE_LOCKED", 409, lock.reason ?? "");
       await writeBroadcastWithCategory(
         ctx.yt,
         withoutPrivacy(current),
@@ -266,7 +271,7 @@ async function setAside(ctx: AppContext, park: GoParked[], streamId: string): Pr
     } catch (err) {
       const mapped = mapYouTubeError(err);
       const actionable = mapped.code === "BROADCAST_STATE_LOCKED" || mapped.code === "BROADCAST_WRITE_UNSAFE";
-      return cannotSetAside(ctx, named, parked, mapped.code, actionable ? 409 : 502, mapped.message);
+      return cannotSetAside(ctx, named, parked, made, mapped.code, actionable ? 409 : 502, mapped.message);
     }
     parked.push(p);
     ctx.logger.push({
@@ -276,26 +281,32 @@ async function setAside(ctx: AppContext, park: GoParked[], streamId: string): Pr
       message: `Prepare and go set aside ${named}: its auto-start is off, so it cannot air in place of this show. Its privacy, title, start and link are unchanged. A press within ${WAKE_WINDOW_MS / 3_600_000} hours of its start turns auto-start back on.`,
     });
   }
-  const note = parked.map((p) => ` Set aside “${isolate(p.title)}” (${shortStart(p.scheduledStartTime)}): auto-start off, link kept.`).join("");
   if (parked.length > 0) void ctx.cache.refresh({ force: true });
-  return { ok: true, parked, note };
+  return { ok: true, parked, note: setAsideNote(parked) };
+}
+
+/** What the press's message says about each broadcast it set aside. Empty when none. */
+function setAsideNote(parked: GoParked[]): string {
+  return parked.map((p) => ` Set aside “${isolate(p.title)}” (${shortStart(p.scheduledStartTime)}): auto-start off, link kept.`).join("");
 }
 
 function cannotSetAside(
   ctx: AppContext,
   named: string,
   parked: GoParked[],
+  made: GoBroadcast | null,
   code: AppError["code"],
   status: number,
   why: string,
 ): SetAside {
   // YouTube's reason goes to the feed; the press's message stays one short instruction.
   ctx.logger.push({ level: "warn", category: "action", code, message: `Could not set aside ${named}: ${why}` });
+  const tonight = made ? ` Tonight's “${isolate(made.title)}” is made and on the key, and pressing again uses it.` : "";
   const error = new AppError(
     code,
-    `Not going live: ${named} could air instead, and its auto-start could not be turned off. Untick Start when the encoder starts on it on the Broadcasts page, then press again.`,
+    `Not going live: ${named} could air instead, and its auto-start could not be turned off. Untick Start when the encoder starts on it on the Broadcasts page, then press again.${tonight}${setAsideNote(parked)}`,
   );
-  return { ok: false, outcome: { ...failed(ctx, error, null, status), parked } };
+  return { ok: false, outcome: { ...failed(ctx, error, made, status), parked } };
 }
 
 /**
@@ -354,8 +365,11 @@ async function wakeAndGo(
   } catch (err) {
     const mapped = mapYouTubeError(err);
     const actionable = mapped.code === "BROADCAST_STATE_LOCKED" || mapped.code === "BROADCAST_WRITE_UNSAFE";
-    // What was set aside before the wake failed stays set aside, and its audit entry says so.
-    return { ...failed(ctx, mapped, null, actionable ? 409 : 502), parked: set?.parked ?? [] };
+    // What was set aside before the wake failed stays set aside, and the message and the audit
+    // entry say so.
+    const parked = set?.parked ?? [];
+    const error = parked.length > 0 ? new AppError(mapped.code, `${mapped.message}${setAsideNote(parked)}`) : mapped;
+    return { ...failed(ctx, error, null, actionable ? 409 : 502), parked };
   }
   void ctx.cache.refresh({ force: true });
   return {
@@ -398,11 +412,6 @@ async function insertAndBind(
     );
   }
 
-  // Before anything is made: a set-aside that fails stops the press with nothing new on the
-  // channel. After the checks above, so a press refused there has written nothing.
-  const set = await setAside(ctx, park, streamId);
-  if (!set.ok) return set.outcome;
-
   // The same courtesy sweep the prepare route runs, for the same reason: a full channel must not
   // be what stops tonight's broadcast being made. It only ever retires broadcasts this app made.
   await sweepQuietly(ctx);
@@ -429,11 +438,14 @@ async function insertAndBind(
     };
     if (prepared.streamId === null) {
       // Created, not bound: OBS starting now airs nothing of ours.
-      return {
-        ...failed(ctx, new AppError("YOUTUBE_ERROR", `Not going live: ${warning ?? "the key could not be bound."}`), made, 502),
-        parked: set.parked,
-      };
+      return failed(ctx, new AppError("YOUTUBE_ERROR", `Not going live: ${warning ?? "the key could not be bound."}`), made, 502);
     }
+    // Only now, with tonight's made and bound, are the others set aside. Done first, an insert
+    // YouTube then refused would leave them off and nothing on the key that airs, and a channel
+    // that refusal marks as riding would not make one on the next press either. If this fails,
+    // tonight's stays as it is (made unlisted or private, never deleted) and OBS does not start.
+    const set = await setAside(ctx, park, streamId, made);
+    if (!set.ok) return set.outcome;
     // Bound, with something smaller left undone (the category): still ready, and said so.
     const note = warning ? ` ${warning}` : "";
     return {
@@ -456,7 +468,7 @@ async function insertAndBind(
       );
     }
     const channelSide = isEligibilityError(mapped) || mapped.code === "BROADCAST_LIMIT_REACHED";
-    return { ...failed(ctx, mapped, null, channelSide ? 409 : 502), parked: set.parked };
+    return failed(ctx, mapped, null, channelSide ? 409 : 502);
   }
 }
 

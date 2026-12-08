@@ -403,6 +403,49 @@ describe("decideGo", () => {
       const decision = decideGo({ ...base, nowMs: Date.parse("2026-12-13T16:55:00Z"), upcoming: [sunday], records: [record("sun")] });
       expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "sun" }, park: [] });
     });
+
+    describe("a press naming the broadcast's own preset", () => {
+      // 13:30 on Sunday: 3.5 h before Sunday's 17:00, past the wake window, inside the 12 h one.
+      const EARLY_SUNDAY = Date.parse("2026-12-13T13:30:00Z");
+      const sundayRecord = record("sun", { presetId: "sunday" });
+
+      it("reuses its own broadcast 3.5 h ahead rather than set it aside and kill the shared link", () => {
+        const decision = decideGo({ ...base, nowMs: EARLY_SUNDAY, presetId: "sunday", upcoming: [sunday], records: [sundayRecord] });
+        expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "sun" }, park: [] });
+        expect(Date.parse(SUNDAY_START) - EARLY_SUNDAY).toBeGreaterThan(WAKE_WINDOW_MS);
+      });
+
+      it("still sets aside next week's broadcast from the same preset, days off", () => {
+        // Weekly shows share a preset, so the preset alone does not make it tonight's.
+        const nextSunday = at("sun-2", "Sunday tafsir", "2026-12-20T17:00:00Z");
+        const decision = decideGo({
+          ...base,
+          nowMs: EARLY_SUNDAY,
+          presetId: "sunday",
+          upcoming: [nextSunday],
+          records: [record("sun-2", { presetId: "sunday" })],
+        });
+        expect(decision).toMatchObject({ kind: "insert", park: [{ id: "sun-2" }] });
+      });
+
+      it("sets aside a broadcast 3.5 h ahead made from a different preset", () => {
+        const decision = decideGo({ ...base, nowMs: EARLY_SUNDAY, presetId: "friday", upcoming: [sunday], records: [sundayRecord] });
+        expect(decision).toMatchObject({ kind: "insert", park: parkSunday });
+      });
+
+      it("sets aside everything far off for a press that names no preset, as before", () => {
+        const decision = decideGo({ ...base, nowMs: EARLY_SUNDAY, presetId: null, upcoming: [sunday], records: [sundayRecord] });
+        expect(decision).toMatchObject({ kind: "insert", park: parkSunday });
+      });
+    });
+
+    it("reuses an overdue broadcast of ours as before: only a start ahead counts as far off", () => {
+      // A late show, or one prepared for "now" hours ago: still tonight's, not another show's.
+      const overdue = at("late", "Late show", "2026-12-11T13:00:00Z");
+      const decision = decideGo({ ...friBase, upcoming: [overdue], records: [record("late")] });
+      expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "late" }, park: [] });
+      expect(FRIDAY_PRESS - Date.parse("2026-12-11T13:00:00Z")).toBeGreaterThan(WAKE_WINDOW_MS);
+    });
   });
 
   it("reuses a just-made broadcast YouTube's list does not show yet, so a quick second press never makes two", () => {

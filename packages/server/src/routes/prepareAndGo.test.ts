@@ -32,6 +32,8 @@ interface Channel {
   insertError?: unknown;
   bindError?: unknown;
   updateError?: unknown;
+  /** Refuse the update of this one broadcast only. */
+  updateErrorFor?: string;
   /** Lay each update over the listed broadcast, so a later press sees what the earlier one wrote. */
   applyUpdates?: boolean;
 }
@@ -53,6 +55,7 @@ function fakeYt(ch: Channel): youtube_v3.Youtube {
       update: async (params: any) => {
         ch.updates.push(params);
         if (ch.updateError) throw ch.updateError;
+        if (ch.updateErrorFor && params.requestBody?.id === ch.updateErrorFor) throw { response: { status: 500 } };
         if (ch.applyUpdates) {
           const body = params.requestBody as youtube_v3.Schema$LiveBroadcast;
           ch.upcoming = ch.upcoming.map((b) =>
@@ -473,7 +476,25 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       });
     });
 
-    it("answers failed when YouTube refuses the set-aside: nothing made, and the message says what to do", async () => {
+    it("makes tonight's first, so a refused insert leaves Sunday's auto-start on", async () => {
+      // A channel YouTube will not let create broadcasts is noted as riding. Had Sunday's been set
+      // aside first, the next press (riding, so it reuses) would find nothing that airs.
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      const ch = channel({
+        upcoming: [sunday()],
+        insertError: { response: { status: 403, data: { error: { errors: [{ reason: "liveStreamingNotEnabled" }] } } } },
+      });
+      const url = await mount(ch);
+
+      const { body } = await press(url);
+
+      expect(body.go.state).toBe("failed");
+      expect(ch.inserts).toHaveLength(1);
+      expect(ch.updates).toHaveLength(0);
+    });
+
+    it("answers failed when the set-aside is refused after tonight's is made: OBS not started, tonight's kept", async () => {
       at(FRIDAY_PRESS);
       await oursSunday();
       const ch = channel({ upcoming: [sunday()], updateError: { response: { status: 500 } } });
@@ -485,13 +506,17 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       // Anything but ready leaves OBS alone (the Companion group's If).
       expect(body.go.state).toBe("failed");
       expect(body.go.message).toBe(
-        "Not going live: “⁨Sunday tafsir⁩” (Sun 13 Dec 17:00 UTC) could air instead, and its auto-start could not be turned off. Untick Start when the encoder starts on it on the Broadcasts page, then press again.",
+        "Not going live: “⁨Sunday tafsir⁩” (Sun 13 Dec 17:00 UTC) could air instead, and its auto-start could not be turned off. Untick Start when the encoder starts on it on the Broadcasts page, then press again. Tonight's “⁨Friday night⁩” is made and on the key, and pressing again uses it.",
       );
-      expect(ch.inserts).toHaveLength(0);
-      expect(ch.binds).toHaveLength(0);
+      // Made and bound, and left as it is: unlisted, on the books, never deleted (the fake's
+      // delete throws).
+      expect(body.go.broadcast).toMatchObject({ id: "new-1" });
+      expect(ch.inserts).toHaveLength(1);
+      expect(ch.binds).toHaveLength(1);
+      expect(store.get().preparedBroadcasts.map((p) => p.id)).toContain("new-1");
     });
 
-    it("answers failed, writing nothing, when YouTube has Sunday's setup locked", async () => {
+    it("answers failed, writing nothing to Sunday's, when YouTube has its setup locked", async () => {
       at(FRIDAY_PRESS);
       await oursSunday();
       const ch = channel({ upcoming: [sunday({ status: { lifeCycleStatus: "testing", privacyStatus: "unlisted" } })] });
@@ -503,7 +528,55 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       expect(body.go.state).toBe("failed");
       expect(body.go.message).toContain("Sunday tafsir");
       expect(ch.updates).toHaveLength(0);
+    });
+
+    it("keeps the note and says did not go live when one was set aside before another failed", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      await store.update((s) => {
+        s.preparedBroadcasts.push(record("sun-2", { title: "Next Sunday", scheduledStartTime: "2026-12-20T17:00:00Z", createdAt: "2026-12-08T10:00:00Z" }));
+      });
+      const nextSunday = sunday({
+        id: "sun-2",
+        snippet: { title: "Next Sunday", scheduledStartTime: "2026-12-20T17:00:00Z" },
+      });
+      const ch = channel({ upcoming: [sunday(), nextSunday], updateErrorFor: "sun-2" });
+      const url = await mount(ch);
+
+      const { body } = await press(url);
+
+      expect(body.go.state).toBe("failed");
+      expect(body.go.message).toContain("“⁨Next Sunday⁩” (Sun 20 Dec 17:00 UTC) could air instead");
+      expect(body.go.message).toContain("Set aside “⁨Sunday tafsir⁩” (Sun 13 Dec 17:00 UTC): auto-start off, link kept.");
+      await vi.waitFor(() => expect(audited).toHaveBeenCalled());
+      expect(audited.mock.calls[0][0]).toMatchObject({
+        action: "did not go live; set aside a broadcast prepared for later",
+        target: "sun",
+      });
+    });
+
+    it("keeps the note when the wake fails after Sunday's was set aside", async () => {
+      at(FRIDAY_PRESS);
+      await oursSunday();
+      await store.update((s) => {
+        s.preparedBroadcasts.push(record("fri", { title: "Friday night", scheduledStartTime: "2026-12-11T19:00:00Z" }));
+      });
+      const fridayParked: youtube_v3.Schema$LiveBroadcast = {
+        id: "fri",
+        snippet: { title: "Friday night", scheduledStartTime: "2026-12-11T19:00:00Z" },
+        status: { lifeCycleStatus: "ready", privacyStatus: "unlisted" },
+        contentDetails: { boundStreamId: KEY, enableAutoStart: false },
+      };
+      const ch = channel({ upcoming: [sunday(), fridayParked], updateErrorFor: "fri" });
+      const url = await mount(ch);
+
+      const { body } = await press(url);
+
+      expect(body.go.state).toBe("failed");
+      expect(body.go.message).toContain("Set aside “⁨Sunday tafsir⁩” (Sun 13 Dec 17:00 UTC): auto-start off, link kept.");
       expect(ch.inserts).toHaveLength(0);
+      await vi.waitFor(() => expect(audited).toHaveBeenCalled());
+      expect(audited.mock.calls[0][0]).toMatchObject({ action: "did not go live; set aside a broadcast prepared for later" });
     });
 
     it("sets nothing aside when the press is refused for another reason", async () => {
