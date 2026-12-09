@@ -237,9 +237,10 @@ The image feedbacks fill the whole key. On Companion 5 you can place the picture
    whole picture. Add Text or Box elements around it as you like.
 
 Companion shows the expression's current value under the property name; it should start with
-`data:image/png`. The element follows the active preset by itself. Companion's Image element
-needs the `data:` prefix, which is why these variables carry it while the feedbacks send bare
-base64. Checked on Companion 5.1.4.
+`data:image/png`. The element follows the active preset by itself. Companion 5.1.4 also accepts
+bare base64 here, but the variables carry the `data:image/png;base64,` prefix so the value is a
+complete data URL wherever Companion passes it on (the feedbacks still send bare base64, as
+`png64` expects). Checked on Companion 5.1.4.
 
 ### An on-air indicator
 
