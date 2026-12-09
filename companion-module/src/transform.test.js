@@ -20,6 +20,8 @@ import {
   imageFeedbackPng,
   categoryChoices,
   COMPANION_COLORS,
+  companionCanDraw,
+  presetLabelStyle,
   formatLastError,
   healthColor,
   ingestionVariables,
@@ -81,6 +83,7 @@ describe('mapVariables', () => {
       quota_limit: 10000,
       quota_remaining: 8760,
       undo_label: 'Prev title',
+      undo_state: 'ready',
     });
   });
 
@@ -98,6 +101,7 @@ describe('mapVariables', () => {
     expect(vars.quota_used).toBe(0);
     expect(vars.api_enabled).toBe(true);
     expect(vars.undo_label).toBe('');
+    expect(vars.undo_state).toBe('nothing');
   });
 });
 
@@ -320,6 +324,34 @@ describe('nextApiEnabled', () => {
   });
 });
 
+describe('undo_state', () => {
+  const status = { privacyStatus: 'private' };
+  const point = (/** @type {any} */ privacy) => ({ label: 'x', capturedAt: 't', privacy });
+  it('says whether Undo would do anything, and names a privacy it would change', () => {
+    expect(mapVariables({ status, undo: null }).undo_state).toBe('nothing');
+    expect(mapVariables({ status, undo: point(null) }).undo_state).toBe('ready');
+    expect(mapVariables({ status, undo: point('private') }).undo_state).toBe('ready');
+    expect(mapVariables({ status, undo: point('public') }).undo_state).toBe('to public');
+  });
+});
+
+describe('companionCanDraw', () => {
+  it('is false for Arabic, which Companion draws as boxes, and ignores a pasted BOM', () => {
+    expect(companionCanDraw('JUMUAH')).toBe(true);
+    expect(companionCanDraw('\uFEFFJUMUAH')).toBe(true);
+    expect(companionCanDraw('الجمعة')).toBe(false);
+    expect(companionCanDraw('Hz. جامع')).toBe(false);
+  });
+});
+
+describe('presetLabelStyle', () => {
+  it("draws the preset's label image, or its id when the server sent none (an older server)", () => {
+    expect(presetLabelStyle({ p1: 'iVBORw0KGgoAAAA=' }, 'p1')).toEqual({ png64: 'iVBORw0KGgoAAAA=' });
+    expect(presetLabelStyle({}, 'p1')).toEqual({ text: 'p1' });
+    expect(presetLabelStyle(undefined, 'p1')).toEqual({ text: 'p1' });
+  });
+});
+
 describe('presetButtons', () => {
   it('builds one drag-drop button per middleware preset, keyed apply_<id>', () => {
     const defs = presetButtons([{ id: 'p1', title: 'Friday Khutbah', slug: 'khutbah' }]);
@@ -337,9 +369,26 @@ describe('presetButtons', () => {
     expect(b.feedbacks[0]).toMatchObject({ feedbackId: 'active_preset', options: { presetId: 'p1' } });
   });
 
-  it('falls back to title then id for the button text', () => {
-    expect(presetButtons([{ id: 'p1', title: 'T', slug: '  ' }]).apply_p1.style.text).toBe('T');
+  it('labels a key with its slug, else its title, else its id', () => {
+    expect(presetButtons([{ id: 'V1StGXR8_Z', title: 'Friday Khutbah', slug: '  ' }]).apply_V1StGXR8_Z.style.text).toBe(
+      'Friday Khutbah',
+    );
     expect(presetButtons([{ id: 'p2' }]).apply_p2.style.text).toBe('p2');
+  });
+
+  it("draws a label Companion can't (Arabic) as the preset's image, never as text or its id", () => {
+    // Preset ids are random (nanoid), so an id is no label for an operator
+    for (const p of [
+      { id: 'V1StGXR8_Z', title: 'درس الفقه', slug: '' },
+      { id: 'kX9_aQ2LmZ', title: 'Fiqh', slug: 'الصيام' },
+    ]) {
+      const b = presetButtons([p])[`apply_${p.id}`];
+      expect(b.style.text).toBe('');
+      expect(b.feedbacks[0]).toEqual({ feedbackId: 'preset_label_image', options: { presetId: p.id } });
+    }
+    const latin = presetButtons([{ id: 'p3', slug: 'JUMUAH 2' }]).apply_p3;
+    expect(latin.style.text).toBe('JUMUAH 2');
+    expect(latin.feedbacks.map((/** @type {any} */ f) => f.feedbackId)).not.toContain('preset_label_image');
   });
 
   it('returns an empty map for no presets', () => {
@@ -779,10 +828,11 @@ describe('airVariables (PRD-18)', () => {
     });
   });
 
-  it('is blank, with no leftovers, before the server has said anything', () => {
+  it('says "Not known", with no leftovers, before the server has said anything', () => {
+    // An empty label left the AIR key with a blank value line (the API off, or no read yet)
     expect(airVariables(undefined)).toEqual({
       air_state: '',
-      air_label: '',
+      air_label: 'Not known',
       air_title: '',
       studio_leftovers: 0,
       studio_leftover_title: '',

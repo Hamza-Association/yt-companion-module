@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { JsonStore } from "../storage/jsonStore.js";
 import { latchArmed, type StateCache } from "./stateCache.js";
 import type { ActionRunner } from "./actionRunner.js";
@@ -56,7 +57,17 @@ export function buildDashboardState(
       apiEnabled: store.get().service.apiEnabled,
       now: Date.now(),
     }),
+    presetsVersion: presetsVersion(store.get().presets),
   };
+}
+
+/**
+ * A short fingerprint of the preset list, so a client holding its own copy (Companion's preset
+ * dropdowns) knows from the push alone when to read the list again. Any change to any preset moves
+ * it — added, removed, renamed, reordered — and nothing else does.
+ */
+export function presetsVersion(presets: readonly unknown[]): string {
+  return createHash("sha256").update(JSON.stringify(presets)).digest("base64url").slice(0, 16);
 }
 
 /**
@@ -194,5 +205,7 @@ export function changeSignature(s: DashboardState): string {
     // Arming and disarming change whether "Nothing will air" is urgent on the dashboard, so they
     // push on their own rather than waiting for something else to move.
     s.armed,
+    // A preset saved, renamed or deleted has to reach Companion's dropdowns without a keypress.
+    s.presetsVersion,
   ]);
 }

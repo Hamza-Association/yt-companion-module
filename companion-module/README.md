@@ -118,8 +118,8 @@ usual cause.
 3. Watch the connection's status pill. It goes **Connecting → OK** once the WebSocket is up. If it
    sits on **Connection failure**, the base URL is wrong or unreachable — fix it and the module
    reconnects on its own (or reopen the config to force a reconnect).
-4. Confirm variables populate: on any button set the text to `$(ytmeta:display_label)` and it
-   should show the active label within a second.
+4. Confirm variables populate: on any button set the text to `$(ytmeta:link)` and it should
+   read `connected` within a second.
 
 > **Editing presets later?** The preset / category / stream **dropdowns are snapshotted** when the
 > connection starts (and on config save). After you add or rename presets in the dashboard, run
@@ -134,7 +134,7 @@ usual cause.
 
 | Variable | Meaning |
 |---|---|
-| `display_label` | Button label: slug → preset id → `Custom`. Latin-safe. |
+| `display_label` | Button label: slug → preset id → `Custom`. An Arabic slug draws as boxes as key text: use the label image for it. |
 | `live_title` | The live broadcast title (may be Arabic — use the image feedback to render it). |
 | `active_preset_id` | Id of the currently applied preset. |
 | `active_preset_title` | Title of that preset (looked up in the fetched preset list). |
@@ -146,7 +146,8 @@ usual cause.
 | `busy` | `true` while an action is being applied. |
 | `api_enabled` | `false` when the middleware master switch (kill switch) is off. |
 | `quota_used` / `quota_limit` / `quota_remaining` | YouTube API quota counters. |
-| `undo_label` | Label of the change that **Undo** would revert. |
+| `undo_label` | Label of the change that **Undo** would revert (often Arabic: boxes as key text). |
+| `undo_state` | What a press of **Undo** would do: `nothing` (it would be refused), `ready`, or `to public` (and so on) when it would also change the privacy. |
 | `last_error` | Code + message of the most recent **failed** action (e.g. `INVALID_PRESET: no such preset`). Blank until something fails; bind it to a key to see errors on-stream instead of only in the Log tab. Never cleared by a state update. |
 | `dashboard_url` | The configured base URL — handy for bookmarks and custom HTTP integrations. |
 | `link` | The state socket: `connected` / `connecting` / `disconnected`. |
@@ -165,7 +166,7 @@ is fully editable afterwards.
 
 | Category | What drops |
 |---|---|
-| **Apply preset** | One button **per middleware preset** (regenerated on **Refresh lists**): its slug as the text, the **Apply preset** action bound to that preset, and the **Active preset is…** feedback pointed at it — so the key applies, self-labels, and lights violet when it’s the one on air. |
+| **Apply preset** | One button **per middleware preset** (regenerated on **Refresh lists**): its slug as the text (its title when it has none; an Arabic label as a picture, through the **Image: a preset's label** feedback), the **Apply preset** action bound to that preset, and the **Active preset is…** feedback pointed at it — so the key applies, self-labels, and lights violet when it’s the one on air. |
 | **State & controls** | Fixed helpers: *Server link*, *Arabic-safe live title (image)*, *Arabic-safe button label (image)*, *On-air indicator*, *Busy indicator*, *Privacy toggle*, *Undo last change*, *Refresh from YouTube*, *Refresh lists*, *API kill switch (toggle)*, *Prepare tonight's broadcast*, *Prepared broadcast*. |
 
 > The state-showing presets (*Server link*, both images, *On-air indicator*, *Busy indicator*)

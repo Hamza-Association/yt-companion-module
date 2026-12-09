@@ -211,11 +211,12 @@ describe("GET /api/dashboard/broadcasts", () => {
  * place an edit happens: a read, the merge, and `writeBroadcast` — never a bare update.
  */
 /**
- * The edit runs in the action queue (runBroadcastEdit), which also records it for Undo. These tests
- * are about the YouTube calls, so the queue here just runs the edit and records nothing; the
+ * An edit with something to record for Undo runs in the action queue (runBroadcastEdit). These
+ * tests are about the YouTube calls, so nothing here is recorded and every edit runs directly; the
  * queue and the undo point are covered against the real runner in api.integration.test.ts.
  */
 const passThroughRunner = {
+  queuesEdit: () => false,
   runBroadcastEdit: (_id: string, task: (record: () => object) => Promise<unknown>) => task(() => ({})),
 } as unknown as AppContext["runner"];
 
