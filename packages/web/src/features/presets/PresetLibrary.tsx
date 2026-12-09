@@ -42,7 +42,14 @@ export function PresetLibrary() {
   const store = usePresets();
   const headingId = useId();
   const blockedId = useId();
-  const [editing, setEditing] = useState<Preset | "new" | null>(null);
+  // Open and which preset are kept apart: the preset stays while the dialog animates out, so its
+  // title does not flip from "Edit preset" to "New preset" on the way out (as DeletePreset keeps its own).
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editing, setEditingPreset] = useState<Preset | null>(null);
+  const setEditing = (preset: Preset | "new") => {
+    setEditingPreset(preset === "new" ? null : preset);
+    setEditorOpen(true);
+  };
   const [deleting, setDeleting] = useState<Preset | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const [duplicating, setDuplicating] = useState<string | null>(null);
@@ -144,9 +151,9 @@ export function PresetLibrary() {
       </CardContent>
 
       <PresetEditor
-        open={editing !== null}
-        onOpenChange={(open) => !open && setEditing(null)}
-        preset={editing === "new" ? null : editing}
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        preset={editing}
       />
       <DeletePreset preset={deleting} returnFocus={returnFocus} onDone={() => setDeleting(null)} />
       <ConfirmPublic

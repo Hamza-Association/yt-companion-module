@@ -136,7 +136,11 @@ export interface EditorForm {
   streamBoundId: string;
 }
 
-/** A new preset opens on public (spec 4.11), inheriting category and key. */
+/**
+ * A new preset opens on private (spec 4.11), inheriting category and key. The operator starts a
+ * stream private or unlisted and presses the public key once it is live, so a preset made without
+ * a second look must not put a broadcast out public.
+ */
 export function editorFormOf(preset: Preset | null): EditorForm {
   return {
     title: preset?.title ?? "",
@@ -144,7 +148,7 @@ export function editorFormOf(preset: Preset | null): EditorForm {
     titleFallback: preset?.titleFallback ?? "",
     description: preset?.description ?? "",
     descriptionFallback: preset?.descriptionFallback ?? "",
-    privacyStatus: preset?.privacyStatus ?? "public",
+    privacyStatus: preset?.privacyStatus ?? "private",
     category: preset?.category ?? INHERIT,
     streamBoundId: preset?.streamBoundId ?? INHERIT,
   };

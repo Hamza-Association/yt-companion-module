@@ -58,11 +58,11 @@ describe("a new preset", () => {
     expect(list.textContent).toContain("lesson (no default)");
   });
 
-  it("opens on public, follows the defaults, and sends a blank fallback as none", async () => {
+  it("opens on private, follows the defaults, and sends a blank fallback as none", async () => {
     const create = vi.spyOn(api.presets, "create").mockImplementation(async (input) => ({ ...input, id: "new1" }));
     const ok = vi.spyOn(toast, "success");
     const onOpenChange = show(null);
-    expect((screen.getByLabelText("Privacy") as HTMLSelectElement).value).toBe("public");
+    expect((screen.getByLabelText("Privacy") as HTMLSelectElement).value).toBe("private");
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  درس {lesson}  " } });
     fireEvent.change(screen.getByLabelText("Title fallback"), { target: { value: "   " } });
     fireEvent.click(screen.getByRole("button", { name: "Save preset" }));
@@ -71,7 +71,7 @@ describe("a new preset", () => {
         title: "درس {lesson}",
         slug: "",
         description: "",
-        privacyStatus: "public",
+        privacyStatus: "private",
         category: null,
         streamBoundId: null,
         titleFallback: null,

@@ -193,7 +193,11 @@
                   </li>
                   <li>
                     <strong>Ad-hoc update…</strong> sets a title and description now. It says first
-                    which broadcast it will update, then <strong>Push update</strong> sends it.
+                    which broadcast it will update, by its title, and whether you pinned it or it
+                    is the app's best guess. Privacy and stream key start on <em>keep as it
+                    is</em>, so a title-only change leaves them alone; a default category from
+                    Settings still applies unless you choose another. Then
+                    <strong>Push update</strong> sends it.
                   </li>
                 </ul>
               </li>
@@ -224,8 +228,8 @@
             <ul>
               <li>
                 <strong>New preset</strong> opens the editor: title, description, a fallback for
-                each (see <a href="#templates">Templates &amp; fallback</a>), privacy, category,
-                stream key, and a <strong>Button label</strong> for the Companion key, since
+                each (see <a href="#templates">Templates &amp; fallback</a>), privacy (private
+                for a new preset), category, stream key, and a <strong>Button label</strong> for the Companion key, since
                 Companion cannot draw an Arabic title. Leave category or stream key on the default
                 and the one in Settings is used. <strong>Save preset</strong> stores it.
               </li>
@@ -263,7 +267,8 @@
             <p>
               <strong>Prepare a broadcast</strong> starts from a preset, or from a title you type.
               Set when it starts (on your own clock), its privacy, category and ingestion key.
-              Privacy is public unless you choose otherwise, and public asks first.
+              Privacy is public unless you or the preset choose otherwise, and public asks first. A
+              privacy you choose stays when you pick or clear a preset.
               <strong>Create broadcast</strong> makes it on YouTube (2 quota units), bound to the key
               OBS already holds: it starts when OBS starts and ends when OBS stops. Its link works
               the moment it exists.

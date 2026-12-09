@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Ban, CirclePause, Plus, Power, TriangleAlert } from "lucide-react";
 import { canCreateBroadcasts, isolate } from "@app/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -27,6 +27,10 @@ import {
   describePrepareCost,
   describeRetire,
   draftForPreset,
+  followPreset,
+  keyHint,
+  privacyHint,
+  withPrivacy,
   effectiveCategory,
   inherited,
   missingVars,
@@ -81,6 +85,8 @@ export function PrepareForm({
 
   const riding = d.state ? !canCreateBroadcasts(d.state.liveEligibility) : false;
   const preset = presets.find((p) => p.id === draft.presetId) ?? null;
+  // A preset edited after it was chosen: an untouched privacy follows it (see followPreset).
+  useEffect(() => setDraft((prev) => followPreset(prev, preset)), [preset]);
   const fields = useMemo(() => (preset ? extractVars(preset) : []), [preset]);
   const missing = missingVars(fields, draft.vars);
   const title = createdTitle(draft, preset);
@@ -291,14 +297,14 @@ export function PrepareForm({
                   value={draft.privacyStatus}
                   disabled={locked}
                   aria-describedby={[`${id}-privacy-hint`, lockReason].filter(Boolean).join(" ")}
-                  onChange={(e) => set({ privacyStatus: e.target.value as PrivacyStatus })}
+                  onChange={(e) => setDraft((prev) => withPrivacy(prev, e.target.value as PrivacyStatus))}
                 >
                   <NativeSelectOption value="public">Public</NativeSelectOption>
                   <NativeSelectOption value="unlisted">Unlisted</NativeSelectOption>
                   <NativeSelectOption value="private">Private</NativeSelectOption>
                 </NativeSelect>
                 <FieldDescription id={`${id}-privacy-hint`}>
-                  {preset ? "From the preset." : "Public by default."}
+                  {privacyHint(draft, preset)}
                 </FieldDescription>
               </Field>
             </div>
@@ -499,6 +505,8 @@ function KeyField({
   const from = inherited(null, presetKey, d.settings?.defaultStreamBoundId);
   const stale = value === null && isStaleBinding(from.id, d.streams);
   const none = value === null && from.id === null;
+  const defaultKey = d.settings?.defaultStreamBoundId ?? null;
+  const obsLine = keyHint(value, from, defaultKey, isStaleBinding(defaultKey, d.streams));
   const label = (sid: string) => {
     const s = d.streams.find((x) => x.id === sid);
     return isolate(s ? streamOptionLabel(s) : `id ${sid}`);
@@ -523,7 +531,7 @@ function KeyField({
         ))}
       </NativeSelect>
       <FieldDescription id={hintId}>
-        <span className="block">The key OBS uses.</span>
+        {obsLine && <span className="block">{obsLine}</span>}
         {value === null && (
           <span className={cn("block", (stale || none) && "text-warning")}>
             {stale

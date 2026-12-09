@@ -155,6 +155,73 @@ describe("from a preset", () => {
   });
 });
 
+describe("privacy and key follow the operator", () => {
+  const PUBLIC_PRESET: Preset = { ...KHUTBAH, id: "p3", title: "Public talk", privacyStatus: "public" };
+  const hintOf = (el: HTMLElement) => reasonOf(el);
+
+  it("keeps Private when a public preset is chosen after it, and says it was chosen here", () => {
+    show({}, [KHUTBAH, LESSON, PUBLIC_PRESET]);
+    expect(hintOf(privacySelect())).toContain("Public by default.");
+    fireEvent.change(privacySelect(), { target: { value: "private" } });
+    expect(hintOf(privacySelect())).toContain("Chosen for this broadcast.");
+    fireEvent.change(presetSelect(), { target: { value: "p3" } });
+    expect(privacySelect().value).toBe("private");
+    expect(hintOf(privacySelect())).toContain("Chosen for this broadcast.");
+    fireEvent.change(presetSelect(), { target: { value: "__one_off__" } });
+    expect(presetSelect().value).toBe("__one_off__");
+    expect(privacySelect().value).toBe("private");
+  });
+
+  it("takes the preset's privacy while untouched, and says where it came from", () => {
+    show();
+    fireEvent.change(presetSelect(), { target: { value: "p1" } });
+    expect(privacySelect().value).toBe("unlisted");
+    expect(hintOf(privacySelect())).toContain("From the preset.");
+    expect(hintOf(privacySelect())).not.toContain("by default");
+  });
+
+  // Review of #103: the hint says only what is true of the preset as it is now.
+  it("follows a preset edited after it was chosen, and says when it was deleted", () => {
+    const d = fakeDashboard({});
+    const form = (presets: Preset[]) => (
+      <WithDashboard value={d}>
+        <PrepareForm presets={presets} presetsError={null} onCreated={vi.fn()} onRecordChanged={vi.fn()} />
+      </WithDashboard>
+    );
+    const view = render(form([KHUTBAH, LESSON]));
+    fireEvent.change(presetSelect(), { target: { value: "p1" } });
+    expect(privacySelect().value).toBe("unlisted");
+    view.rerender(form([{ ...KHUTBAH, privacyStatus: "private" }, LESSON]));
+    expect(privacySelect().value).toBe("private");
+    expect(hintOf(privacySelect())).toContain("From the preset.");
+    view.rerender(form([LESSON]));
+    expect(privacySelect().value).toBe("private");
+    expect(hintOf(privacySelect())).toContain("From a preset that was deleted. Choose a privacy here.");
+  });
+
+  it("does not call a key that is not on the channel the one OBS uses", () => {
+    const streams = [{ id: "stream-main", title: "Main", keyHint: null }] as unknown as Dashboard["streams"];
+    show({ settings: { defaultCategory: null, defaultStreamBoundId: "stream-gone" }, streams });
+    const key = screen.getByLabelText("Stream key") as HTMLSelectElement;
+    expect(hintOf(key)).not.toContain("The key OBS uses.");
+  });
+
+  it("calls the key the one OBS uses only when it is the app default", () => {
+    const streams = [
+      { id: "stream-obs", title: "OBS laptop", keyHint: null },
+      { id: "stream-main", title: "Main", keyHint: null },
+    ] as unknown as Dashboard["streams"];
+    show({ settings: { defaultCategory: null, defaultStreamBoundId: "stream-obs" }, streams });
+    const key = screen.getByLabelText("Stream key") as HTMLSelectElement;
+    expect(hintOf(key)).toContain("The key OBS uses.");
+    fireEvent.change(key, { target: { value: "stream-main" } });
+    expect(hintOf(key)).toContain("Chosen for this broadcast.");
+    expect(hintOf(key)).not.toContain("The key OBS uses.");
+    fireEvent.change(key, { target: { value: "stream-obs" } });
+    expect(hintOf(key)).toContain("The key OBS uses.");
+  });
+});
+
 describe("creating", () => {
   it("creates once from a double press", async () => {
     let settle!: (v: unknown) => void;
