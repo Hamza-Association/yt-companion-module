@@ -254,133 +254,19 @@ export function broadcastsRouter(ctx: AppContext): Router {
       return;
     }
     const id = req.params.id;
-    const record = ctx.store.get().preparedBroadcasts.find((p) => p.id === id) ?? null;
     const confirmed = (req.body as { confirm?: unknown } | undefined)?.confirm === true;
-
-    // One read, charged to the caller, whatever the store already knows. See the note above: the
-    // store cannot say whether the broadcast is on air, and that is the only guard here that
-    // protects something irreplaceable.
-    let found: youtube_v3.Schema$LiveBroadcast | undefined;
+    // Only the confirmed press writes, so only it waits for the queue: asking for the
+    // confirmation is a read, and flashing busy for it would say something was being changed.
+    let answer: RouteReply;
     try {
-      const answer = await ctx.yt.liveBroadcasts.list({
-        part: ["id", "snippet", "status"],
-        id: [id],
-        maxResults: 1,
-      });
-      found = (answer.data.items ?? [])[0];
+      answer = confirmed
+        ? await ctx.runner.runBroadcastDelete(() => deleteBroadcast(ctx, id, true))
+        : await deleteBroadcast(ctx, id, false);
     } catch (err) {
-      res.status(502).json(toErrorBody(mapYouTubeError(err)));
+      res.status(500).json(toErrorBody(err));
       return;
     }
-    const readUnits = QUOTA_COST["liveBroadcasts.list"];
-
-    if (!found?.id) {
-      // A record already stamped retired explains the absence in the operator's own terms; any
-      // other absence is simply an id this channel does not have.
-      res.status(record?.retiredAt ? 409 : 404).json(
-        toErrorBody(
-          record?.retiredAt
-            ? new AppError(
-                "INVALID_REQUEST",
-                `“${isolate(record.title)}” has already been removed from YouTube.`,
-              )
-            : new AppError(
-                "NO_TARGET_FOUND",
-                `Broadcast ${id} is not on this channel, so there is nothing here to delete.`,
-              ),
-        ),
-      );
-      return;
-    }
-
-    // `airedAtOf` is the sweep's own reading of "has been on air", asked of the resource so that
-    // one definition refuses a live, testing or completed broadcast for every caller alike. The
-    // record's own stamp is honoured alongside it and never instead of it: nothing un-airs, so a
-    // record that says it aired settles the question even if the resource has since stopped
-    // saying so — but a record that says nothing settles nothing.
-    if (record?.airedAt || airedAtOf(found) !== null) {
-      res.status(409).json(toErrorBody(airedRefusal(record?.title ?? found.snippet?.title ?? id)));
-      return;
-    }
-
-    // The record is the better source for what it covers — it is what the "Made here" list and
-    // the share link were written from — and the resource fills in for a broadcast it never made.
-    const subject: DeleteSubject = record
-      ? subjectOf(record)
-      : {
-          title: found.snippet?.title ?? id,
-          watchUrl: watchUrlFor(found.id),
-          privacyStatus: found.status?.privacyStatus ?? null,
-          appCreated: false,
-        };
-
-    const confirmation = deleteConfirmation(subject);
-    if (!confirmed) {
-      res
-        .status(409)
-        .json({ ...toErrorBody(new AppError("CONFIRMATION_REQUIRED", confirmation.warning)), confirmation });
-      return;
-    }
-
-    const reason = "Deleted by hand from the dashboard.";
-    try {
-      if (record) {
-        // Still recorded as retired, so the "Made here" list keeps the row and its history rather
-        // than losing it — a cleanup the operator cannot see afterwards is indistinguishable from
-        // a broadcast that went missing.
-        await upsertPrepared(ctx, await retireOne(ctx.yt, record, { now: Date.now(), reason }));
-      } else {
-        await deleteUnowned(ctx.yt, id);
-      }
-    } catch (err) {
-      res.status(502).json(toErrorBody(mapYouTubeError(err)));
-      return;
-    }
-
-    // The pin is an answer to "where do my actions land", and the broadcast it named is gone. It
-    // is cleared rather than left dangling — but the operator is told, because falling back to
-    // "choose automatically" without a word is the app quietly picking a different broadcast to
-    // write to (issue 071).
-    const pinCleared = ctx.store.get().targetPin?.id === id;
-    // `lastTargetId` is cleared alongside it, and for the same reason `PUT /api/dashboard/target`
-    // clears it: the forced refresh below is about to resolve a different broadcast, and comparing
-    // that against the id we just deleted would report the operator's own press as TARGET_DRIFT —
-    // "something else is creating broadcasts" — seconds after they pressed Delete. Cleared
-    // whether or not a pin named it, because drift compares against the resolved target, pin or
-    // no pin.
-    const wasLastTarget = ctx.store.get().cache.lastTargetId === id;
-    // What was waiting for this broadcast goes with it. A go-live latch for it would put its title
-    // on the next broadcast YouTube starts on its key — a deleted "TEST QA … delete me" renaming
-    // the real show — and an undo point for it can only ever be refused.
-    const latched = ctx.store.get().cache.pendingMetadata?.targetId === id;
-    const undoPoint = ctx.store.get().cache.undoSnapshot?.targetId === id;
-    if (pinCleared || wasLastTarget || latched || undoPoint) {
-      await ctx.store.update((s) => {
-        if (pinCleared) s.targetPin = null;
-        if (wasLastTarget) s.cache.lastTargetId = null;
-        if (s.cache.pendingMetadata?.targetId === id) s.cache.pendingMetadata = null;
-        if (s.cache.undoSnapshot?.targetId === id) s.cache.undoSnapshot = null;
-      });
-    }
-
-    ctx.logger.push({
-      level: "info",
-      category: "action",
-      code: null,
-      message:
-        `Deleted “${isolate(subject.title)}” from YouTube — ${reason} Its link no longer works.` +
-        (pinCleared ? " It was the edit target, so actions now choose automatically." : ""),
-    });
-    void ctx.cache.refresh({ force: true });
-    res.json({
-      // Present only for a broadcast this app created — there is no ownership record to return
-      // for one it did not, and inventing one would put a row in "Made here" that was never made
-      // here.
-      retired: record ? (ctx.store.get().preparedBroadcasts.find((p) => p.id === id) ?? null) : null,
-      appCreated: subject.appCreated,
-      pinCleared,
-      quotaUnits: readUnits + QUOTA_COST["liveBroadcasts.delete"],
-    });
+    res.status(answer.status).json(answer.body);
   });
 
 
@@ -431,18 +317,18 @@ export function broadcastsRouter(ctx: AppContext): Router {
     }
 
     const id = req.params.id;
-    // In the action queue, read to write, and recorded there as the newest change this app made
-    // to that broadcast — so Undo reverts this edit, not the change before it (runBroadcastEdit).
-    // Only an edit with something to record waits for the queue; any other goes straight through,
-    // as edits always did (queuesEdit).
+    // Every edit runs in the action queue, read to write, so no action on the broadcast lands
+    // between them and overwrites it, or is overwritten by it (runBroadcastEdit). It waits its
+    // turn rather than being refused for a full queue. An edit of the broadcast the undo point or
+    // the go-live latch names is also recorded there, so Undo reverts this edit, not the change
+    // before it.
     let reply: EditReply;
     try {
-      reply = ctx.runner.queuesEdit(id)
-        ? await ctx.runner.runBroadcastEdit(id, (record) => editBroadcast(ctx, id, edit, record))
-        : await editBroadcast(ctx, id, edit, () => ({}));
+      reply = await ctx.runner.runBroadcastEdit(id, (record) => editBroadcast(ctx, id, edit, record));
     } catch (err) {
-      // editBroadcast answers every YouTube failure itself, so what reaches here is the queue being
-      // full (BUSY_TRY_AGAIN: nothing read or written, press again) — or a fault of this app.
+      // editBroadcast answers every YouTube failure itself, and an edit is never refused for a full
+      // queue, so what reaches here is a fault of this app. BUSY_TRY_AGAIN is still mapped, should
+      // one ever come back: nothing was read or written, press again.
       const busy = err instanceof AppError && err.code === "BUSY_TRY_AGAIN";
       res.status(busy ? 409 : 500).json(toErrorBody(err));
       return;
@@ -953,4 +839,161 @@ async function editBroadcast(
     message: `Edited “${isolate(edit.title ?? current.snippet?.title ?? id)}” — changed ${Object.keys(edit).join(", ")}.`,
   });
   return { status: 200, body: { id, quotaUnits: units }, refresh: true };
+}
+
+/** A route's answer, built inside the queue and sent once out of it. */
+interface RouteReply {
+  status: number;
+  body: unknown;
+}
+const reply = (status: number, body: unknown): RouteReply => ({ status, body });
+
+/**
+ * The body of `DELETE /:id`. A confirmed delete runs in the action queue (runBroadcastDelete), so
+ * no press on the broadcast is between its read and its write while this reads, deletes and
+ * forgets what was waiting for it.
+ */
+async function deleteBroadcast(ctx: AppContext, id: string, confirmed: boolean): Promise<RouteReply> {
+  const record = ctx.store.get().preparedBroadcasts.find((p) => p.id === id) ?? null;
+
+  // One read, charged to the caller, whatever the store already knows. See the route's note: the
+  // store cannot say whether the broadcast is on air, and that is the only guard here that
+  // protects something irreplaceable.
+  let found: youtube_v3.Schema$LiveBroadcast | undefined;
+  try {
+    const answer = await ctx.yt.liveBroadcasts.list({
+      part: ["id", "snippet", "status"],
+      id: [id],
+      maxResults: 1,
+    });
+    found = (answer.data.items ?? [])[0];
+  } catch (err) {
+    return reply(502, toErrorBody(mapYouTubeError(err)));
+  }
+  const readUnits = QUOTA_COST["liveBroadcasts.list"];
+
+  if (!found?.id) {
+    // A record already stamped retired explains the absence in the operator's own terms; any
+    // other absence is simply an id this channel does not have.
+    return reply(
+      record?.retiredAt ? 409 : 404,
+      toErrorBody(
+        record?.retiredAt
+          ? new AppError(
+              "INVALID_REQUEST",
+              `“${isolate(record.title)}” has already been removed from YouTube.`,
+            )
+          : new AppError(
+              "NO_TARGET_FOUND",
+              `Broadcast ${id} is not on this channel, so there is nothing here to delete.`,
+            ),
+      ),
+    );
+  }
+
+  // `airedAtOf` is the sweep's own reading of "has been on air", asked of the resource so that
+  // one definition refuses a live, testing or completed broadcast for every caller alike. The
+  // record's own stamp is honoured alongside it and never instead of it: nothing un-airs, so a
+  // record that says it aired settles the question even if the resource has since stopped
+  // saying so — but a record that says nothing settles nothing.
+  if (record?.airedAt || airedAtOf(found) !== null) {
+    return reply(409, toErrorBody(airedRefusal(record?.title ?? found.snippet?.title ?? id)));
+  }
+
+  // The record is the better source for what it covers — it is what the "Made here" list and
+  // the share link were written from — and the resource fills in for a broadcast it never made.
+  const subject: DeleteSubject = record
+    ? subjectOf(record)
+    : {
+        title: found.snippet?.title ?? id,
+        watchUrl: watchUrlFor(found.id),
+        privacyStatus: found.status?.privacyStatus ?? null,
+        appCreated: false,
+      };
+
+  const confirmation = deleteConfirmation(subject);
+  if (!confirmed) {
+    return reply(409, { ...toErrorBody(new AppError("CONFIRMATION_REQUIRED", confirmation.warning)), confirmation });
+  }
+
+  const reason = "Deleted by hand from the dashboard.";
+  let retired: PreparedBroadcast | null = null;
+  try {
+    if (record) retired = await retireOne(ctx.yt, record, { now: Date.now(), reason });
+    else await deleteUnowned(ctx.yt, id);
+  } catch (err) {
+    return reply(502, toErrorBody(mapYouTubeError(err)));
+  }
+  // From here the broadcast is gone from YouTube, whatever fails next: what follows is this app's
+  // own bookkeeping, and a failure in it is reported as that, never as a failed delete.
+  let unrecorded: string | null = null;
+  if (retired) {
+    try {
+      // Still recorded as retired, so the "Made here" list keeps the row and its history rather
+      // than losing it — a cleanup the operator cannot see afterwards is indistinguishable from
+      // a broadcast that went missing.
+      await upsertPrepared(ctx, retired);
+    } catch (err) {
+      unrecorded = (err as Error).message;
+    }
+  }
+
+  // The pin is an answer to "where do my actions land", and the broadcast it named is gone. It
+  // is cleared rather than left dangling — but the operator is told, because falling back to
+  // "choose automatically" without a word is the app quietly picking a different broadcast to
+  // write to (issue 071).
+  const pinCleared = ctx.store.get().targetPin?.id === id;
+  // `lastTargetId` is cleared alongside it, and for the same reason `PUT /api/dashboard/target`
+  // clears it: the forced refresh below is about to resolve a different broadcast, and comparing
+  // that against the id we just deleted would report the operator's own press as TARGET_DRIFT —
+  // "something else is creating broadcasts" — seconds after they pressed Delete. Cleared
+  // whether or not a pin named it, because drift compares against the resolved target, pin or
+  // no pin.
+  const wasLastTarget = ctx.store.get().cache.lastTargetId === id;
+  // What was waiting for this broadcast goes with it. A go-live latch for it would put its title
+  // on the next broadcast YouTube starts on its key — a deleted "TEST QA … delete me" renaming
+  // the real show — and an undo point for it can only ever be refused.
+  const latched = ctx.store.get().cache.pendingMetadata?.targetId === id;
+  const undoPoint = ctx.store.get().cache.undoSnapshot?.targetId === id;
+  if (pinCleared || wasLastTarget || latched || undoPoint) {
+    await ctx.store.update((s) => {
+      if (pinCleared) s.targetPin = null;
+      if (wasLastTarget) s.cache.lastTargetId = null;
+      if (s.cache.pendingMetadata?.targetId === id) s.cache.pendingMetadata = null;
+      if (s.cache.undoSnapshot?.targetId === id) s.cache.undoSnapshot = null;
+    });
+  }
+
+  ctx.logger.push({
+    level: "info",
+    category: "action",
+    code: null,
+    message:
+      `Deleted “${isolate(subject.title)}” from YouTube — ${reason} Its link no longer works.` +
+      (pinCleared ? " It was the edit target, so actions now choose automatically." : ""),
+  });
+  const warning = unrecorded === null ? undefined : deletedUnrecorded(subject.title, unrecorded);
+  if (warning) ctx.logger.push({ level: "error", category: "action", code: null, message: warning });
+  void ctx.cache.refresh({ force: true });
+  return reply(200, {
+    ...(warning ? { warning } : {}),
+    // Present only for a broadcast this app created — there is no ownership record to return
+    // for one it did not, and inventing one would put a row in "Made here" that was never made
+    // here.
+    retired: record ? (ctx.store.get().preparedBroadcasts.find((p) => p.id === id) ?? null) : null,
+    appCreated: subject.appCreated,
+    pinCleared,
+    quotaUnits: readUnits + QUOTA_COST["liveBroadcasts.delete"],
+  });
+}
+
+/**
+ * Said when YouTube deleted a broadcast but this app could not record it as retired: the delete
+ * happened, so it is not a failed delete, but "Made here" still shows the broadcast as there.
+ */
+function deletedUnrecorded(title: string, cause: string): string {
+  return (
+    `Deleted “${isolate(title)}” from YouTube, but the app could not record it as removed ` +
+    `(${cause}), so “Made here” may still list it. Nothing more needs deleting.`
+  );
 }
