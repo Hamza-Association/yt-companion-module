@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { COMPANION_COLORS, IMAGE_FEEDBACKS, PRESET_TEXT_SIZE, STATE_FEEDBACK_IDS } from './transform.js';
+import { COMPANION_COLORS, IMAGE_FEEDBACKS, LIST_FEEDBACK_IDS, PRESET_TEXT_SIZE, STATE_FEEDBACK_IDS } from './transform.js';
 
 // The preset definitions live in main.js, next to the SDK calls that publish them. To read them
 // without a running Companion, the SDK is swapped for a recorder: `runEntrypoint` hands back the
@@ -127,14 +127,16 @@ describe('preset feedbacks', () => {
     expect([...surfaces]).toEqual([COMPANION_COLORS.presetIdle]);
   });
 
-  // Companion's fonts have no Arabic, so Arabic in a key's text draws as boxes. A preset with no
-  // slug shows its id, not its title; the title goes on a key only as a PNG
-  it('never puts an Arabic title on a key as text', () => {
+  // Companion's fonts have no Arabic, so Arabic in a key's text draws as boxes. An Arabic label
+  // goes on a key only as the server's PNG of it
+  it('never puts Arabic on a key as text', () => {
     const instance = new captured.Instance();
-    instance.presets = [{ id: 'fiqh', title: 'درس الفقه', slug: '' }];
+    instance.presets = [{ id: 'V1StGXR8_Z', title: 'درس الفقه', slug: '' }];
     instance.defineFeedbacks();
     instance.definePresets();
-    expect(instance.presetDefinitions.apply_fiqh.style.text).toBe('fiqh');
+    const apply = instance.presetDefinitions.apply_V1StGXR8_Z;
+    expect(apply.style.text).toBe('');
+    expect(apply.feedbacks[0]).toEqual({ feedbackId: 'preset_label_image', options: { presetId: 'V1StGXR8_Z' } });
     for (const preset of Object.values(instance.presetDefinitions)) {
       expect(/** @type {any} */ (preset).style.text ?? '').not.toMatch(/[\u0600-\u06FF]|live_title\)|display_label\)|undo_label/);
     }
@@ -157,10 +159,28 @@ describe('feedback re-check wiring', () => {
     // deliberate exception: it follows the module's own prepare-and-go answer (setGo).
     const { feedbacks } = definitions();
     for (const id of Object.keys(feedbacks)) {
-      const groups = [STATE_FEEDBACK_IDS.includes(id), IMAGE_IDS.includes(id), id === 'go_state'];
+      const groups = [STATE_FEEDBACK_IDS.includes(id), IMAGE_IDS.includes(id), LIST_FEEDBACK_IDS.includes(id), id === 'go_state'];
       expect(groups.filter(Boolean), `${id} is in ${groups.filter(Boolean).length} re-check groups`).toHaveLength(1);
     }
-    for (const id of [...STATE_FEEDBACK_IDS, ...IMAGE_IDS]) expect(feedbacks[id], `${id} is not defined`).toBeDefined();
+    for (const id of [...STATE_FEEDBACK_IDS, ...IMAGE_IDS, ...LIST_FEEDBACK_IDS]) {
+      expect(feedbacks[id], `${id} is not defined`).toBeDefined();
+    }
+  });
+
+  it("reads each preset's label image with the lists, and re-checks the apply keys", async () => {
+    const instance = new captured.Instance();
+    instance.defineFeedbacks();
+    /** @type {Record<string, any>} */
+    const replies = {
+      '/api/dashboard/presets': [{ id: 'V1StGXR8_Z', title: 'درس الفقه', slug: '' }],
+      '/api/feedback/preset-labels': { V1StGXR8_Z: PNG_A },
+    };
+    instance.getJson = async (/** @type {string} */ path, /** @type {any} */ fallback) => replies[path] ?? fallback;
+    await instance.refreshLists();
+    expect(instance.checks).toContainEqual(['preset_label_image']);
+    const draw = instance.feedbackDefinitions.preset_label_image.callback;
+    expect(draw({ options: { presetId: 'V1StGXR8_Z' } })).toEqual({ png64: PNG_A });
+    expect(draw({ options: { presetId: 'gone' } })).toEqual({ text: 'gone' });
   });
 
   it('draws each image feedback from the field IMAGE_FEEDBACKS names', () => {

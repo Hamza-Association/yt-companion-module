@@ -28,8 +28,10 @@ import {
 	plainVariables,
 	offAirRefusal,
 	prepareBody,
+	LIST_FEEDBACK_IDS,
 	PRESET_TEXT_SIZE,
 	presetButtons,
+	presetLabelStyle,
 	presetChoices,
 	STATE_FEEDBACK_IDS,
 	streamChoices,
@@ -146,6 +148,8 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.config = config
 		this.latest = {}
 		this.presets = []
+		/** @type {Record<string, string>} preset id → its label as a base64 PNG, for the apply keys */
+		this.presetLabels = {}
 		this.categories = []
 		this.streams = []
 		this.reconnectDelay = 1000
@@ -384,10 +388,12 @@ class YtMiddlewareInstance extends InstanceBase {
 		// `noteAuthFailure` if the server refuses us again.
 		this.authError = undefined
 		this.presets = await this.getJson('/api/dashboard/presets', [])
+		this.presetLabels = await this.getJson('/api/feedback/preset-labels', {})
 		this.categories = await this.getJson('/api/dashboard/categories', [])
 		this.streams = await this.getJson('/api/dashboard/streams', [])
 		this.defineActions()
 		this.definePresets()
+		this.checkFeedbacks(...LIST_FEEDBACK_IDS)
 		if (this.authError) this.updateStatus(InstanceStatus.AuthenticationFailure, this.authError)
 	}
 
@@ -562,7 +568,6 @@ class YtMiddlewareInstance extends InstanceBase {
 	defineVariables() {
 		this.setVariableDefinitions([
 			{ variableId: 'display_label', name: 'Button label (slug / id / Custom)' },
-			{ variableId: 'key_label', name: 'Button label for key text: the slug, the preset id when the slug is Arabic, or Custom' },
 			{ variableId: 'live_title', name: 'Live broadcast title (may be Arabic)' },
 			{ variableId: 'active_preset_id', name: 'Active preset id' },
 			{ variableId: 'active_preset_title', name: 'Active preset title' },
@@ -577,6 +582,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'quota_limit', name: 'YouTube quota limit' },
 			{ variableId: 'quota_remaining', name: 'YouTube quota remaining' },
 			{ variableId: 'undo_label', name: 'Undo target label' },
+			{ variableId: 'undo_state', name: 'What Undo would do: nothing, ready, or to public (a privacy it would change)' },
 			{ variableId: 'target_conflict', name: 'Target conflict code (blank when unambiguous)' },
 			{ variableId: 'target_conflict_message', name: 'Target conflict explanation' },
 			{
@@ -635,6 +641,22 @@ class YtMiddlewareInstance extends InstanceBase {
 					const png64 = imageFeedbackPng('title_image', this.latest)
 					return png64 ? { png64 } : {}
 				},
+			},
+			preset_label_image: {
+				type: 'advanced',
+				name: 'Image: a preset\u2019s label',
+				description:
+					'Draws the chosen preset\u2019s label (its slug, or its title when it has none) as a PNG, Arabic-safe. The apply keys of presets with an Arabic label use it. Read with the preset list, so after renaming a preset press Refresh lists.',
+				options: [
+					{
+						type: 'dropdown',
+						id: 'presetId',
+						label: 'Preset',
+						default: '',
+						choices: presetChoices(this.presets),
+					},
+				],
+				callback: (fb) => presetLabelStyle(this.presetLabels, String(fb.options.presetId ?? '')),
 			},
 			on_air: {
 				type: 'boolean',
@@ -762,6 +784,29 @@ class YtMiddlewareInstance extends InstanceBase {
 					},
 				],
 				callback: (fb) => this.latest?.prepared?.state === fb.options.which,
+			},
+			air_state: {
+				type: 'boolean',
+				name: 'Will anything air? is… (PRD-18)',
+				description:
+					'True when the air readout is in the selected state. "Two could air" is the one worth a colour of its own: two broadcasts are on the OBS key and YouTube, not this app, picks which one airs. Amber by default, because that needs the operator now.',
+				defaultStyle: { bgcolor: COMPANION_COLORS.apiOff, color: combineRgb(0, 0, 0) },
+				options: [
+					{
+						type: 'dropdown',
+						id: 'which',
+						label: 'Air',
+						default: 'contested',
+						choices: [
+							{ id: 'on-air', label: 'On air' },
+							{ id: 'will-air', label: 'Will air' },
+							{ id: 'contested', label: 'Two could air' },
+							{ id: 'nothing', label: 'Nothing will air' },
+							{ id: 'unknown', label: 'Not known' },
+						],
+					},
+				],
+				callback: (fb) => (this.latest?.air?.state ?? 'unknown') === fb.options.which,
 			},
 			nothing_will_air: {
 				type: 'boolean',
@@ -1206,8 +1251,9 @@ class YtMiddlewareInstance extends InstanceBase {
 				'privacy_toggle',
 			),
 			undo_btn: {
-				// Not the title it would put back: an Arabic title is a row of boxes on a key
-				...util('Undo last change', 'UNDO', idle, 'undo'),
+				// What a press would do, not the title it would put back: an Arabic title is a row of
+				// boxes on a key. "nothing" when it would be refused, "to public" when it changes privacy
+				...util('Undo last change', 'UNDO\\n$(ytmeta:undo_state)', idle, 'undo'),
 			},
 			refresh_cache_btn: util('Refresh from YouTube', 'REFRESH', idle, 'refresh'),
 			refresh_lists_btn: util('Refresh lists', 'REFRESH\\nLISTS', idle, 'refresh_lists'),
@@ -1260,8 +1306,7 @@ class YtMiddlewareInstance extends InstanceBase {
 					// Amber, not red: red is on air on every key, and "nothing will air" is the opposite
 					{ feedbackId: 'studio_leftover', options: {}, style: attention },
 					{ feedbackId: 'nothing_will_air', options: {}, style: attention },
-					// The readout is empty while the API switch is off, which left a blank key
-					{ feedbackId: 'api_disabled', options: {}, style: { text: 'AIR\\nNot known' } },
+					{ feedbackId: 'air_state', options: { which: 'contested' }, style: attention },
 					linkDownOverlay,
 				],
 			},
@@ -1286,9 +1331,11 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Busy indicator',
-				style: { text: 'PRESET\\n$(ytmeta:key_label)', size, color: white, bgcolor: idle },
+				// The active preset's label as the Arabic-safe image, lit blue while the app is working
+				style: { text: '', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [
+					{ feedbackId: 'slug_image', options: {} },
 					{ feedbackId: 'busy', options: {}, style: { bgcolor: COMPANION_COLORS.busy, color: white } },
 					linkDownOverlay,
 				],

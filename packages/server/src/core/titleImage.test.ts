@@ -46,7 +46,7 @@ describe("renderTextPng", () => {
 
 // A stand-in font: every character is 0.6 of the size wide, so the layout rules can be checked
 // without depending on a real font's widths.
-const mono: Measure = (text, size) => [...text].length * size * 0.6;
+const mono: Measure = (text, size) => [...text.replace(/[\u200E\u200F]/g, "")].length * size * 0.6;
 const INNER = 68; // the 72 px key less its padding
 
 describe("layoutText", () => {
@@ -75,9 +75,32 @@ describe("layoutText", () => {
         expect(lines.length * size * 1.2, text).toBeLessThanOrEqual(INNER);
         for (const line of lines) expect(measure(line, size), line).toBeLessThanOrEqual(INNER);
         const shown = lines.join(" ");
-        if (shown !== text) expect(shown, text).toMatch(/…$/);
+        // (the … may carry a direction mark after it: see the next tests)
+        if (shown !== text) expect(shown, text).toMatch(/…[\u200E\u200F]?$/);
       }
     }
+  });
+
+  it("never cuts a word that fits the key on its own", () => {
+    // "KHUTBAH" fits a line, "KHUTBAH…" doesn't: it goes whole rather than as "KHUTBA…"
+    expect(layoutText("FRIDAY KHUTBAH LIVE", "slug", measureLine).lines).toEqual(["FRIDAY…"]);
+    for (const [text, kind] of [
+      ["FRIDAY KHUTBAH LIVE", "slug"],
+      ["الشيخ المستغفرين بالأسحار", "slug"],
+      ["صلاة العشاء - الشيخ سعد الشهوبي — الليلة الثانية عشرة من رمضان المبارك", "title"],
+      ["Hz. Hamza Cami | جامع حمزة is live tonight with the whole community", "title"],
+    ] as const) {
+      const words = new Set(text.split(" "));
+      const shown = layoutText(text, kind, measureLine).lines.join(" ").replace(/[…\u200E\u200F]/g, "");
+      for (const word of shown.split(" ")) expect(words, `${text}: "${word}"`).toContain(word);
+    }
+  });
+
+  it("puts the … at the cut end of a word written the other way from the line", () => {
+    // In an English line an Arabic word ends on its left, so a right-to-left mark keeps the … there
+    expect(layoutText("Live جامع حمزة الكبير جدا", "slug", mono).lines).toEqual(["Live", "جامع…\u200F"]);
+    expect(layoutText("جامع Hamza Cami tonight", "slug", mono).lines.at(-1)).toMatch(/[A-Za-z]…\u200E$/);
+    expect(layoutText("aaa bbbb ccc dddd eee", "slug", mono).lines.at(-1)).toBe("ccc…");
   });
 
   it("cuts text short at a word, not inside one", () => {

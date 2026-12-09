@@ -3,7 +3,30 @@
 // can be unit-tested directly (see transform.test.js) without a running Companion instance.
 
 /** Arabic (and other right-to-left scripts), which Companion's bundled fonts cannot draw. */
-const RTL_SCRIPT = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+// Ends at U+FEFC, short of U+FEFF: the byte-order mark a label pasted from a document can carry.
+const RTL_SCRIPT = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/;
+
+/**
+ * Whether Companion's own fonts can draw `text` on a key. False for Arabic (and the other
+ * right-to-left scripts), which they draw as a row of boxes: the module shows those as the PNGs
+ * the server draws instead.
+ * @param {string} text
+ */
+export function companionCanDraw(text) {
+  return !RTL_SCRIPT.test(text);
+}
+
+/**
+ * What a press of Undo would do, for the Undo key's value line: 'nothing' when it would be refused,
+ * 'to public' (and so on) when it would also change the broadcast's privacy, 'ready' otherwise. The
+ * title it would put back is not used: an Arabic title is a row of boxes on a key.
+ * @param {Record<string, any>} s the state frame
+ */
+function undoState(s) {
+  const undo = s.undo;
+  if (!undo) return 'nothing';
+  return undo.privacy && undo.privacy !== s.status?.privacyStatus ? `to ${undo.privacy}` : 'ready';
+}
 
 /**
  * Maps the middleware's nested `DashboardState` (as carried by the WebSocket `state` frame) onto
@@ -20,9 +43,6 @@ export function mapVariables(state, presets = []) {
   const active = (presets ?? []).find((p) => p.id === s.activePresetId);
   return {
     display_label: s.displayLabel ?? '',
-    // The label a key's text can show: Companion's fonts draw an Arabic slug as boxes, so the
-    // preset's id stands in for it (the slug image key shows the slug itself)
-    key_label: RTL_SCRIPT.test(s.displayLabel ?? '') ? (s.activePresetId ?? '') : (s.displayLabel ?? ''),
     live_title: status.title ?? '',
     active_preset_id: s.activePresetId ?? '',
     active_preset_title: active?.title ?? '',
@@ -37,6 +57,7 @@ export function mapVariables(state, presets = []) {
     quota_limit: num(quota.limit),
     quota_remaining: num(quota.remaining),
     undo_label: s.undo?.label ?? '',
+    undo_state: undoState(s),
     target_conflict: s.targetConflict?.code ?? '',
     target_conflict_message: s.targetConflict?.message ?? '',
     ...targetVariables(s),
@@ -61,7 +82,8 @@ export function airVariables(state) {
   const leftovers = Array.isArray(air?.leftovers) ? air.leftovers : [];
   return {
     air_state: air?.state ?? '',
-    air_label: air?.label ?? '',
+    // Never blank: an empty label left the AIR key with no value line (API off, or no read yet)
+    air_label: air?.label || 'Not known',
     air_title: air?.title ?? '',
     studio_leftovers: leftovers.length,
     studio_leftover_title: leftovers[0]?.title ?? '',
@@ -97,9 +119,9 @@ export function plainVariables(values) {
 }
 
 /**
- * The red key (PRD-18): true only on an explicit "nothing will air". Unknown is not nothing. A key
- * that turns red whenever the app has not read the channel yet is a key the operator learns to
- * ignore, and then it is ignored on the night it is right.
+ * The "nothing will air" alarm (PRD-18), amber on the key: true only on an explicit "nothing will
+ * air". Unknown is not nothing. A key that lights whenever the app has not read the channel yet is
+ * a key the operator learns to ignore, and then it is ignored on the night it is right.
  * @param {Record<string, any> | undefined} state
  */
 export function nothingWillAir(state) {
@@ -424,6 +446,25 @@ export function toPng64(value) {
 }
 
 /**
+ * What the `preset_label_image` feedback puts on an apply key: the preset's label PNG, read from
+ * /api/feedback/preset-labels with the preset list. A server too old to send one gets the id as
+ * text, so the key is never blank.
+ * @param {Record<string, unknown> | undefined} labels preset id → base64 PNG
+ * @param {string} presetId
+ * @returns {{ png64: string } | { text: string }}
+ */
+export function presetLabelStyle(labels, presetId) {
+  const png64 = toPng64(labels?.[presetId]);
+  return png64 ? { png64 } : { text: presetId };
+}
+
+/**
+ * The feedbacks that follow the preset list, not the state frames: re-checked each time the lists
+ * are read (on start, on a settings change and on Refresh lists).
+ */
+export const LIST_FEEDBACK_IDS = Object.freeze(['preset_label_image']);
+
+/**
  * The two images the server draws: the state field each comes in, the image feedback that puts
  * it on a whole key, and the variable that carries it for an Image element (Companion 5).
  * @type {ReadonlyArray<{ feedbackId: string, field: string, variableId: string }>}
@@ -476,6 +517,7 @@ export const STATE_FEEDBACK_IDS = Object.freeze([
   'prepared_state',
   'nothing_will_air',
   'studio_leftover',
+  'air_state',
 ]);
 
 /**
@@ -688,11 +730,12 @@ export function healthColor(status) {
 // instead of re-hardcoding literals. Health-state colours live in HEALTH_COLORS / healthColor()
 // above; these are the rest a rebrand would touch.
 //
-// The system is broadcast-console tally logic: idle keys sit on dark surfaces tinted by role
-// (so a key's job reads even unlit), and saturated colour is reserved for live states. The
-// active-preset highlight is violet, not green — green already means "healthy" on the health
-// lamp, and two identical greens meaning different things is how keys get misread mid-service.
-/** @type {{ onAir: number, busy: number, activePreset: number, apiOff: number, linkDown: number, presetIdle: number, indicator: number, imageCanvas: number, utility: number, privacy: number, caution: number, targetGuess: number, danger: number }} */
+// The system is broadcast-console tally logic: every key sits on one dark surface at rest, as
+// the ATEM and OBS keys on the same deck do, and colour is reserved for state, one colour per
+// meaning. The active-preset highlight is violet, not green — green already means "healthy" on
+// the health lamp, and two identical greens meaning different things is how keys get misread
+// mid-service.
+/** @type {{ onAir: number, busy: number, activePreset: number, apiOff: number, linkDown: number, presetIdle: number, targetGuess: number }} */
 export const COMPANION_COLORS = {
   // Live states — saturated, white text
   onAir: rgb(220, 28, 28), // On Air — broadcast is live (tally red)
@@ -705,19 +748,13 @@ export const COMPANION_COLORS = {
   // means the module is not talking to the server at all, and the key it lights is lying about
   // everything else it shows.
   linkDown: rgb(190, 24, 140),
-  // Idle surfaces — dark, tinted by role
-  presetIdle: rgb(24, 27, 38), // a preset key at rest (cool indigo-charcoal)
-  indicator: rgb(16, 18, 24), // passive indicators (on-air / busy) until they light
-  imageCanvas: rgb(12, 13, 17), // image-feedback keys — near-black so the PNG owns the key
-  utility: rgb(36, 52, 76), // steel blue — refresh-type actions
-  privacy: rgb(16, 84, 90), // teal — visibility control
-  caution: rgb(148, 88, 6), // amber-brown — undo
+  // The one surface every key has at rest (cool indigo-charcoal); colour is kept for state
+  presetIdle: rgb(24, 27, 38),
   // Target is a guess (issue 076) — muted plum. Deliberately not the amber `target_conflict`
   // wears: a conflict says the app can see evidence its aim is wrong, while a guess is the
   // ordinary off-air state and is usually right. One colour for both would train the operator
   // to ignore the one that matters. Muted, too, because it is not an alarm.
   targetGuess: rgb(96, 84, 140),
-  danger: rgb(118, 26, 32), // deep maroon — the API kill switch at rest
 };
 
 /**
@@ -741,17 +778,24 @@ export function presetButtons(presets) {
   /** @type {Record<string, any>} */
   const defs = {};
   for (const p of presets ?? []) {
-    const slug = p.slug?.trim();
-    // Slug, else the id, as the server's own button label does (PRD §5.4): never the title, and
-    // never an Arabic slug, which Companion's fonts draw as a row of boxes (the image keys show it)
-    const text = slug && !RTL_SCRIPT.test(slug) ? slug : p.id;
+    // The slug, else the title, else the id. A label Companion's fonts can't draw (Arabic) goes on
+    // the key as the server's PNG of it: as text it is a row of boxes, and the id that stood in for
+    // it is random (nanoid), no label for an operator
+    const label = p.slug?.trim() || p.title || p.id;
+    const drawable = companionCanDraw(label);
     defs[`apply_${p.id}`] = {
       type: 'button',
       category: 'Apply preset',
       name: p.title || p.id,
-      style: { text, size: PRESET_TEXT_SIZE, color: rgb(255, 255, 255), bgcolor: COMPANION_COLORS.presetIdle },
+      style: {
+        text: drawable ? label : '',
+        size: PRESET_TEXT_SIZE,
+        color: rgb(255, 255, 255),
+        bgcolor: COMPANION_COLORS.presetIdle,
+      },
       steps: [{ down: [{ actionId: 'apply_preset', options: { presetId: p.id, vars: '' } }], up: [] }],
       feedbacks: [
+        ...(drawable ? [] : [{ feedbackId: 'preset_label_image', options: { presetId: p.id } }]),
         {
           feedbackId: 'active_preset',
           options: { presetId: p.id },
