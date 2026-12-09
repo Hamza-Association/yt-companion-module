@@ -13,7 +13,7 @@ import { HostedOAuth } from "./youtube/hostedOAuth.js";
 import { StateCache } from "./core/stateCache.js";
 import { ActionRunner } from "./core/actionRunner.js";
 import { QuotaTracker, instrumentQuota } from "./core/quota.js";
-import { StateEvents } from "./core/events.js";
+import { StateEvents, announceStoreWrites } from "./core/events.js";
 import { Logger } from "./core/logger.js";
 import { WebhookDispatcher } from "./core/webhook.js";
 import { FillRequests } from "./core/fillRequests.js";
@@ -171,10 +171,14 @@ async function bootOnce(
   let cache: StateCache | null = null;
   let webhooks: WebhookDispatcher | null = null;
   let wss: { close(): void } | null = null;
+  let stopStoreAnnounce: (() => void) | null = null;
   let ctx: AppContext | null = null;
 
   if (configured) {
     const events = new StateEvents();
+    // The store outlives this boot (it is shared across restarts), so the subscription is dropped
+    // in close() below: a restarted server must not keep announcing into a dead event bus.
+    stopStoreAnnounce = announceStoreWrites(store, events);
     // In-memory activity feed (PRD-06 §3). Producers below push into it; the dashboard reads it
     // via GET /api/dashboard/logs. Not persisted — a restart starts the feed fresh.
     const logger = new Logger();
@@ -311,6 +315,7 @@ async function bootOnce(
     async close() {
       if (closed) return;
       closed = true;
+      stopStoreAnnounce?.();
       cache?.stop();
       webhooks?.stop();
       wss?.close();

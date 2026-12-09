@@ -77,6 +77,45 @@ describe("JsonStore", () => {
     expect(store.get().presets).toHaveLength(20);
   });
 
+  it("tells listeners after a write lands, with the new store already readable", async () => {
+    const store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    const seen: (string | null)[] = [];
+    const stop = store.onWrite(() => seen.push(store.get().defaults.defaultCategory));
+    await store.update((s) => {
+      s.defaults.defaultCategory = "20";
+    });
+    expect(seen).toEqual(["20"]);
+    stop();
+    await store.update((s) => {
+      s.defaults.defaultCategory = "22";
+    });
+    expect(seen).toEqual(["20"]);
+  });
+
+  it("stays quiet when a write fails, and a throwing listener does not fail the write", async () => {
+    const store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    let calls = 0;
+    store.onWrite(() => {
+      calls++;
+      throw new Error("listener bug");
+    });
+    await expect(
+      store.update((s) => {
+        (s.presets as unknown) = "not an array";
+      }),
+    ).rejects.toThrow();
+    expect(calls).toBe(0);
+    await expect(
+      store.update((s) => {
+        s.defaults.defaultCategory = "20";
+      }),
+    ).resolves.toBeTruthy();
+    expect(calls).toBe(1);
+    expect(store.get().defaults.defaultCategory).toBe("20");
+  });
+
   it("writes atomically (no leftover temp file after a successful write)", async () => {
     const file = path.join(dir, "store.json");
     const store = new JsonStore(file);
