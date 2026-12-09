@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   actionRejection,
+  lastErrorAfter,
+  NO_PRESET_CHOSEN,
+  presetChoicesOrNone,
+  presetsChanged,
   KEEP_CURRENT_KEY,
   PRIVACY_SET_DEFAULT,
   updateStreamChoices,
@@ -1006,5 +1010,41 @@ describe('actionRejection — a press the server refused is a failed action', ()
     expect(actionRejection({ success: true })).toBeNull();
     expect(actionRejection({})).toBeNull();
     expect(actionRejection(null)).toBeNull();
+  });
+});
+
+describe('lastErrorAfter — what last_error reads once an answer is in', () => {
+  it('is the refusal for a refused press', () => {
+    expect(lastErrorAfter({ success: false, error: { code: 'X', message: 'no' } })).toBe('X: no');
+  });
+  it('is the warning for a press that landed with one', () => {
+    expect(lastErrorAfter({ success: true, warning: '  The description was kept.  ' })).toBe('The description was kept.');
+  });
+  it('is blank for a press that landed cleanly, so an old failure stops showing', () => {
+    expect(lastErrorAfter({ success: true })).toBe('');
+    expect(lastErrorAfter({ success: true, warning: '' })).toBe('');
+  });
+});
+
+describe('presetsChanged — when the preset dropdowns need reading again', () => {
+  it('is true only when a known version moves', () => {
+    expect(presetsChanged({ presetsVersion: 'a' }, { presetsVersion: 'b' })).toBe(true);
+    expect(presetsChanged({ presetsVersion: 'a' }, { presetsVersion: 'a' })).toBe(false);
+  });
+  it('is false for the first frame, which follows a list read anyway, and for an app that sends none', () => {
+    expect(presetsChanged({}, { presetsVersion: 'a' })).toBe(false);
+    expect(presetsChanged(undefined, { presetsVersion: 'a' })).toBe(false);
+    expect(presetsChanged({ presetsVersion: 'a' }, {})).toBe(false);
+  });
+});
+
+describe('presetChoicesOrNone — a preset dropdown that starts on none', () => {
+  it('leads with a blank choice that asks for a preset, then the presets', () => {
+    const choices = presetChoicesOrNone([{ id: 'p1', title: 'Jumu\u2019ah', slug: 'JUM' }]);
+    expect(choices[0]).toEqual({ id: '', label: expect.stringMatching(/choose a preset/i) });
+    expect(choices.slice(1)).toEqual([{ id: 'p1', label: 'JUM \u00b7 Jumu\u2019ah' }]);
+  });
+  it('says what to do when pressed unconfigured', () => {
+    expect(NO_PRESET_CHOSEN).toMatch(/choose a preset/i);
   });
 });

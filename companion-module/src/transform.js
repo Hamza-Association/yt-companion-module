@@ -882,3 +882,43 @@ export function actionRejection(json) {
   if (!json || json.success !== false) return null;
   return formatLastError(json.error);
 }
+
+/**
+ * What `$(ytmeta:last_error)` reads once an action-bus answer is in: the refusal for a refused
+ * press, the warning for one that landed with a part left undone (a preset whose description could
+ * not be built), and blank for a clean landing — so a failure from an hour ago stops reading as the
+ * state of things the moment a press works.
+ * @param {any} json
+ * @returns {string}
+ */
+export function lastErrorAfter(json) {
+  const rejection = actionRejection(json);
+  if (rejection) return rejection;
+  return typeof json?.warning === 'string' ? json.warning.trim() : '';
+}
+
+/**
+ * Whether a state push says the app's preset list changed since the last one, so the preset
+ * dropdowns must be read again. Only a known version that moves counts: the first frame follows a
+ * list read on connect anyway, and an app older than `presetsVersion` sends none.
+ * @param {Record<string, any> | undefined} prev
+ * @param {Record<string, any> | undefined} next
+ */
+export function presetsChanged(prev, next) {
+  const before = prev?.presetsVersion;
+  const after = next?.presetsVersion;
+  return typeof before === 'string' && typeof after === 'string' && before !== after;
+}
+
+/** Said when a preset key is pressed before anyone chose its preset. */
+export const NO_PRESET_CHOSEN = 'No preset on this key yet: edit the button and choose a preset.';
+
+/**
+ * Preset choices for an action that starts on none: a newly added key names no preset, so pressing
+ * it unconfigured refuses clearly instead of applying whichever preset happened to sort first —
+ * which may well be a public one.
+ * @param {Array<{ id: string, title?: string, slug?: string }>} presets
+ */
+export function presetChoicesOrNone(presets) {
+  return [{ id: '', label: '— choose a preset —' }, ...presetChoices(presets)];
+}

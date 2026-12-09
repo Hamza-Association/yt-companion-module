@@ -28,6 +28,7 @@ poll interval to configure. It auto-reconnects with backoff. **Actions** stay HT
   newer. The operators run 5.1.x, and the module is checked on 5.1.4.
 - **Node.js ≥ 22** on the machine where you build the package (only needed to run
   `npm run companion:package` from the repo root once).
+- **An app that matches the module.** Module 2.10.0 needs the app release that includes PR #101 (`keepStream` on `/api/action/update`, `presetsVersion` on the state push). An older app ignores `keepStream`, so **Keep current key** binds the default key from Settings there, exactly as the old choice did; and the preset dropdowns only follow the app on **Refresh lists**. Update the app first.
 
 ---
 
@@ -148,7 +149,7 @@ usual cause.
 | `quota_used` / `quota_limit` / `quota_remaining` | YouTube API quota counters. |
 | `undo_label` | Label of the change that **Undo** would revert (often Arabic: boxes as key text). |
 | `undo_state` | What a press of **Undo** would do: `nothing` (it would be refused), `ready`, or `to public` (and so on) when it would also change the privacy. |
-| `last_error` | Code + message of the most recent **failed** action (e.g. `INVALID_PRESET: no such preset`). Blank until something fails; bind it to a key to see errors on-stream instead of only in the Log tab. Never cleared by a state update. |
+| `last_error` | Code + message of the most recent **failed** action (e.g. `INVALID_PRESET: no such preset`). Blank until something fails; bind it to a key to see errors on-stream instead of only in the Log tab. Cleared by the next action that lands, or set to its warning when it carries one; never touched by a state update. |
 | `dashboard_url` | The configured base URL — handy for bookmarks and custom HTTP integrations. |
 | `link` | The state socket: `connected` / `connecting` / `disconnected`. |
 | `prepared_state` | The next broadcast **this app created**: `prepared` (made and bound to the ingestion key), `unbound` (made, but nothing the encoder sends reaches it), `none`. |
@@ -202,9 +203,9 @@ so you never need to add a manual refresh after an action.
 
 | Action | Options | Effect |
 |---|---|---|
-| **Apply preset** | `Preset` (dropdown), `Template vars` (JSON, optional; supports `$(...)`) | Applies the preset. If the preset has template placeholders, pass a JSON object of values. |
-| **Request fill (popup on dashboard / phone push)** | `Preset` (dropdown) | Asks the middleware to surface the fill page for the preset (`POST /api/dashboard/fill-request`): any open dashboard pops the fill dialog instantly, and with an ntfy topic configured (dashboard → *Phone push*) the operator's phone gets a tap-to-open notification. Unclaimed requests expire after 60 s. |
-| **Update live metadata** | `Title` (required, supports `$(...)`), `Description`, `Privacy`, `Category`, `Stream key` | Ad-hoc edit of the live metadata. Empty/"unchanged" fields are omitted; `Title` is always sent. `Stream key`: **Keep current key** (the default for new actions) leaves the broadcast on the key it has; **Default key from Settings** binds the app's default key, moving the broadcast to it (what buttons added before 2.9.0 do); or pick a key. |
+| **Apply preset** | `Preset` (dropdown), `Template vars` (JSON, optional; supports `$(...)`) | Applies the preset. If the preset has template placeholders, pass a JSON object of values. A new action starts on no preset: pressed before one is chosen, it is refused and sends nothing. |
+| **Request fill (popup on dashboard / phone push)** | `Preset` (dropdown) | Asks the middleware to surface the fill page for the preset (`POST /api/dashboard/fill-request`): any open dashboard pops the fill dialog instantly, and with an ntfy topic configured (dashboard → *Phone push*) the operator's phone gets a tap-to-open notification. Unclaimed requests expire after 60 s. A new action starts on no preset, like Apply preset. |
+| **Update live metadata** | `Title` (required, supports `$(...)`), `Description`, `Privacy`, `Category`, `Stream key` | Ad-hoc edit of the live metadata. Empty/"unchanged" fields are omitted; `Title` is always sent. `Stream key`: **Keep current key** (the default for new actions) leaves the broadcast on the key it has; **Default key from Settings** binds the app's default key, moving the broadcast to it (what buttons added before 2.10.0 do); or pick a key. Needs the app release with `keepStream` (PR #101): an older app binds the default key for every choice but a picked key. |
 | **Privacy: toggle private ↔ public** | — | Flips privacy. |
 | **Privacy: set** | `Status` dropdown | Sets `public` / `unlisted` / `private`. A newly added action starts on `private`; keys already on the deck keep the status they were saved with. |
 | **Undo last change** | — | Reverts the last change (`$(ytmeta:undo_label)` shows what). |
