@@ -12,6 +12,7 @@ import {
   bearerHeaders,
   changedImageFeedbacks,
   changedImageVariables,
+  imageFeedbackPng,
   categoryChoices,
   COMPANION_COLORS,
   formatLastError,
@@ -201,6 +202,20 @@ describe('changedImageVariables', () => {
   it('passes through plainVariables untouched', () => {
     const vars = changedImageVariables({}, { slugPng: A, titlePng: B });
     expect(plainVariables(vars)).toEqual(vars);
+  });
+});
+
+describe('imageFeedbackPng', () => {
+  it('reads each image feedback from its own state field', () => {
+    const state = { slugPng: 'iVBORslug=', titlePng: 'data:image/png;base64,iVBORtitle=' };
+    expect(imageFeedbackPng('slug_image', state)).toBe('iVBORslug=');
+    expect(imageFeedbackPng('title_image', state)).toBe('iVBORtitle=');
+  });
+
+  it('is undefined with no image, no state, or an unknown feedback', () => {
+    expect(imageFeedbackPng('title_image', { titlePng: null })).toBeUndefined();
+    expect(imageFeedbackPng('slug_image', undefined)).toBeUndefined();
+    expect(imageFeedbackPng('on_air', { slugPng: 'iVBORslug=' })).toBeUndefined();
   });
 });
 
