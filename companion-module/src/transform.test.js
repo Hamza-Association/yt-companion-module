@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  actionRejection,
+  KEEP_CURRENT_KEY,
+  PRIVACY_SET_DEFAULT,
+  updateStreamChoices,
+  updateStreamFields,
   airVariables,
   apiHeaders,
   authErrorMessage,
@@ -903,5 +908,53 @@ describe('plainVariables (PRD-18 review)', () => {
     };
     expect(plainVariables(titles)).toEqual(titles);
     expect(plainVariables({ n: 3, b: true, s: 'plain', u: undefined })).toEqual({ n: 3, b: true, s: 'plain', u: undefined });
+  });
+});
+
+describe('Privacy: set — what a newly added action starts on', () => {
+  it('starts on private, never public', () => {
+    // A key added and pressed before anyone looked at its options must not make a show public.
+    expect(PRIVACY_SET_DEFAULT).toBe('private');
+  });
+});
+
+describe('Update: which key the broadcast ends up on', () => {
+  const streams = [{ id: 's1', title: 'OBS Laptop' }];
+
+  it('offers keeping the current key first, then the Settings default said plainly, then each key', () => {
+    const choices = updateStreamChoices(streams);
+    expect(choices[0]).toEqual({ id: KEEP_CURRENT_KEY, label: expect.stringMatching(/keep/i) });
+    // The choice existing buttons hold: '' still means the default key, and its label says it moves.
+    expect(choices[1].id).toBe('');
+    expect(choices[1].label).toMatch(/default key from settings/i);
+    expect(choices[1].label).toMatch(/move|re-?bind/i);
+    expect(choices.slice(2)).toEqual([{ id: 's1', label: 'OBS Laptop' }]);
+  });
+
+  it('keeps the current key with keepStream, which the server honours', () => {
+    expect(updateStreamFields(KEEP_CURRENT_KEY)).toEqual({ keepStream: true });
+  });
+
+  it('sends nothing for the default choice, so a button saved before this keeps binding the default key', () => {
+    expect(updateStreamFields('')).toEqual({});
+    expect(updateStreamFields(undefined)).toEqual({});
+  });
+
+  it('sends a chosen key as streamBoundId', () => {
+    expect(updateStreamFields('s1')).toEqual({ streamBoundId: 's1' });
+  });
+});
+
+describe('actionRejection — a press the server refused is a failed action', () => {
+  it('is the last_error text when the body says success:false', () => {
+    expect(actionRejection({ success: false, error: { code: 'MISSING_TEMPLATE_VARS', message: 'needs lessonNum' } })).toBe(
+      'MISSING_TEMPLATE_VARS: needs lessonNum',
+    );
+  });
+
+  it('is null for a success, or a body that is not the action envelope', () => {
+    expect(actionRejection({ success: true })).toBeNull();
+    expect(actionRejection({})).toBeNull();
+    expect(actionRejection(null)).toBeNull();
   });
 });

@@ -769,3 +769,56 @@ export function streamChoices(streams) {
     ...(streams ?? []).map((s) => ({ id: s.id, label: s.title ?? s.id })),
   ];
 }
+
+/**
+ * What a newly added "Privacy: set" action starts on. Private, because a key dragged onto the deck
+ * and pressed before anyone opened its options must never be what makes a show public. Companion
+ * copies an option's default into an action only when the action is created, so keys already on
+ * the deck keep the status they were saved with.
+ */
+export const PRIVACY_SET_DEFAULT = 'private';
+
+/**
+ * The Update action's "keep the key the broadcast has" choice: a marker the module turns into
+ * `keepStream: true`, never sent as a stream id.
+ */
+export const KEEP_CURRENT_KEY = '__keep__';
+
+/**
+ * The Update action's key choices: keep the current key (the default for new actions), the
+ * default key from Settings, which is what `''` has always meant and what buttons saved before
+ * this still hold, then each key by name.
+ * @param {Array<{ id: string, title?: string }>} streams
+ */
+export function updateStreamChoices(streams) {
+  return [
+    { id: KEEP_CURRENT_KEY, label: 'Keep current key' },
+    { id: '', label: 'Default key from Settings (moves the broadcast to it)' },
+    ...(streams ?? []).map((s) => ({ id: s.id, label: s.title ?? s.id })),
+  ];
+}
+
+/**
+ * The request fields for the Update action's key choice. Keep → `keepStream: true`, which the
+ * server answers by leaving the binding alone. The default choice sends nothing, so the server
+ * binds the default key from Settings, as it always has. A key sends its id.
+ * @param {unknown} choice
+ * @returns {{ keepStream?: true, streamBoundId?: string }}
+ */
+export function updateStreamFields(choice) {
+  if (choice === KEEP_CURRENT_KEY) return { keepStream: true };
+  if (typeof choice === 'string' && choice !== '') return { streamBoundId: choice };
+  return {};
+}
+
+/**
+ * The failure an action-bus answer carries, as the `last_error` text, or null when it is not one.
+ * The bus always answers HTTP 200 and puts `success:false` in the body, so a press the server
+ * refused looks like a success to Companion unless the module says otherwise.
+ * @param {any} json
+ * @returns {string | null}
+ */
+export function actionRejection(json) {
+  if (!json || json.success !== false) return null;
+  return formatLastError(json.error);
+}

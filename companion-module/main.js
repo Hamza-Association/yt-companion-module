@@ -34,6 +34,11 @@ import {
 	streamChoices,
 	wsHandshakeOptions,
 	wsUrl,
+	actionRejection,
+	KEEP_CURRENT_KEY,
+	PRIVACY_SET_DEFAULT,
+	updateStreamChoices,
+	updateStreamFields,
 } from './src/transform.js'
 import { UpgradeScripts } from './src/upgrades.js'
 
@@ -254,31 +259,40 @@ class YtMiddlewareInstance extends InstanceBase {
 	}
 
 	/**
-	 * POSTs to the middleware action bus and logs a warning if the server rejects the request.
+	 * POSTs to the middleware action bus. A press the server refused, or that never reached it, is
+	 * reported as a failed action: logged, put on `$(ytmeta:last_error)`, and thrown, so Companion
+	 * logs the action as failed instead of counting it a success. The bus answers HTTP 200 with
+	 * `success:false` in the body, so without the throw a refused press looked like one that worked.
 	 * @param {string} path
 	 * @param {Record<string, any>} [body]
 	 */
 	async postAction(path, body) {
+		/** @type {any} */
+		let json
 		try {
 			const res = await fetch(joinUrl(this.config.url, path), {
 				method: 'POST',
 				headers: this.headers(),
 				body: JSON.stringify(body ?? {}),
 			})
-			const json = /** @type {any} */ (await res.json().catch(() => ({})))
+			json = await res.json().catch(() => ({}))
 			if (!res.ok) this.noteAuthFailure(res.status)
-			if (json && json.success === false) {
-				this.log('warn', `${path} rejected: ${json.error?.code ?? 'unknown'} ${json.error?.message ?? ''}`)
-				// Surface the rejection on the `last_error` variable so an operator can bind it to a key
-				// for on-stream debugging (e.g. INVALID_PRESET, MISSING_TEMPLATE_VARS) — issue 029.
-				this.setVariableValues({ last_error: formatLastError(json.error) })
-			}
 			// No poll here: the server pushes a fresh state frame over the WS after every mutation.
 		} catch (err) {
 			const message = errText(err)
 			this.log('error', `${path} failed: ${message}`)
 			// A transport failure is still a failed action: record it on `last_error` too.
-			this.setVariableValues({ last_error: formatLastError({ message: `${path} failed: ${message}` }) })
+			const lastError = formatLastError({ message: `${path} failed: ${message}` })
+			this.setVariableValues({ last_error: lastError })
+			throw new Error(lastError)
+		}
+		const rejection = actionRejection(json)
+		if (rejection) {
+			this.log('warn', `${path} rejected: ${rejection}`)
+			// Surface the rejection on the `last_error` variable so an operator can bind it to a key
+			// for on-stream debugging (e.g. INVALID_PRESET, MISSING_TEMPLATE_VARS) — issue 029.
+			this.setVariableValues({ last_error: rejection })
+			throw new Error(rejection)
 		}
 	}
 
@@ -1021,7 +1035,15 @@ class YtMiddlewareInstance extends InstanceBase {
 						],
 					},
 					{ type: 'dropdown', id: 'category', label: 'Category', default: '', choices: categoryChoices(this.categories) },
-					{ type: 'dropdown', id: 'streamBoundId', label: 'Bound stream', default: '', choices: streamChoices(this.streams) },
+					{
+						type: 'dropdown',
+						id: 'streamBoundId',
+						label: 'Stream key',
+						// New actions keep the key the broadcast has. '' (the default key from Settings) is what
+						// buttons saved before this hold, and they keep doing what they did.
+						default: KEEP_CURRENT_KEY,
+						choices: updateStreamChoices(this.streams),
+					},
 					ON_AIR_ONLY_OPTION,
 				],
 				callback: async (a) => {
@@ -1037,7 +1059,9 @@ class YtMiddlewareInstance extends InstanceBase {
 					if (description) body.description = description
 					if (a.options.privacyStatus) body.privacyStatus = a.options.privacyStatus
 					if (a.options.category) body.category = a.options.category
-					if (a.options.streamBoundId) body.streamBoundId = a.options.streamBoundId
+					const stream = updateStreamFields(a.options.streamBoundId)
+					if (stream.keepStream) body.keepStream = true
+					else if (a.options.streamBoundId) body.streamBoundId = a.options.streamBoundId
 					return this.postAction('/api/action/update', body)
 				},
 			},
@@ -1056,7 +1080,8 @@ class YtMiddlewareInstance extends InstanceBase {
 						type: 'dropdown',
 						id: 'status',
 						label: 'Status',
-						default: 'public',
+						// Only for newly added actions: keys already on the deck keep the status they were saved with.
+						default: PRIVACY_SET_DEFAULT,
 						choices: [
 							{ id: 'public', label: 'public' },
 							{ id: 'unlisted', label: 'unlisted' },

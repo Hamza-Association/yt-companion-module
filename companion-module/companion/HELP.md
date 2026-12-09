@@ -113,8 +113,9 @@ flags them and has the delete.
 or `failed`, and why. Only `ready` means starting OBS airs this app's broadcast.
 
 `last_error` holds the code + message of the most recent **failed** action (e.g.
-`INVALID_PRESET: no such preset`, `MISSING_TEMPLATE_VARS: …`). By default action errors surface
-only in Companion's **log panel**; bind `last_error` to a button's text to see the latest failure
+`INVALID_PRESET: no such preset`, `MISSING_TEMPLATE_VARS: …`). A press the app refused is also
+reported to Companion as a failed action. By default action errors surface only in Companion's
+**log panel**; bind `last_error` to a button's text to see the latest failure
 on a key for on-stream debugging. It starts blank and is never cleared by a state update — it only
 changes when another action fails, so the last failure stays visible.
 
@@ -191,6 +192,11 @@ long text; use the image feedbacks there.
 Apply preset (dropdown + optional template-vars JSON), Update live metadata (title required),
 Privacy toggle, Privacy set, Undo, Refresh from YouTube, Refresh lists — all hit the middleware's
 `/api/action/*` bus (Refresh lists re-fetches the preset/category/stream dropdowns).
+
+Update live metadata's **Stream key** starts on **Keep current key** for a new action: the
+broadcast stays on the key it has. **Default key from Settings** moves it to the app's default key
+(what buttons added before 2.9.0 do). **Privacy set** starts on `private` for a new action; keys
+already on the deck keep the status they were saved with.
 
 **Request fill (popup on dashboard / phone push)** — for a preset the operator must type values
 into. A key cannot prompt for input, so this asks the middleware to surface the fill page: any

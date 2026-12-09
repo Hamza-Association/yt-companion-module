@@ -203,9 +203,9 @@ so you never need to add a manual refresh after an action.
 |---|---|---|
 | **Apply preset** | `Preset` (dropdown), `Template vars` (JSON, optional; supports `$(...)`) | Applies the preset. If the preset has template placeholders, pass a JSON object of values. |
 | **Request fill (popup on dashboard / phone push)** | `Preset` (dropdown) | Asks the middleware to surface the fill page for the preset (`POST /api/dashboard/fill-request`): any open dashboard pops the fill dialog instantly, and with an ntfy topic configured (dashboard → *Phone push*) the operator's phone gets a tap-to-open notification. Unclaimed requests expire after 60 s. |
-| **Update live metadata** | `Title` (required, supports `$(...)`), `Description`, `Privacy`, `Category`, `Bound stream` | Ad-hoc edit of the live metadata. Empty/"unchanged" fields are omitted; `Title` is always sent. |
+| **Update live metadata** | `Title` (required, supports `$(...)`), `Description`, `Privacy`, `Category`, `Stream key` | Ad-hoc edit of the live metadata. Empty/"unchanged" fields are omitted; `Title` is always sent. `Stream key`: **Keep current key** (the default for new actions) leaves the broadcast on the key it has; **Default key from Settings** binds the app's default key, moving the broadcast to it (what buttons added before 2.9.0 do); or pick a key. |
 | **Privacy: toggle private ↔ public** | — | Flips privacy. |
-| **Privacy: set** | `Status` dropdown | Sets `public` / `unlisted` / `private`. |
+| **Privacy: set** | `Status` dropdown | Sets `public` / `unlisted` / `private`. A newly added action starts on `private`; keys already on the deck keep the status they were saved with. |
 | **Undo last change** | — | Reverts the last change (`$(ytmeta:undo_label)` shows what). |
 | **Refresh from YouTube** | — | Forces the middleware to refresh its cached state. |
 | **Refresh preset/category/stream lists** | — | Re-fetches the dropdown choices after you edit presets in the dashboard. |
@@ -256,8 +256,8 @@ Add **On Air** feedback to a key (default red). Optionally set the key text to
 ### Ad-hoc metadata edit
 
 Bind **Update live metadata** to a key. Set **Title** (required — you can reference a variable
-like `$(internal:custom_myTitle)`), and leave Privacy/Category/Bound stream on "unchanged" to keep
-the current values.
+like `$(internal:custom_myTitle)`), leave Privacy/Category on "unchanged" and Stream key on
+**Keep current key** to keep the current values.
 
 ### Template-var presets (Request fill — Companion has no Open URL action)
 
@@ -285,7 +285,7 @@ plain http on the LAN (`$(ytmeta:dashboard_url)`).
 | Variables blank | Connection not **OK** yet, or the middleware hasn't pushed a state frame — check the status pill and the Log tab. |
 | Dropdowns missing new presets | Snapshot is stale — run **Refresh preset/category/stream lists**. |
 | Arabic still shows as boxes | You bound the *text* variable, not an *image feedback*. Use **Image: full live title** / **Image: button label**. |
-| Action seems ignored | Check the Log tab for a `rejected`/`failed` line (e.g. `update` with an empty title, or a deleted preset) — the latest one is also on the `last_error` variable. |
+| Action seems ignored | Check the Log tab for a `rejected`/`failed` line (e.g. `update` with an empty title, or a deleted preset) — the latest one is also on the `last_error` variable. A press the app refused is logged by Companion as a failed action. |
 
 ---
 
