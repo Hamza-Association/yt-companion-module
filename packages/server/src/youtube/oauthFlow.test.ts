@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import http from "node:http";
 import os from "node:os";
+import { google } from "googleapis";
 import { describe, expect, it, vi } from "vitest";
 import {
   defaultOAuthFactory,
@@ -378,6 +379,34 @@ describe("runOAuthFlow protections", () => {
       const err = await client.getToken("code", "verifier").catch((e) => e);
       expect(`${err?.name} ${err?.message}`).toMatch(/abort/i);
     } finally {
+      if (proxy === undefined) delete process.env.HTTPS_PROXY;
+      else process.env.HTTPS_PROXY = proxy;
+    }
+  });
+
+  it("refuses an exchange whose signal is already aborted without handing it to Google's client, so nothing is thrown uncaught", async () => {
+    // node-fetch 3 (under gaxios 8) rejects a pre-aborted request and then also destroys its body
+    // stream with the same error, which nothing listens to: an uncaught exception that can take
+    // the server down. The exchange must stop before Google's client is ever asked.
+    const proxy = process.env.HTTPS_PROXY;
+    process.env.HTTPS_PROXY = "http://127.0.0.1:9";
+    const uncaught: unknown[] = [];
+    const onUncaught = (e: unknown) => uncaught.push(e);
+    process.on("uncaughtException", onUncaught);
+    const reached = vi.spyOn(google.auth.OAuth2.prototype, "getToken");
+    try {
+      const client = defaultOAuthFactory("id.apps.googleusercontent.com", "secret", `http://localhost:${TEST_PORT}/oauth2callback`, {
+        signal: AbortSignal.abort(),
+      });
+      const err = await client.getToken("code", "verifier").catch((e) => e);
+      // Let any stream error that would follow the rejection surface before checking.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(reached).not.toHaveBeenCalled();
+      expect(uncaught).toEqual([]);
+      expect(err?.name).toBe("AbortError");
+    } finally {
+      reached.mockRestore();
+      process.off("uncaughtException", onUncaught);
       if (proxy === undefined) delete process.env.HTTPS_PROXY;
       else process.env.HTTPS_PROXY = proxy;
     }

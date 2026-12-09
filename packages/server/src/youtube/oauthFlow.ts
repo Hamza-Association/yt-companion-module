@@ -101,6 +101,10 @@ export const defaultOAuthFactory: OAuthClientFactory = (clientId, clientSecret, 
     generateAuthUrl: (opts) =>
       client.generateAuthUrl(opts as Parameters<typeof client.generateAuthUrl>[0]),
     getToken: async (code, codeVerifier) => {
+      // Already called off: stop here. node-fetch 3 (under gaxios 8) rejects a pre-aborted request
+      // and then also destroys its body stream with an error nothing listens to, which is thrown
+      // uncaught and can take the server down.
+      if (opts?.signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError");
       const { tokens } = await client.getToken({ code, codeVerifier });
       return { tokens };
     },
