@@ -166,8 +166,9 @@ export function FillStep({
     if (busy || unavailable) return;
     setAttempted(true);
     setError(null);
-    // The server refuses a fill with a value missing, so nothing is sent: every missing box is
-    // marked, and one sentence says what is missing and that nothing was applied.
+    // The server refuses a fill whose title is missing a value, so nothing is sent: every box the
+    // title still needs is marked, and one sentence says what is missing and that nothing was
+    // applied. A value only the description needs stops nothing: the description is kept.
     if (view.missingWarning) {
       announce(view.missingWarning, "assertive");
       return;
@@ -251,7 +252,7 @@ export function FillStep({
             <dd>{view.description ? (
                 <BidiLines className="text-foreground">{view.description}</BidiLines>
               ) : (
-                <Empty missing={view.descriptionMissing} />
+                <Empty missing={view.descriptionMissing} kept />
               )}</dd>
           </div>
         </dl>
@@ -298,8 +299,9 @@ export function FillStep({
   );
 }
 
-function Empty({ missing }: { missing: boolean }) {
-  return <span className="text-muted-foreground">{missing ? "Nothing yet: a value above is missing." : "None"}</span>;
+function Empty({ missing, kept = false }: { missing: boolean; kept?: boolean }) {
+  const text = !missing ? "None" : kept ? "Stays as it is: a value above is blank." : "Nothing yet: a value above is missing.";
+  return <span className="text-muted-foreground">{text}</span>;
 }
 
 /** Reads the preview out once typing pauses, never on the first render. */

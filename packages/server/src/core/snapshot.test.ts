@@ -59,11 +59,16 @@ function state(over: Partial<DashboardState> = {}): DashboardState {
     targetConflict: null,
     air: null,
     armed: false,
+    presetsVersion: "v1",
     ...over,
   };
 }
 
 describe("changeSignature", () => {
+  it("changes when the preset list changes, so Companion's dropdowns follow without a keypress", () => {
+    expect(changeSignature(state())).not.toBe(changeSignature(state({ presetsVersion: "v2" })));
+  });
+
   it("ignores lastRefreshedAt heartbeat churn", () => {
     expect(changeSignature(state())).toBe(
       changeSignature(state({ lastRefreshedAt: "2026-07-03T00:01:00.000Z" })),
