@@ -25,8 +25,6 @@ export function serviceRouter(ctx: AppContext): Router {
       await ctx.store.update((s) => {
         s.service = { apiEnabled };
       });
-      // Push the switch to the dashboard/SSE/webhook immediately.
-      ctx.events.emitChange();
       // Turning the API back on: warm the cache right away so status isn't stale.
       if (apiEnabled && !was) void ctx.cache.refresh();
       res.json(ctx.store.get().service);

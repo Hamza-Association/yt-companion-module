@@ -2,9 +2,11 @@ import { EventEmitter } from "node:events";
 import type { JsonStore } from "../storage/jsonStore.js";
 
 /**
- * A lightweight "state may have changed" signal. Producers (the state cache, action runner,
- * quota tracker) emit liberally; consumers (SSE clients, the webhook dispatcher) rebuild the
- * full snapshot and dedupe with `changeSignature`, so a spurious tick costs nothing.
+ * A lightweight "state may have changed" signal. Every store write emits one (see
+ * {@link announceStoreWrites}); producers emit directly only for state that lives outside the
+ * store (busy, the quota bucket, fill requests). Consumers (the WebSocket, SSE clients, the webhook
+ * dispatcher) rebuild the full snapshot in memory and dedupe with `changeSignature`, so a spurious
+ * tick costs one snapshot build per subscriber and sends nothing.
  */
 export class StateEvents extends EventEmitter {
   constructor() {

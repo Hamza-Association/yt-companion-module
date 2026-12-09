@@ -548,10 +548,6 @@ export class StateCache {
           code: mapped.code,
           message: mapped.message,
         });
-        // `recordSuccess` returns early on an already-healthy connection, so nothing above has
-        // touched the cache: without this, the mode reaches `changeSignature` but no subscriber is
-        // ever told to re-read it, and the notice waits for an unrelated field to move.
-        this.events?.emitChange();
       }
       return;
     }
@@ -582,11 +578,10 @@ export class StateCache {
    * successful action so feedback reflects the new state immediately.
    */
   async writeCache(patch: Partial<CacheState>): Promise<void> {
+    // The write announces itself to subscribers (announceStoreWrites); they dedupe themselves.
     await this.store.update((s) => {
       s.cache = { ...s.cache, ...patch };
     });
-    // Signal subscribers (SSE, webhook) that state may have moved. They dedupe themselves.
-    this.events?.emitChange();
   }
 
   /**

@@ -54,9 +54,13 @@ export class JsonStore {
    * Apply a mutation and atomically persist. Mutations are queued so they run one
    * at a time. The mutator receives a copy of the current store and may mutate it in
    * place and/or return a replacement; nothing is visible through get() until the
-   * write has landed.
+   * write has landed. `announce: false` skips the {@link onWrite} listeners, for a write whose
+   * caller has a fuller state announced a moment later and must not show the half in between.
    */
-  async update(mutator: (store: Store) => Store | void): Promise<Store> {
+  async update(
+    mutator: (store: Store) => Store | void,
+    opts: { announce?: boolean } = {},
+  ): Promise<Store> {
     const run = async (): Promise<Store> => {
       // The mutator gets a copy, not the live cache. Mutators edit in place, and an update can
       // still fail after that — validation, or the write itself on a full or read-only disk. On
@@ -67,6 +71,7 @@ export class JsonStore {
       const validated = storeSchema.parse(result);
       await this.persist(validated);
       this.cache = validated;
+      if (opts.announce === false) return validated;
       for (const listener of this.writeListeners) {
         // A listener's bug is not the write's: the store has already landed, and the caller is
         // owed its success.
@@ -86,7 +91,9 @@ export class JsonStore {
 
   /**
    * Called after every write that lands, once `get()` already returns the new store. Not called
-   * for a write that fails. Returns an unsubscribe function.
+   * for a write that fails, or one made with `{ announce: false }`. Listeners run synchronously
+   * inside the write chain, before the caller's `update()` resolves: they must be cheap and must
+   * not write the store. Returns an unsubscribe function.
    */
   onWrite(listener: () => void): () => void {
     this.writeListeners.add(listener);
