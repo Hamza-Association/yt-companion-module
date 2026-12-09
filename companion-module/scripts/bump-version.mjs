@@ -11,7 +11,15 @@ import { dirname, resolve } from 'node:path'
 import { bumpVersions } from './versions.mjs'
 
 const moduleDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const { from, to } = bumpVersions(moduleDir, process.argv[2] ?? 'patch')
+/** @type {{ from: string, to: string }} */
+let bumped
+try {
+	bumped = bumpVersions(moduleDir, process.argv[2] ?? 'patch')
+} catch (err) {
+	console.error(`✗ ${err instanceof Error ? err.message : String(err)}`)
+	process.exit(1)
+}
+const { from, to } = bumped
 
 console.log(`companion module version ${from} → ${to}`)
 console.log('next: npm run companion:package   then re-import the .tgz in Companion')

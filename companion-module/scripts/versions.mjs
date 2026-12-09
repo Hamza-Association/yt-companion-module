@@ -5,7 +5,7 @@
 // MANIFEST version; npm rewrites the lockfile lines to package.json's on the next install, so a
 // lockfile left behind shows up as an unrelated diff in whoever installs next. All four move
 // together (bump-version.mjs) and a build refuses to run while any drifts (check-version.mjs).
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 /** @param {string} dir */
@@ -15,8 +15,24 @@ const files = (dir) => ({
 	lock: resolve(dir, 'package-lock.json'),
 })
 
-/** @param {string} file */
-const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'))
+/** What to do about each file when it is missing. */
+const remedies = {
+	'package.json': 'the module directory is incomplete',
+	'companion/manifest.json': 'the module directory is incomplete',
+	'package-lock.json': 'run "npm run companion:install" from the repo root to make it, then commit it',
+}
+
+/**
+ * Reads one of the module's JSON files. A missing one is named, with what to do, rather than
+ * surfacing as a raw ENOENT: the lockfile carries the version too, so without it the version
+ * cannot be checked, and check-version refuses.
+ * @param {string} file
+ * @param {keyof typeof remedies} name
+ */
+const readJson = (file, name) => {
+	if (!existsSync(file)) throw new Error(`${name} is missing (${file}): ${remedies[name]}.`)
+	return JSON.parse(readFileSync(file, 'utf8'))
+}
 
 /**
  * Computes the next semver from the current one. `kind` is a bump level (patch/minor/major) or an
@@ -48,10 +64,10 @@ export function nextVersion(current, kind) {
  */
 export function readVersions(dir) {
 	const f = files(dir)
-	const lock = readJson(f.lock)
+	const lock = readJson(f.lock, 'package-lock.json')
 	return {
-		pkg: readJson(f.pkg).version,
-		manifest: readJson(f.manifest).version,
+		pkg: readJson(f.pkg, 'package.json').version,
+		manifest: readJson(f.manifest, 'companion/manifest.json').version,
 		lockRoot: lock.version,
 		lockSelf: lock.packages?.['']?.version,
 	}
@@ -80,9 +96,10 @@ export function versionDrift(v) {
  */
 export function bumpVersions(dir, kind) {
 	const f = files(dir)
-	const pkg = readJson(f.pkg)
-	const manifest = readJson(f.manifest)
-	const lock = readJson(f.lock)
+	// All three read before anything is written, so a missing one leaves the others as they were.
+	const pkg = readJson(f.pkg, 'package.json')
+	const manifest = readJson(f.manifest, 'companion/manifest.json')
+	const lock = readJson(f.lock, 'package-lock.json')
 	const from = pkg.version
 	const to = nextVersion(from, kind)
 	pkg.version = to

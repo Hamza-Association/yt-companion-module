@@ -9,7 +9,15 @@ import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { readVersions, versionDrift } from './versions.mjs'
 
-const versions = readVersions(resolve(dirname(fileURLToPath(import.meta.url)), '..'))
+/** @type {ReturnType<typeof readVersions>} */
+let versions
+try {
+	versions = readVersions(resolve(dirname(fileURLToPath(import.meta.url)), '..'))
+} catch (err) {
+	// A missing file is a failed check: without the lockfile its version lines cannot be compared.
+	console.error(`✗ ${err instanceof Error ? err.message : String(err)}`)
+	process.exit(1)
+}
 const drift = versionDrift(versions)
 
 if (drift.length > 0) {

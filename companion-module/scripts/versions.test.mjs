@@ -84,3 +84,24 @@ describe('versionDrift', () => {
     expect(drift.join('\n')).toMatch(/package-lock\.json.*2\.8\.1/);
   });
 });
+
+describe('a missing file', () => {
+  it('reading names the missing lockfile and how to make it, instead of a raw ENOENT', async () => {
+    await moduleDir();
+    await fs.rm(path.join(dir, 'package-lock.json'));
+    expect(() => readVersions(dir)).toThrow(/package-lock\.json is missing.*companion:install/);
+  });
+
+  it('bumping refuses before writing anything', async () => {
+    await moduleDir();
+    await fs.rm(path.join(dir, 'package-lock.json'));
+    expect(() => bumpVersions(dir, 'minor')).toThrow(/package-lock\.json is missing/);
+    expect(JSON.parse(await fs.readFile(path.join(dir, 'package.json'), 'utf8')).version).toBe('2.9.0');
+  });
+
+  it('names a missing manifest too', async () => {
+    await moduleDir();
+    await fs.rm(path.join(dir, 'companion/manifest.json'));
+    expect(() => readVersions(dir)).toThrow(/companion\/manifest\.json is missing/);
+  });
+});
