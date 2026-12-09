@@ -87,7 +87,7 @@ async function mount(state: FakeState) {
     quota: { snapshot: () => ({ used: 0 }) },
     // A confirmed delete runs in the action queue; these tests are about the YouTube calls, and
     // the queue is covered against the real runner in api.integration.test.ts.
-    runner: { runBroadcastDelete: (task: () => Promise<unknown>) => task() },
+    runner: { runBroadcastDelete: (task: () => Promise<unknown>) => task(), noteDeleted: () => {} },
   } as unknown as AppContext;
   const app = express();
   app.use(express.json());
