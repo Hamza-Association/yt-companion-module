@@ -38,8 +38,26 @@ export interface MadeHereRecord {
   reread: () => Promise<void>;
 }
 
-/** The ownership record (spec 4.7): read on load, and again after a create, a cleanup or a delete. */
+/**
+ * What, in the state push, says a record may have changed: the target's id, title and privacy (a
+ * preset, an ad-hoc update, a privacy change, an Undo or a Companion press renamed it, and the
+ * server updated its record) and the prepared readout. Not the whole push: that changes on every
+ * refresh, and the record would be read again for nothing.
+ */
+function recordKey(state: ReturnType<typeof useDashboard>["state"]): string | null {
+  if (!state) return null;
+  const { broadcastId, title, privacyStatus } = state.status;
+  return JSON.stringify([broadcastId, title, privacyStatus, state.prepared ?? null]);
+}
+
+/**
+ * The ownership record (spec 4.7): read on load, again after a create, a cleanup or a delete, and
+ * again when the state push says a broadcast it may name has changed.
+ */
 export function useMadeHere(): MadeHereRecord {
+  const d = useDashboard();
+  const key = recordKey(d.state);
+  const seenKey = useRef(key);
   const [records, setRecords] = useState<PreparedBroadcast[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reading, setReading] = useState(true);
@@ -66,6 +84,15 @@ export function useMadeHere(): MadeHereRecord {
       live.current = false;
     };
   }, [reread]);
+
+  // The first read is the one above, and the first push after it says nothing new; after that a
+  // push triggers a read only when it differs from the last.
+  useEffect(() => {
+    if (key === seenKey.current) return;
+    const first = seenKey.current === null;
+    seenKey.current = key;
+    if (!first && key !== null) void reread();
+  }, [key, reread]);
 
   return { records, error, reading, reread };
 }

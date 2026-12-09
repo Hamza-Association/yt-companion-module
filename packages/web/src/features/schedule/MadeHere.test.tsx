@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { fakeDashboard, WithDashboard } from "../../app/dashboard-fixture.js";
+import { fakeDashboard, fakeState, WithDashboard } from "../../app/dashboard-fixture.js";
 import type { Dashboard } from "../../app/dashboard.js";
 import { api, type PreparedBroadcast } from "../../api.js";
-import { MadeHere, type MadeHereRecord } from "./MadeHere.js";
+import { MadeHere, useMadeHere, type MadeHereRecord } from "./MadeHere.js";
 import { ShareThis } from "./ShareThis.js";
 
 /**
@@ -145,5 +145,33 @@ describe("Made here", () => {
     const del = screen.getByRole("button", { name: /^Delete:/ }) as HTMLButtonElement;
     expect(del.disabled).toBe(true);
     expect(document.getElementById(del.getAttribute("aria-describedby")!)?.textContent).toMatch(/paused/);
+  });
+});
+
+describe("Made here follows the state push", () => {
+  // A tester's report: after an ad-hoc update renamed a broadcast made here, the list kept the
+  // old title until the page was reloaded. The record is read again when the push says the target
+  // or the prepared broadcast changed.
+  function Probe() {
+    const m = useMadeHere();
+    return <p data-testid="titles">{(m.records ?? []).map((r) => r.title).join("|")}</p>;
+  }
+  const mount = (title: string) => {
+    const state = fakeState({ status: { broadcastId: "yt1", title }, prepared: { title } });
+    return <WithDashboard value={fakeDashboard({ state })}><Probe /></WithDashboard>;
+  };
+
+  it("re-reads the record when the pushed title changes, and not on a push that changes nothing it shows", async () => {
+    const prepared = vi
+      .spyOn(api.broadcasts, "prepared")
+      .mockResolvedValueOnce([record({ title: "Before" })])
+      .mockResolvedValue([record({ title: "After" })]);
+    const view = render(mount("Before"));
+    await waitFor(() => expect(screen.getByTestId("titles").textContent).toBe("Before"));
+    view.rerender(mount("Before"));
+    expect(prepared).toHaveBeenCalledTimes(1);
+    view.rerender(mount("After"));
+    await waitFor(() => expect(screen.getByTestId("titles").textContent).toBe("After"));
+    expect(prepared).toHaveBeenCalledTimes(2);
   });
 });

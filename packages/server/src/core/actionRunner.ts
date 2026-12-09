@@ -16,6 +16,7 @@ import { categoryForCode, isRefusal, levelForCode, type Logger } from "./logger.
 import { mapYouTubeError } from "../youtube/client.js";
 import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
 import { isolate } from "@app/shared";
+import { privacyStatusSchema } from "../storage/schema.js";
 import { makesPublic, namedBy, publicNeedsNamedTarget } from "./publicNeedsNamed.js";
 
 /**
@@ -791,6 +792,8 @@ export class ActionRunner {
         // landed is only said.
         if (undo.landed()) {
           await this.recordPartial(undo.save, target, editsMetadata, opts).catch((e: unknown) => this.unrecorded(e));
+          // The broadcast write is on YouTube, so the "Made here" record says what it says now.
+          await this.syncPrepared(target.id, plan.broadcast).catch((e: unknown) => this.unsynced(e));
         }
         throw err;
       }
@@ -800,6 +803,9 @@ export class ActionRunner {
       // Saved before the latch step, so a store failure there cannot cost the point of a write
       // that is already on YouTube.
       await undo.save();
+      // Before the cache write below, so the state push it sends names the broadcast by the title
+      // it has now (`prepared`), not the one it was prepared with.
+      await this.syncPrepared(target.id, plan.broadcast).catch((e: unknown) => this.unsynced(e));
 
       // Applying while idle writes to a broadcast that may not be the one YouTube ends up
       // airing, so remember the intent — but only once the write actually landed. Arming ahead
@@ -905,6 +911,36 @@ export class ActionRunner {
   }
 
   /** Says that part of a failed press landed but could not be recorded (see recordPartial). */
+  /**
+   * Keeps the "Made here" record of broadcast `id`, when this app made it, in step with a write that
+   * landed: its title and privacy, as the Broadcasts-page edit does (routes/broadcasts.ts,
+   * syncPreparedAfterEdit). The record names the broadcast in the Made-here list, in the delete
+   * question and in the state push's `prepared`, and without this they kept the title the broadcast
+   * was prepared with after a preset, an ad-hoc update, a privacy change or an Undo renamed it.
+   * A broadcast this app did not make has no record, and none is created.
+   */
+  private async syncPrepared(id: string, written: BroadcastResource): Promise<void> {
+    const record = this.store.get().preparedBroadcasts.find((p) => p.id === id);
+    if (!record) return;
+    const title = written.snippet?.title ?? record.title;
+    const privacy = privacyStatusSchema.safeParse(written.status?.privacyStatus);
+    const privacyStatus = privacy.success ? privacy.data : record.privacyStatus;
+    if (title === record.title && privacyStatus === record.privacyStatus) return;
+    await this.store.update((s) => {
+      s.preparedBroadcasts = s.preparedBroadcasts.map((p) => (p.id === id ? { ...p, title, privacyStatus } : p));
+    });
+  }
+
+  /** The write landed; only the "Made here" record could not be brought up to date. */
+  private unsynced(err: unknown): void {
+    this.logger?.push({
+      level: "warn",
+      category: "action",
+      code: null,
+      message: `The change landed, but the "Made here" list could not be updated: ${(err as Error).message}`,
+    });
+  }
+
   private unrecorded(err: unknown): void {
     this.logger?.push({
       level: "warn",
