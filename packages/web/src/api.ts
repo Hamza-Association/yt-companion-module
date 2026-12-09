@@ -580,6 +580,8 @@ export const api = {
       privacyStatus?: PrivacyStatus;
       category?: string | null;
       streamBoundId?: string | null;
+      /** Leave the broadcast on the key it has, instead of binding the default key. */
+      keepStream?: boolean;
       expectTargetId?: string;
     }) =>
       req<{ success: boolean; error?: { message: string } }>("/api/dashboard/action/update", {

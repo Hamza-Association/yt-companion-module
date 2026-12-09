@@ -125,6 +125,30 @@ describe("fillStepView", () => {
     expect(fillStepView(p, { topic: "a", speaker: "b" }).missingWarning).toBeNull();
   });
 
+  it("asks only for the title's missing values: a description that cannot be built is kept", () => {
+    // The server applies the press with the description left as the broadcast has it, so a value
+    // only the description needs is not required, and its absence stops nothing.
+    const p = preset({ title: "Lesson {topic}", description: "With {speaker}" });
+    const view = fillStepView(p, { topic: "Patience" });
+    expect(byName(view, "speaker").required).toBe(false);
+    expect(byName(view, "speaker").invalid).toBe(false);
+    expect(byName(view, "speaker").source).toBe("kept");
+    expect(byName(view, "speaker").note).toMatch(/description stays as it is/i);
+    expect(view.missing).toEqual([]);
+    expect(view.missingWarning).toBeNull();
+    expect(view.descriptionMissing).toBe(true);
+    // The title's own values are still required.
+    expect(byName(fillStepView(p, {}), "topic").required).toBe(true);
+    expect(fillStepView(p, {}).missingWarning).toBe(missingWarning(["topic"]));
+  });
+
+  it("still asks for a value the title needs when the description needs it too", () => {
+    const view = fillStepView(preset({ title: "Lesson {n}", description: "Lesson {n} tonight" }), {});
+    expect(byName(view, "n").required).toBe(true);
+    expect(byName(view, "n").source).toBe("missing");
+    expect(view.missingWarning).toBe(missingWarning(["n"]));
+  });
+
   it("lists variables in the order they appear", () => {
     const view = fillStepView(preset({ title: "{b} {a}", description: "{c} {a}" }), {});
     expect(view.vars.map((v) => v.name)).toEqual(["b", "a", "c"]);

@@ -250,6 +250,50 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     expect(state.inserts).toHaveLength(0);
   });
 
+  it("refuses a title it cannot build in plain words, and says so on the activity feed", async () => {
+    await store.update((s) => {
+      s.presets = [preset({ title: "Lesson {lessonNum}" })];
+    });
+    const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+    const logger = { push: vi.fn() };
+    const url = await mount(state, { logger } as unknown as Partial<AppContext>);
+    const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as any;
+    expect(body.error.code).toBe("MISSING_TEMPLATE_VARS");
+    expect(body.error.message).toMatch(/needs a value for lessonNum and the preset has no fallback title/);
+    expect(body.error.message).toMatch(/nothing changed/i);
+    expect(logger.push).toHaveBeenCalledWith(
+      expect.objectContaining({ level: "warn", code: "MISSING_TEMPLATE_VARS", message: body.error.message }),
+    );
+    expect(state.inserts).toHaveLength(0);
+  });
+
+  it("creates the broadcast with the fallback title and no description when only the description is missing a value", async () => {
+    await store.update((s) => {
+      s.presets = [
+        preset({ title: "Lesson {lessonNum}", titleFallback: "Weekly lesson", description: "Lesson {lessonNum} tonight" }),
+      ];
+    });
+    const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+    const url = await mount(state);
+    const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+    expect(res.status).toBe(200);
+    expect(state.inserts[0].requestBody.snippet.title).toBe("Weekly lesson");
+    expect(state.inserts[0].requestBody.snippet.description).toBe("");
+  });
+
+  it("does not ask for the preset's title values when the request brings its own title", async () => {
+    await store.update((s) => {
+      s.presets = [preset({ title: "Lesson {lessonNum}" })];
+    });
+    const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+    const url = await mount(state);
+    const res = await post(url, { presetId: "friday", title: "Tonight", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+    expect(res.status).toBe(200);
+    expect(state.inserts[0].requestBody.snippet.title).toBe("Tonight");
+  });
+
   it("spends nothing while the YouTube API is paused", async () => {
     await store.update((s) => {
       s.service = { apiEnabled: false };

@@ -183,14 +183,21 @@
                   <li>
                     <strong>Undo last change</strong> puts back what this app's last change
                     replaced: title, description, privacy, stream binding and category. It only
-                    ever undoes on the broadcast that change was made to.
+                    ever undoes on the broadcast that change was made to. An edit you save on the
+                    Broadcasts page to that broadcast is the last change too, so Undo takes back the
+                    edit, except that it never makes public again a broadcast the edit hid. Deleting
+                    a broadcast also forgets the change waiting to be re-applied to it and its Undo. The preset key that was lit before the change lights again.
                   </li>
                   <li>
                     <strong>Toggle privacy</strong> flips the target between private and public.
                   </li>
                   <li>
                     <strong>Ad-hoc update…</strong> sets a title and description now. It says first
-                    which broadcast it will update, then <strong>Push update</strong> sends it.
+                    which broadcast it will update, by its title, and whether you pinned it or it
+                    is the app's best guess. Privacy and stream key start on <em>keep as it
+                    is</em>, so a title-only change leaves them alone; a default category from
+                    Settings still applies unless you choose another. Then
+                    <strong>Push update</strong> sends it.
                   </li>
                 </ul>
               </li>
@@ -221,8 +228,8 @@
             <ul>
               <li>
                 <strong>New preset</strong> opens the editor: title, description, a fallback for
-                each (see <a href="#templates">Templates &amp; fallback</a>), privacy, category,
-                stream key, and a <strong>Button label</strong> for the Companion key, since
+                each (see <a href="#templates">Templates &amp; fallback</a>), privacy (private
+                for a new preset), category, stream key, and a <strong>Button label</strong> for the Companion key, since
                 Companion cannot draw an Arabic title. Leave category or stream key on the default
                 and the one in Settings is used. <strong>Save preset</strong> stores it.
               </li>
@@ -260,7 +267,8 @@
             <p>
               <strong>Prepare a broadcast</strong> starts from a preset, or from a title you type.
               Set when it starts (on your own clock), its privacy, category and ingestion key.
-              Privacy is public unless you choose otherwise, and public asks first.
+              Privacy is public unless you or the preset choose otherwise, and public asks first. A
+              privacy you choose stays when you pick or clear a preset.
               <strong>Create broadcast</strong> makes it on YouTube (2 quota units), bound to the key
               OBS already holds: it starts when OBS starts and ends when OBS stops. Its link works
               the moment it exists.
@@ -417,8 +425,10 @@
                 <strong>fallback</strong>. Those variables report <code>source: "fallback"</code>.
               </li>
               <li>
-                Something has no value <em>and</em> there is no fallback: refused with
-                <code>MISSING_TEMPLATE_VARS</code>, naming what is missing.
+                Something has no value <em>and</em> there is no fallback: for the title, the press
+                is refused with <code>MISSING_TEMPLATE_VARS</code>, naming what is missing, and
+                nothing changes. For the description, the press still applies and the broadcast
+                keeps the description it had. Either way the activity feed says so.
               </li>
             </ol>
             <p>Title and description are decided separately: one falling back never drags the other.</p>
