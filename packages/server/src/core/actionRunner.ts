@@ -314,7 +314,8 @@ interface Waiter {
  * Serializes actions with a single global busy flag and a queue, first come first served (PRD
  * §5.5). At most one task runs at a time. At most one action may wait: a third concurrent action
  * is rejected with BUSY_TRY_AGAIN. A Broadcasts-page edit or delete is not capped: a person typed
- * it, so it waits its turn however many wait, and never meets BUSY_TRY_AGAIN.
+ * it, so it waits its turn however many wait, and never meets BUSY_TRY_AGAIN. Nor is a go-live
+ * replay counted, so it never takes the place of the operator's next press.
  */
 export class ActionRunner {
   private busy = false;
@@ -340,6 +341,12 @@ export class ActionRunner {
   private refusalRefresh: Promise<void> | null = null;
   /** The Undo running or queued, which a second press joins (see joinUndo). */
   private undo: UndoInFlight | null = null;
+  /**
+   * Broadcasts deleted from YouTube while this process runs (noteDeleted). A go-live latch or undo
+   * point naming one is never applied, even when the store write that should have cleared it
+   * failed — a full or read-only disk leaves both on disk, and memory with them.
+   */
+  private deleted = new Set<string>();
 
   constructor(
     private readonly yt: youtube_v3.Youtube,
@@ -646,6 +653,12 @@ export class ActionRunner {
         "Nothing to undo — the last change was saved by an earlier version that did not record which broadcast it was made to, so it cannot be undone safely.",
       );
     }
+    if (this.deleted.has(point.targetId)) {
+      throw new AppError(
+        "NO_UNDO_AVAILABLE",
+        "Nothing to undo — the broadcast the last change was made to has been deleted.",
+      );
+    }
     return { ...point, targetId: point.targetId };
   }
 
@@ -668,7 +681,7 @@ export class ActionRunner {
    * - **Never back to public**: an edit that hides a public broadcast saves a point without its
    *   privacy, so Undo leaves it hidden.
    * An edit of any other broadcast changes none of these: the point, and the latch, are another
-   * broadcast's, so it records nothing (see queuesEdit).
+   * broadcast's, so it records nothing.
    *
    * Every edit runs in the queue, from the read to the write, whatever it records. An action on
    * the same broadcast PUTs the whole resource from its own earlier read, so an edit landing
@@ -729,13 +742,12 @@ export class ActionRunner {
   }
 
   /**
-   * Whether a Broadcasts-page edit of `id` has anything to record: the undo point or the go-live
-   * latch names that broadcast. Every edit runs in the queue either way (runBroadcastEdit); an
-   * edit of any other broadcast just leaves both alone.
+   * Records that YouTube has deleted broadcast `id`, the moment it has: from then on a go-live
+   * latch or an undo point naming it is refused (replayPending, undoablePoint). The delete route
+   * also clears both from the store, but that write can fail, and the broadcast is gone either way.
    */
-  queuesEdit(id: string): boolean {
-    const c = this.store.get().cache;
-    return c.undoSnapshot?.targetId === id || c.pendingMetadata?.targetId === id;
+  noteDeleted(id: string): void {
+    this.deleted.add(id);
   }
 
   /**
@@ -775,7 +787,13 @@ export class ActionRunner {
     this.assertEnabled();
     const { payload } = replayablePayload(pending.payload);
     if (!hasReplayableField(payload)) return null;
+    // A latch for a deleted broadcast is never applied, wherever it was meant to land.
+    const forDeleted = () => this.deleted.has(pending.targetId) || this.deleted.has(targetId);
+    if (forDeleted()) return null;
+    // Not counted toward the one waiting action: it is the app's own catch-up, and the operator's
+    // press once live (going public) must still be let wait behind it, not refused.
     return this.enqueue(async () => {
+      if (forDeleted()) return null;
       // The replay queues behind operator actions, so by the time it runs an action that started
       // moments earlier may already have written newer metadata to the broadcast that aired.
       // Writing the older latched payload on top would silently revert that edit — precisely when
@@ -786,7 +804,7 @@ export class ActionRunner {
       }
       const replay = { targetId, boundStreamId: pending.boundStreamId ?? null };
       return this.applyPayload(payload, { skipDefaults: true, replay });
-    });
+    }, { capped: false });
   }
 
   /**

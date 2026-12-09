@@ -327,10 +327,8 @@ export function broadcastsRouter(ctx: AppContext): Router {
       reply = await ctx.runner.runBroadcastEdit(id, (record) => editBroadcast(ctx, id, edit, record));
     } catch (err) {
       // editBroadcast answers every YouTube failure itself, and an edit is never refused for a full
-      // queue, so what reaches here is a fault of this app. BUSY_TRY_AGAIN is still mapped, should
-      // one ever come back: nothing was read or written, press again.
-      const busy = err instanceof AppError && err.code === "BUSY_TRY_AGAIN";
-      res.status(busy ? 409 : 500).json(toErrorBody(err));
+      // queue, so what reaches here is a fault of this app.
+      res.status(500).json(toErrorBody(err));
       return;
     }
     if (reply.refresh) {
@@ -925,7 +923,10 @@ async function deleteBroadcast(ctx: AppContext, id: string, confirmed: boolean):
     return reply(502, toErrorBody(mapYouTubeError(err)));
   }
   // From here the broadcast is gone from YouTube, whatever fails next: what follows is this app's
-  // own bookkeeping, and a failure in it is reported as that, never as a failed delete.
+  // own bookkeeping, and a failure in it is reported as that, never as a failed delete. First the
+  // one step that cannot fail: the runner refuses any latch or undo point for it from now on, so
+  // a store write below that fails (a full disk) cannot leave one to be applied.
+  ctx.runner.noteDeleted(id);
   let unrecorded: string | null = null;
   if (retired) {
     try {
@@ -955,13 +956,20 @@ async function deleteBroadcast(ctx: AppContext, id: string, confirmed: boolean):
   // the real show — and an undo point for it can only ever be refused.
   const latched = ctx.store.get().cache.pendingMetadata?.targetId === id;
   const undoPoint = ctx.store.get().cache.undoSnapshot?.targetId === id;
+  let uncleared: string | null = null;
   if (pinCleared || wasLastTarget || latched || undoPoint) {
-    await ctx.store.update((s) => {
-      if (pinCleared) s.targetPin = null;
-      if (wasLastTarget) s.cache.lastTargetId = null;
-      if (s.cache.pendingMetadata?.targetId === id) s.cache.pendingMetadata = null;
-      if (s.cache.undoSnapshot?.targetId === id) s.cache.undoSnapshot = null;
-    });
+    try {
+      await ctx.store.update((s) => {
+        if (pinCleared) s.targetPin = null;
+        if (wasLastTarget) s.cache.lastTargetId = null;
+        if (s.cache.pendingMetadata?.targetId === id) s.cache.pendingMetadata = null;
+        if (s.cache.undoSnapshot?.targetId === id) s.cache.undoSnapshot = null;
+      });
+    } catch (err) {
+      // The store keeps memory and disk in step, so nothing was cleared. The runner already
+      // refuses both (noteDeleted); the operator is told the rest.
+      uncleared = (err as Error).message;
+    }
   }
 
   ctx.logger.push({
@@ -970,19 +978,24 @@ async function deleteBroadcast(ctx: AppContext, id: string, confirmed: boolean):
     code: null,
     message:
       `Deleted “${isolate(subject.title)}” from YouTube — ${reason} Its link no longer works.` +
-      (pinCleared ? " It was the edit target, so actions now choose automatically." : ""),
+      (pinCleared && uncleared === null ? " It was the edit target, so actions now choose automatically." : ""),
   });
-  const warning = unrecorded === null ? undefined : deletedUnrecorded(subject.title, unrecorded);
-  if (warning) ctx.logger.push({ level: "error", category: "action", code: null, message: warning });
+  const warnings = [
+    unrecorded === null ? null : deletedUnrecorded(subject.title, unrecorded),
+    uncleared === null ? null : waitingUncleared(subject.title, uncleared, { pinned: pinCleared }),
+  ].filter((w): w is string => w !== null);
+  const warning = warnings.length > 0 ? warnings.join(" ") : undefined;
+  for (const w of warnings) ctx.logger.push({ level: "error", category: "action", code: null, message: w });
   void ctx.cache.refresh({ force: true });
   return reply(200, {
     ...(warning ? { warning } : {}),
     // Present only for a broadcast this app created — there is no ownership record to return
     // for one it did not, and inventing one would put a row in "Made here" that was never made
     // here.
-    retired: record ? (ctx.store.get().preparedBroadcasts.find((p) => p.id === id) ?? null) : null,
+    // Null as well when the retired stamp could not be saved: the store does not say it is retired.
+    retired: record && unrecorded === null ? (ctx.store.get().preparedBroadcasts.find((p) => p.id === id) ?? null) : null,
     appCreated: subject.appCreated,
-    pinCleared,
+    pinCleared: pinCleared && uncleared === null,
     quotaUnits: readUnits + QUOTA_COST["liveBroadcasts.delete"],
   });
 }
@@ -995,5 +1008,20 @@ function deletedUnrecorded(title: string, cause: string): string {
   return (
     `Deleted “${isolate(title)}” from YouTube, but the app could not record it as removed ` +
     `(${cause}), so “Made here” may still list it. Nothing more needs deleting.`
+  );
+}
+
+/**
+ * Said when YouTube deleted a broadcast but the store write clearing what waited for it failed: a
+ * title latched for go-live, an undo point, perhaps the edit target. The app refuses to apply any
+ * of them for the deleted broadcast while it runs (ActionRunner.noteDeleted); they stay on disk
+ * until a write succeeds.
+ */
+function waitingUncleared(title: string, cause: string, opts: { pinned: boolean }): string {
+  return (
+    `Deleted “${isolate(title)}” from YouTube, but the app could not clear what was waiting for it ` +
+    `from disk (${cause}). Its waiting title and its Undo will not be applied to any broadcast. ` +
+    (opts.pinned ? "It is still the edit target: choose another on the Broadcasts page. " : "") +
+    "Free up disk space before restarting the app."
   );
 }

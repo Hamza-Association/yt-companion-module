@@ -2160,6 +2160,27 @@ describe("review of #101: every edit and delete waits its turn in the action que
     expect(h.state.broadcast?.snippet?.description).toBe("by hand");
   });
 
+  it("a go-live replay waiting behind an edit does not take the action's place: a press is still let wait", async () => {
+    // The operator's public press once live is exactly the press that must not be refused.
+    let finishEdit!: () => void;
+    const edit = h.runner.runBroadcastEdit("bc1", () => new Promise<void>((r) => (finishEdit = r)));
+    await vi.waitFor(() => expect(h.runner.isBusy()).toBe(true), WAIT);
+    const replay = h.runner.replayPending(
+      { targetId: "bc0", payload: { title: "Latched" }, capturedAt: new Date(Date.now() - 1000).toISOString(), boundStreamId: "s1" } as never,
+      "bc1",
+    ).catch((e: unknown) => e);
+    await settle();
+
+    const press = call("POST", "/api/action/privacy", { status: "public" });
+    await settle();
+    finishEdit();
+    const pressed = await press;
+    await Promise.all([edit, replay]);
+
+    expect(pressed.body.error?.code).not.toBe("BUSY_TRY_AGAIN");
+    expect(pressed.body.success).toBe(true);
+  });
+
   it("an edit of a broadcast Undo and the latch know nothing of records nothing", async () => {
     h.state.upcoming = [nextWeek()];
     await call("POST", "/api/action/update", { title: "Ad hoc" });
@@ -2296,7 +2317,8 @@ describe("review of #101: deleting a broadcast forgets what was waiting for it",
     expect(h.store.get().cache.undoSnapshot).toEqual(point);
   });
 
-  it("still forgets them when recording the deletion fails after YouTube deleted it, and says which part failed", async () => {
+  /** A broadcast this app made, renamed while idle: its latch and undo point name it. */
+  async function madeAndRenamed() {
     const made = {
       id: "made-1",
       snippet: { title: "Tonight", description: "", scheduledStartTime: new Date(Date.now() + 3600_000).toISOString() },
@@ -2324,27 +2346,67 @@ describe("review of #101: deleting a broadcast forgets what was waiting for it",
     });
     await call("POST", "/api/action/update", { title: "TEST QA — delete me" });
     expect(h.store.get().cache.pendingMetadata?.targetId).toBe("made-1");
+    expect(h.store.get().cache.undoSnapshot?.targetId).toBe("made-1");
+  }
+
+  /** Fails store writes once YouTube no longer has the broadcast: every one, or only the first. */
+  function failWritesAfterTheDelete(which: "first" | "every") {
     const update = h.store.update.bind(h.store);
-    // The first store write after YouTube's delete is the retired stamp: that one fails.
-    let failed = false;
-    vi.spyOn(h.store, "update").mockImplementation(async (fn) => {
-      if (!failed && h.state.upcoming?.length === 0) {
-        failed = true;
+    const failures = { count: 0 };
+    vi.spyOn(h.store, "update").mockImplementation(async (fn, opts) => {
+      if (h.state.upcoming?.length === 0 && (which === "every" || failures.count === 0)) {
+        failures.count++;
         throw new Error("disk full");
       }
-      return update(fn);
+      return update(fn, opts);
     });
+    return failures;
+  }
+
+  it("still forgets them when recording the deletion fails after YouTube deleted it, and says which part failed", async () => {
+    await madeAndRenamed();
+    // The first store write after YouTube's delete is the retired stamp: that one fails.
+    const failures = failWritesAfterTheDelete("first");
 
     const res = await call("DELETE", "/api/dashboard/broadcasts/made-1", { confirm: true });
 
-    expect(failed).toBe(true);
+    expect(failures.count).toBe(1);
     expect(h.state.upcoming).toEqual([]);
     expect(res.status).toBe(200);
     expect(res.body.warning).toMatch(/from YouTube, but the app could not record it/);
     expect(res.body.warning).toMatch(/disk full/);
+    // Not stamped retired, so the reply does not say it was.
+    expect(res.body.retired).toBeNull();
     expect(h.store.get().cache.pendingMetadata).toBeNull();
     expect(h.store.get().cache.undoSnapshot).toBeNull();
     expect(h.logger.list().some((e) => e.level === "error" && /disk full/.test(e.message))).toBe(true);
+  });
+
+  it("on a full disk, never replays or undoes onto the deleted broadcast, though its latch and point stay on disk", async () => {
+    await madeAndRenamed();
+    const pending = h.store.get().cache.pendingMetadata!;
+    failWritesAfterTheDelete("every");
+
+    const res = await call("DELETE", "/api/dashboard/broadcasts/made-1", { confirm: true });
+
+    expect(h.state.upcoming).toEqual([]);
+    expect(res.status).toBe(200);
+    expect(res.body.retired).toBeNull();
+    expect(res.body.warning).toMatch(/could not clear/);
+    expect(res.body.warning).toMatch(/will not be applied/);
+    // Every write failed, so both are still in the store...
+    expect(h.store.get().cache.pendingMetadata?.targetId).toBe("made-1");
+    expect(h.store.get().cache.undoSnapshot?.targetId).toBe("made-1");
+
+    // ...and neither is ever applied. The show goes live on the same key:
+    const show = { ...liveBroadcast(), id: "show-1", snippet: { title: "The real show", description: "" } };
+    show.contentDetails = { boundStreamId: "s1" };
+    h.state.broadcast = show;
+    expect(await h.runner.replayPending(pending, "show-1")).toBeNull();
+    const undo = await call("POST", "/api/action/undo", {});
+    expect(undo.body.success).toBe(false);
+    expect(undo.body.error.code).toBe("NO_UNDO_AVAILABLE");
+    expect(h.state.broadcast?.snippet?.title).toBe("The real show");
   });
 });
 
