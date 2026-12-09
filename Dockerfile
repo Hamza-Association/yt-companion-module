@@ -30,7 +30,7 @@ RUN npm ci --omit=dev
 COPY --from=build /app/packages/shared/dist ./packages/shared/dist
 COPY --from=build /app/packages/server/dist ./packages/server/dist
 COPY --from=build /app/packages/server/public ./packages/server/public
-# Bundled Arabic font for button-text PNGs (packages/server/src/core/titleImage.ts -> ../../assets).
+# Bundled fonts for button-text PNGs, Readex Pro and IBM Plex Sans Arabic (packages/server/src/core/titleImage.ts -> ../../assets).
 COPY --from=build /app/packages/server/assets ./packages/server/assets
 COPY --from=build /app/packages/web/dist ./packages/web/dist
 

@@ -72,6 +72,19 @@ describe("layouts page draws suggested arrangements", () => {
 });
 
 describe("mock state drives the faces client-side", () => {
+  it("puts every key at rest on the module's one idle surface, in white", () => {
+    const { doc } = open();
+    // The `presetIdle` surface every preset in the module's definePresets() is dropped with. The
+    // health lamp is the one exception: it always shows the health colour, and at rest that is ok.
+    const keys = [...doc.querySelectorAll(".key--sim")].filter((k) => k.getAttribute("data-kind") !== "health");
+    expect(keys.length).toBeGreaterThan(0);
+    for (const k of keys) {
+      const { backgroundColor, color } = /** @type {HTMLElement} */ (k).style;
+      const id = k.getAttribute("data-key");
+      expect([id, backgroundColor, color]).toEqual([id, rgbString(COMPANION_COLORS.presetIdle), "rgb(255, 255, 255)"]);
+    }
+  });
+
   it("lights the on-air key red and names the state canonically when the reader goes live", () => {
     const { doc, click, key } = open();
     expect(key("on_air").style.backgroundColor).not.toBe(rgbString(COMPANION_COLORS.onAir));
