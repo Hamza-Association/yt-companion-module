@@ -9,6 +9,7 @@ import {
 	apiHeaders,
 	authErrorMessage,
 	categoryChoices,
+	changedImageFeedbacks,
 	COMPANION_COLORS,
 	formatLastError,
 	GO_WORKING,
@@ -34,9 +35,9 @@ import {
 } from './src/transform.js'
 import { UpgradeScripts } from './src/upgrades.js'
 
-const FEEDBACK_IDS = [
-	'slug_image',
-	'title_image',
+// Re-checked on every state frame. The two image feedbacks (slug_image, title_image) are not in
+// this list: they are re-checked only when their PNG changed (`changedImageFeedbacks`).
+const STATE_FEEDBACK_IDS = [
 	'on_air',
 	'busy',
 	'api_disabled',
@@ -513,9 +514,11 @@ class YtMiddlewareInstance extends InstanceBase {
 				return
 			}
 			if (msg?.event !== 'state') return
-			this.latest = msg.state ?? {}
+			const next = msg.state ?? {}
+			const images = changedImageFeedbacks(this.latest, next)
+			this.latest = next
 			this.setVariableValues(mapVariables(this.latest, this.presets))
-			this.checkFeedbacks(...FEEDBACK_IDS)
+			this.checkFeedbacks(...STATE_FEEDBACK_IDS, ...images)
 		})
 
 		ws.on('close', () => this.onWsDown('WebSocket closed'))
@@ -1145,10 +1148,16 @@ class YtMiddlewareInstance extends InstanceBase {
 			steps: [{ down: actionId ? [{ actionId, options: {} }] : [], up: [] }],
 			feedbacks: feedback ? [feedback] : [],
 		})
-		// Overlaid *last* on every key that shows middleware state, because Companion applies
-		// feedbacks in order and the last match wins. A key still reading "ON AIR" in tally red while
-		// the module has no link is the exact failure PRD-15 §4 is about: the stream is fine, the
-		// reading is minutes old, and the operator has no way to tell from the deck.
+		// Overlaid *last* on every key that shows middleware state. Companion 5 turns these preset
+		// feedbacks into style overrides and applies them from the top of the list down, so the
+		// lowest active one wins (EntityListPoolButton.getFeedbackStyleOverrides at v5.1.4). Its user
+		// guide says 4.x was the other way round, but the 4.x code also merged top down with the last
+		// one winning (FeedbackStyleBuilder at v4.2.4), so last is right on both.
+		// src/presets.test.js fails if this overlay is not last.
+		//
+		// A key still reading "ON AIR" in tally red while the module has no link is the exact failure
+		// PRD-15 §4 is about: the stream is fine, the reading is minutes old, and the operator has no
+		// way to tell from the deck.
 		const linkDownOverlay = {
 			feedbackId: 'link_down',
 			options: {},

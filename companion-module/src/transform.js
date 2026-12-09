@@ -418,6 +418,30 @@ export function toPng64(value) {
 }
 
 /**
+ * The two image feedbacks and the state field each one draws.
+ * @type {ReadonlyArray<{ feedbackId: string, field: string }>}
+ */
+export const IMAGE_FEEDBACKS = Object.freeze([
+  { feedbackId: 'slug_image', field: 'slugPng' },
+  { feedbackId: 'title_image', field: 'titlePng' },
+]);
+
+/**
+ * The image feedbacks whose PNG differs between two state frames, so only those are re-checked.
+ * The server pushes a frame on every change (a busy flag, a quota count), and each re-check of an
+ * image feedback sends a 288 px PNG to Companion. The PNGs are compared as Companion receives them
+ * (after `toPng64`), so a data-URI prefix or an empty string versus null is not a change.
+ * @param {Record<string, any> | undefined} prev the last frame applied ({} after a restart)
+ * @param {Record<string, any> | undefined} next the frame just received
+ * @returns {string[]}
+ */
+export function changedImageFeedbacks(prev, next) {
+  return IMAGE_FEEDBACKS.filter(({ field }) => toPng64(prev?.[field]) !== toPng64(next?.[field])).map(
+    ({ feedbackId }) => feedbackId,
+  );
+}
+
+/**
  * Joins a base URL and path without doubling or dropping the slash between them.
  * @param {string} base
  * @param {string} path
