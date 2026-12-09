@@ -12,8 +12,9 @@ build.
 
 - Bump with the provided script — never edit versions by hand:
   `npm run companion:bump [patch|minor|major|x.y.z]` (from the repo root).
-- It moves **both** `companion-module/package.json` and `companion-module/companion/manifest.json`
-  together; a preflight fails `npm run companion:package` if they ever drift.
+- It moves `companion-module/package.json`, `companion-module/companion/manifest.json` and the two
+  version lines of `companion-module/package-lock.json` together; `companion:check` and
+  `npm run companion:package` fail if they ever drift.
 - **patch** = fix/refactor, **minor** = new action/feedback/variable/preset or optional config,
   **major** = a removed/renamed action/feedback/variable/config field (also append an upgrade script
   to `companion-module/src/upgrades.js` — never edit existing entries).
