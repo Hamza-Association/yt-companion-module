@@ -102,12 +102,22 @@ describe("StateCache activity logging (issue 018 / PRD-06 §3)", () => {
  * A client that reports a fixed set of broadcasts, so a refresh can be pointed at an idle
  * channel, a live one, or a channel whose live broadcast is not the one we last edited.
  */
+/**
+ * The broadcasts these tests latch onto ("the one we edited") without listing them: still on
+ * YouTube, but in neither status list (it completed, say). A by-id read finds them, as YouTube
+ * would, so a refresh does not take them for deleted and drop the latch (review item 6).
+ */
+const ON_YOUTUBE_UNLISTED: youtube_v3.Schema$LiveBroadcast[] = ["ghost", "ghost-we-edited"].map((id) => ({
+  id,
+  status: { lifeCycleStatus: "complete" },
+}));
+
 function clientWith(broadcasts: Record<string, youtube_v3.Schema$LiveBroadcast[]>) {
   return {
     liveBroadcasts: {
       list: async (params: youtube_v3.Params$Resource$Livebroadcasts$List) => {
         if (params.id) {
-          const all = Object.values(broadcasts).flat();
+          const all = [...Object.values(broadcasts).flat(), ...ON_YOUTUBE_UNLISTED];
           return { data: { items: all.filter((b) => params.id!.includes(b.id!)) } };
         }
         if (params.broadcastStatus === "active") return { data: { items: broadcasts.active ?? [] } };

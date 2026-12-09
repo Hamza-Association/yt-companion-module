@@ -79,6 +79,8 @@ async function mount(state: FakeState, over: Partial<AppContext> = {}) {
     cache: { refresh: vi.fn(async () => {}) },
     audit: { record: vi.fn(async () => {}) },
     quota: { snapshot: () => ({ used: 0 }) },
+    // The sweep before a preparation runs in the action queue; a pass-through queue here.
+    runner: { runBroadcastDelete: (task: () => Promise<unknown>) => task(), noteDeleted: () => {} },
     ...over,
   } as unknown as AppContext;
   const app = express();

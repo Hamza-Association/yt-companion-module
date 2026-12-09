@@ -321,6 +321,56 @@ describe("pickUpcoming", () => {
     );
   });
 
+  // A tester made a broadcast days ahead on the Vertical key, and "Choose automatically" moved to
+  // it from the one that was about to air. Nothing in the ranking looked at how far away a start
+  // was: the show had slipped a few minutes past its slot (past-due rank), or was still `created`
+  // (readiness rank), and either was enough for a broadcast three days out to win.
+  it("keeps the show that slipped past its slot over a broadcast days away on another key", () => {
+    const willAir = {
+      id: "will-air",
+      status: { lifeCycleStatus: "ready" },
+      snippet: { title: "tonight", scheduledStartTime: hoursAgo(0.5), publishedAt: hoursAgo(6) },
+      contentDetails: { boundStreamId: "stream-main", enableAutoStart: true },
+    };
+    const vertical = {
+      id: "vertical",
+      status: { lifeCycleStatus: "ready" },
+      snippet: { title: "Friday vertical", scheduledStartTime: hoursAhead(72), publishedAt: hoursAgo(0.1) },
+      contentDetails: { boundStreamId: "stream-vertical", enableAutoStart: true },
+    };
+    expect(pickUpcoming([willAir, vertical], NOW)?.chosen.id).toBe("will-air");
+    expect(pickUpcoming([vertical, willAir], NOW)?.chosen.id).toBe("will-air");
+  });
+
+  it("does not let readiness reach past the horizon: tonight's stub beats a bound broadcast days away", () => {
+    const tonight = {
+      id: "tonight",
+      status: { lifeCycleStatus: "created" },
+      snippet: { scheduledStartTime: hoursAhead(2) },
+    };
+    const daysAway = {
+      id: "days-away",
+      status: { lifeCycleStatus: "ready" },
+      snippet: { scheduledStartTime: hoursAhead(72) },
+      contentDetails: { boundStreamId: "stream-vertical" },
+    };
+    expect(pickUpcoming([daysAway, tonight], NOW)?.chosen.id).toBe("tonight");
+  });
+
+  it("past the horizon, the soonest start wins whatever its readiness", () => {
+    const tomorrowNight = {
+      id: "in-30h",
+      status: { lifeCycleStatus: "created" },
+      snippet: { scheduledStartTime: hoursAhead(30) },
+    };
+    const nextWeek = {
+      id: "in-7d",
+      status: { lifeCycleStatus: "ready" },
+      snippet: { scheduledStartTime: hoursAhead(7 * 24) },
+    };
+    expect(pickUpcoming([nextWeek, tomorrowNight], NOW)?.chosen.id).toBe("in-30h");
+  });
+
   it("picks the most recent among past-due candidates — just-missed beats this morning", () => {
     const thisMorning = {
       ...ghost,

@@ -37,6 +37,19 @@ const AUTO_START_MINT_MS = 5 * 60 * 1000;
 const STALE_UPCOMING_MS = 12 * 60 * 60 * 1000;
 
 /**
+ * How far ahead a broadcast can start and still be in the running for "the one going to air".
+ *
+ * Without a horizon, nothing in the ranking looked at how far away a start was. A tester made a
+ * broadcast three days ahead on another key, and "Choose automatically" moved to it from the show
+ * about to air: the show had slipped a few minutes past its slot (the past-due rank) or was still
+ * `created` (the readiness rank), and either was enough. A day is the widest gap between "set up
+ * this afternoon for tonight" and the show; anything further is another show's. Past the horizon
+ * only the start time orders broadcasts, soonest first — readiness says a key is attached, not
+ * that this is the next show.
+ */
+export const TARGET_HORIZON_MS = 24 * 60 * 60 * 1000;
+
+/**
  * Something about the channel's broadcast list means the target we picked may not be the one
  * that actually goes to air. We cannot detect "YouTube Studio is open" — there is no API for
  * it — but these are the states it leaves behind, and each one is a concrete thing the
@@ -98,8 +111,9 @@ export function pickUpcoming(
   });
   const candidates = fresh.length > 0 ? fresh : upcoming;
 
-  // Closest to air first: the broadcast YouTube just minted for this session, then still-to-start
-  // over past-due, then encoder-bound over a stub, then soonest scheduled, then newest.
+  // Closest to air first: the broadcast YouTube just minted for this session, then anything due
+  // within the horizon over anything days away, then still-to-start over past-due, then
+  // encoder-bound over a stub, then soonest scheduled, then newest. Past the horizon, soonest first.
   //
   // The mint rank leads because it is the one signal that identifies the broadcast going to air
   // outright. Readiness deliberately sits *below* past-due: it used to lead, and a stray left in
@@ -109,6 +123,9 @@ export function pickUpcoming(
   const sorted = [...candidates].sort(
     (a, b) =>
       mintRank(b, now) - mintRank(a, now) ||
+      horizonRank(a, now) - horizonRank(b, now) ||
+      // Both days away: the sooner one is the next show, bound or not.
+      (horizonRank(a, now) === 1 ? scheduledStartMs(a) - scheduledStartMs(b) : 0) ||
       pastDueRank(a, now) - pastDueRank(b, now) ||
       readinessRank(b) - readinessRank(a) ||
       scheduledCompare(a, b, now) ||
@@ -181,12 +198,18 @@ export async function resolveTarget(
    * is live. That is how the background refresh computes "will anything air?" from the calls it
    * already makes, without spending another unit on it.
    */
-  onList?: (status: "active" | "upcoming", items: youtube_v3.Schema$LiveBroadcast[]) => void,
+  onList?: (
+    status: "active" | "upcoming",
+    items: youtube_v3.Schema$LiveBroadcast[],
+    /** False when the page walk stopped at MAX_PAGES with more to read: the list is not the channel. */
+    complete: boolean,
+  ) => void,
 ): Promise<TargetResolution> {
   // Note: broadcastStatus and mine are mutually exclusive (API returns 400). Status
   // queries are already scoped to the authenticated channel, so mine is not needed.
-  const active = await listBroadcasts(yt, { broadcastStatus: "active" });
-  onList?.("active", active);
+  const activeRead = await readBroadcasts(yt, { broadcastStatus: "active" });
+  const active = activeRead.items;
+  onList?.("active", active, activeRead.complete);
   if (active.length > 0) {
     if (active.length > 1) {
       // Multiple active broadcasts (missed transition / simulcast). Pick the most
@@ -206,11 +229,12 @@ export async function resolveTarget(
     };
   }
 
-  // Scheduled but not yet live. Prefer the broadcast closest to going live — one that is
-  // "ready"/"testing" (bound to an encoder) over a freshly "created" stub — then the one
-  // starting soonest, ignoring leftovers scheduled long in the past.
-  const upcoming = await listBroadcasts(yt, { broadcastStatus: "upcoming" });
-  onList?.("upcoming", upcoming);
+  // Scheduled but not yet live. Prefer the broadcast closest to going live — anything due within
+  // TARGET_HORIZON_MS over anything days away, then one that is "ready"/"testing" (bound to an
+  // encoder) over a freshly "created" stub — ignoring leftovers scheduled long in the past.
+  const upcomingRead = await readBroadcasts(yt, { broadcastStatus: "upcoming" });
+  const upcoming = upcomingRead.items;
+  onList?.("upcoming", upcoming, upcomingRead.complete);
 
   // An explicit pin ends the discussion: the operator looked at the same list and told us which
   // one is theirs. Ranking heuristics only exist because that answer is usually unavailable.
@@ -306,6 +330,19 @@ export async function listBroadcasts(
   // than from a delta of the process-wide quota counter, which the background poll also moves.
   onPage?: () => void,
 ): Promise<youtube_v3.Schema$LiveBroadcast[]> {
+  return (await readBroadcasts(yt, params, onPage)).items;
+}
+
+/**
+ * The page walk behind {@link listBroadcasts}, saying whether it read to the end. A walk cut off
+ * at MAX_PAGES is a sample of the channel, not the channel: "not in this list" then proves nothing
+ * about whether a broadcast still exists.
+ */
+export async function readBroadcasts(
+  yt: youtube_v3.Youtube,
+  params: youtube_v3.Params$Resource$Livebroadcasts$List,
+  onPage?: () => void,
+): Promise<{ items: youtube_v3.Schema$LiveBroadcast[]; complete: boolean }> {
   const items: youtube_v3.Schema$LiveBroadcast[] = [];
   let pageToken: string | undefined;
   try {
@@ -324,7 +361,7 @@ export async function listBroadcasts(
   } catch (err) {
     throw mapYouTubeError(err);
   }
-  return items;
+  return { items, complete: !pageToken };
 }
 
 /** Raw GET of a single broadcast by id. */
@@ -402,6 +439,13 @@ function scheduledStartMs(b: youtube_v3.Schema$LiveBroadcast): number {
 /** 1 = the broadcast YouTube minted for the session starting now, 0 = anything else. */
 function mintRank(b: youtube_v3.Schema$LiveBroadcast, now: number): number {
   return isAutoStartMint(b, now) ? 1 : 0;
+}
+/**
+ * 0 = due within TARGET_HORIZON_MS (or no scheduled time: how far cannot be told), 1 = further off.
+ */
+function horizonRank(b: youtube_v3.Schema$LiveBroadcast, now: number): number {
+  const scheduled = Date.parse(b.snippet?.scheduledStartTime ?? "");
+  return !Number.isNaN(scheduled) && scheduled - now > TARGET_HORIZON_MS ? 1 : 0;
 }
 /**
  * 0 = still to start (or no scheduled time), 1 = its scheduled start has already passed. The

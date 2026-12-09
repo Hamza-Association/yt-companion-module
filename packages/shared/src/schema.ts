@@ -225,7 +225,7 @@ export const cacheSchema = z.object({
   /** Id of the last resolved target, so a change while idle can be spotted as drift. */
   lastTargetId: z.string().nullable().default(null),
   /**
-   * The last ingestion reading for the default ingestion key (issue 059), or null when none has
+   * The last ingestion reading for the signal key (issue 059), or null when none has
    * been taken. Cached rather than read per request so the Companion feedback keeps the zero-quota
    * promise every other feedback makes — the poll loop refreshes it, and only when it can matter.
    */

@@ -12,7 +12,7 @@
  * the channel; the sweep (issue 064) is what reconciles the record with reality.
  */
 import type { PreparedBroadcast } from "./schema.js";
-import { PREPARED_GLOSSARY, type PreparedState, type PreparedTerm } from "./glossary.js";
+import { PREPARED_GLOSSARY, PREPARED_KEY_UNCHECKED, type PreparedState, type PreparedTerm } from "./glossary.js";
 
 /**
  * How long after its slot an unused broadcast stops being tonight's show and becomes a leftover.
@@ -54,15 +54,31 @@ export interface PreparedReadout extends PreparedTerm {
  * one. The unbound broadcast an hour from now is the one that will fail, and reporting the tidy
  * one behind it would hide exactly the fault this readout exists to show.
  */
-export function summarizePrepared(records: PreparedBroadcast[], nowMs: number): PreparedReadout {
+export function summarizePrepared(
+  records: PreparedBroadcast[],
+  nowMs: number,
+  /**
+   * The key the encoder pushes to: the default stream key in Settings. Being bound is not enough
+   * for "prepared": a broadcast bound to the Vertical key is bound, and nothing OBS sends to the
+   * main key reaches it. Null or absent means no default is set, so the key cannot be checked and
+   * the words say so instead of claiming it.
+   */
+  encoderStreamId?: string | null,
+): PreparedReadout {
   const standing = (records ?? []).filter((r) => isStanding(r, nowMs));
   standing.sort((a, b) => dueAt(a) - dueAt(b));
   const next = standing[0];
   if (!next) return { state: "none", ...PREPARED_GLOSSARY.none, ...empty() };
-  const state: PreparedState = next.streamId ? "prepared" : "unbound";
+  const known = typeof encoderStreamId === "string" && encoderStreamId !== "";
+  const state: PreparedState = !next.streamId
+    ? "unbound"
+    : known && next.streamId !== encoderStreamId
+      ? "otherKey"
+      : "prepared";
   return {
     state,
     ...PREPARED_GLOSSARY[state],
+    ...(state === "prepared" && !known ? PREPARED_KEY_UNCHECKED : {}),
     id: next.id,
     title: next.title,
     watchUrl: next.watchUrl,

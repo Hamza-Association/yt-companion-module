@@ -81,6 +81,15 @@ export function auditTrail({ audit, auth }: AuditTrailDeps): RequestHandler {
     // Captured now: a handler is free to reassign req.body, and the entry should describe what
     // was asked for, not what the handler left behind.
     const body: unknown = req.body;
+    // What the handler answered, so the entry records what happened rather than only the status:
+    // the action bus answers 200 with `success: false` for a refused or failed press, and says
+    // which broadcast a press changed only in its body.
+    let reply: unknown;
+    const json = res.json.bind(res);
+    res.json = (payload?: unknown) => {
+      reply = payload;
+      return json(payload);
+    };
 
     // Once, on the response finishing. Not on `close`, which also fires for a client that hung
     // up mid-request — an aborted request is not an action anybody took.
@@ -91,6 +100,7 @@ export function auditTrail({ audit, auth }: AuditTrailDeps): RequestHandler {
         path: calledPath,
         status: res.statusCode,
         body,
+        reply,
         ...namedTarget(calledPath, body),
         // Last, so a handler's own account of what it did beats anything derived from the path.
         ...noteOf(req),

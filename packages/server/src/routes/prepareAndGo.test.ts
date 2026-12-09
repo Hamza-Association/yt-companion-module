@@ -157,6 +157,8 @@ async function mount(ch: Channel) {
     cache: { refresh: refreshed },
     audit: { record: vi.fn(async () => {}) },
     quota: { snapshot: () => ({ used: 0 }) },
+    // The sweep before a preparation runs in the action queue; a pass-through queue here.
+    runner: { runBroadcastDelete: (task: () => Promise<unknown>) => task(), noteDeleted: () => {} },
   } as unknown as AppContext;
   const app = express();
   app.use(express.json());

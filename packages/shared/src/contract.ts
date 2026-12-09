@@ -91,6 +91,13 @@ export interface IngestionReadout extends IngestionSnapshot {
  * a 4xx for them would put a red banner on a correctly-configured install that simply has not
  * been told which key OBS pushes to yet.
  */
+/** Which key "Signal in" reads, and why that one (see DashboardState.signalKey). */
+export interface SignalKey {
+  streamId: string;
+  /** `target`: the target broadcast's bound key. `default`: the default stream key in Settings. */
+  source: "target" | "default";
+}
+
 export interface IngestionReport {
   readout: IngestionReadout | null;
   /** Why there is nothing to report, in words the operator can act on. Null when there is. */
@@ -191,12 +198,19 @@ export interface DashboardState {
    */
   target: TargetReadout;
   /**
-   * What YouTube is seeing on the default ingestion key, or null when nothing has been read —
+   * What YouTube is seeing on the signal key (`signalKey`), or null when nothing has been read —
    * no key is set, the switch is off, or the app has been idle and deliberately spent nothing
    * (issue 059). `checkedAt` is what makes a stale reading safe to show: an old answer labelled
    * as old is useful, an old answer presented as current is the reason Studio gets opened.
    */
   ingestion: IngestionReadout | null;
+  /**
+   * The one key "Signal in" asks YouTube about, on the poll loop and on Check now alike: the key
+   * the target broadcast is bound to, or the default stream key from Settings when the target has
+   * none (or there is no target). Null when neither exists. A surface names this key rather than
+   * saying "the default stream key", which was wrong whenever the target was on another key.
+   */
+  signalKey: SignalKey | null;
   /**
    * Riding mode, carried on the same push as everything else so the dashboard can disable
    * creation and say why without a second fetch (issue 061). Not secret — it says what YouTube
@@ -595,6 +609,10 @@ export interface AuditActor {
 }
 
 /** What happened to the request the entry records. */
+/**
+ * `ok`: it happened. `refused`: the guard or the app declined it (a sign-in, a role, the API switch,
+ * a precondition) and nothing changed. `failed`: the app tried and YouTube or the server failed it.
+ */
 export type AuditOutcome = "ok" | "refused" | "failed";
 
 /**
@@ -618,6 +636,17 @@ export interface AuditEntry {
   target: string | null;
   outcome: AuditOutcome;
   status: number;
+  /**
+   * The error code the server answered with (`SERVICE_DISABLED`, `TARGET_CHANGED`, `YOUTUBE_ERROR`…),
+   * or null when it succeeded. The action bus answers HTTP 200 with `success: false` in the body,
+   * so the status alone recorded a refused press as "ok, 200". Absent on lines written before it.
+   */
+  code?: string | null;
+  /**
+   * The title of the broadcast `target` names, when the route acted on a broadcast and the answer
+   * said which (the action bus's `target`, a prepared or edited broadcast). Absent on older lines.
+   */
+  targetTitle?: string | null;
   /**
    * The request body, with every secret-shaped value replaced by `[redacted]`. Null when there
    * was none. A log is the thing most likely to be copied around, so no token, secret or

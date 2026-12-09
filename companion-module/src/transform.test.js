@@ -802,6 +802,37 @@ describe('offAirRefusal', () => {
     expect(message).toMatch(/nothing/i);
   });
 
+  // A pinned target is the operator's own choice, not one "the app chose for you", and settling the
+  // target on the dashboard is not what is missing: the broadcast is simply not live yet.
+  it('names a pinned target as the one pinned, not as one the app chose', () => {
+    const message = offAirRefusal(
+      { onAirOnly: true },
+      { status: { isLive: false }, target: { state: 'pinned', title: 'Friday khutbah' } },
+      'connected',
+    );
+    expect(message).toContain('Friday khutbah');
+    expect(message).toMatch(/pinned/i);
+    expect(message).not.toMatch(/chose for you/);
+    expect(message).not.toMatch(/Settle the target/);
+    expect(message).toMatch(/not live yet|not on air yet/i);
+  });
+
+  it('says the target is not known yet, rather than that the app will pick one', () => {
+    const message = offAirRefusal(
+      { onAirOnly: true },
+      { status: { isLive: false }, target: { state: 'unknown', title: null } },
+      'connected',
+    );
+    expect(message).toMatch(/not read the channel yet|not known yet/i);
+    expect(message).not.toMatch(/whichever broadcast the app picks/);
+  });
+
+  it('keeps naming a guessed target as one the app chose', () => {
+    const message = offAirRefusal({ onAirOnly: true }, idle, 'connected');
+    expect(message).toMatch(/chose for you/);
+    expect(message).toMatch(/Settle the target/);
+  });
+
   it('refuses when no state has arrived — an unknown target is not "on air"', () => {
     expect(offAirRefusal({ onAirOnly: true }, undefined, 'connected')).toBeTruthy();
   });

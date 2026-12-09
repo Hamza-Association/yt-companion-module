@@ -14,7 +14,7 @@ import { useAnnouncement } from "../../lib/announcer.js";
 import { messageOf } from "../../lib/flash.js";
 import { asOfLabel } from "../../lib/lastKnown.js";
 import { isOutOfDate } from "../../lib/liveness.js";
-import { CHECK_HINT, SIGNAL_COST_NOTE, newerOf, readAgo } from "../../lib/signal.js";
+import { SIGNAL_COST_NOTE, checkHint, newerOf, readAgo } from "../../lib/signal.js";
 import { INGESTION_LOOK, LastKnownIcon, TONE_TEXT, ToneIcon } from "../status/tone.js";
 
 /**
@@ -60,6 +60,7 @@ export function SignalIn() {
   };
 
   const paused = d.apiKnown && !d.apiEnabled;
+  const hint = checkHint(d.state?.signalKey, d.streams);
   return (
     <Card>
       <CardHeader>
@@ -83,11 +84,11 @@ export function SignalIn() {
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom" className="max-w-64">
-              {CHECK_HINT}
+              {hint}
             </TooltipContent>
           </Tooltip>
           <span id="signal-check-hint" className="sr-only">
-            {CHECK_HINT}
+            {hint}
           </span>
         </CardAction>
       </CardHeader>

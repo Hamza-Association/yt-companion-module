@@ -130,9 +130,18 @@ function AuditRow({ entry, now }: { entry: AuditEntry; now: number }) {
         {entry.target && (
           <span className="text-muted-foreground">
             · on{" "}
-            <Bidi dir="auto" className="font-mono text-xs">
-              {entry.target}
-            </Bidi>
+            {entry.targetTitle ? (
+              <>
+                <Bidi className="font-medium text-foreground">{entry.targetTitle}</Bidi>{" "}
+                <Bidi dir="auto" className="font-mono text-xs">
+                  ({entry.target})
+                </Bidi>
+              </>
+            ) : (
+              <Bidi dir="auto" className="font-mono text-xs">
+                {entry.target}
+              </Bidi>
+            )}
           </span>
         )}
       </p>
@@ -142,6 +151,7 @@ function AuditRow({ entry, now }: { entry: AuditEntry; now: number }) {
           <span className="flex items-center gap-1 font-medium text-destructive">
             <outcome.icon aria-hidden className="size-3.5" />
             {outcome.word}
+            {entry.code && <span className="font-mono font-normal">({entry.code})</span>}
           </span>
         )}
       </p>

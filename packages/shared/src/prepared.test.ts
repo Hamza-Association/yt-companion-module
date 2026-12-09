@@ -115,4 +115,35 @@ describe("summarizePrepared (issue 063)", () => {
     expect(readout.id).toBe("soon");
     expect(readout.state).toBe("unbound");
   });
+
+  // A tester made a broadcast days ahead on the Vertical key. The panel went green and said it was
+  // "on the key the encoder uses": it only checked that the record had *a* key.
+  describe("checks the bound key against the key the encoder uses", () => {
+    it("is prepared only when the broadcast is bound to the encoder's key", () => {
+      const readout = summarizePrepared([record({ streamId: "stream-main" })], NOW, "stream-main");
+      expect(readout.state).toBe("prepared");
+      expect(readout.meaning).toMatch(/key the encoder uses/);
+    });
+
+    it("says another key when the broadcast is bound to a key the encoder does not use", () => {
+      const readout = summarizePrepared([record({ streamId: "stream-vertical" })], NOW, "stream-main");
+      expect(readout.state).toBe("otherKey");
+      expect(readout.keyColor).toBe("Yellow");
+      expect(readout.label).toBe("Prepared, on another key");
+      expect(readout.meaning).not.toMatch(/on the key the encoder uses/);
+      expect(readout.streamId).toBe("stream-vertical");
+    });
+
+    it("does not claim the encoder's key when no default key says which one that is", () => {
+      const readout = summarizePrepared([record({ streamId: "stream-vertical" })], NOW, null);
+      expect(readout.state).toBe("prepared");
+      expect(readout.meaning).not.toMatch(/on the key the encoder uses/);
+      expect(readout.meaning).toMatch(/default stream key/i);
+    });
+
+    it("never calls a broadcast days away tonight's", () => {
+      const nextWeek = record({ scheduledStartTime: "2026-09-10T19:00:00.000Z", streamId: "stream-main" });
+      expect(summarizePrepared([nextWeek], NOW, "stream-main").meaning).not.toMatch(/tonight/i);
+    });
+  });
 });

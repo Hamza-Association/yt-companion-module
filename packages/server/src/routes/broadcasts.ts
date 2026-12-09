@@ -468,9 +468,18 @@ async function upsertPrepared(ctx: AppContext, record: PreparedBroadcast): Promi
  * "recorded where the operator can see what was removed and why".
  */
 async function runSweep(ctx: AppContext): Promise<SweepResult> {
-  const result = await sweepBroadcasts(ctx.yt, ctx.store.get().preparedBroadcasts, {
-    now: Date.now(),
-    onUpdate: (record) => upsertPrepared(ctx, record),
+  // In the action queue, as a Delete press is (runBroadcastDelete): a press on one of these
+  // broadcasts lands before the sweep reads it, so a latch or undo point that press saves is there
+  // for the sweep to forget below, rather than armed just after it looked.
+  const result = await ctx.runner.runBroadcastDelete(async () => {
+    const swept = await sweepBroadcasts(ctx.yt, ctx.store.get().preparedBroadcasts, {
+      now: Date.now(),
+      onUpdate: (record) => upsertPrepared(ctx, record),
+    });
+    // Deleted now, or found already gone from YouTube: either way nothing can be written to it
+    // again, and what was waiting for it must not be applied to anything else.
+    await forgetWaitingFor(ctx, [...swept.retired, ...swept.gone].map((r) => r.id));
+    return swept;
   });
   for (const r of result.retired) {
     ctx.logger.push({
@@ -497,6 +506,42 @@ async function runSweep(ctx: AppContext): Promise<SweepResult> {
     });
   }
   return result;
+}
+
+/**
+ * Forgets what was waiting for broadcasts the sweep removed (or found gone), as a Delete press does
+ * for its one: a go-live latch naming one would put its title on the next broadcast YouTube starts
+ * on its key — a deleted "TEST … delete me" renaming the real show — and an undo point naming one
+ * can only ever be refused. The runner is told first (noteDeleted), so a store write that fails
+ * still cannot leave either to be applied while this process runs. `lastTargetId` goes too, so the
+ * next refresh does not report the sweep's own work as drift. The pin is left: a pin whose
+ * broadcast is gone raises PINNED_TARGET_GONE, which only the operator clears.
+ */
+async function forgetWaitingFor(ctx: AppContext, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  for (const id of ids) ctx.runner.noteDeleted(id);
+  const gone = new Set(ids);
+  const c = ctx.store.get().cache;
+  const touches =
+    gone.has(c.pendingMetadata?.targetId ?? "") ||
+    gone.has(c.undoSnapshot?.targetId ?? "") ||
+    gone.has(c.lastTargetId ?? "");
+  if (!touches) return;
+  try {
+    await ctx.store.update((s) => {
+      if (gone.has(s.cache.pendingMetadata?.targetId ?? "")) s.cache.pendingMetadata = null;
+      if (gone.has(s.cache.undoSnapshot?.targetId ?? "")) s.cache.undoSnapshot = null;
+      if (gone.has(s.cache.lastTargetId ?? "")) s.cache.lastTargetId = null;
+    });
+  } catch (err) {
+    // The runner already refuses both for these ids; the feed says the rest.
+    ctx.logger.push({
+      level: "error",
+      category: "action",
+      code: null,
+      message: `Cleared old broadcasts, but could not clear what was waiting for them from disk (${(err as Error).message}). Their waiting title and Undo will not be applied. Free up disk space before restarting the app.`,
+    });
+  }
 }
 
 /**

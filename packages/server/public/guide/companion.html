@@ -218,7 +218,7 @@
                 </tr>
                 <tr>
                   <td><strong>Refresh from YouTube</strong> / <strong>Refresh lists</strong></td>
-                  <td>Force a state refresh / re-pull the preset&amp;category&amp;stream dropdowns.</td>
+                  <td>Force a state refresh / re-pull the category and stream dropdowns (the preset ones follow the app on their own).</td>
                 </tr>
                 <tr>
                   <td><strong>API kill switch (toggle)</strong></td>
@@ -370,9 +370,11 @@
                   <td><strong>Refresh lists</strong></td>
                   <td>—</td>
                   <td>
-                    Re-pulls the dropdown choices <em>and</em> regenerates the
-                    Presets tab after you add/rename presets in the dashboard.
-                    Bind it to a spare key or press it from the button editor.
+                    Re-pulls the category and stream dropdowns, for a stream key or
+                    category that changed on YouTube. Presets need no press: a preset
+                    saved, renamed or deleted in the dashboard reaches the dropdowns and
+                    the Presets tab with the next state push. Bind it to a spare key or
+                    press it from the button editor.
                   </td>
                 </tr>
                 <tr>
@@ -519,14 +521,14 @@
               <tbody>
                 <tr><td><strong>Image: button label (slug)</strong></td><td>image</td><td>Draws the slug PNG — Arabic-safe.</td></tr>
                 <tr><td><strong>Image: full live title</strong></td><td>image</td><td>Draws the full title PNG — Arabic-safe.</td></tr>
-                <tr><td><strong>Image: a preset's label</strong></td><td>image</td><td>Draws the chosen preset's label (its slug, or its title when it has none) as a picture — Arabic-safe. The apply keys of presets with an Arabic label use it. It is read with the preset list, so after renaming a preset run <strong>Refresh lists</strong>.</td></tr>
+                <tr><td><strong>Image: a preset's label</strong></td><td>image</td><td>Draws the chosen preset's label (its slug, or its title when it has none) as a picture — Arabic-safe. The apply keys of presets with an Arabic label use it. It is read with the preset list, which follows the app on its own when a preset is saved or renamed.</td></tr>
                 <tr><td><strong>On Air</strong></td><td>boolean</td><td>While <code>is_live</code>. Default red.</td></tr>
                 <tr><td><strong>Busy</strong></td><td>boolean</td><td>While an action applies. Default blue.</td></tr>
                 <tr><td><strong>API disabled</strong></td><td>boolean</td><td>When the kill-switch is off. Default amber with black text.</td></tr>
                 <tr><td><strong>Health state is…</strong></td><td>boolean</td><td>When <code>health</code> equals the chosen value. Default amber.</td></tr>
                 <tr><td><strong>Signal in is…</strong></td><td>boolean</td><td>When YouTube's view of the ingestion key equals the chosen value — <code>receiving</code>, <code>problems</code>, <code>no-data</code>, <code>unknown</code>. This is “is video actually arriving?”, not health: the middleware can be reaching YouTube fine while the encoder pushes nothing. Default amber with black text.</td></tr>
                 <tr><td><strong>Active preset is…</strong></td><td>boolean</td><td>When the chosen preset is the active one — highlights its key. Default violet.</td></tr>
-                <tr><td><strong>Prepared broadcast is…</strong></td><td>boolean</td><td>When the next broadcast <em>this app created</em> is in the chosen state — <code>prepared</code> (made and bound to the ingestion key), <code>unbound</code> (made, but nothing the encoder sends reaches it), <code>none</code>. The pre-show “is tonight ready?” question on a key. <code>unbound</code> is the one worth lighting: the share link works and no video will ever arrive on it. Default amber with black text.</td></tr>
+                <tr><td><strong>Prepared broadcast is…</strong></td><td>boolean</td><td>When the next broadcast <em>this app created</em> is in the chosen state — <code>prepared</code> (made and bound to the default stream key from Settings), <code>otherKey</code> (made and bound, but to a different key, so an encoder on the default key does not reach it), <code>unbound</code> (made, but nothing the encoder sends reaches it), <code>none</code>. The pre-show “is tonight ready?” question on a key. <code>unbound</code> is the one worth lighting: the share link works and no video will ever arrive on it. Default amber with black text.</td></tr>
               </tbody>
             </table>
           </div>

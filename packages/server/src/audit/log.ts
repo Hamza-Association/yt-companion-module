@@ -48,6 +48,12 @@ export interface AuditInput {
   status: number;
   /** The request body, if any. Redacted here — callers pass it through untouched. */
   body?: unknown;
+  /**
+   * What the handler answered, if it answered JSON. Read for two facts only, never stored: the
+   * error code (the action bus answers 200 with `success: false`), and which broadcast a
+   * broadcast route acted on.
+   */
+  reply?: unknown;
   /** Overrides the derived label, for the rare route whose meaning the path does not carry. */
   action?: string;
   target?: string | null;
@@ -83,6 +89,9 @@ export class AuditLog {
    */
   async append(input: AuditInput): Promise<AuditEntry> {
     const described = describeAction(input.method, input.path);
+    const code = errorCodeOf(input.reply);
+    const acted = described.broadcast ? broadcastOf(input.reply) : { id: null, title: null };
+    const target = input.target !== undefined ? input.target : (described.target ?? acted.id);
     const entry: AuditEntry = {
       id: randomUUID(),
       ts: new Date(this.now()).toISOString(),
@@ -90,8 +99,12 @@ export class AuditLog {
       action: input.action ?? described.action,
       method: input.method,
       path: input.path,
-      target: input.target !== undefined ? input.target : described.target,
-      outcome: outcomeOf(input.status),
+      target,
+      targetTitle: target !== null && (acted.id === null || acted.id === target) ? acted.title : null,
+      // The status decides whenever it says something went wrong; the code decides only when the
+      // status says ok but the body says otherwise — the action bus's 200 with `success: false`.
+      outcome: code && input.status < 400 ? outcomeOfCode(code, input.status) : outcomeOf(input.status),
+      code,
       status: input.status,
       detail: detailOf(input.body),
       notable: input.notable ?? described.notable,
@@ -252,6 +265,74 @@ function outcomeOf(status: number): AuditOutcome {
 }
 
 /**
+ * The codes that mean the app declined: a switch, a guard, a precondition, a confirmation still
+ * to be given. Nothing was attempted on YouTube. Every other code — YouTube's refusals, the
+ * network, the server — is a failure of something that was attempted.
+ */
+const REFUSAL_CODES = new Set([
+  "SERVICE_DISABLED",
+  "TARGET_CHANGED",
+  "UNDO_TARGET_CHANGED",
+  "UNDO_CHANGED",
+  "PUBLIC_NEEDS_NAMED_TARGET",
+  "NO_UNDO_AVAILABLE",
+  "NO_TARGET_FOUND",
+  "BUSY_TRY_AGAIN",
+  "INVALID_PRESET",
+  "MISSING_TEMPLATE_VARS",
+  "INVALID_REQUEST",
+  "CONFIRMATION_REQUIRED",
+  "GO_REFUSED",
+  "LIVE_NOT_ELIGIBLE",
+  "BROADCAST_STATE_LOCKED",
+  "BROADCAST_WRITE_UNSAFE",
+  "UNAUTHENTICATED",
+  "FORBIDDEN",
+  "INVALID_CREDENTIALS",
+  "TOO_MANY_ATTEMPTS",
+  "INVITE_INVALID",
+  "UPDATE_UNSUPPORTED",
+  "NO_UPDATE_STAGED",
+]);
+
+function outcomeOfCode(code: string, status: number): AuditOutcome {
+  if (REFUSAL_CODES.has(code)) return "refused";
+  // A code the table does not know: the status still says whether the guard refused it.
+  return status === 401 || status === 403 ? "refused" : "failed";
+}
+
+/**
+ * The error code a JSON answer carries (`{ success: false, error: { code } }`, or an error body
+ * on a 4xx/5xx), or null when it carries none — a success.
+ */
+function errorCodeOf(reply: unknown): string | null {
+  if (!reply || typeof reply !== "object") return null;
+  const r = reply as { success?: unknown; error?: { code?: unknown } | null };
+  const code = r.error?.code;
+  if (typeof code !== "string" || code === "") return null;
+  return code;
+}
+
+/**
+ * Which broadcast a broadcast route's answer says it acted on: the action bus's `target` with the
+ * title from its `status`, a prepared broadcast, a retired one, or an edited one (its own id and
+ * title). Read only for routes the naming table marks as acting on a broadcast, so a preset's id
+ * and title are never mistaken for one.
+ */
+function broadcastOf(reply: unknown): { id: string | null; title: string | null } {
+  if (!reply || typeof reply !== "object") return { id: null, title: null };
+  const r = reply as Record<string, any>;
+  const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+  if (str(r.target?.id)) return { id: r.target.id, title: str(r.status?.title) };
+  if (str(r.prepared?.id)) return { id: r.prepared.id, title: str(r.prepared?.title) };
+  if (str(r.retired?.id)) return { id: r.retired.id, title: str(r.retired?.title) };
+  if (str(r.go?.broadcast?.id)) return { id: r.go.broadcast.id, title: str(r.go.broadcast.title) };
+  // An edited broadcast as it now stands, or a pin (whose title is its `label`).
+  if (str(r.id)) return { id: r.id, title: str(r.title) ?? str(r.label) };
+  return { id: null, title: null };
+}
+
+/**
  * Keys whose *value* never reaches the log. Matched on the key, not the value, because a secret
  * is not recognisable by looking at it — and a log is the thing most likely to be copied into a
  * chat window, a ticket, or a support email (PRD-15 §3).
@@ -345,6 +426,8 @@ export interface ActionDescription {
   action: string;
   target: string | null;
   notable: boolean;
+  /** The route acts on a broadcast, so its answer may say which one (see `broadcastOf`). */
+  broadcast: boolean;
 }
 
 /**
@@ -358,6 +441,7 @@ const ROUTES: ReadonlyArray<{
   pattern: RegExp;
   action: string;
   notable: boolean;
+  broadcast?: boolean;
 }> = [
   // Account and role changes — the entries PRD-15 §3 says matter most.
   { method: "PUT", pattern: /^\/api\/dashboard\/people\/([^/]+)\/role$/i, action: "changed a role", notable: true },
@@ -384,15 +468,15 @@ const ROUTES: ReadonlyArray<{
   { method: "GET", pattern: /^\/api\/setup\/oauth\/callback$/i, action: "returned from the YouTube sign-in", notable: false },
   { method: "POST", pattern: /^\/api\/setup\/disconnect$/i, action: "disconnected YouTube", notable: true },
   // Running the show: recorded, because "who changed the title" is a real question, but routine.
-  { method: "POST", pattern: /^\/api(\/dashboard)?\/action\/preset$/i, action: "ran a preset", notable: false },
-  { method: "POST", pattern: /^\/api(\/dashboard)?\/action\/update$/i, action: "changed the broadcast details", notable: false },
-  { method: "POST", pattern: /^\/api(\/dashboard)?\/action\/privacy$/i, action: "changed the privacy", notable: false },
-  { method: "POST", pattern: /^\/api(\/dashboard)?\/action\/undo$/i, action: "undid the last change", notable: false },
+  { method: "POST", pattern: /^\/api(\/dashboard)?\/action\/preset$/i, action: "ran a preset", notable: false, broadcast: true },
+  { method: "POST", pattern: /^\/api(\/dashboard)?\/action\/update$/i, action: "changed the broadcast details", notable: false, broadcast: true },
+  { method: "POST", pattern: /^\/api(\/dashboard)?\/action\/privacy$/i, action: "changed the privacy", notable: false, broadcast: true },
+  { method: "POST", pattern: /^\/api(\/dashboard)?\/action\/undo$/i, action: "undid the last change", notable: false, broadcast: true },
   { method: "POST", pattern: /^\/api(\/dashboard)?\/action\/refresh$/i, action: "refreshed from YouTube", notable: false },
-  { method: "PUT", pattern: /^\/api\/dashboard\/target$/i, action: "changed the go-live target", notable: false },
+  { method: "PUT", pattern: /^\/api\/dashboard\/target$/i, action: "changed the go-live target", notable: false, broadcast: true },
   // Notable, unlike the rest of running the show: this one puts a broadcast — and a link people
   // may already hold — into the world, and "who created this" is a question with a wrong answer.
-  { method: "POST", pattern: /^\/api\/dashboard\/broadcasts\/prepare$/i, action: "prepared a broadcast", notable: true },
+  { method: "POST", pattern: /^\/api\/dashboard\/broadcasts\/prepare$/i, action: "prepared a broadcast", notable: true, broadcast: true },
   // Notable for the same reason, from the other end: these are the only actions in the app that
   // take a broadcast off the channel and break a link people already hold. Nothing undoes them.
   { method: "POST", pattern: /^\/api\/dashboard\/broadcasts\/retire$/i, action: "cleared old broadcasts", notable: true },
@@ -403,7 +487,13 @@ const ROUTES: ReadonlyArray<{
     pattern: /^\/api\/dashboard\/broadcasts\/([^/]+)$/i,
     action: "deleted a broadcast",
     notable: true,
+    broadcast: true,
   },
+  // Its answer is the broadcast as it now stands, so the entry carries the title it was given.
+  { method: "PATCH", pattern: /^\/api\/dashboard\/broadcasts\/([^/]+)$/i, action: "edited a broadcast", notable: false, broadcast: true },
+  // Named by the handler when it set something aside or made a broadcast it did not use; this is the
+  // plain press, which only made sure tonight's broadcast is on the key.
+  { method: "POST", pattern: /^\/api\/dashboard\/broadcasts\/prepare-and-go$/i, action: "made sure a broadcast is ready to go", notable: false, broadcast: true },
   { method: "PUT", pattern: /^\/api\/dashboard\/settings$/i, action: "changed the settings", notable: false },
   { method: "PATCH", pattern: /^\/api\/dashboard\/settings$/i, action: "changed the settings", notable: false },
   { method: "PUT", pattern: /^\/api\/dashboard\/notify$/i, action: "changed the phone push settings", notable: false },
@@ -434,7 +524,7 @@ export function describeAction(method: string, requestPath: string): ActionDescr
     // The last capture is the thing acted on: for `/people/:id/sessions/:sessionId` that is the
     // device, which is what was actually cut off.
     const target = m.slice(1).filter((g) => g !== undefined && !g.startsWith("/")).pop() ?? null;
-    return { action: route.action, target, notable: route.notable };
+    return { action: route.action, target, notable: route.notable, broadcast: route.broadcast === true };
   }
-  return { action: `${upper} ${clean}`, target: null, notable: false };
+  return { action: `${upper} ${clean}`, target: null, notable: false, broadcast: false };
 }

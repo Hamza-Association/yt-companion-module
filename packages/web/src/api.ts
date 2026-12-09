@@ -444,7 +444,7 @@ export const api = {
         body: JSON.stringify({ confirm: true }),
       }),
   },
-  /** What YouTube is seeing on the default ingestion key, read live — 1 quota unit (issue 059). */
+  /** What YouTube is seeing on the signal key (the target broadcast's bound key, else the default), read live — 1 quota unit (issue 059). */
   ingestion: {
     read: () => req<IngestionReport>("/api/dashboard/ingestion"),
   },

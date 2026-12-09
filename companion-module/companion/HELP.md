@@ -102,7 +102,9 @@ live or a title is waiting to land, and go blank when the dashboard has read not
 
 `prepared_state` / `prepared_label` / `prepared_title` / `prepared_url` / `prepared_start` /
 `prepared_id` describe the next broadcast **this app created** — `prepared` (made and bound to the
-ingestion key), `unbound` (made, but nothing the encoder sends will reach it) or `none`.
+default stream key from Settings), `otherKey` (made and bound, but to a different key, so an encoder
+on the default key does not reach it), `unbound` (made, but nothing the encoder sends will reach it)
+or `none`.
 `prepared_url` is the share link, ready to read off a key the moment the broadcast exists.
 
 `target_state` / `target_title` / `target_label` say **where the next press will land, and how
@@ -158,7 +160,8 @@ never touch it.
   "receiving video" from twenty minutes ago is a fact about twenty minutes ago.
 - **Prepared broadcast is…** — the pre-show question, answered on a key: is tonight's broadcast
   made, and will the encoder reach it? The dropdown picks the state that lights: *Prepared and
-  bound*, *Prepared, not bound*, *Nothing prepared*. The middle one is the one worth a key —
+  bound*, *Prepared, on another key*, *Prepared, not bound*, *Nothing prepared*. *On another key*
+  means the broadcast is bound to a key other than the default stream key in Settings. The middle one is the one worth a key —
   the broadcast exists and its link works, but no ingestion key is bound, so nothing arrives.
   Attach its key with Edit on the Broadcasts page, or in YouTube Studio if YouTube refused the
   bind or the app is riding along (Live Control Room, Manage tab, then the broadcast). Opening
@@ -211,7 +214,10 @@ long text; use the image feedbacks there.
 
 Apply preset (dropdown + optional template-vars JSON), Update live metadata (title required),
 Privacy toggle, Privacy set, Undo, Refresh from YouTube, Refresh lists — all hit the middleware's
-`/api/action/*` bus (Refresh lists re-fetches the preset/category/stream dropdowns).
+`/api/action/*` bus. The preset dropdowns and Presets tab follow the app on their own: a preset
+saved, renamed or deleted on the dashboard reaches them with the next state push. Refresh lists is
+for the category and stream dropdowns (a stream key added on YouTube, say), and re-reads the presets
+with them.
 
 Update live metadata's **Stream key** starts on **Keep current key** for a new action: the
 broadcast stays on the key it has. **Default key from Settings** moves it to the app's default key
@@ -231,7 +237,7 @@ the Action Group, which must run to see `refused` and keep OBS from starting.
 into. A key cannot prompt for input, so this asks the middleware to surface the fill page: any
 open dashboard instantly pops the fill dialog for the chosen preset, and if a **ntfy topic** is
 configured in the dashboard (*Phone push* panel) the operator's phone also gets a tap-to-open
-notification carrying the `/fill` deep link. Unclaimed requests expire after 60 s.
+notification carrying the `/fill` deep link. Unclaimed requests expire after 30 s.
 
 There is no on-demand connection-check action: the module holds a live WebSocket, so health arrives
 in the pushed state frame (the `health` variable / *Health color* feedback) and a dropped link is
