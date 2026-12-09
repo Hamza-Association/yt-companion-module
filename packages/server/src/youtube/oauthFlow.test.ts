@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import { google } from "googleapis";
 import { describe, expect, it, vi } from "vitest";
@@ -381,6 +382,60 @@ describe("runOAuthFlow protections", () => {
     } finally {
       if (proxy === undefined) delete process.env.HTTPS_PROXY;
       else process.env.HTTPS_PROXY = proxy;
+    }
+  });
+
+  it("calls off an exchange already on its way to Google when the signal fires, and nothing is thrown uncaught", async () => {
+    // The request is held at a local stand-in proxy that accepts the connection and never answers,
+    // so it is genuinely in flight when the signal fires and nothing can reach Google. Only the
+    // signal handed to Google's client can end it.
+    const held = new Set<net.Socket>();
+    let arrived!: () => void;
+    const reachedProxy = new Promise<void>((resolve) => (arrived = resolve));
+    const standIn = net.createServer((socket) => {
+      held.add(socket);
+      socket.on("error", () => {});
+      arrived();
+    });
+    await new Promise<void>((resolve) => standIn.listen(0, "127.0.0.1", resolve));
+    const { port } = standIn.address() as net.AddressInfo;
+    const env = { HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY, no_proxy: process.env.no_proxy };
+    process.env.HTTPS_PROXY = `http://127.0.0.1:${port}`;
+    delete process.env.NO_PROXY;
+    delete process.env.no_proxy;
+    const uncaught: unknown[] = [];
+    const onUncaught = (e: unknown) => uncaught.push(e);
+    process.on("uncaughtException", onUncaught);
+    const controller = new AbortController();
+    try {
+      const client = defaultOAuthFactory("id.apps.googleusercontent.com", "secret", `http://localhost:${TEST_PORT}/oauth2callback`, {
+        signal: controller.signal,
+      });
+      const exchange = client.getToken("code", "verifier").then(
+        () => "resolved",
+        (e: unknown) => e,
+      );
+      await reachedProxy;
+      controller.abort();
+      // A client that never got the signal would sit on the held connection; give it 2 s.
+      const outcome = await Promise.race([
+        exchange,
+        new Promise((resolve) => setTimeout(() => resolve("still waiting after the abort"), 2000)),
+      ]);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(outcome).toBeInstanceOf(Error);
+      // gaxios wraps the fetch's AbortError in a GaxiosError and keeps it as the cause.
+      const err = outcome as Error & { cause?: Error };
+      expect([err.name, err.cause?.name]).toContain("AbortError");
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off("uncaughtException", onUncaught);
+      for (const [key, value] of Object.entries(env)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      for (const socket of held) socket.destroy();
+      await new Promise((resolve) => standIn.close(resolve));
     }
   });
 
