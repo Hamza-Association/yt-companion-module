@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   actionRejection,
+  answerRejection,
   lastErrorAfter,
   NO_PRESET_CHOSEN,
   presetChoicesOrNone,
@@ -1046,5 +1047,27 @@ describe('presetChoicesOrNone — a preset dropdown that starts on none', () => 
   });
   it('says what to do when pressed unconfigured', () => {
     expect(NO_PRESET_CHOSEN).toMatch(/choose a preset/i);
+  });
+});
+
+describe('answerRejection — the failure an HTTP answer carries', () => {
+  const ok = { ok: true, status: 200, path: '/api/action/undo' };
+  it('is the body\'s refusal, whatever the status', () => {
+    expect(answerRejection({ success: false, error: { code: 'X', message: 'no' } }, ok)).toBe('X: no');
+    expect(answerRejection({ error: { code: 'INVALID_REQUEST', message: 'bad' } }, { ...ok, ok: false, status: 400 })).toBe('INVALID_REQUEST: bad');
+  });
+  it('is the HTTP status when an error answer says nothing (a proxy 502, a 404)', () => {
+    expect(answerRejection({}, { ...ok, ok: false, status: 502 })).toBe('/api/action/undo failed: HTTP 502');
+    expect(answerRejection(undefined, { ...ok, ok: false, status: 404 })).toBe('/api/action/undo failed: HTTP 404');
+  });
+  it('is null for a 2xx answer that is not a refusal', () => {
+    expect(answerRejection({ success: true }, ok)).toBeNull();
+    expect(answerRejection({}, ok)).toBeNull();
+  });
+});
+
+describe('lastErrorAfter — with the HTTP answer', () => {
+  it('reads the HTTP failure, not blank, for an error answer without a body', () => {
+    expect(lastErrorAfter({}, { ok: false, status: 502, path: '/api/action/undo' })).toBe('/api/action/undo failed: HTTP 502');
   });
 });

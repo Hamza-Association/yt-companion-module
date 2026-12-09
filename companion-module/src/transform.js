@@ -884,15 +884,33 @@ export function actionRejection(json) {
 }
 
 /**
- * What `$(ytmeta:last_error)` reads once an action-bus answer is in: the refusal for a refused
- * press, the warning for one that landed with a part left undone (a preset whose description could
- * not be built), and blank for a clean landing — so a failure from an hour ago stops reading as the
- * state of things the moment a press works.
+ * The failure an HTTP answer to a press carries, as the `last_error` text, or null when it is not
+ * one. A refusal in the body wins, whatever the status. An error status with no refusal in it — a
+ * proxy's 502, an Express 404, an empty body — is a failure too: the press did not land, and
+ * reading it as a success would clear `last_error` for nothing.
  * @param {any} json
+ * @param {{ ok: boolean, status: number, path: string }} http
+ * @returns {string | null}
+ */
+export function answerRejection(json, http) {
+  const rejection = actionRejection(json);
+  if (rejection) return rejection;
+  if (http.ok) return null;
+  if (json?.error) return formatLastError(json.error);
+  return formatLastError({ message: `${http.path} failed: HTTP ${http.status}` });
+}
+
+/**
+ * What `$(ytmeta:last_error)` reads once an answer to a press is in: the refusal for a refused
+ * press (answerRejection), the warning for one that landed with a part left undone (a preset whose
+ * description could not be built), and blank for a clean landing — so a failure from an hour ago
+ * stops reading as the state of things the moment a press works.
+ * @param {any} json
+ * @param {{ ok: boolean, status: number, path: string }} [http] the HTTP answer; a 200 when left out
  * @returns {string}
  */
-export function lastErrorAfter(json) {
-  const rejection = actionRejection(json);
+export function lastErrorAfter(json, http = { ok: true, status: 200, path: '' }) {
+  const rejection = answerRejection(json, http);
   if (rejection) return rejection;
   return typeof json?.warning === 'string' ? json.warning.trim() : '';
 }

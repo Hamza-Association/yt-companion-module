@@ -24,6 +24,7 @@ vi.mock('@companion-module/base', () => {
     setVariableDefinitions() {}
     setActionDefinitions(/** @type {Record<string, any>} */ d) {
       this.actions = d;
+      this.actionDefinitions = (this.actionDefinitions ?? 0) + 1;
     }
     setFeedbackDefinitions() {}
     setPresetDefinitions() {}
@@ -51,6 +52,8 @@ vi.mock('@companion-module/base', () => {
 let sent;
 /** @type {any} what the next POST answers */
 let answer;
+/** @type {Record<string, any>} what a GET of a list route answers, by path */
+let lists;
 
 /** A module instance with its actions defined over `presets`, and no socket. */
 async function moduleWith(presets = [{ id: 'jumuah', title: 'Jumu’ah', slug: 'JUM' }]) {
@@ -75,7 +78,14 @@ const defaultOf = (m, action, option) => m.actions[action].options.find((/** @ty
 beforeEach(() => {
   sent = [];
   answer = { success: true };
+  lists = {};
   vi.stubGlobal('fetch', async (/** @type {string} */ url, /** @type {any} */ init) => {
+    if (!init?.method) {
+      // A list read (refreshLists): the list a test set, else an empty one.
+      const list = Object.entries(lists).find(([path]) => url.endsWith(path));
+      const empty = url.endsWith('/preset-labels') ? {} : [];
+      return { ok: true, status: 200, json: async () => (list ? list[1] : empty) };
+    }
     sent.push({ url, body: init?.body ? JSON.parse(init.body) : undefined });
     const body = typeof answer === 'function' ? answer() : answer;
     return { ok: body.httpOk ?? true, status: body.httpStatus ?? 200, json: async () => body };
@@ -122,6 +132,14 @@ describe('a press the app refused fails the action', () => {
     expect(m.variables.last_error).toBe('MISSING_TEMPLATE_VARS: needs lessonNum');
   });
 
+  it('throws on an HTTP error that carries no refusal (a proxy 502, a 404), rather than clearing last_error', async () => {
+    const m = await moduleWith();
+    m.setVariableValues({ last_error: 'OLD: stale' });
+    answer = { httpOk: false, httpStatus: 502 };
+    await expect(press(m, 'undo')).rejects.toThrow('/api/action/undo failed: HTTP 502');
+    expect(m.variables.last_error).toBe('/api/action/undo failed: HTTP 502');
+  });
+
   it('throws when the app cannot be reached', async () => {
     const m = await moduleWith();
     answer = () => {
@@ -160,7 +178,9 @@ describe('Apply preset and Request fill start on no preset', () => {
 describe('Prepare tonight’s broadcast: a refusal fails the action', () => {
   it('throws when there is nothing to prepare, before any request', async () => {
     const m = await moduleWith();
-    await expect(press(m, 'prepare_broadcast', { presetId: '', title: '' })).rejects.toThrow();
+    await expect(press(m, 'prepare_broadcast', { presetId: '', title: '' })).rejects.toThrow(
+      'INVALID_REQUEST: Nothing to prepare from \u2014 choose a preset, or type a title on the button.',
+    );
     expect(sent).toEqual([]);
   });
 
@@ -180,13 +200,31 @@ describe('Prepare tonight’s broadcast: a refusal fails the action', () => {
 });
 
 describe('the preset dropdowns follow the app', () => {
-  it('re-reads the lists when a state push says the preset list changed, and not otherwise', async () => {
-    const m = await moduleWith();
-    const refresh = vi.spyOn(m, 'refreshLists').mockResolvedValue(undefined);
+  /** The ids an action's preset dropdown offers, as last defined. */
+  const offered = (/** @type {any} */ m) =>
+    m.actions.apply_preset.options.find((/** @type {any} */ o) => o.id === 'presetId').choices.map((/** @type {any} */ c) => c.id);
+
+  it('re-reads the lists when a state push says the preset list changed, and the dropdowns then offer the new preset', async () => {
+    const m = await moduleWith([{ id: 'jumuah', title: 'Jumu\u2019ah', slug: 'JUM' }]);
     m.onState({ presetsVersion: 'a' });
+    lists = { '/api/dashboard/presets': [{ id: 'jumuah', title: 'Jumu\u2019ah', slug: 'JUM' }, { id: 'tafsir', title: 'Tafsir', slug: 'TAF' }] };
+    const defined = m.actionDefinitions;
+
     m.onState({ presetsVersion: 'a' });
-    expect(refresh).not.toHaveBeenCalled();
+    expect(m.actionDefinitions).toBe(defined);
+
     m.onState({ presetsVersion: 'b' });
-    expect(refresh).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(offered(m)).toEqual(['', 'jumuah', 'tafsir']));
+  });
+
+  it('updates active_preset_title once the renamed preset list is in, not a frame later', async () => {
+    const m = await moduleWith([{ id: 'jumuah', title: 'Jumu\u2019ah', slug: 'JUM' }]);
+    m.onState({ presetsVersion: 'a', activePresetId: 'jumuah' });
+    expect(m.variables.active_preset_title).toBe('Jumu\u2019ah');
+    lists = { '/api/dashboard/presets': [{ id: 'jumuah', title: 'Friday sermon', slug: 'JUM' }] };
+
+    m.onState({ presetsVersion: 'b', activePresetId: 'jumuah' });
+
+    await vi.waitFor(() => expect(m.variables.active_preset_title).toBe('Friday sermon'));
   });
 });

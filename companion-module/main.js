@@ -37,7 +37,7 @@ import {
 	streamChoices,
 	wsHandshakeOptions,
 	wsUrl,
-	actionRejection,
+	answerRejection,
 	lastErrorAfter,
 	NO_PRESET_CHOSEN,
 	presetChoicesOrNone,
@@ -281,6 +281,8 @@ class YtMiddlewareInstance extends InstanceBase {
 	async postAction(path, body) {
 		/** @type {any} */
 		let json
+		/** @type {{ ok: boolean, status: number, path: string }} */
+		let http
 		try {
 			const res = await fetch(joinUrl(this.config.url, path), {
 				method: 'POST',
@@ -288,6 +290,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				body: JSON.stringify(body ?? {}),
 			})
 			json = await res.json().catch(() => ({}))
+			http = { ok: res.ok, status: res.status, path }
 			if (!res.ok) this.noteAuthFailure(res.status)
 			// No poll here: the server pushes a fresh state frame over the WS after every mutation.
 		} catch (err) {
@@ -300,8 +303,8 @@ class YtMiddlewareInstance extends InstanceBase {
 		}
 		// The refusal (e.g. INVALID_PRESET, MISSING_TEMPLATE_VARS — issue 029), the warning of a press
 		// that landed with part of it left undone, or blank once a press lands cleanly.
-		this.setVariableValues({ last_error: lastErrorAfter(json) })
-		const rejection = actionRejection(json)
+		this.setVariableValues({ last_error: lastErrorAfter(json, http) })
+		const rejection = answerRejection(json, http)
 		if (rejection) {
 			this.log('warn', `${path} rejected: ${rejection}`)
 			throw new Error(rejection)
@@ -434,6 +437,9 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.defineActions()
 		this.definePresets()
 		this.checkFeedbacks(...LIST_FEEDBACK_IDS)
+		// The variables that read the preset list (active_preset_title) were last set from the old
+		// one: a rename would otherwise show only on the next state frame.
+		this.setVariableValues(mapVariables(this.latest, this.presets))
 		if (this.authError) this.updateStatus(InstanceStatus.AuthenticationFailure, this.authError)
 	}
 

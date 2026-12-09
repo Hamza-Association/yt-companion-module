@@ -221,7 +221,7 @@ start on no preset: a new key pressed before its preset is chosen is refused, an
 
 **Needs a matching app.** Module 2.10.0 needs the app release that includes PR #101 (`keepStream` on `/api/action/update`, `presetsVersion` on the state push). An older app ignores `keepStream`, so **Keep current key** binds the default key from Settings there, exactly as the old choice did; and the preset dropdowns only follow the app on **Refresh lists**. Update the app first.
 
-A press the app refuses fails the action in Companion's log, with the reason on `last_error`. That
+A press the app refuses fails the action in Companion's log, with the reason on `last_error`, and so does one that never reached it (a lost connection, or an HTTP error such as a proxy's 502). That
 holds for Apply preset, Request fill, Update live metadata, Privacy toggle, Privacy set, Undo,
 Refresh from YouTube and Prepare tonight's broadcast. **Prepare and go** is the exception: its
 refusal is an answer, not a fault. It lands on `$(ytmeta:go_state)` for the Logic step after it in
