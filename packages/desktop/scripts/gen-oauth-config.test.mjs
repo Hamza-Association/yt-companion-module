@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { renderOAuthConfig, writeOAuthConfig } from "./gen-oauth-config.mjs";
 
 describe("renderOAuthConfig", () => {
@@ -36,7 +37,7 @@ describe("writeOAuthConfig", () => {
     const env = { YT_BUNDLED_CLIENT_ID: "id-123", YT_BUNDLED_CLIENT_SECRET: "sec-456" };
     const written = writeOAuthConfig(env, dir);
     expect(fs.existsSync(written)).toBe(true);
-    const mod = await import(`file://${written}`);
+    const mod = await import(pathToFileURL(written).href);
     expect(mod.BUNDLED_CLIENT_ID).toBe("id-123");
     expect(mod.BUNDLED_CLIENT_SECRET).toBe("sec-456");
     expect(mod.HAS_BUNDLED_CLIENT).toBe(true);
@@ -45,7 +46,7 @@ describe("writeOAuthConfig", () => {
   it("writes empty constants (no crash) when env is absent", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oauth-cfg-"));
     const written = writeOAuthConfig({}, dir);
-    const mod = await import(`file://${written}`);
+    const mod = await import(pathToFileURL(written).href);
     expect(mod.BUNDLED_CLIENT_ID).toBe("");
     expect(mod.HAS_BUNDLED_CLIENT).toBe(false);
   });

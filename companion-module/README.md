@@ -23,7 +23,9 @@ poll interval to configure. It auto-reconnects with backoff. **Actions** stay HT
 - The **middleware is running and reachable** from the machine running Companion — e.g.
   `http://<APP_IP>:8080` opens the dashboard. (See the repo root README for running it via Docker
   or `npm run dev`.)
-- **Companion 3.x or newer** (this module targets module-api `~1.11`, Node 22 runtime).
+- **Companion 3.5 or newer** (this module targets module-api `~1.11`, Node 22 runtime; 3.5.0 is the
+  first release that accepts module-api 1.11). Importing the package (Method A below) needs 4.0 or
+  newer. The operators run 5.1.x, and the module is checked on 5.1.4.
 - **Node.js ≥ 22** on the machine where you build the package (only needed to run
   `npm run companion:package` from the repo root once).
 
@@ -153,6 +155,7 @@ usual cause.
 | `prepared_title` / `prepared_start` / `prepared_id` | Its title, scheduled start (ISO) and YouTube id. |
 | `prepared_url` | Its share link, ready to read off a key the moment the broadcast exists. |
 | `link_up` | `true` only while the socket is up. Every other variable in this table is a reading the server pushed, so while this is `false` they are all as old as the outage. |
+| `slug_png` / `title_png` | The label and full-title pictures (Arabic-safe, the same ones the image feedbacks draw) as `data:image/png;base64,…` text, for an **Image element** on a Companion 5 button: set the element's Image to the expression `$(ytmeta:slug_png)`. Set only when the picture changes; blank when there is none. See *Arabic image as an element* below. |
 
 ### Presets (drag-drop buttons)
 
@@ -221,6 +224,23 @@ so you never need to add a manual refresh after an action.
 2. **Toggle short label ↔ full title:** make it a **two-step button** — step 1 carries the *slug*
    image feedback, step 2 the *title* image feedback — so one press flips between them. The long
    title rarely fits a key, so the slug is the everyday face.
+
+### Arabic image as an element (Companion 5)
+
+The image feedbacks fill the whole key. On Companion 5 you can place the picture yourself instead:
+
+1. Edit a button → **Style** → **+** → **Image**.
+2. In the Image element's **Content** section, click the button at the end of the **Image** row to
+   make it an expression, and enter `$(ytmeta:slug_png)` (or `$(ytmeta:title_png)` for the full
+   title). Replace `ytmeta` with your connection's label if you renamed it.
+3. Size and place it with **X % / Y % / Width % / Height %**; **Fill Mode → Fit** keeps the
+   whole picture. Add Text or Box elements around it as you like.
+
+Companion shows the expression's current value under the property name; it should start with
+`data:image/png`. The element follows the active preset by itself. Companion 5.1.4 also accepts
+bare base64 here, but the variables carry the `data:image/png;base64,` prefix so the value is a
+complete data URL wherever Companion passes it on (the feedbacks still send bare base64, as
+`png64` expects). Checked on Companion 5.1.4.
 
 ### An on-air indicator
 

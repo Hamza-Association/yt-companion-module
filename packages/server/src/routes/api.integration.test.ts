@@ -9,7 +9,7 @@ import { JsonStore } from "../storage/jsonStore.js";
 import { StateCache } from "../core/stateCache.js";
 import { ActionRunner } from "../core/actionRunner.js";
 import { QuotaTracker } from "../core/quota.js";
-import { StateEvents } from "../core/events.js";
+import { StateEvents, announceStoreWrites } from "../core/events.js";
 import { Logger } from "../core/logger.js";
 import { FillRequests } from "../core/fillRequests.js";
 import { mountApiRoutes, mountAuditTrail, mountBootRoutes } from "../app.js";
@@ -171,6 +171,8 @@ async function boot(): Promise<Harness> {
   const state: FakeState = { broadcast: liveBroadcast(), categoryRegions: [], inserts: [] };
   const yt = fakeYouTube(state);
   const events = new StateEvents();
+  // Wired exactly as server.ts does, so a store write reaches the sockets under test.
+  announceStoreWrites(store, events);
   const logger = new Logger();
   const quota = new QuotaTracker(store, 10000, events, logger);
   quota.init();
@@ -1405,6 +1407,25 @@ describe("state push socket", () => {
     await call("POST", "/api/action/update", { title: "Pushed" });
     await vi.waitFor(() => expect(frames.at(-1).state.status.title).toBe("Pushed"), WAIT);
     expect(frames.length).toBeGreaterThan(1);
+    ws.close();
+  });
+
+  it("pushes a slug edit on the active preset at once, not on the next heartbeat", async () => {
+    const id = await createPreset({ title: "Jumu'ah", slug: "FAJR" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    const { ws, frames, roundTrip } = await openSocket("/api/feedback/ws");
+    expect(frames.at(-1).state.displayLabel).toBe("FAJR");
+
+    const res = await call("PUT", `/api/dashboard/presets/${id}`, {
+      title: "Jumu'ah",
+      slug: "ISHA",
+      privacyStatus: "public",
+    });
+    expect(res.status).toBe(200);
+    // The write announces itself synchronously, so the frame is queued before the ping goes out:
+    // no waiting on the 25 s heartbeat that used to be the only thing carrying it.
+    await roundTrip();
+    expect(frames.at(-1).state.displayLabel).toBe("ISHA");
     ws.close();
   });
 

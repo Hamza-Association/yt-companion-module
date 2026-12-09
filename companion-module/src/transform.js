@@ -418,6 +418,93 @@ export function toPng64(value) {
 }
 
 /**
+ * The two images the server draws: the state field each comes in, the image feedback that puts
+ * it on a whole key, and the variable that carries it for an Image element (Companion 5).
+ * @type {ReadonlyArray<{ feedbackId: string, field: string, variableId: string }>}
+ */
+export const IMAGE_FEEDBACKS = Object.freeze([
+  { feedbackId: 'slug_image', field: 'slugPng', variableId: 'slug_png' },
+  { feedbackId: 'title_image', field: 'titlePng', variableId: 'title_png' },
+]);
+
+/**
+ * A middleware PNG as a `data:image/png;base64,` URI, the form Companion's Image element takes
+ * from an expression, or '' when there is no image (an Image element given '' draws nothing).
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function toPngDataUri(value) {
+  const png64 = toPng64(value);
+  return png64 ? `data:image/png;base64,${png64}` : '';
+}
+
+/**
+ * The PNG an image feedback draws, as Companion's `png64` takes it, read from the field
+ * `IMAGE_FEEDBACKS` names for it. Undefined when there is no image (or no such image feedback).
+ * @param {string} feedbackId
+ * @param {Record<string, any> | undefined} state
+ * @returns {string | undefined}
+ */
+export function imageFeedbackPng(feedbackId, state) {
+  const entry = IMAGE_FEEDBACKS.find((f) => f.feedbackId === feedbackId);
+  return entry ? toPng64(state?.[entry.field]) : undefined;
+}
+
+/**
+ * Every feedback re-checked on every state frame. The image feedbacks are not in it: they are
+ * re-checked only when their PNG changed (`changedImageFeedbacks`). `go_state` is not either: it
+ * follows the module's own prepare-and-go answer, not the server's frames, and is re-checked
+ * when that answer changes. src/presets.test.js fails if a feedback falls outside all three.
+ */
+export const STATE_FEEDBACK_IDS = Object.freeze([
+  'on_air',
+  'busy',
+  'api_disabled',
+  'target_conflict',
+  'target_is_guessed',
+  'health_state',
+  'health_color',
+  'ingestion_state',
+  'active_preset',
+  'link_down',
+  'prepared_state',
+  'nothing_will_air',
+  'studio_leftover',
+]);
+
+/**
+ * The image feedbacks whose PNG differs between two state frames, so only those are re-checked.
+ * The server pushes a frame on every change (a busy flag, a quota count), and each re-check of an
+ * image feedback sends a 288 px PNG to Companion. The PNGs are compared as Companion receives them
+ * (after `toPng64`), so a data-URI prefix or an empty string versus null is not a change.
+ * @param {Record<string, any> | undefined} prev the last frame applied ({} after a restart)
+ * @param {Record<string, any> | undefined} next the frame just received
+ * @returns {string[]}
+ */
+export function changedImageFeedbacks(prev, next) {
+  return IMAGE_FEEDBACKS.filter(({ field }) => toPng64(prev?.[field]) !== toPng64(next?.[field])).map(
+    ({ feedbackId }) => feedbackId,
+  );
+}
+
+/**
+ * The image variables (`slug_png`, `title_png`) whose PNG differs between two state frames, as
+ * data URIs. Same comparison as `changedImageFeedbacks`, so a variable and its feedback always
+ * change together, and the ~30 KB strings are only sent to Companion when the picture changed.
+ * @param {Record<string, any> | undefined} prev the last frame applied ({} after a restart)
+ * @param {Record<string, any> | undefined} next the frame just received
+ * @returns {Record<string, string>}
+ */
+export function changedImageVariables(prev, next) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const { field, variableId } of IMAGE_FEEDBACKS) {
+    if (toPng64(prev?.[field]) !== toPng64(next?.[field])) out[variableId] = toPngDataUri(next?.[field]);
+  }
+  return out;
+}
+
+/**
  * Joins a base URL and path without doubling or dropping the slash between them.
  * @param {string} base
  * @param {string} path

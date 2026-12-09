@@ -9,6 +9,8 @@ import {
 	apiHeaders,
 	authErrorMessage,
 	categoryChoices,
+	changedImageFeedbacks,
+	changedImageVariables,
 	COMPANION_COLORS,
 	formatLastError,
 	GO_WORKING,
@@ -16,6 +18,7 @@ import {
 	goVariables,
 	hasStudioLeftover,
 	healthColor,
+	imageFeedbackPng,
 	isLinkDown,
 	joinUrl,
 	linkVariables,
@@ -27,30 +30,12 @@ import {
 	prepareBody,
 	presetButtons,
 	presetChoices,
+	STATE_FEEDBACK_IDS,
 	streamChoices,
-	toPng64,
 	wsHandshakeOptions,
 	wsUrl,
 } from './src/transform.js'
 import { UpgradeScripts } from './src/upgrades.js'
-
-const FEEDBACK_IDS = [
-	'slug_image',
-	'title_image',
-	'on_air',
-	'busy',
-	'api_disabled',
-	'target_conflict',
-	'target_is_guessed',
-	'health_state',
-	'health_color',
-	'ingestion_state',
-	'active_preset',
-	'link_down',
-	'prepared_state',
-	'nothing_will_air',
-	'studio_leftover',
-]
 
 /**
  * The "Only when on air" option, shared by every action that writes to the resolved target
@@ -513,9 +498,12 @@ class YtMiddlewareInstance extends InstanceBase {
 				return
 			}
 			if (msg?.event !== 'state') return
-			this.latest = msg.state ?? {}
-			this.setVariableValues(mapVariables(this.latest, this.presets))
-			this.checkFeedbacks(...FEEDBACK_IDS)
+			const next = msg.state ?? {}
+			const images = changedImageFeedbacks(this.latest, next)
+			const imageVariables = changedImageVariables(this.latest, next)
+			this.latest = next
+			this.setVariableValues({ ...mapVariables(this.latest, this.presets), ...imageVariables })
+			this.checkFeedbacks(...STATE_FEEDBACK_IDS, ...images)
 		})
 
 		ws.on('close', () => this.onWsDown('WebSocket closed'))
@@ -616,6 +604,10 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'dashboard_url', name: 'Dashboard base URL' },
 			{ variableId: 'link', name: 'Server link (connected/connecting/disconnected)' },
 			{ variableId: 'link_up', name: 'Server link is up' },
+			// The two Arabic-safe PNGs as data URIs, for an Image element on a Companion 5 button
+			// (image property as the expression $(ytmeta:slug_png)). Set only when the picture changes.
+			{ variableId: 'slug_png', name: 'Button label image (PNG data URI, for an Image element)' },
+			{ variableId: 'title_png', name: 'Live title image (PNG data URI, for an Image element)' },
 		])
 	}
 
@@ -628,7 +620,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				description: 'Draws the slug/label PNG (Arabic-safe) onto the button.',
 				options: [],
 				callback: () => {
-					const png64 = toPng64(this.latest?.slugPng)
+					const png64 = imageFeedbackPng('slug_image', this.latest)
 					return png64 ? { png64 } : {}
 				},
 			},
@@ -638,7 +630,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				description: 'Draws the full broadcast-title PNG (Arabic-safe) onto the button.',
 				options: [],
 				callback: () => {
-					const png64 = toPng64(this.latest?.titlePng)
+					const png64 = imageFeedbackPng('title_image', this.latest)
 					return png64 ? { png64 } : {}
 				},
 			},
@@ -1145,10 +1137,16 @@ class YtMiddlewareInstance extends InstanceBase {
 			steps: [{ down: actionId ? [{ actionId, options: {} }] : [], up: [] }],
 			feedbacks: feedback ? [feedback] : [],
 		})
-		// Overlaid *last* on every key that shows middleware state, because Companion applies
-		// feedbacks in order and the last match wins. A key still reading "ON AIR" in tally red while
-		// the module has no link is the exact failure PRD-15 §4 is about: the stream is fine, the
-		// reading is minutes old, and the operator has no way to tell from the deck.
+		// Overlaid *last* on every key that shows middleware state. Companion 5 turns these preset
+		// feedbacks into style overrides and applies them from the top of the list down, so the
+		// lowest active one wins (EntityListPoolButton.getFeedbackStyleOverrides at v5.1.4). Its user
+		// guide says 4.x was the other way round, but the 4.x code also merged top down with the last
+		// one winning (FeedbackStyleBuilder at v4.2.4), so last is right on both.
+		// src/presets.test.js fails if this overlay is not last.
+		//
+		// A key still reading "ON AIR" in tally red while the module has no link is the exact failure
+		// PRD-15 §4 is about: the stream is fine, the reading is minutes old, and the operator has no
+		// way to tell from the deck.
 		const linkDownOverlay = {
 			feedbackId: 'link_down',
 			options: {},

@@ -481,6 +481,7 @@
                 <tr><td><code>quota_used</code> · <code>quota_limit</code> · <code>quota_remaining</code></td><td>YouTube quota counters.</td></tr>
                 <tr><td><code>undo_label</code></td><td>What <strong>Undo</strong> would revert. Blank when there is nothing to undo on the current target.</td></tr>
                 <tr><td><code>dashboard_url</code></td><td>The configured base URL — handy for bookmarks and custom integrations.</td></tr>
+                <tr><td><code>slug_png</code> · <code>title_png</code></td><td>The label and full-title pictures (Arabic-safe) as <code>data:image/png;base64,…</code> text, for an <strong>Image element</strong> on a Companion 5 button. Changes only when the picture does.</td></tr>
               </tbody>
             </table>
           </div>
@@ -529,6 +530,15 @@
             them into the two <strong>image feedbacks</strong> above —
             <strong>Image: button label (slug)</strong> and
             <strong>Image: full live title</strong>.
+          </p>
+          <p>
+            <strong>On Companion 5</strong> you can also place the picture yourself,
+            beside other text or boxes: edit a button → <strong>Style</strong> →
+            <strong>+</strong> → <strong>Image</strong>, switch the element's
+            <strong>Image</strong> property to an expression (the button at the end
+            of its row) and enter <code>$(ytmeta:slug_png)</code> or
+            <code>$(ytmeta:title_png)</code>. Then set its position and size in
+            percent. It follows the active preset by itself.
           </p>
           <div class="callout tip">
             <p>

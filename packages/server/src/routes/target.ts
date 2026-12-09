@@ -40,6 +40,11 @@ export function targetRouter(ctx: AppContext): Router {
         // Drift is a claim about change we did not cause, so forget the id we are deliberately
         // moving away from.
         s.cache.lastTargetId = null;
+      }, {
+        // Not announced: until the forced refresh below lands, a snapshot would pair the new pin
+        // with the old broadcast's title and read "Best guess", the flash the glossary avoids
+        // before a first refresh. The refresh writes the cache, and that write announces.
+        announce: false,
       });
       ctx.logger.push({
         level: "info",

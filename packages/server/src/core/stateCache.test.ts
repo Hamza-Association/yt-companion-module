@@ -6,7 +6,7 @@ import type { youtube_v3 } from "googleapis";
 import { JsonStore } from "../storage/jsonStore.js";
 import { StateCache, latchArmed, replayablePayload } from "./stateCache.js";
 import { cacheSchema, type PendingMetadata } from "../storage/schema.js";
-import { StateEvents } from "./events.js";
+import { StateEvents, announceStoreWrites } from "./events.js";
 import { Logger } from "./logger.js";
 import { AppError } from "./errors.js";
 import {
@@ -1249,10 +1249,11 @@ describe("StateCache riding-mode detection", () => {
   });
 
   // The mode is a snapshot field, so entering it has to push. Health stays "ok" through this
-  // path, which means nothing else in the refresh writes the cache — without an explicit signal
-  // the notice would sit in the store until some unrelated field moved.
+  // path, so nothing else in the refresh writes the cache: the push comes from the mode's own
+  // store write, announced as server.ts wires it.
   it("tells subscribers the moment it enters riding mode", async () => {
     const events = new StateEvents();
+    announceStoreWrites(store, events);
     let ticks = 0;
     events.onChange(() => {
       ticks += 1;

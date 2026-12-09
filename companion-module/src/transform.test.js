@@ -10,6 +10,9 @@ import {
   nothingWillAir,
   plainVariables,
   bearerHeaders,
+  changedImageFeedbacks,
+  changedImageVariables,
+  imageFeedbackPng,
   categoryChoices,
   COMPANION_COLORS,
   formatLastError,
@@ -29,6 +32,7 @@ import {
   streamChoices,
   targetVariables,
   toPng64,
+  toPngDataUri,
   wsHandshakeOptions,
   wsUrl,
 } from './transform.js';
@@ -106,6 +110,112 @@ describe('toPng64', () => {
     expect(toPng64('')).toBeUndefined();
     expect(toPng64('   ')).toBeUndefined();
     expect(toPng64(42)).toBeUndefined();
+  });
+});
+
+describe('changedImageFeedbacks', () => {
+  const A = 'iVBORw0KGgoAAAA=';
+  const B = 'iVBORw0KGgoBBBB=';
+
+  it('names both image feedbacks on the first frame after a (re)start', () => {
+    expect(changedImageFeedbacks({}, { slugPng: A, titlePng: B })).toEqual(['slug_image', 'title_image']);
+  });
+
+  it('names nothing when neither PNG changed', () => {
+    // The usual frame: a busy flag or a quota count moved, the images did not. Re-sending two
+    // 288px PNGs to Companion for it is the waste this exists to stop.
+    const prev = { slugPng: A, titlePng: B, busy: false };
+    expect(changedImageFeedbacks(prev, { slugPng: A, titlePng: B, busy: true })).toEqual([]);
+  });
+
+  it('names only the image whose PNG changed', () => {
+    expect(changedImageFeedbacks({ slugPng: A, titlePng: B }, { slugPng: B, titlePng: B })).toEqual(['slug_image']);
+    expect(changedImageFeedbacks({ slugPng: A, titlePng: A }, { slugPng: A, titlePng: B })).toEqual(['title_image']);
+  });
+
+  it('names an image that went away, so the key stops showing the old one', () => {
+    expect(changedImageFeedbacks({ slugPng: A, titlePng: B }, { slugPng: A, titlePng: null })).toEqual(['title_image']);
+  });
+
+  it('does not count a data-URI prefix or stray whitespace as a change', () => {
+    // Compared as Companion receives them (after toPng64), not as raw strings.
+    expect(changedImageFeedbacks({ slugPng: A }, { slugPng: `data:image/png;base64,${A}` })).toEqual([]);
+    expect(changedImageFeedbacks({ titlePng: null }, { titlePng: '' })).toEqual([]);
+  });
+
+  it('tolerates a missing previous state', () => {
+    expect(changedImageFeedbacks(undefined, { slugPng: A })).toEqual(['slug_image']);
+  });
+});
+
+describe('toPngDataUri', () => {
+  it('wraps raw base64 in the data URI an Image element takes', () => {
+    expect(toPngDataUri('iVBORw0KGgo=')).toBe('data:image/png;base64,iVBORw0KGgo=');
+  });
+
+  it('does not double a prefix the server already sent', () => {
+    expect(toPngDataUri('data:image/png;base64,iVBORw0KGgo=')).toBe('data:image/png;base64,iVBORw0KGgo=');
+  });
+
+  it('is empty when there is no image, so an Image element bound to it draws nothing', () => {
+    expect(toPngDataUri(null)).toBe('');
+    expect(toPngDataUri('  ')).toBe('');
+    expect(toPngDataUri(undefined)).toBe('');
+  });
+});
+
+describe('changedImageVariables', () => {
+  const A = 'iVBORw0KGgoAAAA=';
+  const B = 'iVBORw0KGgoBBBB=';
+
+  it('sets both variables on the first frame after a (re)start', () => {
+    expect(changedImageVariables({}, { slugPng: A, titlePng: B })).toEqual({
+      slug_png: `data:image/png;base64,${A}`,
+      title_png: `data:image/png;base64,${B}`,
+    });
+  });
+
+  it('sets nothing when neither PNG changed', () => {
+    // Each value is a ~30 KB string: resending it on every busy/quota frame is the waste to avoid.
+    expect(changedImageVariables({ slugPng: A, titlePng: B, busy: false }, { slugPng: A, titlePng: B, busy: true })).toEqual({});
+  });
+
+  it('sets only the variable whose PNG changed', () => {
+    expect(changedImageVariables({ slugPng: A, titlePng: B }, { slugPng: B, titlePng: B })).toEqual({
+      slug_png: `data:image/png;base64,${B}`,
+    });
+  });
+
+  it('blanks a variable whose image went away', () => {
+    expect(changedImageVariables({ slugPng: A, titlePng: B }, { slugPng: A, titlePng: null })).toEqual({ title_png: '' });
+  });
+
+  it('changes exactly when the matching image feedback is re-checked', () => {
+    const frames = [{}, { slugPng: A }, { slugPng: A, titlePng: B }, { slugPng: B, titlePng: B }, { slugPng: B }];
+    for (let i = 1; i < frames.length; i++) {
+      const vars = Object.keys(changedImageVariables(frames[i - 1], frames[i]));
+      const feedbacks = changedImageFeedbacks(frames[i - 1], frames[i]);
+      expect(vars.map((v) => v.replace('_png', '_image'))).toEqual(feedbacks);
+    }
+  });
+
+  it('passes through plainVariables untouched', () => {
+    const vars = changedImageVariables({}, { slugPng: A, titlePng: B });
+    expect(plainVariables(vars)).toEqual(vars);
+  });
+});
+
+describe('imageFeedbackPng', () => {
+  it('reads each image feedback from its own state field', () => {
+    const state = { slugPng: 'iVBORslug=', titlePng: 'data:image/png;base64,iVBORtitle=' };
+    expect(imageFeedbackPng('slug_image', state)).toBe('iVBORslug=');
+    expect(imageFeedbackPng('title_image', state)).toBe('iVBORtitle=');
+  });
+
+  it('is undefined with no image, no state, or an unknown feedback', () => {
+    expect(imageFeedbackPng('title_image', { titlePng: null })).toBeUndefined();
+    expect(imageFeedbackPng('slug_image', undefined)).toBeUndefined();
+    expect(imageFeedbackPng('on_air', { slugPng: 'iVBORslug=' })).toBeUndefined();
   });
 });
 
