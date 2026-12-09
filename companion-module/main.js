@@ -28,7 +28,10 @@ import {
 	plainVariables,
 	offAirRefusal,
 	prepareBody,
+	LIST_FEEDBACK_IDS,
+	PRESET_TEXT_SIZE,
 	presetButtons,
+	presetLabelStyle,
 	presetChoices,
 	STATE_FEEDBACK_IDS,
 	streamChoices,
@@ -145,6 +148,8 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.config = config
 		this.latest = {}
 		this.presets = []
+		/** @type {Record<string, string>} preset id → its label as a base64 PNG, for the apply keys */
+		this.presetLabels = {}
 		this.categories = []
 		this.streams = []
 		this.reconnectDelay = 1000
@@ -383,10 +388,12 @@ class YtMiddlewareInstance extends InstanceBase {
 		// `noteAuthFailure` if the server refuses us again.
 		this.authError = undefined
 		this.presets = await this.getJson('/api/dashboard/presets', [])
+		this.presetLabels = await this.getJson('/api/feedback/preset-labels', {})
 		this.categories = await this.getJson('/api/dashboard/categories', [])
 		this.streams = await this.getJson('/api/dashboard/streams', [])
 		this.defineActions()
 		this.definePresets()
+		this.checkFeedbacks(...LIST_FEEDBACK_IDS)
 		if (this.authError) this.updateStatus(InstanceStatus.AuthenticationFailure, this.authError)
 	}
 
@@ -575,6 +582,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'quota_limit', name: 'YouTube quota limit' },
 			{ variableId: 'quota_remaining', name: 'YouTube quota remaining' },
 			{ variableId: 'undo_label', name: 'Undo target label' },
+			{ variableId: 'undo_state', name: 'What Undo would do: nothing, ready, or to public (a privacy it would change)' },
 			{ variableId: 'target_conflict', name: 'Target conflict code (blank when unambiguous)' },
 			{ variableId: 'target_conflict_message', name: 'Target conflict explanation' },
 			{
@@ -633,6 +641,22 @@ class YtMiddlewareInstance extends InstanceBase {
 					const png64 = imageFeedbackPng('title_image', this.latest)
 					return png64 ? { png64 } : {}
 				},
+			},
+			preset_label_image: {
+				type: 'advanced',
+				name: 'Image: a preset\u2019s label',
+				description:
+					'Draws the chosen preset\u2019s label (its slug, or its title when it has none) as a PNG, Arabic-safe. The apply keys of presets with an Arabic label use it. Read with the preset list, so after renaming a preset press Refresh lists.',
+				options: [
+					{
+						type: 'dropdown',
+						id: 'presetId',
+						label: 'Preset',
+						default: '',
+						choices: presetChoices(this.presets),
+					},
+				],
+				callback: (fb) => presetLabelStyle(this.presetLabels, String(fb.options.presetId ?? '')),
 			},
 			on_air: {
 				type: 'boolean',
@@ -761,12 +785,35 @@ class YtMiddlewareInstance extends InstanceBase {
 				],
 				callback: (fb) => this.latest?.prepared?.state === fb.options.which,
 			},
+			air_state: {
+				type: 'boolean',
+				name: 'Will anything air? is… (PRD-18)',
+				description:
+					'True when the air readout is in the selected state. "Two could air" is the one worth a colour of its own: two broadcasts are on the OBS key and YouTube, not this app, picks which one airs. Amber by default, because that needs the operator now.',
+				defaultStyle: { bgcolor: COMPANION_COLORS.apiOff, color: combineRgb(0, 0, 0) },
+				options: [
+					{
+						type: 'dropdown',
+						id: 'which',
+						label: 'Air',
+						default: 'contested',
+						choices: [
+							{ id: 'on-air', label: 'On air' },
+							{ id: 'will-air', label: 'Will air' },
+							{ id: 'contested', label: 'Two could air' },
+							{ id: 'nothing', label: 'Nothing will air' },
+							{ id: 'unknown', label: 'Not known' },
+						],
+					},
+				],
+				callback: (fb) => (this.latest?.air?.state ?? 'unknown') === fb.options.which,
+			},
 			nothing_will_air: {
 				type: 'boolean',
 				name: 'Nothing will air (PRD-18)',
 				description:
-					'True when no upcoming broadcast is both on the key OBS pushes to and set to start on its own, so starting OBS sends video that YouTube puts on nothing. That is what happened in Test 4 with Studio closed. False while the app has not read the channel yet: not known is not nothing. Red, because a show that thinks it is live and is not is the failure this key exists for.',
-				defaultStyle: { bgcolor: COMPANION_COLORS.onAir, color: combineRgb(255, 255, 255) },
+					'True when no upcoming broadcast is both on the key OBS pushes to and set to start on its own, so starting OBS sends video that YouTube puts on nothing. That is what happened in Test 4 with Studio closed. False while the app has not read the channel yet: not known is not nothing. Amber, the colour for "needs you now": red means on air on every key.',
+				defaultStyle: { bgcolor: COMPANION_COLORS.apiOff, color: combineRgb(0, 0, 0) },
 				options: [],
 				callback: () => nothingWillAir(this.latest),
 			},
@@ -784,7 +831,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				name: 'Prepare-and-go answer is… (PRD-18)',
 				description:
 					'True when the last prepare-and-go press ended in the selected state. "Ready" means a broadcast of this app’s is on the OBS key and starting OBS airs it; anything else means OBS must not start. $(ytmeta:go_message) says why.',
-				defaultStyle: { bgcolor: COMPANION_COLORS.onAir, color: combineRgb(255, 255, 255) },
+				defaultStyle: { bgcolor: COMPANION_COLORS.apiOff, color: combineRgb(0, 0, 0) },
 				options: [
 					{
 						type: 'dropdown',
@@ -1118,10 +1165,15 @@ class YtMiddlewareInstance extends InstanceBase {
 	definePresets() {
 		const white = combineRgb(255, 255, 255)
 		const black = combineRgb(0, 0, 0)
+		// Every key has one look at rest: the same dark surface, white text at PRESET_TEXT_SIZE, a
+		// label line and then a value line. Colour is kept for state, one colour per meaning: red on
+		// air, amber needs attention (black text), green ready, blue working, violet the active
+		// preset, magenta no link to the app.
+		const idle = COMPANION_COLORS.presetIdle
+		const size = PRESET_TEXT_SIZE
+		const attention = { bgcolor: COMPANION_COLORS.apiOff, color: black }
 		/**
-		 * Builds a single "State & controls" preset button. Static labels get a fixed size 14 —
-		 * 'auto' renders every key at a different size, which reads ragged across a deck; 'auto'
-		 * is reserved for keys carrying dynamic long text (the live title, the display label).
+		 * Builds a single "State & controls" preset button.
 		 * @param {string} name
 		 * @param {string} text
 		 * @param {number} bgcolor
@@ -1133,9 +1185,9 @@ class YtMiddlewareInstance extends InstanceBase {
 			type: 'button',
 			category: 'State & controls',
 			name,
-			style: { text, size: '14', color: white, bgcolor },
+			style: { text, size, color: white, bgcolor },
 			steps: [{ down: actionId ? [{ actionId, options: {} }] : [], up: [] }],
-			feedbacks: feedback ? [feedback] : [],
+			feedbacks: feedback ? [feedback, linkDownOverlay] : [linkDownOverlay],
 		})
 		// Overlaid *last* on every key that shows middleware state. Companion 5 turns these preset
 		// feedbacks into style overrides and applies them from the top of the list down, so the
@@ -1153,12 +1205,13 @@ class YtMiddlewareInstance extends InstanceBase {
 			style: { bgcolor: COMPANION_COLORS.linkDown, color: white },
 		}
 		this.setPresetDefinitions({
-			...presetButtons(this.presets),
+			// The preset keys show which preset is active, so they carry the overlay too
+			...withOverlay(presetButtons(this.presets), linkDownOverlay),
 			link_indicator: {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Server link',
-				style: { text: 'LINK\\n$(ytmeta:link)', size: '14', color: white, bgcolor: COMPANION_COLORS.indicator },
+				style: { text: 'LINK\\n$(ytmeta:link)', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [linkDownOverlay],
 			},
@@ -1166,7 +1219,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Arabic-safe live title (image)',
-				style: { text: '', size: 'auto', color: white, bgcolor: COMPANION_COLORS.imageCanvas },
+				style: { text: '', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [{ feedbackId: 'title_image', options: {} }, linkDownOverlay],
 			},
@@ -1174,7 +1227,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Arabic-safe button label (image)',
-				style: { text: '', size: 'auto', color: white, bgcolor: COMPANION_COLORS.imageCanvas },
+				style: { text: '', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [{ feedbackId: 'slug_image', options: {} }, linkDownOverlay],
 			},
@@ -1182,14 +1235,11 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'On-air indicator',
-				style: {
-					text: '$(ytmeta:live_title)',
-					size: 'auto',
-					color: white,
-					bgcolor: COMPANION_COLORS.indicator,
-				},
+				// The title as the Arabic-safe image: as text, an Arabic title is a row of boxes
+				style: { text: '', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [
+					{ feedbackId: 'title_image', options: {} },
 					{ feedbackId: 'on_air', options: {}, style: { bgcolor: COMPANION_COLORS.onAir, color: white } },
 					linkDownOverlay,
 				],
@@ -1197,36 +1247,34 @@ class YtMiddlewareInstance extends InstanceBase {
 			privacy_toggle_btn: util(
 				'Privacy toggle',
 				'PRIVACY\\n$(ytmeta:privacy)',
-				COMPANION_COLORS.privacy,
+				idle,
 				'privacy_toggle',
 			),
 			undo_btn: {
-				...util('Undo last change', 'UNDO\\n$(ytmeta:undo_label)', COMPANION_COLORS.caution, 'undo'),
+				// What a press would do, not the title it would put back: an Arabic title is a row of
+				// boxes on a key. "nothing" when it would be refused, "to public" when it changes privacy
+				...util('Undo last change', 'UNDO\\n$(ytmeta:undo_state)', idle, 'undo'),
 			},
-			refresh_cache_btn: util('Refresh from YouTube', 'REFRESH', COMPANION_COLORS.utility, 'refresh'),
-			refresh_lists_btn: util('Refresh lists', 'REFRESH\\nLISTS', COMPANION_COLORS.utility, 'refresh_lists'),
+			refresh_cache_btn: util('Refresh from YouTube', 'REFRESH', idle, 'refresh'),
+			refresh_lists_btn: util('Refresh lists', 'REFRESH\\nLISTS', idle, 'refresh_lists'),
 			api_switch_btn: {
-				...util('API kill switch (toggle)', 'API\\nON/OFF', COMPANION_COLORS.danger, 'api_switch_toggle', {
+				...util('API kill switch (toggle)', 'API\\nON/OFF', idle, 'api_switch_toggle', {
 					feedbackId: 'api_disabled',
 					options: {},
-					style: { bgcolor: COMPANION_COLORS.apiOff, color: black },
+					style: attention,
 				}),
 			},
 			prepare_btn: {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Prepare tonight\u2019s broadcast',
-				style: { text: 'PREPARE\\n$(ytmeta:prepared_state)', size: '14', color: white, bgcolor: COMPANION_COLORS.privacy },
+				style: { text: 'PREPARE\\n$(ytmeta:prepared_state)', size, color: white, bgcolor: idle },
 				// Options left at their defaults on purpose: the preset and the start time are the two
 				// things the operator has to choose, and a button that guessed them would create a
 				// public broadcast from a guess.
 				steps: [{ down: [{ actionId: 'prepare_broadcast', options: {} }], up: [] }],
 				feedbacks: [
-					{
-						feedbackId: 'prepared_state',
-						options: { which: 'unbound' },
-						style: { bgcolor: COMPANION_COLORS.apiOff, color: black },
-					},
+					{ feedbackId: 'prepared_state', options: { which: 'unbound' }, style: attention },
 					linkDownOverlay,
 				],
 			},
@@ -1234,7 +1282,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Prepared broadcast',
-				style: { text: '$(ytmeta:prepared_label)', size: 'auto', color: white, bgcolor: COMPANION_COLORS.indicator },
+				style: { text: 'NEXT SHOW\\n$(ytmeta:prepared_label)', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [
 					// Green only when the encoder will actually reach it; amber for the half-finished
@@ -1244,11 +1292,7 @@ class YtMiddlewareInstance extends InstanceBase {
 						options: { which: 'prepared' },
 						style: { bgcolor: healthColor('ok'), color: white },
 					},
-					{
-						feedbackId: 'prepared_state',
-						options: { which: 'unbound' },
-						style: { bgcolor: COMPANION_COLORS.apiOff, color: black },
-					},
+					{ feedbackId: 'prepared_state', options: { which: 'unbound' }, style: attention },
 					linkDownOverlay,
 				],
 			},
@@ -1256,12 +1300,13 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Will anything air? (PRD-18)',
-				style: { text: '$(ytmeta:air_label)', size: 'auto', color: white, bgcolor: COMPANION_COLORS.indicator },
+				style: { text: 'AIR\\n$(ytmeta:air_label)', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [
-					// Amber for a leftover first, so the red for "nothing" (listed after it) wins when both hold.
-					{ feedbackId: 'studio_leftover', options: {}, style: { bgcolor: COMPANION_COLORS.apiOff, color: black } },
-					{ feedbackId: 'nothing_will_air', options: {}, style: { bgcolor: COMPANION_COLORS.onAir, color: white } },
+					// Amber, not red: red is on air on every key, and "nothing will air" is the opposite
+					{ feedbackId: 'studio_leftover', options: {}, style: attention },
+					{ feedbackId: 'nothing_will_air', options: {}, style: attention },
+					{ feedbackId: 'air_state', options: { which: 'contested' }, style: attention },
 					linkDownOverlay,
 				],
 			},
@@ -1269,7 +1314,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Prepare and go (does not start OBS)',
-				style: { text: 'GO\\n$(ytmeta:go_state)', size: '14', color: white, bgcolor: COMPANION_COLORS.privacy },
+				style: { text: 'GO\\n$(ytmeta:go_state)', size, color: white, bgcolor: idle },
 				// Options left at their defaults, as on the prepare key: which preset a new broadcast is
 				// made from, and its privacy, are the operator's to choose. Starting OBS is not in here:
 				// a module preset cannot carry another connection's action. The help shows how to add it.
@@ -1277,8 +1322,8 @@ class YtMiddlewareInstance extends InstanceBase {
 				feedbacks: [
 					{ feedbackId: 'go_state', options: { which: 'working' }, style: { bgcolor: COMPANION_COLORS.busy, color: white } },
 					{ feedbackId: 'go_state', options: { which: 'ready' }, style: { bgcolor: healthColor('ok'), color: white } },
-					{ feedbackId: 'go_state', options: { which: 'refused' }, style: { bgcolor: COMPANION_COLORS.onAir, color: white } },
-					{ feedbackId: 'go_state', options: { which: 'failed' }, style: { bgcolor: COMPANION_COLORS.onAir, color: white } },
+					{ feedbackId: 'go_state', options: { which: 'refused' }, style: attention },
+					{ feedbackId: 'go_state', options: { which: 'failed' }, style: attention },
 					linkDownOverlay,
 				],
 			},
@@ -1286,20 +1331,28 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Busy indicator',
-				style: {
-					text: '$(ytmeta:display_label)',
-					size: 'auto',
-					color: white,
-					bgcolor: COMPANION_COLORS.indicator,
-				},
+				// The active preset's label as the Arabic-safe image, lit blue while the app is working
+				style: { text: '', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [
+					{ feedbackId: 'slug_image', options: {} },
 					{ feedbackId: 'busy', options: {}, style: { bgcolor: COMPANION_COLORS.busy, color: white } },
 					linkDownOverlay,
 				],
 			},
 		})
 	}
+}
+
+/**
+ * The same presets, each with `overlay` added as its last feedback.
+ * @param {Record<string, any>} presets
+ * @param {any} overlay
+ */
+function withOverlay(presets, overlay) {
+	return Object.fromEntries(
+		Object.entries(presets).map(([id, p]) => [id, { ...p, feedbacks: [...(p.feedbacks ?? []), overlay] }]),
+	)
 }
 
 runEntrypoint(YtMiddlewareInstance, UpgradeScripts)

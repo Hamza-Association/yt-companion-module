@@ -145,7 +145,8 @@
                 missing values; the refusal is also on the activity feed. If
                 only the description cannot be built, the press still applies
                 the title, privacy and the rest, the broadcast keeps the
-                description it had, and the activity feed says so.
+                description it had, and the answer carries a plain-English
+                <code>warning</code> saying so (as does the activity feed).
               </p>
             </div>
           </div>
@@ -212,7 +213,8 @@
                 nothing, so it is not the one Undo reverts: Undo reverts the
                 change before it. An edit made on the Broadcasts page to that
                 same broadcast counts as the last change, so Undo reverts the
-                edit. Undo also lights the preset that was active before the
+                edit — except that Undo never makes public again a broadcast the
+                edit hid. Undo also lights the preset that was active before the
                 change it reverts (or none, if none was). Before anything is live, Undo also forgets the
                 change waiting to be re-applied for that broadcast (see
                 <a href="#before-live">Changes made before going live</a>), and
@@ -646,7 +648,8 @@
                   <td>
                     Full current state snapshot. <code>status.broadcastId</code> is the
                     value for <code>expectTargetId</code>; <code>undo.capturedAt</code> is
-                    the value for <code>expectUndoAt</code>.
+                    the value for <code>expectUndoAt</code>. <code>presetsVersion</code>
+                    changes whenever a preset is added, edited or removed.
                   </td>
                 </tr>
                 <tr>

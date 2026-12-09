@@ -276,6 +276,11 @@ export interface ActionResult {
   target: { id: string; isLive: boolean };
   /** Present on preset actions: how each template variable resolved (PRD §4). */
   resolvedVars?: ResolvedVar[];
+  /**
+   * Present when the press landed but not all of it: a preset whose description could not be
+   * built, so the broadcast kept the one it had. One plain-English line, as the activity feed says it.
+   */
+  warning?: string;
 }
 
 /**
@@ -396,12 +401,9 @@ export class ActionRunner {
         result.target.id,
       );
       if (resolved.descriptionMissing.length > 0) {
-        this.logger?.push({
-          level: "warn",
-          category: "action",
-          code: null,
-          message: descriptionLeftAlone(preset, resolved.descriptionMissing),
-        });
+        const warning = descriptionLeftAlone(preset, resolved.descriptionMissing);
+        this.logger?.push({ level: "warn", category: "action", code: null, message: warning });
+        return { ...result, resolvedVars: resolved.resolvedVars, warning };
       }
       return { ...result, resolvedVars: resolved.resolvedVars };
     });
@@ -649,10 +651,14 @@ export class ActionRunner {
    *   category, key) — a retime leaves the point, and with it the undo of the change before.
    * - **The edit is the newest write** (`lastAppliedAt`), so a replay queued behind it does not
    *   put an older latched title over it.
-   * - **The go-live latch for it goes**: it holds intent the edit has just overtaken, and replayed
-   *   onto the broadcast YouTube starts, it would undo the edit there.
+   * - **The go-live latch for it goes** — whether or not the point names it: it holds intent the
+   *   edit has just overtaken, and replayed onto the broadcast YouTube starts, it would undo the
+   *   edit there.
+   * - **Never back to public**: an edit that hides a public broadcast saves a point without its
+   *   privacy, so Undo leaves it hidden.
    * An edit of any other broadcast changes none of these: the point, and the latch, are another
-   * broadcast's.
+   * broadcast's. The route sends only edits of the point's or the latch's broadcast here (see
+   * queuesEdit); every other edit has nothing to record and runs directly, outside the queue.
    *
    * In the queue, from the read to the write, so the point it saves is what the broadcast was just
    * before the edit — no action lands in between — and an Undo pressed meanwhile waits for it. A
@@ -669,11 +675,19 @@ export class ActionRunner {
         if (!owned) return {};
         editsMetadata = edit.title !== undefined || edit.description !== undefined ||
           edit.privacyStatus !== undefined || edit.category !== undefined;
+        // An edit that hides a public broadcast must never be undone back to public: someone just
+        // took it off the air for a reason, and Undo on a Companion key asks nobody. So the point
+        // keeps everything else and leaves privacy as the edit set it.
+        const hidesPublic =
+          before.status?.privacyStatus === "public" &&
+          edit.privacyStatus !== undefined &&
+          edit.privacyStatus !== "public";
         const built = this.undoPointHooks(
           before,
           edit.category ?? null,
           edit.category !== undefined ? { category: edit.category } : {},
           edit.title ?? (before.snippet?.title as string | null | undefined) ?? null,
+          { keepPrivacy: hidesPublic },
         );
         point = built;
         return built.hooks;
@@ -690,14 +704,28 @@ export class ActionRunner {
     });
   }
 
-  /** The bookkeeping of an edit of broadcast `id` that landed (see runBroadcastEdit). */
+  /**
+   * Whether a Broadcasts-page edit of `id` has anything to record, and so runs in the queue: the
+   * undo point or the go-live latch names that broadcast. Any other edit runs directly, as it did
+   * before — no busy flash, no BUSY_TRY_AGAIN for an edit of next week's broadcast.
+   */
+  queuesEdit(id: string): boolean {
+    const c = this.store.get().cache;
+    return c.undoSnapshot?.targetId === id || c.pendingMetadata?.targetId === id;
+  }
+
+  /**
+   * The bookkeeping of an edit of broadcast `id` that landed (see runBroadcastEdit). The point is
+   * replaced only when it names `id`; the latch for `id` goes whether or not it does, since it
+   * holds intent for that broadcast the edit has overtaken.
+   */
   private async recordEdit(id: string, save: () => Promise<void>, editsMetadata: boolean): Promise<void> {
-    if (this.store.get().cache.undoSnapshot?.targetId !== id) return;
-    await save();
+    const onPoint = this.store.get().cache.undoSnapshot?.targetId === id;
+    if (onPoint) await save();
     if (!editsMetadata) return;
-    this.lastAppliedAt = Date.now();
     const existing = this.store.get().cache.pendingMetadata ?? null;
     const next = latchAfterUndo(existing, id);
+    if (onPoint || next !== existing) this.lastAppliedAt = Date.now();
     if (next !== existing) await this.cache.setPendingMetadata(next);
   }
 
@@ -760,6 +788,7 @@ export class ActionRunner {
     categoryId: string | null,
     payload: MetadataPayload,
     targetTitle: string | null,
+    opts: { keepPrivacy?: boolean } = {},
   ): { hooks: CategoryWriteHooks; landed: () => boolean; save: () => Promise<void> } {
     const reported = categoryOf(current);
     const asked = typeof payload.category === "string";
@@ -771,6 +800,8 @@ export class ActionRunner {
       targetTitle,
       activePreset: this.activePresetOn(current.id ?? null),
     };
+    // `keepPrivacy`: the point restores everything but privacy (see runBroadcastEdit).
+    if (opts.keepPrivacy) delete base.payload.privacyStatus;
     const { category: _fromGet, ...withoutCategory } = base.payload;
     const landed: { point: UndoSnapshot | null; unknown: boolean } = { point: null, unknown: false };
     const unknown = (): UndoSnapshot => {

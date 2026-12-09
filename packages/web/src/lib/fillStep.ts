@@ -20,8 +20,11 @@ export interface FillVarView {
   required: boolean;
   /** Required and blank: marked invalid. */
   invalid: boolean;
-  /** Where the value will come from, or "missing" when nothing will fill it. */
-  source: VarSource | "missing";
+  /**
+   * Where the value will come from, "missing" when nothing will fill it and the title needs it, or
+   * "kept" when only the description needs it: the press then leaves the description as it is.
+   */
+  source: VarSource | "missing" | "kept";
   /** The same, as a sentence under the input. */
   note: string;
 }
@@ -33,7 +36,9 @@ export interface FillStepView {
   description: string;
   /** The title has no value to show yet: a variable in it is missing and it has no fallback. */
   titleMissing: boolean;
+  /** The description cannot be built from the values so far: applying keeps the broadcast's own. */
   descriptionMissing: boolean;
+  /** The values the title still needs. Applying is refused while any is blank. */
   missing: string[];
   missingWarning: string | null;
 }
@@ -55,11 +60,14 @@ export function fillStepView(
       state: fieldState(description),
     },
   ];
-  const missing = new Set(resolved.missing);
-  // Needed: left blank, it leaves a field with no fallback unresolved, which the server refuses.
+  // Only the title's: the server refuses a press whose title it cannot build, and applies one whose
+  // description it cannot, leaving the broadcast's description as it is.
+  const missing = new Set(title.missing);
+  const kept = new Set(description.missing);
+  // Needed: left blank, it leaves the title unresolved with no fallback, which the server refuses.
   // Judged per field, as the server does: a default given in the description does not fill the
   // same name in a title that gives none.
-  const needed = new Set(resolvePresetText(preset, {}).missing);
+  const needed = new Set(resolveField(preset.title, preset.titleFallback, {}).missing);
 
   const vars = extractVars(preset).map((v): FillVarView => {
     const typed = (values[v.name] ?? "").trim() !== "";
@@ -69,7 +77,9 @@ export function fillStepView(
       ? "provided"
       : missing.has(v.name)
         ? "missing"
-        : v.default !== null
+        : kept.has(v.name)
+          ? "kept"
+          : v.default !== null
           ? "default"
           : "fallback";
     const fallingBack = fields.filter((f) => f.names.has(v.name) && f.state === "fallback").map((f) => f.label);
@@ -88,8 +98,8 @@ export function fillStepView(
     description: resolved.description,
     titleMissing: title.missing.length > 0,
     descriptionMissing: description.missing.length > 0,
-    missing: resolved.missing,
-    missingWarning: resolved.missing.length > 0 ? missingWarning(resolved.missing) : null,
+    missing: title.missing,
+    missingWarning: title.missing.length > 0 ? missingWarning(title.missing) : null,
   };
 }
 
@@ -107,6 +117,7 @@ function noteFor(
   fallingBack: Array<"title" | "description">,
 ): string {
   if (source === "missing") return "Required";
+  if (source === "kept") return "Blank, so the description stays as it is on YouTube.";
   if (source === "fallback") return "Blank, so the fallback text is used.";
   const base =
     source === "provided"

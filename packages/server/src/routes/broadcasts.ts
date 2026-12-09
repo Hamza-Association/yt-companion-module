@@ -26,7 +26,7 @@ import {
 } from "@app/shared";
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
 import { resolvePresetText } from "../core/template.js";
-import type { EditRecorder } from "../core/actionRunner.js";
+import { missingTitleVars, type EditRecorder } from "../core/actionRunner.js";
 import { privacyStatusSchema, type PreparedBroadcast } from "../storage/schema.js";
 import { isolate, type BroadcastListing } from "@app/shared";
 import { nonEmptyText, privacy, requiredText, templateVars, text } from "./fields.js";
@@ -349,10 +349,17 @@ export function broadcastsRouter(ctx: AppContext): Router {
     // whether or not a pin named it, because drift compares against the resolved target, pin or
     // no pin.
     const wasLastTarget = ctx.store.get().cache.lastTargetId === id;
-    if (pinCleared || wasLastTarget) {
+    // What was waiting for this broadcast goes with it. A go-live latch for it would put its title
+    // on the next broadcast YouTube starts on its key — a deleted "TEST QA … delete me" renaming
+    // the real show — and an undo point for it can only ever be refused.
+    const latched = ctx.store.get().cache.pendingMetadata?.targetId === id;
+    const undoPoint = ctx.store.get().cache.undoSnapshot?.targetId === id;
+    if (pinCleared || wasLastTarget || latched || undoPoint) {
       await ctx.store.update((s) => {
         if (pinCleared) s.targetPin = null;
         if (wasLastTarget) s.cache.lastTargetId = null;
+        if (s.cache.pendingMetadata?.targetId === id) s.cache.pendingMetadata = null;
+        if (s.cache.undoSnapshot?.targetId === id) s.cache.undoSnapshot = null;
       });
     }
 
@@ -426,12 +433,18 @@ export function broadcastsRouter(ctx: AppContext): Router {
     const id = req.params.id;
     // In the action queue, read to write, and recorded there as the newest change this app made
     // to that broadcast — so Undo reverts this edit, not the change before it (runBroadcastEdit).
+    // Only an edit with something to record waits for the queue; any other goes straight through,
+    // as edits always did (queuesEdit).
     let reply: EditReply;
     try {
-      reply = await ctx.runner.runBroadcastEdit(id, (record) => editBroadcast(ctx, id, edit, record));
+      reply = ctx.runner.queuesEdit(id)
+        ? await ctx.runner.runBroadcastEdit(id, (record) => editBroadcast(ctx, id, edit, record))
+        : await editBroadcast(ctx, id, edit, () => ({}));
     } catch (err) {
-      // The queue was full (BUSY_TRY_AGAIN): nothing was read or written.
-      res.status(409).json(toErrorBody(err));
+      // editBroadcast answers every YouTube failure itself, so what reaches here is the queue being
+      // full (BUSY_TRY_AGAIN: nothing read or written, press again) — or a fault of this app.
+      const busy = err instanceof AppError && err.code === "BUSY_TRY_AGAIN";
+      res.status(busy ? 409 : 500).json(toErrorBody(err));
       return;
     }
     if (reply.refresh) {
@@ -668,14 +681,17 @@ export function resolvePrepareInput(
   let description = body.description ?? "";
   if (preset) {
     const resolved = resolvePresetText(preset, body.vars);
-    if (resolved.missing.length > 0) {
-      throw new AppError(
-        "MISSING_TEMPLATE_VARS",
-        `Unresolved template variables: ${resolved.missing.join(", ")}`,
-      );
+    // Refused only for a title nobody can build — the request's own title stands in for the
+    // preset's. Said in the action path's words, and on the activity feed, since a Companion
+    // press has no other screen. A description that cannot be built is left empty: a new
+    // broadcast has none to keep.
+    if (body.title === undefined && resolved.titleMissing.length > 0) {
+      const refusal = missingTitleVars(preset, resolved.titleMissing);
+      ctx.logger.push({ level: "warn", category: "action", code: refusal.code, message: refusal.message });
+      throw refusal;
     }
     title = body.title ?? resolved.title;
-    description = body.description ?? resolved.description;
+    description = body.description ?? (resolved.descriptionMissing.length > 0 ? "" : resolved.description);
   }
   if (!title) {
     throw new AppError("INVALID_REQUEST", "A broadcast needs a title before it is created.");
