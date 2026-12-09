@@ -47,6 +47,11 @@ interface FakeState {
   categoryRegions: string[];
   /** Every stream liveBroadcasts.bind was asked to bind, in order. Unset: not recorded. */
   binds?: string[];
+  /**
+   * Latency on one write: the next liveBroadcasts.update waits here, after its caller's read and
+   * before it lands, then the hold is used up. `reached` is set once a write is waiting on it.
+   */
+  holdNextUpdate?: { until: Promise<void>; reached: boolean };
 }
 
 /** The slice of the YouTube API this app actually calls. Everything else is left undefined. */
@@ -77,6 +82,11 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
         params: youtube_v3.Params$Resource$Livebroadcasts$Update,
       ) => {
         await guard();
+        const hold = state.holdNextUpdate;
+        if (hold && !hold.reached) {
+          hold.reached = true;
+          await hold.until;
+        }
         const body = params.requestBody as youtube_v3.Schema$LiveBroadcast;
         // Write back to whichever broadcast the request names, not unconditionally to the active
         // one: with several upcoming events on the channel, "which one did the write land on" is
@@ -157,6 +167,8 @@ interface Harness {
   events: StateEvents;
   /** Exposed so a test can wait for the action queue to fill, rather than guess how long it takes. */
   runner: ActionRunner;
+  /** The activity feed, so a test can read what a route said there. */
+  logger: Logger;
   /**
    * Resolves once every cache refresh started so far has finished, the ones a route fires and
    * does not await included (the pin, a prepare). A test waits for exactly those instead of a
@@ -257,6 +269,7 @@ async function boot(): Promise<Harness> {
     state,
     events,
     runner,
+    logger,
     refreshesSettled: async () => {
       // Looped: a refresh can start another (a forced one chains behind the one in flight).
       while (refreshes.size > 0) await Promise.allSettled([...refreshes]);
@@ -2041,22 +2054,31 @@ describe("review of #101: an edit's undo point never makes a broadcast public", 
   });
 });
 
-describe("review of #101: which edits wait in the action queue", () => {
-  /** Fills the queue (one running, one waiting) with tasks that hold it until released. */
+describe("review of #101: every edit and delete waits its turn in the action queue", () => {
+  /** Fills the action queue (one running, one waiting) with actions that hold it until released. */
   function holdQueue() {
     const releases: Array<() => void> = [];
-    const held = [0, 1].map(() =>
-      h.runner.runBroadcastEdit("held", () => new Promise<void>((r) => releases.push(r))),
-    );
+    const enqueue = (h.runner as unknown as { enqueue: (t: () => Promise<void>) => Promise<void> }).enqueue.bind(h.runner);
+    const held = [0, 1].map(() => enqueue(() => new Promise<void>((r) => releases.push(r))));
     return async () => {
       // The waiting one only gets its release once it runs.
-      while (releases.length > 0) {
-        releases.shift()!();
+      while (releases.length > 0 || h.runner.isBusy()) {
+        releases.shift()?.();
         await new Promise((r) => setTimeout(r, 0));
       }
       await Promise.all(held);
     };
   }
+
+  /** Holds the next broadcast write until the returned release is called. */
+  function holdNextWrite() {
+    let release!: () => void;
+    h.state.holdNextUpdate = { until: new Promise<void>((r) => (release = r)), reached: false };
+    return release;
+  }
+  const writeHeld = () => vi.waitFor(() => expect(h.state.holdNextUpdate?.reached).toBe(true), WAIT);
+  /** Long enough for a request that is not waiting on the queue to have run to its end. */
+  const settle = () => new Promise((r) => setTimeout(r, 50));
 
   const nextWeek = () => ({
     id: "bc9",
@@ -2065,35 +2087,90 @@ describe("review of #101: which edits wait in the action queue", () => {
     contentDetails: { boundStreamId: "s1" },
   });
 
-  it("an edit of a broadcast Undo and the latch know nothing of goes straight through, queue or no queue", async () => {
+  it("action then edit: hiding a public broadcast mid-press stays hidden", async () => {
+    // Verified on the fake server: the edit landed while the press was between its read and its
+    // write, and the press's PUT of the whole resource put the broadcast back to public.
+    h.state.broadcast = { ...liveBroadcast(), status: { privacyStatus: "public", lifeCycleStatus: "live" } };
+    const release = holdNextWrite();
+    const press = call("POST", "/api/action/update", { title: "Ad hoc" });
+    await writeHeld();
+
+    const edit = call("PATCH", "/api/dashboard/broadcasts/bc1", { privacyStatus: "private" });
+    await settle();
+    release();
+    const [pressed, edited] = await Promise.all([press, edit]);
+
+    expect(pressed.body.success).toBe(true);
+    expect(edited.status).toBe(200);
+    expect(h.state.broadcast?.status?.privacyStatus).toBe("private");
+    expect(h.state.broadcast?.snippet?.title).toBe("Ad hoc");
+  });
+
+  it("edit then action: the press does not write back what the edit just changed", async () => {
+    const release = holdNextWrite();
+    const edit = call("PATCH", "/api/dashboard/broadcasts/bc1", { description: "Fixed by hand" });
+    await writeHeld();
+
+    const press = call("POST", "/api/action/update", { title: "Ad hoc" });
+    await settle();
+    release();
+    const [edited, pressed] = await Promise.all([edit, press]);
+
+    expect(edited.status).toBe(200);
+    expect(pressed.body.success).toBe(true);
+    expect(h.state.broadcast?.snippet?.description).toBe("Fixed by hand");
+    expect(h.state.broadcast?.snippet?.title).toBe("Ad hoc");
+  });
+
+  it("an edit waits however full the queue is, rather than being refused", async () => {
+    h.state.upcoming = [nextWeek()];
+    const release = holdQueue();
+    await vi.waitFor(() => expect(h.runner.isBusy()).toBe(true), WAIT);
+
+    const edit = call("PATCH", "/api/dashboard/broadcasts/bc9", { title: "Next week, renamed" });
+    await settle();
+    // Still waiting: nothing written yet.
+    expect(h.state.upcoming[0].snippet?.title).toBe("Next week");
+    await release();
+
+    const res = await edit;
+    expect(res.status).toBe(200);
+    expect(h.state.upcoming[0].snippet?.title).toBe("Next week, renamed");
+  });
+
+  it("the one-waiting cap still counts actions, and never the edits waiting with them", async () => {
+    let open!: () => void;
+    h.state.gate = new Promise<void>((r) => (open = r));
+    const first = call("POST", "/api/action/update", { title: "a" });
+    await vi.waitFor(() => expect(h.runner.isBusy()).toBe(true), WAIT);
+    const edits = [0, 1].map(() => call("PATCH", "/api/dashboard/broadcasts/bc1", { description: "by hand" }));
+    await settle();
+    // Two edits wait, and an action may still wait behind them.
+    const second = call("POST", "/api/action/update", { title: "b" });
+    await vi.waitFor(() => {
+      expect((h.runner as unknown as { queued: unknown }).queued).not.toBeNull();
+    }, WAIT);
+    // A third action is one too many, as always.
+    const third = await call("POST", "/api/action/update", { title: "c" });
+    expect(third.body.error.code).toBe("BUSY_TRY_AGAIN");
+    open();
+    const answers = await Promise.all([first, ...edits, second]);
+    expect(answers.map((a) => a.status)).toEqual([200, 200, 200, 200]);
+    expect(h.state.broadcast?.snippet?.title).toBe("b");
+    expect(h.state.broadcast?.snippet?.description).toBe("by hand");
+  });
+
+  it("an edit of a broadcast Undo and the latch know nothing of records nothing", async () => {
     h.state.upcoming = [nextWeek()];
     await call("POST", "/api/action/update", { title: "Ad hoc" });
-    const release = holdQueue();
-    await vi.waitFor(() => expect(h.runner.isBusy()).toBe(true), WAIT);
-    const queued = vi.spyOn(h.runner, "runBroadcastEdit");
+    const point = h.store.get().cache.undoSnapshot;
 
-    const res = await call("PATCH", "/api/dashboard/broadcasts/bc9", { title: "Next week, renamed" });
+    expect((await call("PATCH", "/api/dashboard/broadcasts/bc9", { title: "Next week, renamed" })).status).toBe(200);
 
-    expect(res.status).toBe(200);
-    expect(queued).not.toHaveBeenCalled();
-    expect(h.state.upcoming[0].snippet?.title).toBe("Next week, renamed");
-    await release();
+    expect(h.store.get().cache.undoSnapshot).toEqual(point);
   });
 
-  it("an edit of the broadcast the undo point names waits its turn, and is refused with 409 when the queue is full", async () => {
-    await call("POST", "/api/action/update", { title: "Ad hoc" });
-    const release = holdQueue();
-    await vi.waitFor(() => expect(h.runner.isBusy()).toBe(true), WAIT);
-
-    const res = await call("PATCH", "/api/dashboard/broadcasts/bc1", { title: "Fixed by hand" });
-
-    expect(res.status).toBe(409);
-    expect(res.body.error.code).toBe("BUSY_TRY_AGAIN");
-    expect(h.state.broadcast?.snippet?.title).toBe("Ad hoc");
-    await release();
-  });
-
-  it("an edit of the broadcast the go-live latch is for waits in the queue too, and drops the latch", async () => {
+  it("an edit of the broadcast the go-live latch is for drops the latch", async () => {
     const idle = {
       id: "bc5",
       snippet: { title: "Tonight", description: "", scheduledStartTime: new Date(Date.now() + 3600_000).toISOString() },
@@ -2103,25 +2180,45 @@ describe("review of #101: which edits wait in the action queue", () => {
     h.state.broadcast = null;
     h.state.upcoming = [idle];
     await call("POST", "/api/action/update", { title: "Tonight, lesson 4" });
-    // The undo point is elsewhere: the latch alone ties this broadcast to the queue.
+    // The undo point is elsewhere: the latch alone ties this broadcast to the edit.
     await h.store.update((s) => {
       s.cache.undoSnapshot = null;
     });
-    const queued = vi.spyOn(h.runner, "runBroadcastEdit");
 
     expect((await call("PATCH", "/api/dashboard/broadcasts/bc5", { title: "Tonight, lesson 5" })).status).toBe(200);
 
-    expect(queued).toHaveBeenCalledOnce();
     expect(h.store.get().cache.pendingMetadata).toBeNull();
   });
 
-  it("answers 500, not 409, when the queued edit fails for any other reason", async () => {
-    await call("POST", "/api/action/update", { title: "Ad hoc" });
+  it("answers 500 when the queued edit fails for a reason of this app's own", async () => {
     vi.spyOn(h.runner, "runBroadcastEdit").mockRejectedValueOnce(new Error("disk full"));
 
     const res = await call("PATCH", "/api/dashboard/broadcasts/bc1", { title: "Fixed by hand" });
 
     expect(res.status).toBe(500);
+  });
+
+  it("a delete waits for a press already on its broadcast, then forgets the latch that press armed", async () => {
+    const test = {
+      id: "bc7",
+      snippet: { title: "Test", description: "", scheduledStartTime: new Date(Date.now() + 3600_000).toISOString() },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s-vertical" },
+    };
+    h.state.broadcast = null;
+    h.state.upcoming = [test];
+    const release = holdNextWrite();
+    const press = call("POST", "/api/action/update", { title: "TEST QA — delete me" });
+    await writeHeld();
+
+    const removal = call("DELETE", "/api/dashboard/broadcasts/bc7", { confirm: true });
+    await settle();
+    release();
+    const [, removed] = await Promise.all([press, removal]);
+
+    expect(removed.status).toBe(200);
+    expect(h.store.get().cache.pendingMetadata).toBeNull();
+    expect(h.store.get().cache.undoSnapshot).toBeNull();
   });
 });
 
@@ -2197,6 +2294,57 @@ describe("review of #101: deleting a broadcast forgets what was waiting for it",
     expect((await call("DELETE", "/api/dashboard/broadcasts/bc8", { confirm: true })).status).toBe(200);
 
     expect(h.store.get().cache.undoSnapshot).toEqual(point);
+  });
+
+  it("still forgets them when recording the deletion fails after YouTube deleted it, and says which part failed", async () => {
+    const made = {
+      id: "made-1",
+      snippet: { title: "Tonight", description: "", scheduledStartTime: new Date(Date.now() + 3600_000).toISOString() },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    };
+    h.state.broadcast = null;
+    h.state.upcoming = [made];
+    await h.store.update((s) => {
+      s.preparedBroadcasts = [
+        {
+          id: "made-1",
+          title: "Tonight",
+          privacyStatus: "private",
+          scheduledStartTime: made.snippet.scheduledStartTime,
+          streamId: "s1",
+          watchUrl: "https://youtube.com/watch?v=made-1",
+          createdAt: new Date().toISOString(),
+          presetId: null,
+          airedAt: null,
+          retiredAt: null,
+          retiredReason: null,
+        },
+      ];
+    });
+    await call("POST", "/api/action/update", { title: "TEST QA — delete me" });
+    expect(h.store.get().cache.pendingMetadata?.targetId).toBe("made-1");
+    const update = h.store.update.bind(h.store);
+    // The first store write after YouTube's delete is the retired stamp: that one fails.
+    let failed = false;
+    vi.spyOn(h.store, "update").mockImplementation(async (fn) => {
+      if (!failed && h.state.upcoming?.length === 0) {
+        failed = true;
+        throw new Error("disk full");
+      }
+      return update(fn);
+    });
+
+    const res = await call("DELETE", "/api/dashboard/broadcasts/made-1", { confirm: true });
+
+    expect(failed).toBe(true);
+    expect(h.state.upcoming).toEqual([]);
+    expect(res.status).toBe(200);
+    expect(res.body.warning).toMatch(/from YouTube, but the app could not record it/);
+    expect(res.body.warning).toMatch(/disk full/);
+    expect(h.store.get().cache.pendingMetadata).toBeNull();
+    expect(h.store.get().cache.undoSnapshot).toBeNull();
+    expect(h.logger.list().some((e) => e.level === "error" && /disk full/.test(e.message))).toBe(true);
   });
 });
 
