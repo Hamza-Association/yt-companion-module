@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { fakeDashboard, fakeState, WithDashboard } from "../../app/dashboard-fixture.js";
 import type { Dashboard } from "../../app/dashboard.js";
 import { api, type PreparedBroadcast } from "../../api.js";
-import { MadeHere, useMadeHere, type MadeHereRecord } from "./MadeHere.js";
+import { MADE_HERE_SETTLE_MS, MadeHere, useMadeHere, type MadeHereRecord } from "./MadeHere.js";
 import { ShareThis } from "./ShareThis.js";
 
 /**
@@ -156,8 +156,8 @@ describe("Made here follows the state push", () => {
     const m = useMadeHere();
     return <p data-testid="titles">{(m.records ?? []).map((r) => r.title).join("|")}</p>;
   }
-  const mount = (title: string) => {
-    const state = fakeState({ status: { broadcastId: "yt1", title }, prepared: { title } });
+  const mount = (title: string, over: Record<string, unknown> = {}) => {
+    const state = fakeState({ status: { broadcastId: "yt1", title }, prepared: { title }, ...over });
     return <WithDashboard value={fakeDashboard({ state })}><Probe /></WithDashboard>;
   };
 
@@ -172,6 +172,32 @@ describe("Made here follows the state push", () => {
     expect(prepared).toHaveBeenCalledTimes(1);
     view.rerender(mount("After"));
     await waitFor(() => expect(screen.getByTestId("titles").textContent).toBe("After"));
+    expect(prepared).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not re-read on a push that changes only what the record cannot show", async () => {
+    const prepared = vi.spyOn(api.broadcasts, "prepared").mockResolvedValue([record({ title: "Before" })]);
+    const view = render(mount("Before", { lastRefreshedAt: "2026-09-04T12:00:00.000Z" }));
+    await waitFor(() => expect(screen.getByTestId("titles").textContent).toBe("Before"));
+    view.rerender(mount("Before", { lastRefreshedAt: "2026-09-04T12:01:00.000Z", busy: true }));
+    view.rerender(mount("Before", { lastRefreshedAt: "2026-09-04T12:02:00.000Z", busy: false }));
+    await new Promise((r) => setTimeout(r, MADE_HERE_SETTLE_MS + 50));
+    expect(prepared).toHaveBeenCalledTimes(1);
+  });
+
+  // One write pushes twice: the record lands (the prepared readout changes), then the cache (the
+  // title changes). They are read once.
+  it("reads once for the two pushes of one write", async () => {
+    const prepared = vi
+      .spyOn(api.broadcasts, "prepared")
+      .mockResolvedValueOnce([record({ title: "Before" })])
+      .mockResolvedValue([record({ title: "After" })]);
+    const view = render(mount("Before"));
+    await waitFor(() => expect(screen.getByTestId("titles").textContent).toBe("Before"));
+    view.rerender(mount("Before", { prepared: { title: "After" } }));
+    view.rerender(mount("After"));
+    await waitFor(() => expect(screen.getByTestId("titles").textContent).toBe("After"));
+    await new Promise((r) => setTimeout(r, MADE_HERE_SETTLE_MS + 50));
     expect(prepared).toHaveBeenCalledTimes(2);
   });
 });

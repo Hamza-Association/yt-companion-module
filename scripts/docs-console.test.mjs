@@ -268,3 +268,119 @@ describe("the console's LIVE/IDLE badge", () => {
     expect(writes).toBe(0);
   });
 });
+
+/**
+ * Review of #104: the console must not be the easy way to move a broadcast to the default key or to
+ * make a test stream public. Ad-hoc keeps the key unless one is chosen; privacy is never a default;
+ * and the question asked before a write names the key it binds and says "public" when it is.
+ */
+describe("the console's safe defaults for broadcast writes", () => {
+  /** @returns {{ doc: Document, sent: { url: string, body: any }[] }} */
+  const page = (/** @type {string} */ bus) => {
+    /** @type {{ url: string, body: any }[]} */
+    const sent = [];
+    const view = render(`docs/${bus}.html`, {
+      fetch: async (url, init = {}) => {
+        if (!String(url).endsWith("/api/dashboard/state")) sent.push({ url: String(url), body: init.body ? JSON.parse(String(init.body)) : undefined });
+        return { ok: true, status: 200, statusText: "OK", text: async () => "{}", json: async () => ({}) };
+      },
+    });
+    return { doc: view.doc, sent };
+  };
+  const strip = (/** @type {Document} */ doc, /** @type {string} */ id) => /** @type {HTMLElement} */ (doc.getElementById(id));
+  const field = (/** @type {HTMLElement} */ s, /** @type {string} */ k) =>
+    /** @type {HTMLInputElement & HTMLSelectElement} */ (s.querySelector(`[data-k="${k}"]`));
+  const take = (/** @type {HTMLElement} */ s) => /** @type {HTMLButtonElement} */ (s.querySelector(".take")).click();
+  const question = (/** @type {HTMLElement} */ s) => s.querySelector(".confirm__text")?.textContent ?? "";
+  const send = async (/** @type {HTMLElement} */ s) => {
+    /** @type {HTMLButtonElement} */ (s.querySelector(".confirm__send")).click();
+    await flush();
+  };
+
+  it("keeps the broadcast's key on an ad-hoc update unless one is chosen", async () => {
+    const { doc, sent } = page("broadcasts");
+    const s = strip(doc, "post-api-dashboard-action-update");
+    expect(field(s, "keepStream").selectedOptions[0]?.textContent).toMatch(/^Keep current key/);
+    field(s, "title").value = "Lesson 4";
+    take(s);
+    expect(question(s)).not.toMatch(/key/);
+    await send(s);
+    expect(sent.at(-1)?.body).toEqual({ title: "Lesson 4", keepStream: true });
+  });
+
+  it("says so when the update binds the default key, or a key named here", async () => {
+    const { doc, sent } = page("broadcasts");
+    const s = strip(doc, "post-api-dashboard-action-update");
+    field(s, "title").value = "Lesson 4";
+    field(s, "keepStream").value = "";
+    take(s);
+    expect(question(s)).toMatch(/binds it to the default key from Settings/);
+    await send(s);
+    expect(sent.at(-1)?.body).toEqual({ title: "Lesson 4" });
+
+    field(s, "keepStream").value = "true";
+    field(s, "streamBoundId").value = "stream-2";
+    take(s);
+    expect(question(s)).toMatch(/binds it to the key stream-2/);
+    await send(s);
+    expect(sent.at(-1)?.body).toEqual({ title: "Lesson 4", streamBoundId: "stream-2" });
+  });
+
+  it("says “public” when an update makes the broadcast public", () => {
+    for (const [bus, id] of [["broadcasts", "post-api-dashboard-action-update"], ["action", "post-api-action-update"]]) {
+      const { doc } = page(bus);
+      const s = strip(doc, id);
+      field(s, "title").value = "Lesson 4";
+      field(s, "privacyStatus").value = "public";
+      take(s);
+      expect([id, question(s)]).toEqual([id, expect.stringMatching(/makes it public/)]);
+    }
+  });
+
+  it("makes privacy a choice, and says “public” for public and for a toggle", () => {
+    for (const [bus, id] of [["broadcasts", "post-api-dashboard-action-privacy"], ["action", "post-api-action-privacy"]]) {
+      const { doc } = page(bus);
+      const s = strip(doc, id);
+      expect([id, field(s, "status").value]).toEqual([id, ""]);
+      field(s, "status").value = "public";
+      take(s);
+      expect([id, question(s)]).toEqual([id, expect.stringMatching(/public/)]);
+      /** @type {HTMLButtonElement} */ (s.querySelector(".confirm__cancel")).click();
+      field(s, "status").value = "(toggle)";
+      take(s);
+      expect([id, question(s)]).toEqual([id, expect.stringMatching(/private one becomes public/)]);
+      field(s, "status").value = "private";
+      /** @type {HTMLButtonElement} */ (s.querySelector(".confirm__cancel")).click();
+      take(s);
+      expect([id, question(s)]).toEqual([id, expect.not.stringMatching(/public/)]);
+    }
+  });
+
+  it("will not prepare a broadcast until a privacy is chosen, and says “public” for public", async () => {
+    const { doc, sent } = page("broadcasts");
+    const s = strip(doc, "post-api-dashboard-broadcasts-prepare");
+    field(s, "title").value = "Test";
+    field(s, "scheduledStartTime").value = "2026-12-11T18:00:00Z";
+    expect(field(s, "privacyStatus").value).toBe("");
+    take(s);
+    await flush();
+    expect([s.querySelector(".confirm"), s.querySelector(".monitor .status")?.textContent]).toEqual([null, "Not sent"]);
+    field(s, "privacyStatus").value = "public";
+    take(s);
+    expect(question(s)).toMatch(/public/);
+    field(s, "privacyStatus").value = "private";
+    /** @type {HTMLButtonElement} */ (s.querySelector(".confirm__cancel")).click();
+    take(s);
+    expect(question(s)).not.toMatch(/public/);
+    expect(sent).toEqual([]);
+  });
+
+  it("says “public” when an edit makes the broadcast public", () => {
+    const { doc } = page("broadcasts");
+    const s = strip(doc, "patch-api-dashboard-broadcasts-id");
+    /** @type {HTMLInputElement} */ (s.querySelector('[data-p="id"]')).value = "b1";
+    /** @type {HTMLTextAreaElement} */ (s.querySelector(".raw-body")).value = '{"privacyStatus":"public"}';
+    take(s);
+    expect(question(s)).toMatch(/makes it public/);
+  });
+});

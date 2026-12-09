@@ -910,7 +910,6 @@ export class ActionRunner {
     });
   }
 
-  /** Says that part of a failed press landed but could not be recorded (see recordPartial). */
   /**
    * Keeps the "Made here" record of broadcast `id`, when this app made it, in step with a write that
    * landed: its title and privacy, as the Broadcasts-page edit does (routes/broadcasts.ts,
@@ -941,6 +940,7 @@ export class ActionRunner {
     });
   }
 
+  /** Says that part of a failed press landed but could not be recorded (see recordPartial). */
   private unrecorded(err: unknown): void {
     this.logger?.push({
       level: "warn",

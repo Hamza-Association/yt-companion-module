@@ -61,6 +61,8 @@
         // "" is "(choose)" on a required select and "(omit)" otherwise; "(toggle)" means omit.
         if (v === "" && f.req) return { ok: false, err: "Choose a " + f.k };
         if (v === "" || v === "(toggle)") continue;
+        // A select whose options spell JSON values (keepStream: true) sends the value, not a string.
+        if (f.json) { out[f.k] = JSON.parse(v); continue; }
       }
       v = v.trim ? v.trim() : v;
       if (v === "") { if (f.req) return { ok: false, err: f.k + " is required" }; continue; }
@@ -71,6 +73,8 @@
       }
       out[f.k] = v;
     }
+    // A field that only applies while another is blank (keepStream, once a key is named) is left out.
+    for (const f of ep.body) if (f.dropIf && out[f.dropIf] !== undefined) delete out[f.k];
     return { ok: true, body: out };
   }
 
@@ -130,7 +134,9 @@
     if (!pr.ok) return showLocalError(mon, pr.err);
     const bb = buildBody(ep, strip);
     if (!bb.ok) return showLocalError(mon, bb.err);
-    if (ep.changes && !(await askFirst(strip, ep.changes))) return;
+    // `changes` may depend on what is sent: the key a write binds, or that it makes something public.
+    const changes = typeof ep.changes === "function" ? ep.changes(bb.body || {}) : ep.changes;
+    if (changes && !(await askFirst(strip, changes))) return;
 
     const path = pr.path;
     const method = ep.m === "SSE" ? "GET" : ep.m;
@@ -447,7 +453,9 @@
       input = el("select", "select");
       // A required select starts on "(choose)", so its first option is never sent by default.
       const opts = f.req && f.opts[0] !== "" ? [""].concat(f.opts) : f.opts;
-      for (const o of opts) { const opt = el("option", null, o === "" ? (f.req ? "(choose)" : "(omit)") : o); opt.value = o; input.appendChild(opt); }
+      // `labels` names an option in words when its value alone would not say what it does.
+      const named = (o) => (f.labels && f.labels[o] != null ? f.labels[o] : o === "" ? (f.req ? "(choose)" : "(omit)") : o);
+      for (const o of opts) { const opt = el("option", null, named(o)); opt.value = o; input.appendChild(opt); }
     } else if (!isPath && f.t === "textarea") {
       input = el("textarea", "textarea"); input.spellcheck = false; input.dir = "auto";
     } else {
