@@ -1,25 +1,46 @@
-import { PrepareBroadcast } from "../components/PrepareBroadcast.js";
-import { useDashboard } from "./context.js";
+import { useEffect, useState } from "react";
+import { api, type Preset } from "../api.js";
+import { messageOf } from "../lib/flash.js";
+import { MadeHere, useMadeHere } from "../features/schedule/MadeHere.js";
+import { PrepareForm, type PrepareOutcome } from "../features/schedule/PrepareForm.js";
+import { ShareThis } from "../features/schedule/ShareThis.js";
 
 /**
- * Making tonight's broadcast, rather than finding out which existing one wins (issue 062).
- *
- * Separated from Live because the two are done at different times by different people: this is
- * the afternoon's job, done once, at a keyboard; Live is the thing watched during the show.
+ * Schedule (spec 4.6, 4.7): the afternoon's job, done once at a keyboard. Prepare tonight's
+ * broadcast, share its link the moment it exists, and see what this app has made.
  */
 export function SchedulePage() {
-  const { presets, streams, categories, apiEnabled, state, settings, refreshSession } =
-    useDashboard();
+  const presets = usePresets();
+  const made = useMadeHere();
+  const [outcome, setOutcome] = useState<PrepareOutcome | null>(null);
 
   return (
-    <PrepareBroadcast
-      presets={presets}
-      streams={streams}
-      categories={categories}
-      apiEnabled={apiEnabled}
-      eligibility={state?.liveEligibility ?? null}
-      defaultCategory={settings.defaultCategory}
-      onPrepared={refreshSession}
-    />
+    <div className="flex flex-col gap-4">
+      <PrepareForm
+        presets={presets.list}
+        presetsError={presets.error}
+        onCreated={setOutcome}
+        onRecordChanged={() => void made.reread()}
+      />
+      {outcome && <ShareThis outcome={outcome} />}
+      <MadeHere made={made} />
+    </div>
   );
+}
+
+/** The presets, read once when the page opens. Free: they live in the app's own store. */
+function usePresets(): { list: Preset[]; error: string | null } {
+  const [list, setList] = useState<Preset[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.presets.list().then(
+      (presets) => live && setList(presets),
+      (err: unknown) => live && setError(messageOf(err)),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return { list, error };
 }

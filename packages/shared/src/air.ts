@@ -64,29 +64,30 @@ export const AIR_GLOSSARY: Record<AirState, AirTerm> = {
   },
   "will-air": {
     label: "Will air",
-    meaning:
-      "One broadcast is attached to the encoder's key with auto-start on, so starting OBS airs it.",
+    meaning: "One broadcast is on the encoder's key with auto-start on. Starting OBS airs it.",
   },
   contested: {
     label: "Two could air",
     meaning:
-      "More than one broadcast is attached to the encoder's key with auto-start on. YouTube, not this app, decides which one airs. Delete the ones you are not using.",
+      "Two or more broadcasts are on the encoder's key with auto-start on. YouTube picks which one airs. Delete the ones you are not using.",
   },
   nothing: {
     label: "Nothing will air",
     meaning:
-      "No broadcast is attached to the encoder's key with auto-start on, so starting OBS now airs nothing. YouTube receives the stream but has no broadcast to put it on. Prepare one first.",
+      "No broadcast is on the encoder's key with auto-start on, so starting OBS now airs nothing. Prepare one first.",
   },
   unknown: {
     label: "Not known",
-    meaning:
-      "The app cannot tell what would air: no default ingestion key is set, or it has not read the channel yet.",
+    meaning: "The app can't tell what would air: no default stream key is set, or the channel isn't read yet.",
   },
 };
 
 /** The readout with its words attached: what the dashboard state carries. */
-export interface AirReadout extends AirSnapshot, AirTerm {}
+export interface AirReadout extends AirSnapshot, AirTerm {
+  /** When the channel was last read for it, so a surface can show its age; null if unknown. */
+  refreshedAt: string | null;
+}
 
-export function describeAir(snapshot: AirSnapshot): AirReadout {
-  return { ...snapshot, ...AIR_GLOSSARY[snapshot.state] };
+export function describeAir(snapshot: AirSnapshot, refreshedAt: string | null = null): AirReadout {
+  return { ...snapshot, ...AIR_GLOSSARY[snapshot.state], refreshedAt };
 }

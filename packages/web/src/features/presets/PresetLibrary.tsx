@@ -1,0 +1,255 @@
+import { useId, useRef, useState } from "react";
+import { CircleAlert, ListPlus, Plus } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { Bidi } from "@/components/bidi";
+import { api, type Preset } from "../../api.js";
+import { useDashboard } from "../../app/dashboard.js";
+import { useAnnouncement } from "../../lib/announcer.js";
+import { flash, messageOf } from "../../lib/flash.js";
+import { applyBlockedReason, duplicateOf } from "../../lib/presetLibrary.js";
+import { removePreset, upsertPreset, usePresets } from "../../lib/presetStore.js";
+import { templateLabel } from "../../lib/template.js";
+import { ConfirmPublic } from "../live/ConfirmPublic.js";
+import { AppAddress } from "./CompanionDetails.js";
+import { PresetEditor } from "./PresetEditor.js";
+import { PresetRow } from "./PresetRow.js";
+import { useApplyPreset } from "./useApplyPreset.js";
+
+/** Spec 4.10, exact meaning. */
+export const READ_FAILED = "Couldn't read the presets. Reload the page. Nothing is lost.";
+
+/**
+ * The preset library (spec 4.10): every one-press update, each mapped to a Companion key. "New
+ * preset" is the card's action; each preset applies, edits, duplicates and deletes from its row.
+ */
+export function PresetLibrary() {
+  const d = useDashboard();
+  const store = usePresets();
+  const headingId = useId();
+  const blockedId = useId();
+  const [editing, setEditing] = useState<Preset | "new" | null>(null);
+  const [deleting, setDeleting] = useState<Preset | null>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const [duplicating, setDuplicating] = useState<string | null>(null);
+  const apply = useApplyPreset();
+
+  const presets = store.presets;
+  const firstRead = presets === null && !store.error;
+  useAnnouncement(firstRead ? "Reading the presets…" : null, "polite");
+  // While one preset is being applied no other Apply is offered: pressing one would be refused.
+  const blocked = applyBlockedReason(d.state, d) ?? (apply.applyingId !== null ? "Another preset is still being applied" : null);
+
+  const duplicate = async (preset: Preset) => {
+    setDuplicating(preset.id);
+    try {
+      upsertPreset(await api.presets.create(duplicateOf(preset)));
+      flash("Preset duplicated");
+    } catch (err) {
+      flash(messageOf(err), "err");
+    } finally {
+      setDuplicating(null);
+    }
+  };
+
+  return (
+    <Card aria-labelledby={headingId}>
+      <CardHeader>
+        <CardTitle>
+          <h2 id={headingId} className="text-base font-semibold">
+            Presets
+          </h2>
+        </CardTitle>
+        <CardDescription>One-press title updates. Each one is a Companion key.</CardDescription>
+        <CardAction>
+          <Button size="sm" onClick={() => setEditing("new")}>
+            <Plus data-icon="inline-start" aria-hidden />
+            New preset
+          </Button>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <AppAddress />
+        {firstRead ? (
+          <ListSkeleton />
+        ) : presets === null ? (
+          <Alert variant="destructive" role={undefined}>
+            <CircleAlert aria-hidden />
+            <AlertTitle>{READ_FAILED}</AlertTitle>
+            {store.error && <AlertDescription>{store.error}</AlertDescription>}
+          </Alert>
+        ) : presets.length === 0 ? (
+          <Empty className="border p-8">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ListPlus aria-hidden />
+              </EmptyMedia>
+              <EmptyTitle className="text-base">No presets yet</EmptyTitle>
+              <EmptyDescription>Create one to map it to a Stream Deck button.</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button size="sm" onClick={() => setEditing("new")}>
+                <Plus data-icon="inline-start" aria-hidden />
+                New preset
+              </Button>
+            </EmptyContent>
+          </Empty>
+        ) : (
+          <>
+            {blocked && (
+              <p id={blockedId} className="text-sm text-muted-foreground">
+                Can't apply now: {blocked}
+                {blocked.endsWith("…") ? "" : "."} Editing still works.
+              </p>
+            )}
+            <ul aria-label="Presets" className="grid gap-3">
+              {presets.map((p) => (
+                <PresetRow
+                  key={p.id}
+                  preset={p}
+                  settings={d.settings}
+                  categories={d.categories}
+                  streams={d.streams}
+                  baseUrl={d.baseUrl}
+                  applying={apply.applyingId === p.id}
+                  applyBlocked={blocked}
+                  applyBlockedId={blockedId}
+                  busy={duplicating === p.id}
+                  onApply={() => apply.start(p)}
+                  onEdit={() => setEditing(p)}
+                  onDuplicate={() => void duplicate(p)}
+                  onDelete={(back) => {
+                    returnFocus.current = back;
+                    setDeleting(p);
+                  }}
+                />
+              ))}
+            </ul>
+          </>
+        )}
+      </CardContent>
+
+      <PresetEditor
+        open={editing !== null}
+        onOpenChange={(open) => !open && setEditing(null)}
+        preset={editing === "new" ? null : editing}
+      />
+      <DeletePreset preset={deleting} returnFocus={returnFocus} onDone={() => setDeleting(null)} />
+      <ConfirmPublic
+        open={apply.question.open}
+        onOpenChange={(open) => !open && apply.dismiss()}
+        title={apply.question.title}
+        onConfirm={apply.confirm}
+      />
+    </Card>
+  );
+}
+
+/** Delete asks first, naming the preset (spec 4.10). "Keep it" has the focus. */
+function DeletePreset({
+  preset,
+  returnFocus,
+  onDone,
+}: {
+  preset: Preset | null;
+  /** The control that asked, opened from a menu that is gone by the time the question closes. */
+  returnFocus: React.RefObject<HTMLElement | null>;
+  onDone: () => void;
+}) {
+  const d = useDashboard();
+  const [removing, setRemoving] = useState(false);
+  // Kept while the dialog animates out, so the title does not vanish mid-fade.
+  const [shown, setShown] = useState<Preset | null>(preset);
+  if (preset && preset !== shown) setShown(preset);
+
+  const remove = async () => {
+    if (!preset) return;
+    setRemoving(true);
+    let removed = false;
+    try {
+      await api.presets.remove(preset.id);
+      removed = true;
+      removePreset(preset.id);
+      flash("Preset deleted");
+      onDone();
+    } catch (err) {
+      onDone();
+      flash(messageOf(err), "err");
+    } finally {
+      setRemoving(false);
+    }
+    // The server clears the active-preset fields when it was the active one; show that now. Apart
+    // from the delete, so a failed read does not report the delete as failed; the push follows.
+    if (removed && d.state?.activePresetId === preset.id) api.state().then(d.applyState, () => {});
+  };
+
+  return (
+    <AlertDialog open={preset !== null} onOpenChange={(open) => !open && !removing && onDone()}>
+      <AlertDialogContent
+        onCloseAutoFocus={(e) => {
+          const back = returnFocus.current;
+          if (back?.isConnected) {
+            e.preventDefault();
+            back.focus();
+          }
+        }}
+      >
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            Delete preset “<Bidi>{shown ? templateLabel(shown.title) : ""}</Bidi>”?
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            A Companion key that applies it will stop working until it is set to another preset. This cannot be undone.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={removing}>Keep it</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={removing}
+            onClick={(e) => {
+              e.preventDefault();
+              void remove();
+            }}
+          >
+            {removing && <Spinner data-icon="inline-start" />}
+            {removing ? "Deleting…" : "Delete preset"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** Stands in for the list the first time only; hidden from assistive technology (spec 8). */
+function ListSkeleton() {
+  return (
+    <div aria-hidden className="grid gap-3" data-testid="preset-skeleton">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="grid gap-2.5 rounded-lg border px-3.5 py-3">
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-3 w-1/2" />
+          <Skeleton className="h-3 w-1/3" />
+          <div className="flex gap-2 pt-1">
+            <Skeleton className="h-8 w-24" />
+            <Skeleton className="h-8 w-16" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

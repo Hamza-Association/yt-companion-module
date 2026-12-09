@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { youtube_v3 } from "googleapis";
 import type { PreparedBroadcast } from "@app/shared";
-import { decideGo, FRESH_RECORD_MS } from "./goLive.js";
+import { RETIRE_GRACE_MS } from "@app/shared";
+import { decideGo, FRESH_RECORD_MS, WAKE_WINDOW_MS } from "./goLive.js";
 
 /**
  * Prepare-and-go's decision (PRD-18), against Test 4's shapes (`scripts/test4-findings.json`,
@@ -46,7 +47,7 @@ const base = { active: [], streamId: KEY, askedPublic: false, nowMs: NOW };
 
 describe("decideGo", () => {
   it("inserts when nothing of ours is bound to the key (round 0)", () => {
-    expect(decideGo({ ...base, upcoming: [stub], records: [] })).toEqual({ kind: "insert", leftovers: [] });
+    expect(decideGo({ ...base, upcoming: [stub], records: [] })).toEqual({ kind: "insert", leftovers: [], park: [] });
   });
 
   it("reuses the app-prepared broadcast already bound with auto-start (round 1)", () => {
@@ -73,6 +74,18 @@ describe("decideGo", () => {
     if (decision.kind !== "refuse") throw new Error("unreachable");
     // Isolated, so the Arabic title does not drag the quotes and the sentence's punctuation across.
     expect(decision.message).toContain("“⁨صلاة العشاء - الشيخ سعد الشهوبي⁩”");
+    // The app's own Edit and Delete are the remedy while YouTube lets this channel use them.
+    expect(decision.message).toContain("Delete it on the Broadcasts page, or make it private there with Edit");
+  });
+
+  it("gives Studio's Content page as the remedy in riding mode, where this app's Edit is off", () => {
+    // The dashboard disables Edit while riding, and YouTube lists two of the three riding reasons
+    // on liveBroadcasts.update and .delete as well. Content is not the Stream tab.
+    const decision = decideGo({ ...base, riding: true, upcoming: [studioPublic, r1], records: [record(r1.id!)] });
+    if (decision.kind !== "refuse") throw new Error("expected a refusal");
+    expect(decision.message).toContain("in YouTube Studio under Content");
+    expect(decision.message).not.toContain("Broadcasts page");
+    expect(decision.message).not.toContain("Edit");
   });
 
   it("goes ahead past a private Studio leftover, and says it is there", () => {
@@ -102,21 +115,359 @@ describe("decideGo", () => {
     expect(decision.kind).toBe("reuse");
   });
 
-  it("does not reuse ours when it is on another key, or not set to start on its own", () => {
+  it("does not reuse ours when it is on another key, or not set to start on its own and not due soon", () => {
+    // Auto-start off and near its start is woken instead; see the parked cases below.
     const elsewhere = broadcast("a", "A", { key: "other-key" });
-    const manual = broadcast("b", "B", { autoStart: false });
+    const manual = { ...broadcast("b", "B", { autoStart: false }), snippet: { title: "B", scheduledStartTime: "2026-12-13T19:05:00Z" } };
     const decision = decideGo({ ...base, upcoming: [elsewhere, manual], records: [record("a"), record("b")] });
     expect(decision.kind).toBe("insert");
   });
+
+  // Retired long enough ago that a list still showing it is not lag.
+  const LONG_RETIRED = new Date(NOW - FRESH_RECORD_MS - 60_000).toISOString();
 
   it("does not reuse a record this app already retired, or one that has aired", () => {
     const decision = decideGo({
       ...base,
       upcoming: [r1],
-      records: [record(r1.id!, { retiredAt: "2026-12-06T19:07:00Z" })],
+      records: [record(r1.id!, { retiredAt: LONG_RETIRED })],
     });
     // Still on the key and not on our books any more: it is a leftover, not ours to reuse.
-    expect(decision.kind).toBe("insert");
+    expect(decision).toMatchObject({ kind: "insert", leftovers: [{ id: r1.id }] });
+  });
+
+  it("refuses when a broadcast this app retired is still on the key, public, and nobody asked for public", () => {
+    // Retired on our books, yet still listed well past the lag window. Left out of both "ours"
+    // and "leftovers", a public one would slip past the check that keeps public off air.
+    const stillThere = broadcast(r1.id!, "Last week", { privacy: "public" });
+    const decision = decideGo({
+      ...base,
+      upcoming: [stillThere],
+      records: [record(r1.id!, { retiredAt: LONG_RETIRED, privacyStatus: "public" })],
+    });
+    expect(decision).toMatchObject({ kind: "refuse", reason: "public-leftover" });
+  });
+
+  it("does not refuse over a public broadcast this app deleted moments ago that the list still shows", () => {
+    // Retiring deletes the broadcast (or finds it already gone). A list that still shows it a
+    // minute later is lagging, the mirror of a new broadcast not shown yet (FRESH_RECORD_MS).
+    const lagging = broadcast(r1.id!, "Last week", { privacy: "public" });
+    const decision = decideGo({
+      ...base,
+      upcoming: [lagging],
+      records: [record(r1.id!, { retiredAt: new Date(NOW - 60_000).toISOString(), privacyStatus: "public" })],
+    });
+    expect(decision).toMatchObject({ kind: "insert", leftovers: [] });
+  });
+
+  it("checks every broadcast of ours on the key for public, not just the soonest", () => {
+    const soonest = broadcast("ours-1", "Tonight");
+    const later = { ...broadcast("ours-2", "Next week", { privacy: "public" }), snippet: { title: "Next week", scheduledStartTime: "2026-12-13T19:05:00Z" } };
+    const decision = decideGo({
+      ...base,
+      upcoming: [soonest, later],
+      records: [record("ours-1"), record("ours-2", { privacyStatus: "unlisted" })],
+    });
+    expect(decision).toMatchObject({ kind: "refuse", reason: "public-unasked" });
+  });
+
+  it("refuses when two broadcasts of ours, both inside the wake window, would compete for the key", () => {
+    // Both start on their own when OBS does, and YouTube, not this app, picks which one airs.
+    // Both are near enough to be tonight's, so neither can be set aside as another show's.
+    const tonight = broadcast("ours-1", "Tonight");
+    const late = { ...broadcast("ours-2", "Late show"), snippet: { title: "Late show", scheduledStartTime: "2026-12-06T21:30:00Z" } };
+    const decision = decideGo({ ...base, upcoming: [tonight, late], records: [record("ours-1"), record("ours-2")] });
+    expect(decision).toMatchObject({ kind: "refuse", reason: "contested" });
+    if (decision.kind !== "refuse") throw new Error("unreachable");
+    // Both named, each with when it starts, so the operator can tell one from the other.
+    expect(decision.message).toContain("⁨Tonight⁩");
+    expect(decision.message).toContain("⁨Late show⁩");
+    expect(decision.message).toContain("2026-12-06 19:05 UTC");
+    expect(decision.message).toContain("2026-12-06 21:30 UTC");
+    expect(decision.message).toMatch(/YouTube may air either/);
+    // One of them may already have its link out; deleting it is not the advice.
+    expect(decision.message).not.toMatch(/delete/i);
+  });
+
+  it("words a contest of three for three", () => {
+    const at = (id: string, title: string, start: string) => ({ ...broadcast(id, title), snippet: { title, scheduledStartTime: start } });
+    const decision = decideGo({
+      ...base,
+      upcoming: [
+        at("ours-1", "Tonight", "2026-12-06T19:05:00Z"),
+        at("ours-2", "Late show", "2026-12-06T20:30:00Z"),
+        at("ours-3", "Night prayer", "2026-12-06T21:45:00Z"),
+      ],
+      records: [record("ours-1"), record("ours-2"), record("ours-3")],
+    });
+    if (decision.kind !== "refuse") throw new Error("expected a refusal");
+    expect(decision.message).toMatch(/YouTube may air any of them/);
+    expect(decision.message).toMatch(/edit the others/);
+    expect(decision.message).toContain("2026-12-06 21:45 UTC");
+  });
+
+  describe("a broadcast parked with auto-start off, as the contested refusal advises", () => {
+    const at = (id: string, title: string, start: string, over: Parameters<typeof broadcast>[2] = {}) => ({
+      ...broadcast(id, title, over),
+      snippet: { title, scheduledStartTime: start },
+    });
+    const friday = at("fri", "Friday", "2026-12-06T19:05:00Z");
+    const sundayParked = at("sun", "Sunday", "2026-12-08T19:00:00Z", { autoStart: false });
+    const SUNDAY_PRESS = Date.parse("2026-12-08T18:55:00Z");
+
+    it("leaves it parked on Friday's press, which reuses Friday's", () => {
+      const decision = decideGo({ ...base, upcoming: [friday, sundayParked], records: [record("fri"), record("sun")] });
+      expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "fri" } });
+    });
+
+    it("wakes it on Sunday's press: the same broadcast and the same link, not a new one", () => {
+      const decision = decideGo({
+        ...base,
+        nowMs: SUNDAY_PRESS,
+        upcoming: [sundayParked],
+        records: [record("fri", { airedAt: "2026-12-06T19:06:00Z" }), record("sun", { title: "Sunday" })],
+      });
+      expect(decision).toMatchObject({
+        kind: "wake",
+        broadcast: { id: "sun", watchUrl: "https://www.youtube.com/watch?v=sun" },
+      });
+    });
+
+    it("refuses rather than wake one that turned public when nothing asked for public", () => {
+      const flipped = at("sun", "Sunday", "2026-12-08T19:00:00Z", { autoStart: false, privacy: "public" });
+      const decision = decideGo({
+        ...base,
+        nowMs: SUNDAY_PRESS,
+        upcoming: [flipped],
+        records: [record("sun", { privacyStatus: "unlisted" })],
+      });
+      expect(decision).toMatchObject({ kind: "refuse", reason: "public-unasked" });
+    });
+
+    it("does not wake one whose start is hours away: it is another show's, parked for a reason", () => {
+      // Waking it would air this press's show on that show's shared link.
+      const decision = decideGo({ ...base, upcoming: [sundayParked], records: [record("sun")] });
+      expect(decision).toMatchObject({ kind: "insert" });
+      expect(Date.parse("2026-12-08T19:00:00Z") - NOW).toBeGreaterThan(WAKE_WINDOW_MS);
+    });
+
+    it("does not wake one while an auto-start broadcast of ours is on the key: that one is reused", () => {
+      const tonight = at("tonight", "Tonight", "2026-12-08T19:30:00Z");
+      const decision = decideGo({
+        ...base,
+        nowMs: SUNDAY_PRESS,
+        upcoming: [sundayParked, tonight],
+        records: [record("sun"), record("tonight")],
+      });
+      expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "tonight" } });
+    });
+
+    it("wakes the one made from the press's own preset; with no preset named, the soonest", () => {
+      const early = at("early", "Early", "2026-12-08T18:30:00Z", { autoStart: false });
+      const decision = (presetId: string | null) =>
+        decideGo({
+          ...base,
+          nowMs: SUNDAY_PRESS,
+          presetId,
+          upcoming: [sundayParked, early],
+          records: [record("sun", { presetId: "sunday" }), record("early", { presetId: "other" })],
+        });
+      expect(decision("sunday")).toMatchObject({ kind: "wake", broadcast: { id: "sun" } });
+      expect(decision(null)).toMatchObject({ kind: "wake", broadcast: { id: "early" } });
+    });
+
+    it("never wakes another show's broadcast for a press that names its preset: it makes its own", () => {
+      // The parked one is near, but made from another preset (or from none). Waking it would air
+      // this press's show on that show's link.
+      const decision = decideGo({
+        ...base,
+        nowMs: SUNDAY_PRESS,
+        presetId: "friday",
+        upcoming: [sundayParked],
+        records: [record("sun", { presetId: "sunday" })],
+      });
+      expect(decision).toMatchObject({ kind: "insert" });
+      const noPreset = decideGo({
+        ...base,
+        nowMs: SUNDAY_PRESS,
+        presetId: "friday",
+        upcoming: [sundayParked],
+        records: [record("sun", { presetId: null })],
+      });
+      expect(noPreset).toMatchObject({ kind: "insert" });
+    });
+  });
+
+  describe("a broadcast of ours on the key whose start is far off: parked, not reused (option a)", () => {
+    // Sunday's broadcast, made days early so its link could be shared, auto-start on.
+    const FRIDAY_PRESS = Date.parse("2026-12-11T18:55:00Z");
+    const SUNDAY_START = "2026-12-13T17:00:00Z";
+    const at = (id: string, title: string, start: string | null, over: Parameters<typeof broadcast>[2] = {}) => ({
+      ...broadcast(id, title, over),
+      snippet: start === null ? { title } : { title, scheduledStartTime: start },
+    });
+    const sunday = at("sun", "Sunday tafsir", SUNDAY_START);
+    const friday = at("fri", "Friday night", "2026-12-11T19:00:00Z");
+    const friBase = { ...base, nowMs: FRIDAY_PRESS };
+    const parkSunday = [{ id: "sun", title: "Sunday tafsir", scheduledStartTime: SUNDAY_START }];
+
+    it("is set aside on Friday's press, which makes Friday's own broadcast rather than air on Sunday's", () => {
+      const decision = decideGo({ ...friBase, upcoming: [sunday], records: [record("sun")] });
+      expect(decision).toEqual({ kind: "insert", leftovers: [], park: parkSunday });
+      expect(Date.parse(SUNDAY_START) - FRIDAY_PRESS).toBeGreaterThan(WAKE_WINDOW_MS);
+    });
+
+    it("is set aside while Friday's own, inside the window, is reused: no contest", () => {
+      const decision = decideGo({ ...friBase, upcoming: [sunday, friday], records: [record("sun"), record("fri")] });
+      expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "fri" }, park: parkSunday });
+    });
+
+    it("is set aside before a parked broadcast near its start is woken", () => {
+      const fridayParked = at("fri", "Friday night", "2026-12-11T19:00:00Z", { autoStart: false });
+      const decision = decideGo({ ...friBase, upcoming: [sunday, fridayParked], records: [record("sun"), record("fri")] });
+      expect(decision).toMatchObject({ kind: "wake", broadcast: { id: "fri" }, park: parkSunday });
+    });
+
+    it("still refuses two of ours inside the window, and sets nothing aside", () => {
+      const early = at("early", "Early", "2026-12-11T18:30:00Z");
+      const decision = decideGo({
+        ...friBase,
+        upcoming: [sunday, friday, early],
+        records: [record("sun"), record("fri"), record("early")],
+      });
+      expect(decision).toMatchObject({ kind: "refuse", reason: "contested" });
+      if (decision.kind !== "refuse") throw new Error("unreachable");
+      // Only the two that could air tonight are named; Sunday's is not part of the contest.
+      expect(decision.message).toContain("⁨Friday night⁩");
+      expect(decision.message).toContain("⁨Early⁩");
+      expect(decision.message).not.toContain("Sunday");
+    });
+
+    it("leaves a Studio-made broadcast alone, however far off: it is a leftover, not ours", () => {
+      const decision = decideGo({ ...friBase, upcoming: [sunday], records: [] });
+      expect(decision).toMatchObject({ kind: "insert", park: [], leftovers: [{ id: "sun" }] });
+    });
+
+    it("leaves one of ours on another key alone", () => {
+      const elsewhere = at("sun", "Sunday tafsir", SUNDAY_START, { key: "other-key" });
+      expect(decideGo({ ...friBase, upcoming: [elsewhere], records: [record("sun")] })).toMatchObject({ kind: "insert", park: [] });
+    });
+
+    it("leaves one of ours whose auto-start is already off alone: it airs nothing as it is", () => {
+      const off = at("sun", "Sunday tafsir", SUNDAY_START, { autoStart: false });
+      expect(decideGo({ ...friBase, upcoming: [off], records: [record("sun")] })).toMatchObject({ kind: "insert", park: [] });
+    });
+
+    it("leaves one of ours with no start time alone: far off cannot be told, so it is reused as before", () => {
+      const noStart = at("sun", "Sunday tafsir", null);
+      expect(decideGo({ ...friBase, upcoming: [noStart], records: [record("sun")] })).toMatchObject({
+        kind: "reuse",
+        broadcast: { id: "sun" },
+        park: [],
+      });
+    });
+
+    it("still refuses over a far-off one of ours that turned public: the public check comes first", () => {
+      const flipped = at("sun", "Sunday tafsir", SUNDAY_START, { privacy: "public" });
+      const decision = decideGo({ ...friBase, upcoming: [flipped], records: [record("sun", { privacyStatus: "unlisted" })] });
+      expect(decision).toMatchObject({ kind: "refuse", reason: "public-unasked" });
+    });
+
+    it("changes nothing in riding mode: Sunday's is reused as today, and one near plus one far is contested", () => {
+      const riding = { ...friBase, riding: true };
+      expect(decideGo({ ...riding, upcoming: [sunday], records: [record("sun")] })).toMatchObject({
+        kind: "reuse",
+        broadcast: { id: "sun" },
+        park: [],
+      });
+      expect(
+        decideGo({ ...riding, upcoming: [sunday, friday], records: [record("sun"), record("fri")] }),
+      ).toMatchObject({ kind: "refuse", reason: "contested" });
+    });
+
+    it("is woken by Sunday's own press within 3 h of its start, with its link, though Friday turned auto-start off", () => {
+      const parkedByFriday = at("sun", "Sunday tafsir", SUNDAY_START, { autoStart: false });
+      const decision = decideGo({
+        ...base,
+        nowMs: Date.parse("2026-12-13T15:30:00Z"),
+        upcoming: [parkedByFriday],
+        records: [record("sun"), record("fri", { airedAt: "2026-12-11T19:01:00Z" })],
+      });
+      expect(decision).toMatchObject({
+        kind: "wake",
+        broadcast: { id: "sun", watchUrl: "https://www.youtube.com/watch?v=sun" },
+        park: [],
+      });
+    });
+
+    it("is reused by Sunday's own press within 3 h when its auto-start was never turned off", () => {
+      const decision = decideGo({ ...base, nowMs: Date.parse("2026-12-13T16:55:00Z"), upcoming: [sunday], records: [record("sun")] });
+      expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "sun" }, park: [] });
+    });
+
+    it("sets aside its own show's broadcast on a press 3.5 h early, and makes a new one: the accepted cost", () => {
+      // Option (a) as approved in #80: "If Sunday's press comes more than 3 h before its start, it
+      // makes a new broadcast and Sunday's link goes dead." The preset does not change that.
+      const EARLY_SUNDAY = Date.parse("2026-12-13T13:30:00Z");
+      const decision = decideGo({
+        ...base,
+        nowMs: EARLY_SUNDAY,
+        presetId: "sunday",
+        upcoming: [sunday],
+        records: [record("sun", { presetId: "sunday" })],
+      });
+      expect(decision).toMatchObject({ kind: "insert", park: parkSunday });
+      expect(Date.parse(SUNDAY_START) - EARLY_SUNDAY).toBeGreaterThan(WAKE_WINDOW_MS);
+    });
+
+    it("reuses one of ours 4 h late, as before: a late show is still tonight's", () => {
+      const late = at("late", "Late show", "2026-12-11T14:55:00Z");
+      const decision = decideGo({ ...friBase, upcoming: [late], records: [record("late")] });
+      expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "late" }, park: [] });
+      expect(FRIDAY_PRESS - Date.parse("2026-12-11T14:55:00Z")).toBeGreaterThan(WAKE_WINDOW_MS);
+    });
+
+    it("sets aside last Sunday's never-aired broadcast on Friday: overdue past the 12 h grace is far off", () => {
+      const lastSunday = at("last-sun", "Sunday tafsir", "2026-12-06T17:00:00Z");
+      const decision = decideGo({ ...friBase, upcoming: [lastSunday], records: [record("last-sun")] });
+      expect(decision).toMatchObject({ kind: "insert", park: [{ id: "last-sun" }] });
+      expect(FRIDAY_PRESS - Date.parse("2026-12-06T17:00:00Z")).toBeGreaterThan(RETIRE_GRACE_MS);
+    });
+
+    describe("a press that names its start (Companion's Start time: 19:30, +45m, a date)", () => {
+      // A key set to 19:30, pressed at 13:00, made A. Pressed again at 13:05, A is far off.
+      const AT_1305 = Date.parse("2026-12-11T13:05:00Z");
+      const a = at("a", "Friday night", "2026-12-11T19:30:00Z");
+
+      it("reuses the broadcast with that start on a repeat press, rather than set it aside and make another", () => {
+        // Compared to the minute: the press's own time can carry seconds the broadcast does not.
+        const decision = decideGo({
+          ...base,
+          nowMs: AT_1305,
+          requestedStart: "2026-12-11T19:30:20.000Z",
+          upcoming: [a],
+          records: [record("a")],
+        });
+        expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "a" }, park: [] });
+      });
+
+      it("still sets aside next week's broadcast at the same clock time: a different date is another show", () => {
+        const nextWeek = at("a-next", "Friday night", "2026-12-18T19:30:00Z");
+        const decision = decideGo({
+          ...base,
+          nowMs: AT_1305,
+          requestedStart: "2026-12-11T19:30:00.000Z",
+          upcoming: [nextWeek],
+          records: [record("a-next")],
+        });
+        expect(decision).toMatchObject({ kind: "insert", park: [{ id: "a-next" }] });
+      });
+
+      it("changes nothing for a press with no start: A is set aside as before", () => {
+        const decision = decideGo({ ...base, nowMs: AT_1305, requestedStart: null, upcoming: [a], records: [record("a")] });
+        expect(decision).toMatchObject({ kind: "insert", park: [{ id: "a" }] });
+      });
+    });
   });
 
   it("reuses a just-made broadcast YouTube's list does not show yet, so a quick second press never makes two", () => {

@@ -12,10 +12,15 @@ import path from "node:path";
  * page's own nav script forwards the fragment to whichever page now owns it. The server never sees
  * a fragment, so this redirect cannot be done here.
  *
+ * Both sites wear the dashboard's look from `/theme`: its design tokens and fonts, generated from
+ * the dashboard's own stylesheet by `scripts/docs-theme.mjs`, and the frame (sidebar, top bar,
+ * appearance menu) they share.
+ *
  * @param app     the express app to mount on
- * @param dir     the `public/` directory holding `guide/` and `docs/`
+ * @param dir     the `public/` directory holding `guide/`, `docs/` and `theme/`
  */
 export function mountDocsRoutes(app: Express, dir: string): void {
   app.use("/guide", express.static(path.join(dir, "guide")));
   app.use("/docs", express.static(path.join(dir, "docs")));
+  app.use("/theme", express.static(path.join(dir, "theme")));
 }

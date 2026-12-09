@@ -55,12 +55,14 @@ const { QuotaTracker, instrumentQuota } = await imp("core/quota.js");
 const { StateEvents } = await imp("core/events.js");
 const { Logger } = await imp("core/logger.js");
 const { FillRequests } = await imp("core/fillRequests.js");
-const { mountApiRoutes, mountAuditTrail, mountBootRoutes, mountWebApp } = await imp("app.js");
+const { mountApiRoutes, mountAuditTrail, mountBootRoutes, mountCrossSiteGuard, mountWebApp } =
+  await imp("app.js");
 const { mountDocsRoutes } = await imp("routes/docs.js");
 const { attachStateSocket } = await imp("routes/socket.js");
 const { Auth } = await imp("auth/actor.js");
 const { AuditLog } = await imp("audit/log.js");
 const { loadChangelog } = await imp("core/changelog.js");
+const { refreshIntervalMsFromEnv } = await imp("envNumbers.js");
 
 const port = Number.parseInt(process.env.PORT ?? "18081", 10);
 const dataDir = path.resolve(process.env.DATA_DIR);
@@ -277,12 +279,17 @@ const fakeYouTube = {
       const body = p.requestBody;
       const i = broadcasts.findIndex((b) => b.id === body.id);
       if (i < 0) throw apiError(404, "liveBroadcastNotFound");
-      // A PUT: what the body omits is gone, except the read-only parts YouTube keeps.
+      // A PUT: what the body omits is gone, except the read-only parts YouTube keeps, and the
+      // privacy, which the update reference says an omitted `status.privacyStatus` preserves.
       const prev = broadcasts[i];
       broadcasts[i] = {
         ...prev,
         snippet: { ...body.snippet, publishedAt: prev.snippet.publishedAt },
-        status: { ...body.status, lifeCycleStatus: prev.status.lifeCycleStatus },
+        status: {
+          privacyStatus: prev.status.privacyStatus,
+          ...body.status,
+          lifeCycleStatus: prev.status.lifeCycleStatus,
+        },
         contentDetails: { ...body.contentDetails, boundStreamId: prev.contentDetails.boundStreamId },
       };
       return { data: clone(broadcasts[i]) };
@@ -365,12 +372,15 @@ const yt = instrumentQuota(/** @type {any} */ (fakeYouTube), quota);
 const cache = new StateCache(
   yt,
   store,
-  { refreshIntervalMs: Number(process.env.REFRESH_INTERVAL_SECONDS ?? 60) * 1000, healthFailureThreshold: 3 },
+  // The same checked reader as the real server, so a value it refuses is refused here too.
+  { refreshIntervalMs: refreshIntervalMsFromEnv(), healthFailureThreshold: 3 },
   events,
   logger,
 );
 const runner = new ActionRunner(yt, store, cache, events, logger);
-cache.setReplayHandler((/** @type {any} */ pending) => runner.replayPending(pending));
+cache.setReplayHandler((/** @type {any} */ pending, /** @type {string} */ targetId) =>
+  runner.replayPending(pending, targetId),
+);
 const fills = new FillRequests(events);
 const ctx = {
   store,
@@ -387,7 +397,11 @@ const ctx = {
 };
 
 const app = express();
+// Same order as server.ts: the cross-site guard first, then the body parser and the audit trail.
+mountCrossSiteGuard(app, auth);
 app.use(express.json());
+// Same order as server.ts: the cross-site guard first, then the audit trail.
+mountCrossSiteGuard(app, auth);
 mountAuditTrail(app, { audit, auth });
 mountBootRoutes(app, {
   auth,

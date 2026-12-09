@@ -3,214 +3,444 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>The web interface · Operator Manual</title>
+    <meta name="color-scheme" content="light dark" />
+    <title>The dashboard · Operator Manual</title>
+    <script src="../theme/shell.js"></script>
+    <link rel="stylesheet" href="../theme/tokens.css" />
+    <link rel="stylesheet" href="../theme/shell.css" />
     <link rel="stylesheet" href="./assets/guide.css" />
   </head>
   <body>
-    <header class="top">
-      <div class="wrap">
-        <div>
-          <div class="tally">
-            <span class="led"></span> On Air · Operator Manual
-          </div>
-          <p class="kicker">YouTube Live Middleware · v2</p>
-          <h1>The dashboard, and the<br />templates behind the presets.</h1>
-          <p>
-            What the browser UI does, and how a preset's placeholders resolve — including the fallback chain that decides what a blank field inherits.
-          </p>
+    <a class="skip" href="#content">Skip to content</a>
+    <div class="shell">
+      <aside class="sidebar" id="sidebar" aria-label="Operator manual">
+        <div class="sidebar__head">
+          <a class="brand" href="./index.html">
+            <span class="brand__mark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg></span>
+            <span class="brand__text">
+              <span class="brand__name">Broadcast Control</span>
+              <span class="brand__sub">Operator manual</span>
+            </span>
+          </a>
         </div>
-      </div>
-    </header>
-
-    <div class="wrap">
-      <!-- Rendered by assets/nav.js from the shared page manifest. -->
-      <nav class="toc" aria-label="Contents"></nav>
-
-      <main>
-<section id="web">
-          <h2><span class="no">04</span> The web interface</h2>
-          <p class="lede">
-            Everything you configure lives in the dashboard. Companion only ever
-            fires what you set up here.
-          </p>
-
-          <h3>Presets</h3>
-          <p>
-            A preset is a named bundle of broadcast metadata you can fire in one
-            press. Create / edit / <strong>duplicate</strong> / delete from the
-            grid. Each preset carries:
-          </p>
-          <ul>
-            <li><strong>Title, description, privacy</strong> — always set.</li>
-            <li>
-              <strong>Title / description fallback</strong> — optional
-              whole-sentence alternates used when a field has an unresolved
-              variable (see §05). Leave blank to make the variable required.
-            </li>
-            <li>
-              <strong>Category</strong> and <strong>stream binding</strong> —
-              optional overrides. Leave blank and the preset shows "inherits
-              default"; the app-level default fills in at trigger time.
-            </li>
+        <!-- Rendered by assets/nav.js from the shared page manifest. -->
+        <nav class="toc" aria-label="Contents"></nav>
+        <div class="side-group side-group--end">
+          <p class="side-label">This app</p>
+          <ul class="side-list">
+            <li><a class="side-link side-link--sm" href="/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg><span>Dashboard</span></a></li>
+            <li><a class="side-link side-link--sm" href="/docs/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg><span>API console</span></a></li>
           </ul>
-          <p>
-            As you type a <code>{variable}</code> into the title or description,
-            a chip appears under that field naming the variable (and its inline
-            default, if any) — immediate confirmation that it's now a fill-in the
-            popup will prompt for.
-          </p>
-          <p>
-            Every preset displays its <code>id</code> for copy-paste into a
-            Companion button payload. <strong>Duplicate</strong> clones a preset
-            (title suffixed "(copy)") so you can spin a variant without retyping.
-            Delete one and any Companion button still pointing at it simply gets
-            <code>INVALID_PRESET</code> on its next press — no cascade, no
-            cleanup.
-          </p>
-
-          <h4>Backup &amp; restore</h4>
-          <p>
-            <strong>Export</strong> downloads every preset as a JSON file;
-            <strong>Import</strong> reads one back. Import offers
-            <strong>replace</strong> (restore a backup, keeping IDs) or
-            <strong>merge</strong> (append the file's presets as copies with
-            fresh IDs) — handy for cloning a set between hosts.
-          </p>
-
-          <h3>App-level defaults</h3>
-          <p>
-            The Settings panel sets <code>defaultCategory</code> and
-            <code>defaultStreamBoundId</code>. These are the baseline used
-            whenever a preset or ad-hoc update doesn't override them.
-          </p>
-
-          <h3>Ad-hoc update</h3>
-          <p>
-            Need to push a one-off change without making a preset? The ad-hoc
-            modal takes title, description, privacy, and optional category /
-            stream-binding overrides, and shows a badge naming the broadcast
-            the change will actually hit — the one on air, the next upcoming
-            one, or none at all.
-          </p>
-
-          <h3>State rail</h3>
-          <p>
-            A live readout of what the app currently sees: on-air state, the
-            on-screen title, health, whether the runner is busy, and remaining
-            YouTube quota — the same signals Companion binds to its keys.
-          </p>
-
-          <h3>Change webhook (optional)</h3>
-          <p>
-            Set an outbound URL and the app POSTs to it whenever state changes —
-            handy for pushing to a chat channel or another automation. Clear the
-            field to disable it.
-          </p>
-        </section>
-
-<section id="templates">
-          <h2><span class="no">05</span> Templates &amp; fallback</h2>
-          <p class="lede">
-            Put <code>{variables}</code> in a preset's title or description and
-            reuse one preset with different specifics every stream — with a
-            graceful answer for when a value is missing.
-          </p>
-
-          <h3>Writing variables</h3>
-          <div class="tw">
-            <table>
-              <thead>
-                <tr>
-                  <th>Syntax</th>
-                  <th>Meaning</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><code>{lesson}</code></td>
-                  <td>
-                    A fill-in variable, auto-detected from the text. No separate
-                    declaration.
-                  </td>
-                </tr>
-                <tr>
-                  <td><code>{lesson|1}</code></td>
-                  <td>
-                    Inline default — <code>1</code> is substituted in place when
-                    you don't supply a value, keeping the sentence intact.
-                  </td>
-                </tr>
-                <tr>
-                  <td><code>{{</code> / <code>}}</code></td>
-                  <td>
-                    Escape for a literal <code>{</code> or <code>}</code>.
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+        </div>
+      </aside>
+      <div class="sidebar-scrim" aria-hidden="true"></div>
+      <div class="inset">
+        <header class="bar">
+          <button type="button" class="btn btn--ghost btn--icon btn--sm" data-sidebar-toggle aria-controls="sidebar" aria-label="Contents"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+          <span class="bar__sep" aria-hidden="true"></span>
+          <h1 class="bar__title">The dashboard</h1>
+          <div class="bar__end menu-anchor">
+            <button type="button" class="btn btn--ghost btn--icon" data-theme-toggle aria-label="Appearance"><span class="only-light"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span><span class="only-dark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span></button>
           </div>
-          <p>
-            Variables are allowed <strong>only</strong> in
-            <code>title</code> and <code>description</code>. A preset with no
-            <code>{…}</code> behaves exactly as it always did and fires
-            immediately.
-          </p>
+        </header>
 
-          <h3>Per-field fallback</h3>
-          <p>
-            Each of title and description can carry an optional
-            <strong>fallback</strong>: a complete alternate string used when
-            that field has any unresolved variable. It replaces the whole
-            sentence, not just the gap — so the line still reads naturally.
-          </p>
-          <pre><span class="p">title</span>    <span class="s">"أنوار الصحيح الدرس {lesson} - عبد الوهاب"</span>
-<span class="p">fallback</span> <span class="s">"أنوار الصحيح - عبد الوهاب"</span></pre>
-          <p>
-            When <code>lesson</code> is unresolved, the literal
-            <code>الدرس</code> disappears along with it — you get the clean
-            fallback rather than a dangling label.
-          </p>
+        <main class="page" id="content">
+          <p class="intro">What each page of the dashboard is for, and how a preset's variables are filled in.</p>
+          <section id="web">
+            <h2>Find your way around</h2>
+            <p class="lede">
+              The dashboard is the page this app opens on. Companion only fires what you set up
+              here.
+            </p>
 
-          <h3>Resolution order (per field, independent)</h3>
-          <ol>
-            <li>
-              Every variable resolves (supplied value → inline default) →
-              render the <strong>primary</strong> text. (The fill popup prefills
-              inputs with your last-used values, but that only pre-fills the
-              "supplied value" step — the engine itself has no last-used tier.)
-            </li>
-            <li>
-              Something unresolved <em>and</em> the field has a fallback →
-              render the <strong>fallback</strong>; those variables report
-              <code>source: "fallback"</code>.
-            </li>
-            <li>
-              Something unresolved <em>and</em> no fallback → reject with
-              <code>MISSING_TEMPLATE_VARS</code>, listing the missing names.
-            </li>
-          </ol>
-          <p>
-            Title and description are evaluated separately — one falling back
-            never drags the other with it.
-          </p>
+            <h3>The frame</h3>
+            <ul>
+              <li>
+                <strong>The page list</strong> on the left: Live, Presets, Schedule, Broadcasts,
+                Activity and Settings. Live carries a red <strong>LIVE</strong> badge while you are
+                on air, so you notice it from any page. On a phone the list opens from the button
+                at the top left.
+              </li>
+              <li>
+                <strong>The top bar</strong> names the page and shows the on-air badge, then two
+                facts at a glance: <strong>If OBS starts</strong> (what starting the encoder would
+                air) and <strong>Target</strong> (where a press lands).
+              </li>
+              <li>
+                <strong>Status</strong> sits on the right on a wide screen. On a smaller one, press
+                <strong>Status</strong> in the top bar.
+              </li>
+              <li>
+                <strong>Help</strong>, at the bottom of the page list, opens this manual and the API
+                console. The version number there opens What's New.
+              </li>
+            </ul>
 
-          <h3>The fill popup</h3>
-          <p>
-            Selecting a templated preset in the dashboard opens a fill popup
-            instead of firing: one input per detected variable, the inline
-            default / fallback shown as greyed placeholder, last-used values
-            prefilled per preset, and a live read-only preview of the resolved
-            title and description that updates as you type. Submit fires the
-            action; a variable-less preset skips all of this and fires on click.
-          </p>
-        </section>
+            <h3>Status</h3>
+            <div class="tw">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Line</th>
+                    <th>What it tells you</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>On air</td>
+                    <td>LIVE or idle, the broadcast's title and its privacy.</td>
+                  </tr>
+                  <tr>
+                    <td>If OBS starts</td>
+                    <td>
+                      What would air if the encoder started now: <em>On air</em>,
+                      <em>Will air</em>, <em>Two could air</em>, <em>Nothing will air</em> or
+                      <em>Not known</em>. <em>Explain</em> says what each one means.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Target</td>
+                    <td>
+                      The broadcast a press edits: <em>On air</em>, <em>Pinned</em>, <em>Best
+                      guess</em>, <em>Not known yet</em> or <em>No broadcast</em>. While it says
+                      <em>Not known yet</em>, wait before pressing anything that writes.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Prepared</td>
+                    <td>Whether this app has a broadcast ready for the show ahead.</td>
+                  </tr>
+                  <tr>
+                    <td>Health</td>
+                    <td>
+                      <em>Healthy</em>, <em>Degraded</em>, <em>Offline</em> or <em>Auth
+                      error</em>. <em>What this means</em> gives the cause and the fix.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Pipeline, Quota today</td>
+                    <td>
+                      Whether an action is running, and how much of the day's YouTube quota is
+                      spent. The bar turns to a warning at 75% and critical at 90%.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>YouTube API</td>
+                    <td>
+                      The switch that pauses every call to YouTube. While it is off, nothing is
+                      sent and no quota is used.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Refresh from YouTube</td>
+                    <td>
+                      Re-reads the title, status and privacy from YouTube now. It is not the same
+                      as <em>Refresh list</em> on Live and Broadcasts, which re-reads the list of
+                      broadcasts.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p>
+              If the dashboard loses contact with the app, it says so at the top of the page. Until
+              contact is back, every readout keeps its words but loses its colour and says the time
+              it was last true.
+            </p>
 
-        <footer>
-          LAN-only. No auth. Keep it off the open internet.<br />
-          Interactive API console at <code>/docs</code> · dashboard at
-          <code>/</code>.
-        </footer>
-      </main>
+            <h3>Going public always asks first</h3>
+            <p>
+              Anything that would make a broadcast public asks before it writes: Toggle privacy,
+              Undo, Ad-hoc update, Apply now, the fill dialog, Prepare and Edit. The question names
+              the broadcast, for example <em>Make “<span dir="auto">صلاة التراويح</span>” public?</em>
+              <strong>Keep it as it is</strong> has the focus; <strong>Make public</strong> goes
+              ahead. If the target moves to another broadcast while the question is open, the app
+              refuses the write rather than change the wrong one.
+            </p>
+
+            <h3>Notices</h3>
+            <p>
+              Problems that need you show as notices above the page: the YouTube connection lost,
+              YouTube out of reach, two broadcasts that both claim the target, <em>Nothing will
+              air</em> close to the start, broadcasts not made here sitting on the encoder's key,
+              and a new version ready to install. Each one says what to do.
+            </p>
+          </section>
+
+          <section id="live">
+            <h2>Live</h2>
+            <p class="lede">The page for the show itself, from top to bottom.</p>
+            <ul>
+              <li>
+                <strong>What will air</strong> answers the one question that matters before the
+                start, for example <em>On air now: “<span dir="auto">صلاة التراويح — الليلة السابعة عشرة</span>”,
+                which viewers are watching.</em> <strong>Refresh list</strong> re-reads it from
+                YouTube (3 quota units).
+              </li>
+              <li>
+                <strong>On-air actions</strong> write straight to the target, without a preset:
+                <ul>
+                  <li>
+                    <strong>Undo last change</strong> puts back what this app's last change
+                    replaced: title, description, privacy, stream binding and category. It only
+                    ever undoes on the broadcast that change was made to.
+                  </li>
+                  <li>
+                    <strong>Toggle privacy</strong> flips the target between private and public.
+                  </li>
+                  <li>
+                    <strong>Ad-hoc update…</strong> sets a title and description now. It says first
+                    which broadcast it will update, then <strong>Push update</strong> sends it.
+                  </li>
+                </ul>
+              </li>
+              <li>
+                <strong>Signal in</strong>: is the encoder's video reaching YouTube on the key?
+                <strong>Check now</strong> costs 1 quota unit. While a broadcast is live the app
+                also checks once a minute by itself.
+              </li>
+              <li>
+                <strong>Where edits land</strong>: leave <strong>Choose automatically</strong> on,
+                or pick a broadcast to pin it. Picking changes nothing on YouTube. While you are on
+                air, edits go to the live broadcast whatever is picked. <em>Why?</em> on a row says
+                why the app ranks it where it does.
+              </li>
+              <li>
+                <strong>Audience view</strong> plays what viewers see, seconds to a minute behind.
+                Do not play it on the encoder machine: it costs that machine bandwidth, and the
+                show's audio plays over itself.
+              </li>
+            </ul>
+          </section>
+
+          <section id="presets-page">
+            <h2>Presets</h2>
+            <p class="lede">
+              One-press updates for the broadcast. Each one maps to a Companion key.
+            </p>
+            <ul>
+              <li>
+                <strong>New preset</strong> opens the editor: title, description, a fallback for
+                each (see <a href="#templates">Templates &amp; fallback</a>), privacy, category,
+                stream key, and a <strong>Button label</strong> for the Companion key, since
+                Companion cannot draw an Arabic title. Leave category or stream key on the default
+                and the one in Settings is used. <strong>Save preset</strong> stores it.
+              </li>
+              <li>
+                <strong>Apply now</strong> writes the preset to the target. A preset with variables
+                opens the fill dialog first. Applying never creates a broadcast: with no target there
+                is nothing to edit.
+              </li>
+              <li>
+                <strong>Edit</strong> reopens the editor. The <strong>⋯</strong> menu holds
+                <strong>Duplicate</strong> and <strong>Delete…</strong>, which asks first. A
+                Companion key still pointing at a deleted preset gets
+                <code>INVALID_PRESET</code> on its next press.
+              </li>
+              <li>
+                <strong>Companion setup</strong> under each preset holds its fill URL and its API
+                body, each with <strong>Copy</strong>. They are built from <em>This app's
+                address</em> at the top of the page, so they work from other machines too.
+              </li>
+              <li>
+                <strong>Backup</strong>: <strong>Export</strong> downloads every preset as a JSON
+                file; <strong>Import…</strong> reads one back. When presets already exist it asks:
+                <strong>Replace</strong> all of them with the file's (a restore, keeping its ids),
+                <strong>Merge</strong> the file's in as copies with new ids, or
+                <strong>Cancel</strong>, which imports nothing.
+              </li>
+            </ul>
+          </section>
+
+          <section id="schedule">
+            <h2>Schedule</h2>
+            <p class="lede">
+              Make the broadcast that airs later, with tonight's title already on it.
+            </p>
+            <p>
+              <strong>Prepare a broadcast</strong> starts from a preset, or from a title you type.
+              Set when it starts (on your own clock), its privacy, category and ingestion key.
+              Privacy is public unless you choose otherwise, and public asks first.
+              <strong>Create broadcast</strong> makes it on YouTube (2 quota units), bound to the key
+              OBS already holds: it starts when OBS starts and ends when OBS stops. Its link works
+              the moment it exists.
+            </p>
+            <p>
+              <strong>Made here</strong> below lists what this app has created, newest first, with
+              its link to share. It reads the app's own record, so it costs no quota.
+            </p>
+          </section>
+
+          <section id="broadcasts">
+            <h2>Broadcasts</h2>
+            <p class="lede">
+              Every upcoming and live broadcast on the channel. Choose the one edits land on, or fix
+              and clear them.
+            </p>
+            <ul>
+              <li>
+                Each row shows the title, the start, the key, auto-start and privacy.
+                <em>On air</em> marks the live one; <em>Not made here</em> marks one made somewhere
+                else, such as YouTube Studio.
+              </li>
+              <li><strong>Copy link</strong> copies the watch link.</li>
+              <li>
+                <strong>Edit</strong> opens <em>Edit “…”</em>: what viewers see (title,
+                description, start, end, privacy, category) and how it runs (auto-start and stop,
+                recording, DVR, captions, embedding, preview, ingestion key). Only what you change is
+                sent. <strong>Save changes</strong> writes it.
+              </li>
+              <li>
+                <strong>Delete</strong> asks <em>Delete “…” from YouTube?</em> and says the link stops
+                working. <strong>Keep it</strong> has the focus; <strong>Delete from YouTube</strong>
+                cannot be undone. The live broadcast cannot be deleted.
+              </li>
+            </ul>
+          </section>
+
+          <section id="activity">
+            <h2>Activity</h2>
+            <p class="lede">What this app did, newest first.</p>
+            <p>
+              The last 200 events, kept until the app restarts, updating every 4 seconds while the
+              page is open. Filter by kind (Auth, Network, Quota, Action, System) at the top. Auth and
+              network events link to how to fix them. It is not the audit log: on a hosted install,
+              Settings keeps that record of who did what for 90 days.
+            </p>
+          </section>
+
+          <section id="settings">
+            <h2>Settings</h2>
+            <p class="lede">
+              The wiring you set once. <em>Jump to</em> at the top goes to each card. Each field
+              saves when you leave it.
+            </p>
+            <ul>
+              <li>
+                <strong>YouTube connection</strong>: whether the channel is connected and how, and
+                what YouTube allows it. Connecting and reconnecting are for an admin.
+              </li>
+              <li>
+                <strong>People</strong>, <strong>Machines</strong> and <strong>Audit log</strong>:
+                on a hosted install with accounts only, for an admin. Machines holds Companion's
+                device keys.
+              </li>
+              <li>
+                <strong>Cross-site protection</strong>: refuses changes that come from another
+                website open in a browser on this network. Leave it on.
+              </li>
+              <li>
+                <strong>App defaults</strong>: the category and stream binding a preset or ad-hoc
+                update uses when it leaves them blank.
+              </li>
+              <li>
+                <strong>State webhook</strong>: an address the app POSTs every state change to.
+                Clear it to stop.
+              </li>
+              <li>
+                <strong>Phone push (ntfy)</strong>: a topic that sends a <em>Request fill</em> key
+                press to your phone. See <a href="./fill-flow.html">Redirect / fill flow</a>.
+              </li>
+              <li>
+                <strong>Companion setup</strong>: what to type into Companion: this app's address,
+                and whether it needs a device token.
+              </li>
+              <li>
+                <strong>Companion address</strong>: your Companion's own web address, so the fill
+                page may send you back there. See
+                <a href="./fill-flow.html#companion-address">Where the fill page may return</a>.
+              </li>
+            </ul>
+          </section>
+
+          <section id="templates">
+            <h2>Templates &amp; fallback</h2>
+            <p class="lede">
+              Put <code>{variables}</code> in a preset's title or description and reuse one preset
+              with different details every stream, with a clean answer for when a value is missing.
+            </p>
+
+            <h3>Writing variables</h3>
+            <div class="tw">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Syntax</th>
+                    <th>Meaning</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>{lesson}</code></td>
+                    <td>A fill-in variable, found in the text. No separate declaration.</td>
+                  </tr>
+                  <tr>
+                    <td><code>{lesson|1}</code></td>
+                    <td>
+                      Inline default: <code>1</code> is used when you give no value, keeping the
+                      sentence whole.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><code>{{</code> / <code>}}</code></td>
+                    <td>A literal <code>{</code> or <code>}</code>.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p>
+              Variables work <strong>only</strong> in the title and description. A preset with no
+              <code>{…}</code> applies at once.
+            </p>
+
+            <h3>Per-field fallback</h3>
+            <p>
+              Each of title and description can have a <strong>fallback</strong>: a whole
+              alternative used when that field has any variable left without a value. It replaces
+              the whole sentence, not just the gap, so the line still reads naturally.
+            </p>
+            <pre><span class="p">title</span>    <span class="s" dir="auto">"أنوار الصحيح الدرس {lesson} - عبد الوهاب"</span>
+<span class="p">fallback</span> <span class="s" dir="auto">"أنوار الصحيح - عبد الوهاب"</span></pre>
+            <p>
+              When <code>lesson</code> has no value, the word <span dir="auto">الدرس</span> goes with
+              it: you get the clean fallback, not a dangling label.
+            </p>
+
+            <h3>Which text is used (per field)</h3>
+            <ol>
+              <li>
+                Every variable has a value (typed, or its inline default): the
+                <strong>main</strong> text.
+              </li>
+              <li>
+                Something has no value <em>and</em> the field has a fallback: the
+                <strong>fallback</strong>. Those variables report <code>source: "fallback"</code>.
+              </li>
+              <li>
+                Something has no value <em>and</em> there is no fallback: refused with
+                <code>MISSING_TEMPLATE_VARS</code>, naming what is missing.
+              </li>
+            </ol>
+            <p>Title and description are decided separately: one falling back never drags the other.</p>
+
+            <h3>The fill dialog</h3>
+            <p>
+              <strong>Apply now</strong> on a preset with variables opens <strong>Fill</strong>: it
+              names the broadcast it will update, has one box per variable (filled with the values
+              you used last time for this preset), and shows the resolved title and description as
+              you type. A box left blank uses the example shown in it, or the field's fallback; one
+              that has neither says <em>Required</em>. <strong>Apply now</strong> sends it. If it
+              fails, the dialog stays open with your values, so you can try again.
+            </p>
+          </section>
+
+          <footer>
+            On an install without accounts, anyone who can reach this app's port can change the
+            broadcast: keep it on your own network.<br />
+            Interactive API console at <code>/docs</code> · dashboard at <code>/</code>.
+          </footer>
+        </main>
+      </div>
     </div>
 
     <script src="./assets/nav.js"></script>

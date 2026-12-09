@@ -1,7 +1,14 @@
 /**
  * The small conversions the prepare form turns on (issue 062), kept out of the component so the
- * one that can be wrong by hours is testable.
+ * one that can be wrong by hours is testable. Also the form's rules (spec 4.6, 10.2): the opening
+ * text, the "ready to create" rule, the effective category for the cost line, the request, and the
+ * reset after a create.
  */
+import { isolate } from "@app/shared";
+import type { DefaultSettings, PrepareInput, PreparedBroadcast, Preset, PrivacyStatus } from "../api.js";
+import type { FieldStatus } from "./dateTimeField.js";
+import { resolvePresetText, type VarField } from "./template.js";
+import { SCHEDULE_IN_STUDIO } from "./studioCopy.js";
 
 /**
  * A `datetime-local` value as an instant.
@@ -36,6 +43,187 @@ export function describePrepareCost(withCategory: boolean): string {
   // YouTube's quota table (PRD-18): insert and bind are 1 unit each. The category rides in the
   // create; the video write it used to need (51) is now only the fallback.
   return withCategory
-    ? "Costs 2 of the day's 10,000 quota units — create and bind, with the category set at create (51 more if YouTube needs it set on the video instead)."
-    : "Costs 2 of the day's 10,000 quota units — create and bind.";
+    ? "Uses 2 of the day's 10,000 quota units (53 at most, with a category)."
+    : "Uses 2 of the day's 10,000 quota units.";
+}
+
+/** Told before the press (spec 4.6, exact). */
+export const PREPARE_TERMS = "It starts when OBS starts and ends when OBS stops. Nothing else to press.";
+
+/** The page's opening sentence, by state (spec 4.6). */
+/** Why nothing can be prepared while riding: the opening's first sentence, and each control's reason. */
+export const RIDING_REASON = "YouTube won't let this channel create broadcasts, so you can't prepare one here.";
+
+/** What to do instead, after the reason (PR #83's rule: the Manage tab, and the warning). */
+export const RIDING_INSTEAD = SCHEDULE_IN_STUDIO;
+
+export const OPENING = {
+  riding: `${RIDING_REASON} ${RIDING_INSTEAD}`,
+  paused: "The YouTube API is paused. Turn it on to create a broadcast.",
+  ready: "Creates tonight's broadcast now, on the key OBS uses. Its link works straight away.",
+} as const;
+
+export function openingText(s: { apiKnown: boolean; apiEnabled: boolean; riding: boolean }): string {
+  if (s.apiKnown && s.riding) return OPENING.riding;
+  if (s.apiKnown && !s.apiEnabled) return OPENING.paused;
+  return OPENING.ready;
+}
+
+/** What the form holds. `null` for preset, category or key means "not chosen here". */
+export interface PrepareDraft {
+  presetId: string | null;
+  /** The one-off title. Ignored while a preset is chosen: the preset's title is created. */
+  title: string;
+  vars: Record<string, string>;
+  /** A `datetime-local` value in the operator's own clock, or "" until both halves are given. */
+  startsAt: string;
+  privacyStatus: PrivacyStatus;
+  category: string | null;
+  streamId: string | null;
+}
+
+/** A fresh form opens on public unless a preset says otherwise (issue 074). */
+export const EMPTY_DRAFT: PrepareDraft = {
+  presetId: null,
+  title: "",
+  vars: {},
+  startsAt: "",
+  privacyStatus: "public",
+  category: null,
+  streamId: null,
+};
+
+/**
+ * Choosing (or clearing) a preset: its variables start blank, and privacy follows it — back to
+ * public when it is cleared, so a preset's "unlisted" never lingers on a one-off.
+ */
+export function draftForPreset(draft: PrepareDraft, preset: Preset | null): PrepareDraft {
+  return {
+    ...draft,
+    presetId: preset?.id ?? null,
+    vars: {},
+    privacyStatus: preset ? preset.privacyStatus : "public",
+  };
+}
+
+/** The title as it will actually be created: a preset's with its variables resolved, or the typed one. */
+export function createdTitle(draft: PrepareDraft, preset: Preset | null): { title: string; missing: string[] } {
+  if (!preset) return { title: draft.title, missing: [] };
+  const resolved = resolvePresetText(preset, draft.vars);
+  return { title: resolved.title, missing: resolved.missing };
+}
+
+/** A variable input's example text (spec 4.6). */
+export function varPlaceholder(field: VarField): string {
+  if (field.default !== null) return field.default;
+  return field.required ? "required" : "leave blank for fallback";
+}
+
+/** The required variables still blank: each is marked invalid, and Create waits for them. */
+export function missingVars(fields: VarField[], vars: Record<string, string>): string[] {
+  return fields.filter((f) => f.required && (vars[f.name] ?? "").trim() === "").map((f) => f.name);
+}
+
+/** A value chosen here, else the preset's, else the app default — and which of them it was. */
+export function inherited(
+  chosen: string | null,
+  fromPreset: string | null | undefined,
+  fromDefault: string | null | undefined,
+): { id: string | null; source: "chosen" | "preset" | "default" | "none" } {
+  if (chosen) return { id: chosen, source: "chosen" };
+  if (fromPreset) return { id: fromPreset, source: "preset" };
+  if (fromDefault) return { id: fromDefault, source: "default" };
+  return { id: null, source: "none" };
+}
+
+/**
+ * The category the broadcast will be created with, which decides the cost line: chosen here, the
+ * preset's, or the app default all count (spec 4.6).
+ */
+export function effectiveCategory(
+  draft: PrepareDraft,
+  preset: Preset | null,
+  settings: DefaultSettings | null,
+): string | null {
+  return inherited(draft.category, preset?.category, settings?.defaultCategory).id;
+}
+
+function names(list: string[]): string {
+  if (list.length <= 1) return list.join("");
+  return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+}
+
+/**
+ * Why Create cannot be pressed yet, or null when it can (spec 4.6): the API on, not riding,
+ * nothing in flight, the title present, no required variable missing, and a valid start.
+ */
+export function createBlocker(s: {
+  apiKnown: boolean;
+  apiEnabled: boolean;
+  riding: boolean;
+  creating: boolean;
+  draft: PrepareDraft;
+  preset: Preset | null;
+  startStatus: FieldStatus;
+}): string | null {
+  if (!s.apiKnown) return "Waiting for the connection…";
+  if (!s.apiEnabled) return OPENING.paused;
+  if (s.riding) return RIDING_REASON;
+  if (s.creating) return "Creating the broadcast…";
+  const { title, missing } = createdTitle(s.draft, s.preset);
+  if (missing.length > 0) return `Fill in ${names(missing)}.`;
+  if (title.trim() === "")
+    return s.preset ? "The title is empty. Fill in the variables." : "Add a title, or choose a preset.";
+  if (s.startStatus === "partial") return "The start needs both a day and a time.";
+  if (localInputToIso(s.draft.startsAt) === null) return "Add the day and time it starts.";
+  return null;
+}
+
+/**
+ * The request body (spec 4.6): the preset or the typed title, the variables that were filled in
+ * (so the broadcast is not made under fallback text), privacy, and key and category only when
+ * chosen here — absent, the server takes the preset's, then the app default.
+ */
+export function prepareRequest(draft: PrepareDraft, preset: Preset | null): PrepareInput {
+  const scheduledStartTime = localInputToIso(draft.startsAt);
+  if (scheduledStartTime === null) throw new Error("prepareRequest needs a start time");
+  const vars = Object.fromEntries(Object.entries(draft.vars).filter(([, v]) => v.trim() !== ""));
+  return {
+    ...(preset ? { presetId: preset.id } : { title: draft.title.trim() }),
+    ...(preset && Object.keys(vars).length > 0 ? { vars } : {}),
+    privacyStatus: draft.privacyStatus,
+    ...(draft.streamId ? { streamId: draft.streamId } : {}),
+    ...(draft.category ? { category: draft.category } : {}),
+    scheduledStartTime,
+  };
+}
+
+/**
+ * The form after a create (PR #70): title, start and variables clear, so a second press cannot
+ * make a second broadcast under the same title; preset, privacy, category and key stay, because the
+ * next broadcast usually repeats them.
+ */
+export function spentDraft(draft: PrepareDraft): PrepareDraft {
+  return { ...draft, title: "", vars: {}, startsAt: "" };
+}
+
+/** What "Clear old broadcasts" reports when nothing qualified (spec 4.6). */
+export const NOTHING_OLD_ENOUGH =
+  "Nothing was old enough to remove. This app didn't make the broadcasts filling the channel. Delete unused ones on the Broadcasts page.";
+
+/** The sweep's answer, in one line. */
+export function describeRetire(result: {
+  retired: PreparedBroadcast[];
+  failed: Array<{ id: string; title: string; message: string }>;
+  aired?: PreparedBroadcast[];
+  gone?: PreparedBroadcast[];
+  quotaUnits?: number;
+}): string {
+  const n = result.retired.length;
+  if (n === 0 && result.failed.length === 0) return NOTHING_OLD_ENOUGH;
+  const parts: string[] = [];
+  if (n > 0) parts.push(`Removed ${n} unused old broadcast${n === 1 ? "" : "s"}.`);
+  for (const f of result.failed) parts.push(`Could not remove “${isolate(f.title)}”: ${f.message.replace(/\.$/, "")}.`);
+  parts.push("Try creating again.");
+  return parts.join(" ");
 }

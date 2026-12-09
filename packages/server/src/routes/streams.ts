@@ -6,7 +6,7 @@ import { toErrorBody } from "../core/errors.js";
 
 // StreamInfo is part of the shared API contract (the preset form's stream picker).
 export type { StreamInfo } from "@app/shared";
-import type { StreamInfo } from "@app/shared";
+import { keyHint, type StreamInfo } from "@app/shared";
 
 // Short-lived cache: the stream list rarely changes, but it can (new key created), so keep
 // it brief rather than for the process lifetime. liveStreams.list costs 1 quota unit.
@@ -81,6 +81,10 @@ export async function listStreams(
  * The contract shape of one ingestion key. Exported because the broadcast list (issue 057) names
  * the key a broadcast is attached to, and two copies of this mapping would eventually disagree
  * about what a stream with no title is called.
+ *
+ * `cdn.ingestionInfo.streamName` is the stream key itself — a credential that lets whoever reads it
+ * push video onto the channel. It is read here only to make the hint and goes no further: not into
+ * the response, the cache, a log line or a push.
  */
 export function toStreamInfo(item: {
   id?: string | null;
@@ -90,6 +94,6 @@ export function toStreamInfo(item: {
   return {
     id: item.id!,
     title: item.snippet?.title ?? item.id!,
-    streamName: item.cdn?.ingestionInfo?.streamName ?? null,
+    keyHint: keyHint(item.cdn?.ingestionInfo?.streamName),
   };
 }

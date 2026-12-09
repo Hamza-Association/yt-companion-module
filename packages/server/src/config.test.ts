@@ -6,7 +6,7 @@ import { loadConfig } from "./config.js";
  * guarded at all — so the failure modes worth testing are the ones that fail *open*.
  */
 
-const KEYS = ["ADMIN_USERNAME", "ADMIN_PASSWORD", "TRUST_PROXY", "PUBLIC_ORIGIN"] as const;
+const KEYS = ["ADMIN_USERNAME", "ADMIN_PASSWORD", "TRUST_PROXY", "PUBLIC_ORIGIN", "CROSS_SITE_GUARD"] as const;
 let saved: Record<string, string | undefined>;
 
 beforeEach(() => {
@@ -84,6 +84,33 @@ describe("PUBLIC_ORIGIN", () => {
 });
 
 /**
+ * CROSS_SITE_GUARD is the way out when the guard refuses the dashboard itself, switch included —
+ * so the value that matters is `off`, and a typo must not be read as it. A security control that
+ * a misspelt variable silently disables is not one.
+ */
+describe("CROSS_SITE_GUARD", () => {
+  it("leaves the guard to its switch unless told otherwise", () => {
+    expect(loadConfig().crossSiteGuardOff).toBe(false);
+    process.env.CROSS_SITE_GUARD = "on";
+    expect(loadConfig().crossSiteGuardOff).toBe(false);
+  });
+
+  it("turns the guard off for `off`, whatever the case", () => {
+    process.env.CROSS_SITE_GUARD = "off";
+    expect(loadConfig().crossSiteGuardOff).toBe(true);
+    process.env.CROSS_SITE_GUARD = " OFF ";
+    expect(loadConfig().crossSiteGuardOff).toBe(true);
+  });
+
+  it("refuses to boot on any other value rather than guessing", () => {
+    for (const value of ["false", "0", "disabled", "of"]) {
+      process.env.CROSS_SITE_GUARD = value;
+      expect(() => loadConfig(), value).toThrow(/CROSS_SITE_GUARD/);
+    }
+  });
+});
+
+/**
  * The numeric knobs. A zero or negative interval is not a slow poll or a paused one — a timer
  * treats it as "now", so the poll loop spun without a pause and spent the day's YouTube quota in
  * minutes. Fall back to the default and say so; do not honour it.
@@ -119,6 +146,35 @@ describe("numeric settings", () => {
     expect(config.refreshIntervalMs).toBe(15_000);
     expect(config.healthFailureThreshold).toBe(5);
     expect(config.quotaLimit).toBe(50_000);
+  });
+
+  it("honours the longest interval a timer can wait", () => {
+    // setTimeout holds a signed 32-bit millisecond count: 2147483 s is the last whole second in it.
+    process.env.REFRESH_INTERVAL_SECONDS = "2147483";
+    expect(loadConfig().refreshIntervalMs).toBe(2_147_483_000);
+  });
+
+  it("falls back for an interval past what a timer can wait, rather than polling every millisecond", () => {
+    // Past 2^31-1 ms setTimeout fires after 1 ms instead: a "once a month" poll became a loop
+    // spending the day's quota.
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    process.env.REFRESH_INTERVAL_SECONDS = "2147484";
+    expect(loadConfig().refreshIntervalMs).toBe(60_000);
+    expect(warned).toHaveBeenCalledTimes(1);
+    expect(String(warned.mock.calls[0]?.[0])).toMatch(/REFRESH_INTERVAL_SECONDS.*2147483/);
+  });
+
+  it.each(["1.5", "15s", "1e5"])("refuses the part-number %s instead of reading it as another one", (value) => {
+    // parseInt read these as 1, 15 and 1 — a value nobody typed.
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    process.env.REFRESH_INTERVAL_SECONDS = value;
+    process.env.HEALTH_FAILURE_THRESHOLD = value;
+    process.env.YT_QUOTA_LIMIT = value;
+    const config = loadConfig();
+    expect(config.refreshIntervalMs).toBe(60_000);
+    expect(config.healthFailureThreshold).toBe(3);
+    expect(config.quotaLimit).toBe(10_000);
+    expect(warned).toHaveBeenCalledTimes(3);
   });
 
   it.each(["0", "-5", "soon"])("falls back to the default for %s, and warns", (value) => {

@@ -44,8 +44,12 @@ export interface Category {
 export interface StreamInfo {
   id: string;
   title: string;
-  /** cdn ingestion/stream key, when present — useful to disambiguate similarly-named streams. */
-  streamName: string | null;
+  /**
+   * The last four characters of the stream key, as `…mnop`, to tell similarly named streams apart;
+   * null when there is no key or it is too short to hint at safely (see `keyHint`). The key itself
+   * is a credential and is never sent.
+   */
+  keyHint: string | null;
 }
 
 /** The cached, Companion-facing status view of the current broadcast. */
@@ -146,7 +150,18 @@ export interface DashboardState {
   lastRefreshedAt: string | null;
   busy: boolean;
   quota: QuotaSnapshot;
-  undo: { label: string | null; capturedAt: string } | null;
+  /**
+   * What Undo would revert, or null when pressing it would be refused: nothing to undo, or the
+   * change was made to a broadcast that is no longer the target (undo only lands there).
+   * `label` is the title it would put back.
+   *
+   * `privacy` is the privacy the undo point will write, so the dashboard can say before the press
+   * that undoing makes the broadcast public (review item 4). Null only when the undo point
+   * captured none, in which case undo leaves privacy alone. Named even when it equals the cached
+   * current privacy: the cache can be stale, so whether undo changes anything is the dashboard's
+   * call, not a null that would also mean "none captured".
+   */
+  undo: { label: string | null; capturedAt: string; privacy: PrivacyStatus | null } | null;
   /** Master API switch — false means the middleware is making no YouTube calls (PRD kill-switch). */
   apiEnabled: boolean;
   /** Unclaimed fill request from a Companion key, or null. Rides the same push as everything else. */
@@ -201,6 +216,47 @@ export interface DashboardState {
    * the first refresh has read the channel, and while the API switch is off.
    */
   air: AirReadout | null;
+  /**
+   * A title is waiting to land (the "armed" latch): a preset or ad-hoc update was applied while
+   * nothing was on air, and the app will re-apply it to the broadcast that goes live. True for as
+   * long as the latch would still replay (six hours from the apply), not only the first 30
+   * minutes in which the server probes fast for it, and never while the API switch is off or
+   * something is already on air.
+   *
+   * Pushed so the dashboard can tell an operator who is about to go live that nothing will air
+   * (spec 5.6, trigger 3) — the latch otherwise lived only inside the server.
+   */
+  armed: boolean;
+}
+
+/**
+ * Where other machines reach this app: Companion's "Middleware base URL", and the phone that opens
+ * a fill link (spec 7.1). `GET /api/dashboard/base-url`.
+ *
+ * - `public-base-url`: the Public base URL set under Phone push.
+ * - `public-origin`: `PUBLIC_ORIGIN` on a hosted install.
+ * - `request-host`: the address this request reached the server on, when it is not loopback.
+ * - `lan-address`: the request came over loopback (the desktop window), so the machine's LAN IPv4
+ *   stands in, keeping the port.
+ *
+ * `url` is null when no other machine can reach it: loopback only, and no LAN address detected.
+ * A `localhost` link is never offered in its place.
+ */
+export type BaseUrlSource = "public-base-url" | "public-origin" | "request-host" | "lan-address";
+
+export interface BaseUrlInfo {
+  /** The phone-facing address, Public base URL first: what fill links are built from. */
+  url: string | null;
+  source: BaseUrlSource | null;
+  /**
+   * The address for Companion's "Middleware base URL" (review item 16). Ranked the same way but
+   * never `public-base-url`: that is a phone's route in (a Tailscale name, a proxy), and Companion
+   * sits on the desk beside the server. So `public-origin` on a hosted install, else the request
+   * host or the LAN address. A request host that is loopback, or the Public base URL's own host
+   * (the dashboard opened over that route), gives the LAN address. Both null when only loopback
+   * answers.
+   */
+  companion: { url: string | null; source: BaseUrlSource | null };
 }
 
 /**
@@ -432,6 +488,20 @@ export interface DeviceTokenSummary {
 }
 
 /**
+ * The "Companion address" setting — `GET` and `PUT /api/dashboard/companion-address`, request and
+ * response alike (owner's decision, 2026-12-07).
+ *
+ * The http(s) origin of the operator's Companion: the fill page may return there after applying
+ * (`redirect=companion`, or any URL on this origin). Null while unset; on `PUT`, null or `""`
+ * clears it. Any session may read it — the fill page checks redirects against it, and it is not a
+ * secret. Only an admin may change it (`ADMIN_ONLY` in the server's app.ts); a refused value is
+ * a `400 INVALID_REQUEST` whose message says what to fix, and the saved value is kept.
+ */
+export interface CompanionAddressSetting {
+  companionAddress: string | null;
+}
+
+/**
  * Whether it is safe to turn grace mode off (issues 042, 047 and 049).
  *
  * Deliberately two counters. `days` alone would let a 14-day off-season read as "met" while the
@@ -459,6 +529,45 @@ export interface GraceReadout {
   lastTokenlessRoute: string | null;
   /** Total tokenless connections ever seen. Never reset — it is the size of the problem. */
   tokenlessCount: number;
+}
+
+/**
+ * What the cross-site guard has seen, for the switch that turns it on and off.
+ *
+ * The evidence sits beside the switch for the same reason grace mode's does: the person deciding
+ * whether the guard can stay on needs to see what it refused. Counted since the server started —
+ * not persisted, because a hostile page can produce these as fast as it likes and each one would
+ * otherwise be a write to the store.
+ */
+export interface CrossSiteReadout {
+  /** True while requests a browser marks as cross-site are refused. False: counted, let through. */
+  enforcing: boolean;
+  /**
+   * True when the server was started with CROSS_SITE_GUARD=off. `enforcing` is then false
+   * whatever the switch was last set to, and the switch has no effect until the variable is
+   * removed — said here so Settings can explain why nothing is being refused.
+   */
+  disabledByOperator: boolean;
+  /** Requests actually refused since the server started. */
+  refusedCount: number;
+  /**
+   * Requests that would have been refused but were let through, because the guard was switched
+   * off (or overridden) when they arrived. A separate number, not one count relabelled by the
+   * switch's current state: that mislabels everything counted before the switch last changed.
+   */
+  letThroughCount: number;
+  /** The most recent one. Null when there has been none since the server started. */
+  lastRefused: {
+    at: string;
+    /** The `Origin` the browser reported, or null when it sent none. */
+    origin: string | null;
+    /** The route it was aimed at. */
+    route: string;
+    /** `cross-site`: another website. `content-type`: a body that was not sent as JSON. */
+    reason: "cross-site" | "content-type";
+    /** True when this one was refused; false when it was let through with the guard off. */
+    enforced: boolean;
+  } | null;
 }
 
 /**
@@ -600,6 +709,13 @@ export interface BroadcastListing {
    * interval, and the cost of doing that should be visible before someone does.
    */
   quotaUnits: number;
+  /**
+   * When this listing's YouTube reads came back: ISO 8601, on the server's clock. Stamped after
+   * the reads, as `DashboardState.lastRefreshedAt` is, so the dashboard can compare the two on the
+   * server's clock alone (never the browser's) and tell whether a pushed `air` answer is newer
+   * than the one this listing carries.
+   */
+  readAt: string;
 }
 
 
@@ -625,6 +741,11 @@ export interface BroadcastEditView {
   boundStreamId: string | null;
   /** `videos.update snippet.categoryId` on the video resource, or null when none is set. */
   category: string | null;
+  /**
+   * Why `category` may not be the real one, for the form to show beside it; null when it was read
+   * off the video. Set when the video read failed and the broadcast's own field stood in.
+   */
+  categoryNote: string | null;
   enableAutoStart: boolean;
   enableAutoStop: boolean;
   enableDvr: boolean;

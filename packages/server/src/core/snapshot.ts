@@ -1,5 +1,5 @@
 import type { JsonStore } from "../storage/jsonStore.js";
-import type { StateCache } from "./stateCache.js";
+import { latchArmed, type StateCache } from "./stateCache.js";
 import type { ActionRunner } from "./actionRunner.js";
 import type { QuotaTracker } from "./quota.js";
 import type { FillRequests } from "./fillRequests.js";
@@ -8,7 +8,7 @@ import { renderTextPng } from "./titleImage.js";
 export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
 import { summarizePrepared, type IngestionSnapshot } from "@app/shared";
-import { describeAir } from "@app/shared";
+import { describeAir, type AirReadout, type AirSnapshot, type CacheState } from "@app/shared";
 
 /** Assembles the current state from its sources — the single source of truth for the state
  *  route, the SSE stream, and webhook payloads. */
@@ -20,10 +20,11 @@ export function buildDashboardState(
   fills: FillRequests,
 ): DashboardState {
   const c = cache.snapshot();
-  const displayLabel = resolveDisplayLabel(store, c.activePresetId);
+  const activePresetId = cache.activePresetId();
+  const displayLabel = resolveDisplayLabel(store, activePresetId);
   return {
     status: c.status,
-    activePresetId: c.activePresetId,
+    activePresetId,
     displayLabel,
     slugPng: renderTextPng(displayLabel, "slug"),
     titlePng: c.status.title ? renderTextPng(c.status.title, "title") : null,
@@ -32,9 +33,7 @@ export function buildDashboardState(
     lastRefreshedAt: c.lastRefreshedAt,
     busy: runner.isBusy(),
     quota: quota.snapshot(),
-    undo: c.undoSnapshot
-      ? { label: c.undoSnapshot.label, capturedAt: c.undoSnapshot.capturedAt }
-      : null,
+    undo: undoReadout(c),
     apiEnabled: store.get().service.apiEnabled,
     fillRequest: fills.pending(),
     targetConflict: c.targetConflict,
@@ -47,10 +46,66 @@ export function buildDashboardState(
     // Read from the ownership record, not from YouTube: it is free, so the answer to "is tonight
     // ready?" can ride every push instead of being a button somebody has to remember to press.
     prepared: summarizePrepared(store.get().preparedBroadcasts, Date.now()),
-    // Cached by the refresh, worded here (PRD-18). Not shown while the switch is off: the app
-    // has stopped reading the channel, so the last answer would be presented as if current.
-    air: store.get().service.apiEnabled && c.air ? describeAir(c.air) : null,
+    air: airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt),
+    // The latch, read with the replay's own lifetime, so "a title is waiting to land" means
+    // exactly what would land it: applied while idle, still fresh enough to replay (six hours),
+    // with the switch on and nothing yet on air (spec 5.6, trigger 3). Not the 30-minute fast-probe
+    // window: past it the latch still replays, only the server looks less often (review item 14).
+    armed: latchArmed({
+      cache: c,
+      apiEnabled: store.get().service.apiEnabled,
+      now: Date.now(),
+    }),
   };
+}
+
+/**
+ * The air readout as the surfaces show it (PRD-18). Cached by the refresh, worded here.
+ *
+ * Not shown while the switch is off: the app has stopped reading the channel, so the last answer
+ * would be presented as if current. It reads "Not known" once refreshes have kept failing
+ * (`failurePersists`: offline, sign-in broken, or a run of failures past the threshold): "Will
+ * air" from before an outage is not a fact about now. Through a single failed refresh it keeps
+ * the last answer, as health does with the buttons, so one YouTube 5xx does not clear a red
+ * "Nothing will air". Either way it carries when the channel was last read, for its age.
+ */
+export function airReadout(
+  air: AirSnapshot | null,
+  apiEnabled: boolean,
+  failurePersisted: boolean,
+  refreshedAt: string | null,
+): AirReadout | null {
+  if (!apiEnabled || !air) return null;
+  if (failurePersisted) return describeAir({ state: "unknown", id: null, title: null, leftovers: null }, refreshedAt);
+  return describeAir(air, refreshedAt);
+}
+
+/**
+ * The Undo affordance, or null whenever pressing it would be refused: nothing saved, a point
+ * saved before points named their broadcast, or a point for a broadcast that is no longer the
+ * target. Hidden rather than offered and refused, so neither the dashboard's button nor a
+ * Companion key's `undo_label` promises an undo that would do nothing.
+ *
+ * Judged against the target the cache last resolved; the runner checks again against a fresh
+ * resolve when Undo is pressed, so a readout one refresh behind can never write to the wrong one.
+ *
+ * `privacy` is the privacy the point will write: undo restores privacy with the rest of the owned
+ * fields (core/actionRunner.ts snapshotOf), so on a broadcast that is private now it can make it
+ * public, and the dashboard says so before the press (review item 4). It is the point's captured
+ * privacy, null only when the point captured none (an out-of-enum value is dropped at capture).
+ * It is not compared with the cached current privacy: that can be stale, and a null meaning both
+ * "the same as now" and "none captured" left the dashboard unable to tell an undo that writes
+ * public from one that writes nothing (second review of #85).
+ *
+ * No entry in changeSignature: it is a pure function of the undo point, which `capturedAt`
+ * identifies, and of the target id, which the signature already carries.
+ */
+export function undoReadout(
+  c: Pick<CacheState, "undoSnapshot" | "status">,
+): DashboardState["undo"] {
+  const point = c.undoSnapshot;
+  if (!point?.targetId || point.targetId !== c.status.broadcastId) return null;
+  return { label: point.label, capturedAt: point.capturedAt, privacy: point.payload.privacyStatus ?? null };
 }
 
 /**
@@ -130,8 +185,14 @@ export function changeSignature(s: DashboardState): string {
     // one already stands leaves the state unchanged while the link on the key — and the thing the
     // operator is about to send the audience — is a different one.
     [s.prepared.state, s.prepared.id],
-    // The state, the broadcast it names, and which leftovers sit on the key. A leftover appearing
-    // under an unchanged state (still "contested") is exactly what the deck must hear about.
-    s.air ? [s.air.state, s.air.id, s.air.leftovers?.map((l) => [l.id, l.privacyStatus]) ?? null] : null,
+    // The state, the broadcast and its title, and which leftovers sit on the key with theirs. A
+    // leftover appearing under an unchanged state (still "contested") is exactly what the deck must
+    // hear about, and so is a retitle: the key shows the title.
+    s.air
+      ? [s.air.state, s.air.id, s.air.title, s.air.leftovers?.map((l) => [l.id, l.title, l.privacyStatus]) ?? null]
+      : null,
+    // Arming and disarming change whether "Nothing will air" is urgent on the dashboard, so they
+    // push on their own rather than waiting for something else to move.
+    s.armed,
   ]);
 }

@@ -52,11 +52,33 @@ export class Logger {
 }
 
 /**
+ * Codes for an action that declined to write as a safety check — a press aimed at a broadcast that
+ * is no longer the target, an Undo whose point is no longer the one the caller saw, Undo with
+ * nothing it can safely undo, or a press that would make a guessed broadcast public. Nothing went wrong and nothing
+ * changed, so they are said with the actions, as a warning, in their own words rather than as
+ * "Action failed".
+ */
+const REFUSALS: ReadonlySet<string> = new Set([
+  "TARGET_CHANGED",
+  "UNDO_TARGET_CHANGED",
+  "UNDO_CHANGED",
+  "NO_UNDO_AVAILABLE",
+  "PUBLIC_NEEDS_NAMED_TARGET",
+]);
+
+/** True for a code that is a safety refusal, not a fault (see REFUSALS). */
+export function isRefusal(code: string | null): boolean {
+  return code !== null && REFUSALS.has(code);
+}
+
+/**
  * Maps a PRD §7 error/action code to the activity-log category it belongs to, keeping the panel's
  * filter aligned with the health classification from issue 016. Codes outside the auth/network/
- * quota triad (a generic 5xx, an unknown failure) fall under `system`.
+ * quota triad (a generic 5xx, an unknown failure) fall under `system`, except the refusals,
+ * which are the action declining and belong with the actions.
  */
 export function categoryForCode(code: string | null): LogCategory {
+  if (isRefusal(code)) return "action";
   switch (code) {
     case "YOUTUBE_AUTH_ERROR":
       return "auth";
@@ -73,6 +95,9 @@ export function categoryForCode(code: string | null): LogCategory {
 export function levelForCode(code: string | null): LogLevel {
   // Riding mode is a standing fact about the channel, not a fault: logging it as an error would
   // put a red line in the panel every time preparation is attempted on a channel YouTube will
-  // never let create one (issue 061).
-  return code === "YOUTUBE_QUOTA_EXCEEDED" || code === "LIVE_NOT_ELIGIBLE" ? "warn" : "error";
+  // never let create one (issue 061). The refusals — a press aimed at a target that changed, an
+  // undo with nothing it can safely undo — are the guard doing its job with nothing written.
+  return code === "YOUTUBE_QUOTA_EXCEEDED" || code === "LIVE_NOT_ELIGIBLE" || isRefusal(code)
+    ? "warn"
+    : "error";
 }
