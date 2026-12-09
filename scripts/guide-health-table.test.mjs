@@ -7,8 +7,8 @@ import { HEALTH_GLOSSARY } from "@app/shared";
 import { publicDir } from "./docs-dom.mjs";
 
 /**
- * The operator guide's health table (guide/api.html, §07) hand-copies the glossary's meanings and
- * key colours — the guide is static HTML with no build step (see docs-dom.mjs) and can't import
+ * The operator guide's health table (guide/api.html, "Feedback endpoints" →
+ * GET /api/feedback/health) hand-copies the glossary's meanings and key colours — the guide is static HTML with no build step (see docs-dom.mjs) and can't import
  * @app/shared at runtime. For years that copy was guarded only by a "keep in lockstep" comment,
  * exactly the unenforced-drift class issues 017/021 were opened to kill. This is the enforcement:
  * it parses the shipped table and diffs every row against HEALTH_GLOSSARY, so a glossary reword or

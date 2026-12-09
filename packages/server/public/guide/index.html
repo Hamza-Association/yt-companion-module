@@ -3,32 +3,51 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>How it works · Operator Manual</title>
+    <script src="../theme/shell.js"></script>
+    <link rel="stylesheet" href="../theme/tokens.css" />
+    <link rel="stylesheet" href="../theme/shell.css" />
     <link rel="stylesheet" href="./assets/guide.css" />
   </head>
   <body>
-    <header class="top">
-      <div class="wrap">
-        <div>
-          <div class="tally">
-            <span class="led"></span> On Air · Operator Manual
-          </div>
-          <p class="kicker">YouTube Live Middleware · v2</p>
-          <h1>Wiring the Stream Deck to<br />your YouTube broadcast.</h1>
-          <p>
-            A LAN-only gateway that turns YouTube's multi-step live-metadata dance into single button presses on Bitfocus Companion — with cached state feedback, templated presets, and a browser round-trip for buttons that can't pop a dialog. This is the operator's guide to running it and patching it into Companion.
-          </p>
+    <a class="skip" href="#content">Skip to content</a>
+    <div class="shell">
+      <aside class="sidebar" id="sidebar" aria-label="Operator manual">
+        <div class="sidebar__head">
+          <a class="brand" href="./index.html">
+            <span class="brand__mark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg></span>
+            <span class="brand__text">
+              <span class="brand__name">Broadcast Control</span>
+              <span class="brand__sub">Operator manual</span>
+            </span>
+          </a>
         </div>
-      </div>
-    </header>
+        <!-- Rendered by assets/nav.js from the shared page manifest. -->
+        <nav class="toc" aria-label="Contents"></nav>
+        <div class="side-group side-group--end">
+          <p class="side-label">This app</p>
+          <ul class="side-list">
+            <li><a class="side-link side-link--sm" href="/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg><span>Dashboard</span></a></li>
+            <li><a class="side-link side-link--sm" href="/docs/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg><span>API console</span></a></li>
+          </ul>
+        </div>
+      </aside>
+      <div class="sidebar-scrim" aria-hidden="true"></div>
+      <div class="inset">
+        <header class="bar">
+          <button type="button" class="btn btn--ghost btn--icon btn--sm" data-sidebar-toggle aria-controls="sidebar" aria-label="Contents"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+          <span class="bar__sep" aria-hidden="true"></span>
+          <h1 class="bar__title">How it works</h1>
+          <div class="bar__end menu-anchor">
+            <button type="button" class="btn btn--ghost btn--icon" data-theme-toggle aria-label="Appearance"><span class="only-light"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span><span class="only-dark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span></button>
+          </div>
+        </header>
 
-    <div class="wrap">
-      <!-- Rendered by assets/nav.js from the shared page manifest. -->
-      <nav class="toc" aria-label="Contents"></nav>
-
-      <main>
+        <main class="page" id="content">
+          <p class="intro">This app sits between Bitfocus Companion and YouTube Live. A Stream Deck press becomes one safe change to the broadcast, and the keys light up from the app's own copy of the broadcast's state. This manual covers running it, the dashboard, and wiring Companion.</p>
 <section id="overview">
-          <h2><span class="no">01</span> How it works</h2>
+          <h2>How it works</h2>
           <p class="lede">
             One broadcast target at a time, edited safely, mirrored into a cache
             that Companion can poll for free.
@@ -55,9 +74,7 @@
           <p>
             Nothing on air and nothing scheduled? The action fails cleanly with
             <code>NO_TARGET_FOUND</code> rather than creating a broadcast you
-            did not ask for. One exception: a channel old enough to still own
-            one of YouTube's pre-2020 default broadcasts falls back to that,
-            and the edit lands there instead of failing.
+            did not ask for.
           </p>
 
           <div class="callout tip">
@@ -100,11 +117,13 @@
         </section>
 
         <footer>
-          LAN-only. No auth. Keep it off the open internet.<br />
+          On an install without accounts, anyone who can reach this app's port can change the
+          broadcast: keep it on your own network.<br />
           Interactive API console at <code>/docs</code> · dashboard at
           <code>/</code>.
         </footer>
       </main>
+      </div>
     </div>
 
     <script src="./assets/nav.js"></script>

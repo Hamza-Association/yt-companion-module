@@ -133,7 +133,52 @@ describe("GET /api/dashboard/broadcasts", () => {
 
     const body = (await (await fetch(m.url)).json()) as { verdict: string };
     expect(fake.streamCalls.every((c) => c.maxResults === 50)).toBe(true);
-    expect(body.verdict).toContain("This channel has 7 ingestion keys");
+    expect(body.verdict).toContain("This channel has 7 stream keys");
+  });
+
+  it("says when its reads came back, on the server's clock", async () => {
+    // The dashboard compares this with the state's refresh time to tell whether a pushed air
+    // answer is newer than the listing, so both have to be server times stamped the same way:
+    // after the reads, as `lastRefreshedAt` is.
+    const fake: Fake = { calls: [], streamCalls: [], units: 0 };
+    const inner = fakeYt(fake, [], [{ id: "stream-A", snippet: { title: "OBS key" } }]);
+    const answeredAt: number[] = [];
+    type List = (params: unknown) => Promise<unknown>;
+    const slow =
+      (fn: List): List =>
+      async (params) => {
+        const result = await fn(params);
+        await new Promise((r) => setTimeout(r, 20));
+        answeredAt.push(Date.now());
+        return result;
+      };
+    const yt = {
+      liveBroadcasts: { list: slow(inner.liveBroadcasts.list as unknown as List) },
+      liveStreams: { list: slow(inner.liveStreams.list as unknown as List) },
+    } as unknown as youtube_v3.Youtube;
+    const m = await mount({
+      yt,
+      store: {
+        get: () => ({
+          preparedBroadcasts: [],
+          defaults: { defaultStreamBoundId: "stream-A" },
+          service: { apiEnabled: true },
+        }),
+      },
+      quota: { snapshot: () => ({ used: fake.units }) },
+    } as unknown as Partial<AppContext>);
+    close = m.close;
+
+    const before = Date.now();
+    const body = (await (await fetch(m.url)).json()) as { readAt: string };
+    const after = Date.now();
+
+    expect(body.readAt).toBe(new Date(Date.parse(body.readAt)).toISOString());
+    const readAt = Date.parse(body.readAt);
+    expect(answeredAt.length).toBeGreaterThan(0);
+    expect(readAt).toBeGreaterThanOrEqual(Math.max(...answeredAt));
+    expect(readAt).toBeGreaterThanOrEqual(before);
+    expect(readAt).toBeLessThanOrEqual(after);
   });
 
   it("spends nothing while the YouTube API is paused, however the call arrives", async () => {
@@ -377,6 +422,69 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
     expect(edited.videoUpdates[0].snippet?.categoryId).toBe("29");
     // The read, the refused write, the retry, then the video read and write: 1 + 1 + 1 + 1 + 50.
     expect(((await res.json()) as { quotaUnits: number }).quotaUnits).toBe(54);
+  });
+
+  it("retries without the category when YouTube refuses it by reason alone, even on a 403", async () => {
+    // The text names no category, and a 403 maps to an auth error. Only YouTube's documented
+    // reason says what was refused. Read after the write has mapped the error, it must still be
+    // there, or the title edit is lost with the category.
+    const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
+    const yt = editableYt(edited, {
+      id: "b1",
+      snippet: { title: "Sunday service" },
+      status: { privacyStatus: "public", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    });
+    (yt.liveBroadcasts as unknown as { update: (p: { requestBody?: unknown }) => Promise<unknown> }).update =
+      async (p) => {
+        const body = p.requestBody as youtube_v3.Schema$LiveBroadcast & { snippet?: { categoryId?: string } };
+        edited.updates.push(body);
+        if (body.snippet?.categoryId) {
+          throw Object.assign(new Error("Forbidden"), {
+            response: { status: 403, data: { error: { errors: [{ reason: "invalidCategoryId" }] } } },
+          });
+        }
+        return { data: body };
+      };
+    const m = await mount(ctxFor(yt));
+    close = m.close;
+
+    const res = await fetch(`${m.url}/b1`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Harvest service", category: "29" }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(edited.updates).toHaveLength(2);
+    expect(edited.updates[1].snippet?.title).toBe("Harvest service");
+    expect(edited.videoUpdates[0].snippet?.categoryId).toBe("29");
+  });
+
+  it("does not send back the category the broadcast reports on an edit that did not ask for one", async () => {
+    // The broadcast may report YouTube's default (24) while the video holds the real category.
+    // Echoed back on a title edit, that default could overwrite it. Omitted, it keeps its value.
+    const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
+    const yt = editableYt(edited, {
+      id: "b1",
+      snippet: { title: "Sunday service", categoryId: "24" } as youtube_v3.Schema$LiveBroadcastSnippet,
+      status: { privacyStatus: "unlisted", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    });
+    const m = await mount(ctxFor(yt));
+    close = m.close;
+
+    const res = await fetch(`${m.url}/b1`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Harvest service" }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(edited.updates).toHaveLength(1);
+    expect(edited.updates[0].snippet?.title).toBe("Harvest service");
+    expect(edited.updates[0].snippet).not.toHaveProperty("categoryId");
+    expect(edited.videoUpdates).toHaveLength(0);
   });
 
   it("says the title landed when only the category's video fallback fails", async () => {
@@ -642,11 +750,15 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
     expect(view.quotaUnits).toBe(2);
   });
 
-  it("reads the category off the broadcast when YouTube reports it there, saving the video read", async () => {
+  it("opens on the video's category even when the broadcast reports one of its own", async () => {
+    // A broadcast made before PRD-18 had its category set on the video; the broadcast resource
+    // may report YouTube's default (24) instead. The write path trusts the broadcast's field only
+    // once YouTube's answer confirms it, and this read follows the same rule: a form opened on 24
+    // would write 24 back on the next save.
     const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
     const yt = editableYt(edited, {
       id: "b1",
-      snippet: { title: "Sunday service", categoryId: "27" } as youtube_v3.Schema$LiveBroadcastSnippet,
+      snippet: { title: "Sunday service", categoryId: "24" } as youtube_v3.Schema$LiveBroadcastSnippet,
       status: { privacyStatus: "unlisted", lifeCycleStatus: "ready" },
       contentDetails: { boundStreamId: "s1" },
     });
@@ -654,7 +766,48 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
     close = m.close;
 
     const view = (await (await fetch(`${m.url}/b1/edit`)).json()) as BroadcastEditView;
+    expect(view.category).toBe("22");
+    expect(view.quotaUnits).toBe(2);
+  });
+
+  it("falls back to the broadcast's category when the video reports none", async () => {
+    const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
+    const yt = editableYt(edited, {
+      id: "b1",
+      snippet: { title: "Sunday service", categoryId: "27" } as youtube_v3.Schema$LiveBroadcastSnippet,
+      status: { privacyStatus: "unlisted", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    });
+    (yt.videos as unknown as { list: () => Promise<unknown> }).list = async () => ({ data: { items: [{ snippet: { title: "Sunday service" } }] } });
+    const m = await mount(ctxFor(yt));
+    close = m.close;
+
+    const view = (await (await fetch(`${m.url}/b1/edit`)).json()) as BroadcastEditView;
     expect(view.category).toBe("27");
-    expect(view.quotaUnits).toBe(1);
+    expect(view.categoryNote).toBeNull();
+  });
+
+  it("still opens when the video read fails, on the broadcast's category, saying it may be the default", async () => {
+    // The category is one field of a dozen. A failed second read must not keep the operator out
+    // of the title, the times and the flags with a 502.
+    const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
+    const yt = editableYt(edited, {
+      id: "b1",
+      snippet: { title: "Sunday service", categoryId: "24" } as youtube_v3.Schema$LiveBroadcastSnippet,
+      status: { privacyStatus: "unlisted", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    });
+    (yt.videos as unknown as { list: () => Promise<unknown> }).list = async () => {
+      throw Object.assign(new Error("Backend Error"), { response: { status: 503, data: { error: { errors: [{ reason: "backendError" }] } } } });
+    };
+    const m = await mount(ctxFor(yt));
+    close = m.close;
+
+    const res = await fetch(`${m.url}/b1/edit`);
+    expect(res.status).toBe(200);
+    const view = (await res.json()) as BroadcastEditView;
+    expect(view.title).toBe("Sunday service");
+    expect(view.category).toBe("24");
+    expect(view.categoryNote).toMatch(/YouTube's default/);
   });
 });

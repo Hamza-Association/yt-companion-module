@@ -63,6 +63,53 @@ describe("docs console pages render", () => {
     expect(doc.querySelector(".rail__bus.is-on")?.getAttribute("href")).toBe("./action.html");
   });
 
+  it("opens an endpoint from a real button that says whether it is open", () => {
+    const { doc } = render("docs/action.html");
+    const strip = /** @type {HTMLElement} */ (doc.getElementById("post-api-action-undo"));
+    const head = /** @type {HTMLButtonElement} */ (strip.querySelector("button.strip__head"));
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(doc.getElementById(String(head.getAttribute("aria-controls")))).not.toBeNull();
+    head.click();
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(strip.classList.contains("is-open")).toBe(true);
+    // Every form control has a label tied to it.
+    for (const input of strip.querySelectorAll("input, textarea, select")) {
+      expect(doc.querySelector(`label[for="${input.id}"]`)).not.toBeNull();
+    }
+  });
+
+  it("offers expectTargetId on every action that takes it, and expectUndoAt on undo", () => {
+    const { doc } = render("docs/action.html");
+    for (const id of ["preset", "update", "privacy", "undo"]) {
+      expect([id, Boolean(doc.querySelector(`#post-api-action-${id} [data-k="expectTargetId"]`))]).toEqual([id, true]);
+    }
+    expect(doc.querySelector('#post-api-action-undo [data-k="expectUndoAt"]')).not.toBeNull();
+  });
+
+  it("sends a JSON field as the value it spells, and refuses one that does not parse", async () => {
+    const { doc, window } = render("docs/action.html");
+    /** @type {{ url: string, body: unknown }[]} */
+    const sent = [];
+    // @ts-expect-error — a stand-in that records what the form sends.
+    window.fetch = async (url, init) => {
+      if (init && init.body) sent.push({ url: String(url), body: JSON.parse(String(init.body)) });
+      return { ok: true, status: 200, statusText: "OK", text: async () => "{}", json: async () => ({}) };
+    };
+    const strip = /** @type {HTMLElement} */ (doc.getElementById("post-api-action-preset"));
+    const field = (/** @type {string} */ k) => /** @type {HTMLInputElement} */ (strip.querySelector(`[data-k="${k}"]`));
+    field("presetId").value = "p1";
+    field("vars").value = "{bad";
+    /** @type {HTMLButtonElement} */ (strip.querySelector(".take")).click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(strip.querySelector(".monitor .status")?.textContent).toBe("Not sent");
+    field("vars").value = '{"lesson":"41"}';
+    /** @type {HTMLButtonElement} */ (strip.querySelector(".take")).click();
+    // It changes the broadcast, so it asks first.
+    /** @type {HTMLButtonElement} */ (strip.querySelector(".confirm__send")).click();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(sent.at(-1)?.body).toEqual({ presetId: "p1", vars: { lesson: "41" } });
+  });
+
   it("makes the index a router: one card per bus", () => {
     const { doc, errors } = render("docs/index.html");
     expect(errors).toEqual([]);

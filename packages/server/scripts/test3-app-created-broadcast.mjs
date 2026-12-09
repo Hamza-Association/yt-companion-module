@@ -3,7 +3,9 @@
  *
  * Rounds 1 and 2 proved a Studio-created broadcast, bound to the reusable key with auto-start on,
  * airs. A broadcast we insert ourselves has never been tested. This script is the measurement —
- * throwaway diagnostic, not product code. It touches no app code path.
+ * throwaway diagnostic, not product code. It touches no app code path and needs no build: the one
+ * rule it shares with the app, how a stream key is hinted at, is inlined below (`keyLabel`). It
+ * never prints a stream key.
  *
  * Two phases:
  *
@@ -87,6 +89,19 @@ async function whoami() {
   return c;
 }
 
+/**
+ * What to print in place of a stream key, never the key itself: it is a credential, and a terminal
+ * gets screenshotted and shared. The same rule as `keyHint()` in packages/shared/src/streamKey.ts —
+ * the last four characters as `…mnop`, nothing for a key under 12 characters, where four would be
+ * a real share of it — inlined so this script runs on a fresh checkout with no build.
+ */
+function keyLabel(streamKey) {
+  const key = (streamKey ?? "").trim();
+  if (!key) return "(no key)";
+  if (key.length < 12) return "(hidden — too short to hint at)";
+  return `…${key.slice(-4)}`;
+}
+
 async function cmdStreams() {
   await whoami();
   const res = await yt.liveStreams.list({ part: ["snippet", "cdn", "status"], mine: true, maxResults: 50 });
@@ -95,11 +110,11 @@ async function cmdStreams() {
   for (const s of items) {
     console.log(
       `  - id=${s.id}\n      title=${JSON.stringify(s.snippet?.title)}` +
-        `\n      streamName=${s.cdn?.ingestionInfo?.streamName}` +
+        `\n      key=${keyLabel(s.cdn?.ingestionInfo?.streamName)}` +
         `\n      isDefaultStream=${s.snippet?.isDefaultStream ?? "?"}  status=${s.status?.streamStatus}`,
     );
   }
-  console.log("\nPick the key OBS already holds (match streamName against OBS's stream key),");
+  console.log("\nPick the key OBS already holds (match the last four characters of OBS's stream key),");
   console.log("then: node scripts/test3-app-created-broadcast.mjs prepare --stream <id>");
 }
 

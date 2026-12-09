@@ -62,11 +62,11 @@ export function deleteConfirmation(subject: DeleteSubject): DeleteConfirmation {
     ? subject.privacyStatus === "private"
       ? `Its link stops working: ${subject.watchUrl}`
       : `Its link stops working for anyone who already has it: ${subject.watchUrl}`
-    : `This app did not create this broadcast, so it cannot say where its link has been. ` +
+    : `This app did not create it, so its link may have been shared. ` +
       `The link stops working: ${subject.watchUrl}`;
   return {
     question: `Delete “${subject.title}” from YouTube?`,
-    warning: `${shared} This cannot be undone — the broadcast is gone from the channel.`,
+    warning: `${shared} This can't be undone.`,
   };
 }
 

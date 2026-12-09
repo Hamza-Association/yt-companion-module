@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { changeSignature, resolveDisplayLabel, type DashboardState } from "./snapshot.js";
+import { airReadout, buildDashboardState, changeSignature, resolveDisplayLabel, undoReadout, type DashboardState } from "./snapshot.js";
 import type { JsonStore } from "../storage/jsonStore.js";
-import type { Preset, PreparedBroadcast, Store } from "../storage/schema.js";
+import {
+  cacheSchema,
+  type CacheState,
+  type Preset,
+  type PreparedBroadcast,
+  type Store,
+} from "../storage/schema.js";
+import type { StateCache } from "./stateCache.js";
+import type { ActionRunner } from "./actionRunner.js";
+import type { QuotaTracker } from "./quota.js";
+import type { FillRequests } from "./fillRequests.js";
 import { describeAir, describeTargetState, summarizePrepared, type AirSnapshot } from "@app/shared";
 
 /** Minimal JsonStore stand-in exposing just the presets `resolveDisplayLabel` reads. */
@@ -48,6 +58,7 @@ function state(over: Partial<DashboardState> = {}): DashboardState {
     fillRequest: null,
     targetConflict: null,
     air: null,
+    armed: false,
     ...over,
   };
 }
@@ -258,5 +269,290 @@ describe("changeSignature and the air readout (PRD-18)", () => {
     expect(changeSignature(state({ air: air({ state: "contested" }) }))).not.toBe(
       changeSignature(state({ air: air({ state: "contested", leftovers: [leftover] }) })),
     );
+  });
+
+  it("changes when the broadcast that will air is retitled, so the key shows the new title", () => {
+    expect(changeSignature(state({ air: air({ state: "will-air", id: "b1", title: "Tonight" }) }))).not.toBe(
+      changeSignature(state({ air: air({ state: "will-air", id: "b1", title: "Tonight — Sh. Saad" }) })),
+    );
+  });
+
+  it("changes when a leftover is retitled", () => {
+    const leftover = { id: "studio", title: "Last week", privacyStatus: "public", autoStart: true };
+    expect(changeSignature(state({ air: air({ state: "contested", leftovers: [leftover] }) }))).not.toBe(
+      changeSignature(state({ air: air({ state: "contested", leftovers: [{ ...leftover, title: "Tonight" }] }) })),
+    );
+  });
+});
+
+// PRD-18 review: the readout is the answer from the last refresh that reached YouTube. Through a
+// blip it is still the best answer there is, so it stays, with its age. Once failures persist it
+// is not a fact about now, and "Will air" must not be shown as if it were.
+describe("airReadout", () => {
+  const willAir: AirSnapshot = {
+    state: "will-air",
+    id: "b1",
+    title: "Tonight",
+    leftovers: [{ id: "studio", title: "Last week", privacyStatus: "private", autoStart: true }],
+  };
+  const AT = "2026-12-07T18:57:00.000Z";
+
+  it("passes the cached answer through, with when it was read", () => {
+    expect(airReadout(willAir, true, false, AT)).toMatchObject({
+      state: "will-air",
+      title: "Tonight",
+      label: "Will air",
+      refreshedAt: AT,
+    });
+  });
+
+  it("keeps a red nothing-will-air through a single failed refresh", () => {
+    const nothing: AirSnapshot = { state: "nothing", id: null, title: null, leftovers: [] };
+    expect(airReadout(nothing, true, false, AT)).toMatchObject({ state: "nothing", refreshedAt: AT });
+  });
+
+  it("says not known, with no leftovers, once failures persist", () => {
+    expect(airReadout(willAir, true, true, AT)).toMatchObject({
+      state: "unknown",
+      id: null,
+      title: null,
+      leftovers: null,
+      refreshedAt: AT,
+    });
+  });
+
+  it("shows nothing while the API switch is off, or before the first answer", () => {
+    expect(airReadout(willAir, false, false, AT)).toBeNull();
+    expect(airReadout(null, true, false, null)).toBeNull();
+  });
+});
+
+describe("undoReadout", () => {
+  const point = (targetId?: string) => ({
+    payload: { title: "Jumu'ah Khutbah", privacyStatus: "public" as const },
+    label: "Jumu'ah Khutbah",
+    capturedAt: "2026-12-05T12:30:00.000Z",
+    ...(targetId !== undefined ? { targetId } : {}),
+  });
+  const on = (broadcastId: string | null) => ({
+    broadcastId,
+    title: null,
+    privacyStatus: null,
+    isLive: false,
+    noTarget: broadcastId === null,
+  });
+
+  it("offers Undo while the point belongs to the current target", () => {
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on("bc1") })).toEqual({
+      label: "Jumu'ah Khutbah",
+      capturedAt: "2026-12-05T12:30:00.000Z",
+      // The dashboard's addition: the privacy this Undo would write, for its confirmation.
+      privacy: "public",
+    });
+  });
+
+  it("hides Undo once another broadcast is the target, so no key offers a refused undo", () => {
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on("bc2") })).toBeNull();
+  });
+
+  it("hides Undo when nothing is the target", () => {
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on(null) })).toBeNull();
+  });
+
+  it("hides Undo for a point saved before points named their broadcast", () => {
+    expect(undoReadout({ undoSnapshot: point(), status: on("bc1") })).toBeNull();
+  });
+
+  it("hides Undo when there is no point at all", () => {
+    expect(undoReadout({ undoSnapshot: null, status: on("bc1") })).toBeNull();
+  });
+});
+
+// Spec 5.6, trigger 3: "Nothing will air" turns urgent when a title is waiting to land. The latch
+// lived only inside the server, so it is pushed, and read with the poll loop's own predicate, so
+// the dashboard's "armed" and the server's fast probing can never disagree.
+describe("buildDashboardState and the armed latch (spec 5.6)", () => {
+  const cacheWith = (over: Partial<CacheState> = {}): CacheState =>
+    cacheSchema.parse({ status: { title: null, privacyStatus: null, isLive: false }, ...over });
+  const build = (cache: CacheState, apiEnabled = true) =>
+    buildDashboardState(
+      {
+        get: () =>
+          ({
+            presets: [],
+            service: { apiEnabled },
+            targetPin: null,
+            liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
+            preparedBroadcasts: [],
+          }) as unknown as Store,
+      } as JsonStore,
+      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false } as unknown as StateCache,
+      { isBusy: () => false } as unknown as ActionRunner,
+      {
+        snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }),
+      } as unknown as QuotaTracker,
+      { pending: () => null } as unknown as FillRequests,
+    );
+  const latch = (capturedAt: string) => ({
+    payload: { title: "Tonight" },
+    targetId: "bc1",
+    capturedAt,
+  });
+  const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+
+  it("is not armed with no latch", () => {
+    expect(build(cacheWith()).armed).toBe(false);
+  });
+
+  it("is armed while a title applied in the last 30 minutes is waiting to land", () => {
+    expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(5)) })).armed).toBe(true);
+  });
+
+  it("stays armed past the fast-probe window, while the latch can still replay (review item 14)", () => {
+    // The fast probing stops at 30 minutes, but the latch does not: it replays onto the broadcast
+    // that airs for six hours. "A title is waiting to land" is true for all of that.
+    expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(31)) })).armed).toBe(true);
+    expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(5 * 60)) })).armed).toBe(true);
+  });
+
+  it("is not armed once the latch is too old to replay", () => {
+    expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(6 * 60 + 1)) })).armed).toBe(false);
+  });
+
+  it("is not armed while the API switch is off", () => {
+    expect(build(cacheWith({ pendingMetadata: latch(minutesAgo(1)) }), false).armed).toBe(false);
+  });
+
+  it("is not armed once something is on air", () => {
+    const onAir = cacheWith({
+      pendingMetadata: latch(minutesAgo(1)),
+      status: { broadcastId: "bc1", title: "T", privacyStatus: "public", isLive: true, noTarget: false },
+    });
+    expect(build(onAir).armed).toBe(false);
+  });
+
+  it("pushes when the latch arms or disarms", () => {
+    expect(changeSignature(state({ armed: true }))).not.toBe(changeSignature(state({ armed: false })));
+  });
+});
+
+/**
+ * Review item 4. Undo puts privacy back with everything else, so on a broadcast that is private
+ * now, undoing can make it public. The dashboard has to be able to say so before the press — the
+ * undo readout carries the privacy the undo point will write, whatever the current one is, and
+ * null only when the point never captured one. It does not compare with the cached privacy: the
+ * cache can be stale, and a readout that is null for "the same as now" and for "none captured"
+ * cannot tell the dashboard which (second review of #85).
+ */
+describe("buildDashboardState and what undo would restore", () => {
+  const build = (cache: CacheState) =>
+    buildDashboardState(
+      {
+        get: () =>
+          ({
+            presets: [],
+            service: { apiEnabled: true },
+            targetPin: null,
+            liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
+            preparedBroadcasts: [],
+          }) as unknown as Store,
+      } as JsonStore,
+      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false } as unknown as StateCache,
+      { isBusy: () => false } as unknown as ActionRunner,
+      {
+        snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }),
+      } as unknown as QuotaTracker,
+      { pending: () => null } as unknown as FillRequests,
+    );
+  const withUndo = (
+    current: "public" | "unlisted" | "private" | null,
+    payload: Record<string, string>,
+  ): CacheState =>
+    cacheSchema.parse({
+      status: { broadcastId: "bc1", title: "Now", privacyStatus: current, isLive: true },
+      undoSnapshot: {
+        payload: { title: "Before", ...payload },
+        label: "Before",
+        capturedAt: "2026-12-07T10:00:00.000Z",
+        targetId: "bc1",
+      },
+    });
+
+  it("names the privacy the undo point will write when it differs from the current one", () => {
+    expect(build(withUndo("private", { privacyStatus: "public" })).undo).toEqual({
+      label: "Before",
+      capturedAt: "2026-12-07T10:00:00.000Z",
+      privacy: "public",
+    });
+  });
+
+  it("names it too when it equals the cached current privacy, which may be stale", () => {
+    expect(build(withUndo("public", { privacyStatus: "public" })).undo?.privacy).toBe("public");
+    expect(build(withUndo("private", { privacyStatus: "private" })).undo?.privacy).toBe("private");
+  });
+
+  it("is null only when the undo point captured no privacy", () => {
+    expect(build(withUndo("private", {})).undo?.privacy).toBeNull();
+    expect(build(withUndo(null, {})).undo?.privacy).toBeNull();
+  });
+
+  it("follows the category-carrying undo point (#79) without being thrown by it", () => {
+    const cache = withUndo("unlisted", { privacyStatus: "private", category: "27" });
+    expect(build(cache).undo?.privacy).toBe("private");
+  });
+
+  it("names the privacy when the current one is not known", () => {
+    expect(build(withUndo(null, { privacyStatus: "public" })).undo?.privacy).toBe("public");
+  });
+
+  it("no longer carries the old restoresPrivacy field", () => {
+    expect(build(withUndo("private", { privacyStatus: "public" })).undo).not.toHaveProperty(
+      "restoresPrivacy",
+    );
+  });
+
+  it("stays null as a whole when there is nothing to undo", () => {
+    const cache = cacheSchema.parse({ status: { title: null, privacyStatus: null, isLive: false } });
+    expect(build(cache).undo).toBeNull();
+  });
+});
+
+describe("undoReadout", () => {
+  const point = (targetId?: string) => ({
+    payload: { title: "Jumu'ah Khutbah", privacyStatus: "public" as const },
+    label: "Jumu'ah Khutbah",
+    capturedAt: "2026-12-05T12:30:00.000Z",
+    ...(targetId !== undefined ? { targetId } : {}),
+  });
+  const on = (broadcastId: string | null) => ({
+    broadcastId,
+    title: null,
+    privacyStatus: null,
+    isLive: false,
+    noTarget: broadcastId === null,
+  });
+
+  it("offers Undo while the point belongs to the current target", () => {
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on("bc1") })).toEqual({
+      label: "Jumu'ah Khutbah",
+      capturedAt: "2026-12-05T12:30:00.000Z",
+      privacy: "public",
+    });
+  });
+
+  it("hides Undo once another broadcast is the target, so no key offers a refused undo", () => {
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on("bc2") })).toBeNull();
+  });
+
+  it("hides Undo when nothing is the target", () => {
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on(null) })).toBeNull();
+  });
+
+  it("hides Undo for a point saved before points named their broadcast", () => {
+    expect(undoReadout({ undoSnapshot: point(), status: on("bc1") })).toBeNull();
+  });
+
+  it("hides Undo when there is no point at all", () => {
+    expect(undoReadout({ undoSnapshot: null, status: on("bc1") })).toBeNull();
   });
 });

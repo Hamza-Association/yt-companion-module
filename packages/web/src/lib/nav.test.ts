@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { NAV_PAGES } from "./nav.js";
-import { router } from "../routes.js";
+import { router } from "../app/routes.js";
 
 /**
  * One list feeds the navbar and one array feeds the router, and the pairing is the whole point

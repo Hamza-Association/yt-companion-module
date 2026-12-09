@@ -22,6 +22,7 @@ import {
 	mapVariables,
 	nextApiEnabled,
 	nothingWillAir,
+	plainVariables,
 	offAirRefusal,
 	prepareBody,
 	presetButtons,
@@ -143,6 +144,16 @@ class YtMiddlewareInstance extends InstanceBase {
 	authError = undefined
 	/** @type {string} the last prepare-and-go answer (PRD-18): ''/working/ready/refused/failed */
 	goState = ''
+
+	/**
+	 * Every variable this module sets passes through here, so the server's bidi isolates come out
+	 * of its sentences (`plainVariables`: the message variables only, never a title). One override
+	 * rather than a call at each of the dozen sites, so a new message path cannot forget it.
+	 * @param {import('@companion-module/base').CompanionVariableValues} values
+	 */
+	setVariableValues(values) {
+		super.setVariableValues(plainVariables(values))
+	}
 
 	/** @param {ModuleConfig} config */
 	async init(config) {

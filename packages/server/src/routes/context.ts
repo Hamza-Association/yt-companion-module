@@ -24,4 +24,6 @@ export interface AppContext {
   /** What a person did, on disk, kept for months (issue 050). Not the activity feed — see logger. */
   audit: AuditLog;
   regionCode: string;
+  /** `PUBLIC_ORIGIN` on a hosted install; absent on desktop and LAN installs (spec 7.1). */
+  publicOrigin?: string;
 }

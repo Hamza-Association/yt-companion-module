@@ -54,7 +54,7 @@ export function describeUpdate(
     const pct = typeof update.percent === "number" ? ` (${update.percent}%)` : "";
     return {
       title: `Update ${formatVersion(update.version)} downloading`,
-      note: `Downloading in the background${pct}. Nothing restarts until you say so.`,
+      note: `Downloading${pct}. Nothing restarts until you say so.`,
       installable: false,
       retryable: false,
     };
@@ -62,7 +62,7 @@ export function describeUpdate(
   if (update.status === "downloaded") {
     return {
       title: `Update ${formatVersion(update.version)} ready to install`,
-      note: "Installing restarts the app — Companion drops for a few seconds. Do this off air.",
+      note: "Installing restarts the app, and Companion disconnects for a few seconds. Do it off air.",
       installable: true,
       retryable: false,
     };
@@ -70,7 +70,7 @@ export function describeUpdate(
   if (update.status === "error" && update.version) {
     return {
       title: `Update ${formatVersion(update.version)} couldn't download`,
-      note: "The download failed — you're still on the current version. Retry when you're ready.",
+      note: "The download failed. You're still on the current version.",
       installable: false,
       retryable: true,
     };
@@ -80,6 +80,34 @@ export function describeUpdate(
 
 function formatVersion(version: string | undefined): string {
   return version ? `v${version.replace(/^v/, "")}` : "";
+}
+
+/** "v2.1.0 · 2026-12-01", or just the version when the date is not known (spec 4.17). */
+export function versionStamp(version: string | undefined, date?: string | null): string {
+  const v = formatVersion(version);
+  return date ? `${v} · ${date}` : v;
+}
+
+/** Plain-text feed notes, split into paragraphs at blank lines (spec 4.17). */
+export function noteParagraphs(text: string | null | undefined): string[] {
+  if (!text) return [];
+  return text
+    .split(/\r?\n\s*\r?\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+}
+
+/** What "Check for updates" reports when the check settles (spec 4.17). */
+export function checkOutcome(result: { update: UpdateState; checked: boolean }): { message: string; ok: boolean } {
+  if (!result.checked) return { message: "A check is already running", ok: true };
+  const { update } = result;
+  if ((update.status === "downloading" || update.status === "downloaded") && update.version) {
+    return { message: `Update ${formatVersion(update.version)} found — downloading in the background`, ok: true };
+  }
+  if (update.status === "error") {
+    return { message: "Couldn't check for updates. Try again later.", ok: false };
+  }
+  return { message: "You're up to date", ok: true };
 }
 
 /**

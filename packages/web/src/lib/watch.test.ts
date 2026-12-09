@@ -34,8 +34,19 @@ describe("describeWatch (issue 065)", () => {
   it("routes a private broadcast to Studio instead of embedding it", () => {
     expect(describeWatch(status({ privacyStatus: "private" }))).toMatchObject({
       kind: "studio",
-      studioUrl: "https://studio.youtube.com/video/bc1/livestreaming",
+      studioUrl: "https://studio.youtube.com/",
     });
+  });
+
+  // Google does not document what studio.youtube.com/video/<id>/livestreaming opens, and the
+  // Stream tab creates a public broadcast on the key (PR #83). Until that page is checked on a
+  // test channel, the link is Studio's home and the sentence names Content, Live, as #83's rule
+  // asks of any copy that sends the operator into Studio.
+  it.each(["private", null])("never links a broadcast's own Studio page, and names Content (privacy %s)", (privacyStatus) => {
+    const watch = describeWatch(status({ privacyStatus }));
+    if (watch.kind !== "studio") throw new Error("expected the Studio branch");
+    expect(watch.studioUrl).not.toMatch(/livestreaming|\/video\//);
+    expect(watch.why).toMatch(/under Content/);
   });
 
   // Same treatment as private, and for the same reason: an embed built on a guess is the one

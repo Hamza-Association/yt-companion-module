@@ -137,8 +137,12 @@ changes when another action fails, so the last failure stays visible.
   made, and will the encoder reach it? The dropdown picks the state that lights: *Prepared and
   bound*, *Prepared, not bound*, *Nothing prepared*. The middle one is the one worth a key —
   the broadcast exists and its link works, but no ingestion key is bound, so nothing arrives.
-  Bind it in YouTube Studio or delete it and prepare again; do **not** prepare a second one on
-  top, that puts two links in the world.
+  Attach its key with Edit on the Broadcasts page, or in YouTube Studio if YouTube refused the
+  bind or the app is riding along (Live Control Room, Manage tab, then the broadcast). Opening
+  Studio's Stream tab creates a public broadcast on the encoder's key; delete it afterwards, on
+  the Broadcasts page or in YouTube Studio under Content. Or delete the broadcast on the
+  Broadcasts page and prepare again; do **not** prepare a second one on top, that puts two links
+  in the world.
 - **Target is a guess (off air)** — true when nothing is on air and nothing is pinned, so the next
   press lands on whichever upcoming broadcast the app ranked highest. This is **not** *Target
   conflict*: a conflict fires only when the app can see evidence its aim is wrong (two broadcasts
@@ -188,11 +192,33 @@ will not let this channel create broadcasts — the refusal lands on `last_error
 words rather than the press quietly doing nothing.
 
 **Prepare and go** — makes sure the show will air, without opening Studio. It reuses a broadcast
-this app already prepared that is on OBS's key with auto-start on; only when there is none does it
-create one from the chosen preset (start `now` by default) and attach it to the key. Pressing
-twice never makes two. It **refuses**, and `go_state` reads `refused`, when something public that
-neither the button nor its preset chose could air: a public Studio leftover on the key, or a
-broadcast that would be created public with no privacy chosen. It **never starts OBS** itself.
+this app already prepared that is on OBS's key with auto-start on and starts within 3 hours (or
+started up to 12 hours ago, for a late show). One it made for another show is **set aside**: its
+start is more than 3 hours ahead (like Sunday's, made early for its link) or more than 12 hours
+past (one that never aired). Its auto-start is turned off, so tonight's show cannot air on it, and
+nothing else changes (not its privacy, title, time or link). `go_message` names it. A key with a
+*Start time* (19:30, say) pressed again reuses the broadcast it made for that start. **Otherwise,
+press within 3 hours of a show's start:** an earlier press sets that show's own broadcast aside too
+and makes a new one, so the link you shared for it stops working. When the press would make a new
+broadcast and YouTube will not let one be set aside, it refuses before making or changing a
+broadcast (it may still tidy away this app's own old leftovers); when it reuses or wakes one, it
+reads `failed` instead. If setting aside fails after tonight's was made,
+`go_state` reads `failed`, tonight's is kept with its auto-start off, and nothing airs until you
+fix it and press again. One of its own on the key with
+auto-start off is used too when the press is within 3 hours of its start, and, if the button names
+a preset, was made from that preset: auto-start is turned back on, and the link stays the same.
+Only when there is none does it create one from the chosen preset
+(start `now` by default) and attach it to the key. Pressing
+twice never makes two, and a press with different options while one is running waits for it and
+then gets its own answer. It **refuses**, and `go_state` reads `refused`, when something public
+that neither the button nor its preset chose could air: a public broadcast on the key that this
+app is not using (a Studio leftover, or one the app retired), or a broadcast that would be
+created public with no privacy chosen. It also refuses when two broadcasts this app prepared are
+both on the key with auto-start on and both start within 3 hours, because YouTube, not this app,
+picks which one airs. The refusal names both with their start
+times; choose the one to air, and on the Broadcasts page untick *Start when the encoder starts* on
+the other. Its link stays the same, and a press within 3 hours of its start turns auto-start back
+on. It **never starts OBS** itself.
 
 ### Going live from one key
 
@@ -219,6 +245,17 @@ this session first, then still-to-start over past-due, then encoder-bound over a
 soonest scheduled — and writes to the winner. That may not be the one you start, and from the deck
 the two presses look identical. The **Broadcasts page** on the dashboard shows the same evidence
 and is where the guess is settled: pin the right broadcast and `target_state` reads `pinned`.
+
+**Making a broadcast public off air needs a chosen broadcast.** A public preset, *Privacy set*
+public, a *Privacy toggle* from private, an *Update* that sets public, or an *Undo* that would put
+public back: off air, these go ahead only on the broadcast pinned on the Broadcasts page or the one
+this app prepared (Schedule, or *Prepare and go*). On a guess the whole press is refused, nothing is
+written (not even the title), and `$(ytmeta:last_error)` reads `PUBLIC_NEEDS_NAMED_TARGET: Not made
+public: nothing is on air and no broadcast is chosen. Choose one on Broadcasts, or go live first.`
+On air they work as before, so starting unlisted and pressing public once live still works. When the
+app is riding along (broadcasts made in Studio), it prepares none, so off air only a pin counts.
+Presses that make nothing public are unchanged, and so is a broadcast that is already public:
+a title fix, its Undo or a public preset on it still go ahead.
 
 *Apply preset*, *Update live metadata*, *Privacy toggle* and *Privacy set* each take an **Only when
 on air** option, off by default. With it on, a press while nothing is airing sends nothing at all:

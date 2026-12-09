@@ -3,32 +3,51 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>Companion module · Operator Manual</title>
+    <script src="../theme/shell.js"></script>
+    <link rel="stylesheet" href="../theme/tokens.css" />
+    <link rel="stylesheet" href="../theme/shell.css" />
     <link rel="stylesheet" href="./assets/guide.css" />
   </head>
   <body>
-    <header class="top">
-      <div class="wrap">
-        <div>
-          <div class="tally">
-            <span class="led"></span> On Air · Operator Manual
-          </div>
-          <p class="kicker">YouTube Live Middleware · v2</p>
-          <h1>Patching it into<br />Bitfocus Companion.</h1>
-          <p>
-            Install the module, drag the presets onto a page, and read the state the keys light up with — every action, feedback and variable the module exposes.
-          </p>
+    <a class="skip" href="#content">Skip to content</a>
+    <div class="shell">
+      <aside class="sidebar" id="sidebar" aria-label="Operator manual">
+        <div class="sidebar__head">
+          <a class="brand" href="./index.html">
+            <span class="brand__mark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg></span>
+            <span class="brand__text">
+              <span class="brand__name">Broadcast Control</span>
+              <span class="brand__sub">Operator manual</span>
+            </span>
+          </a>
         </div>
-      </div>
-    </header>
+        <!-- Rendered by assets/nav.js from the shared page manifest. -->
+        <nav class="toc" aria-label="Contents"></nav>
+        <div class="side-group side-group--end">
+          <p class="side-label">This app</p>
+          <ul class="side-list">
+            <li><a class="side-link side-link--sm" href="/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg><span>Dashboard</span></a></li>
+            <li><a class="side-link side-link--sm" href="/docs/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg><span>API console</span></a></li>
+          </ul>
+        </div>
+      </aside>
+      <div class="sidebar-scrim" aria-hidden="true"></div>
+      <div class="inset">
+        <header class="bar">
+          <button type="button" class="btn btn--ghost btn--icon btn--sm" data-sidebar-toggle aria-controls="sidebar" aria-label="Contents"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+          <span class="bar__sep" aria-hidden="true"></span>
+          <h1 class="bar__title">Companion module</h1>
+          <div class="bar__end menu-anchor">
+            <button type="button" class="btn btn--ghost btn--icon" data-theme-toggle aria-label="Appearance"><span class="only-light"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span><span class="only-dark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span></button>
+          </div>
+        </header>
 
-    <div class="wrap">
-      <!-- Rendered by assets/nav.js from the shared page manifest. -->
-      <nav class="toc" aria-label="Contents"></nav>
-
-      <main>
+        <main class="page" id="content">
+          <p class="intro">Install the module, drag its presets onto a page, and read the state the keys show: every action, feedback and variable it has.</p>
 <section id="companion-conn">
-          <h2><span class="no">10</span> Companion · install &amp; connect</h2>
+          <h2>Companion · install &amp; connect</h2>
           <p class="lede">
             This repo ships a <strong>dedicated Companion module</strong>
             (<code>companion-module/</code>). It holds a live WebSocket to the
@@ -90,6 +109,22 @@
             connection, and the same control turns it back off if a machine
             turns out to have been missed.
           </p>
+          <p>
+            Separately, the app refuses changes that come from
+            <strong>another website</strong> open in a browser on the network
+            (<strong>cross-site protection</strong>, on by default). Companion
+            is not a website, so that check does not apply to it, with or
+            without a key. One rule applies to every caller: a request body
+            must be sent as JSON, which the module always does. If a
+            key or a custom integration that used to work now answers
+            <code>403</code> with "this request came from another website", or
+            <code>415</code> asking for a JSON body, an admin can see what was
+            refused and turn the protection off under
+            <strong>Settings &rarr; Cross-site protection</strong>. It takes
+            effect at once, and the same control turns it back on. If the
+            dashboard itself is refused, the switch cannot be pressed: start
+            the server with <code>CROSS_SITE_GUARD=off</code> instead.
+          </p>
           <div class="callout tip">
             <p>
               Watch the status pill: it goes <strong>Connecting → OK</strong>
@@ -113,7 +148,7 @@
         </section>
 
 <section id="companion-presets">
-          <h2><span class="no">11</span> Companion · presets (drag-drop)</h2>
+          <h2>Companion · presets (drag-drop)</h2>
           <p class="lede">
             The module publishes ready-made buttons in Companion's
             <strong>Presets</strong> tab — the answer to "I want a key that
@@ -214,7 +249,7 @@
         </section>
 
 <section id="companion-actions">
-          <h2><span class="no">12</span> Companion · every action, with suggested usage</h2>
+          <h2>Companion · every action, with suggested usage</h2>
           <p class="lede">
             All actions POST to the middleware's <code>/api/action/*</code> bus;
             state comes back over the WebSocket, so you never add a manual
@@ -238,8 +273,9 @@
                     tab. For a preset with placeholders, pass a JSON object like
                     <code>{"lesson":"41"}</code>; pull the value from a Companion
                     variable if you have one. No value and no fallback? Use the
-                    redirect/fill flow (§14) so the operator types it in a
-                    browser first.
+                    redirect/fill flow (<a href="./fill-flow.html">Redirect / fill flow</a>) so the operator types it in a
+                    browser first. A public preset off air: see
+                    <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
                 <tr>
@@ -250,7 +286,7 @@
                     fill page instead of prompting on the key (Companion can't):
                     any open dashboard pops the fill dialog, and with ntfy
                     configured the phone gets a tap-to-open notification. See
-                    §14.
+                    <a href="./fill-flow.html">Redirect / fill flow</a>.
                   </td>
                 </tr>
                 <tr>
@@ -270,7 +306,8 @@
                   <td>
                     A one-key "go public / go private" panic switch. Pair it with
                     the <em>Privacy toggle</em> preset so the key label always
-                    shows the current state.
+                    shows the current state. Toggling to public off air: see
+                    <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
                 <tr>
@@ -278,16 +315,23 @@
                   <td><code>Status</code> (public / unlisted / private)</td>
                   <td>
                     Three explicit keys when you want a dedicated public /
-                    unlisted / private button rather than a toggle.
+                    unlisted / private button rather than a toggle. Public off
+                    air: see <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
                 <tr>
                   <td><strong>Undo last change</strong></td>
                   <td>—</td>
                   <td>
-                    Reverts the last metadata change.
+                    Reverts the last metadata change — title, description,
+                    privacy, and the category when that change set a new one —
+                    on the broadcast it was made to, never on another one. Once
+                    a different broadcast is the target (the show ended, say),
+                    it refuses and changes nothing.
                     <code>$(ytmeta:undo_label)</code> on the key tells the
-                    operator what "undo" will revert before they press it.
+                    operator what "undo" will revert before they press it, and
+                    goes blank while there is nothing it would do. An Undo that
+                    would put public back, off air: see <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
                 <tr>
@@ -330,6 +374,37 @@
                   </td>
                 </tr>
                 <tr>
+                  <td><strong>Prepare and go</strong></td>
+                  <td>
+                    <code>Preset</code>, <code>Start time</code>, <code>Privacy</code>,
+                    <code>Ingestion key OBS pushes to</code>
+                  </td>
+                  <td>
+                    Makes sure tonight's show will air, then says on
+                    <code>$(ytmeta:go_state)</code> whether OBS may start. It uses the
+                    broadcast this app already prepared on the key, or makes one from the
+                    preset. A broadcast this app made for another show is
+                    <strong>set aside</strong>: its start is more than 3 hours ahead (like
+                    Sunday's, made early for its link) or more than 12 hours past (one that
+                    never aired). Its auto-start is turned off, so tonight's show cannot air
+                    on it. Its privacy, title, time and link stay the same, and
+                    <code>$(ytmeta:go_message)</code> names it, with its start in UTC. Its
+                    own press, within 3 hours of its start, turns auto-start back on.
+                    A key with a <code>Start time</code> (19:30, say) pressed again reuses
+                    the broadcast it made for that start.
+                    <strong>Otherwise, press within 3 hours of a show's start.</strong> An
+                    earlier press sets that show's own broadcast aside too and makes a new
+                    one, so the link you shared for it stops working. If YouTube will not
+                    let a broadcast be set aside, a press that would make a new one refuses
+                    before making or changing a broadcast (it may still tidy away this
+                    app's own old leftovers), and a press that reuses or wakes one fails. If
+                    setting aside fails after tonight's was made, the answer is
+                    <code>failed</code>, tonight's is kept with its auto-start off, and
+                    nothing airs until you fix it and press again. It never starts OBS
+                    itself.
+                  </td>
+                </tr>
+                <tr>
                   <td><strong>API master switch (kill switch): set / toggle</strong></td>
                   <td><em>set:</em> <code>API</code> (enabled / disabled); <em>toggle:</em> —</td>
                   <td>
@@ -348,7 +423,7 @@
             <p>
               <strong>A key can't open a browser</strong> — Companion has no
               "Open URL" action. Filling a template-var preset goes through the
-              <strong>Request fill</strong> action instead (see §14); opening the
+              <strong>Request fill</strong> action instead (see <a href="./fill-flow.html">Redirect / fill flow</a>); opening the
               dashboard itself is a bookmark on the device in your hands. A
               rejected action (token required, empty title, etc.) is logged in
               Companion's <strong>Log</strong> tab as a
@@ -356,10 +431,32 @@
               key.
             </p>
           </div>
+
+          <h3 id="public-off-air">Off air, public needs a chosen broadcast</h3>
+          <p>
+            Off air, a key lands on the app's guess among the upcoming
+            broadcasts. So a key that would make a broadcast public (a public
+            preset, <em>Privacy: set</em> public, the toggle from private, an
+            <em>Update</em> that sets public, or an Undo that puts public back)
+            only works off air on a broadcast you chose: the one pinned on the
+            Broadcasts page, or the one this app prepared (Schedule, or
+            <em>Prepare and go</em>). On a guess the whole press is refused and
+            nothing changes, not even the title. <code>$(ytmeta:last_error)</code>
+            then reads <code>PUBLIC_NEEDS_NAMED_TARGET: Not made public: nothing
+            is on air and no broadcast is chosen. Choose one on Broadcasts, or
+            go live first.</code>
+          </p>
+          <p>
+            On air nothing changes: start unlisted or private, go live, then
+            press public. Keys that make nothing public work as before, and so
+            does any key on a broadcast that is already public. When the
+            app rides along with broadcasts made in Studio it prepares none, so
+            off air only a pin counts.
+          </p>
         </section>
 
 <section id="companion-feedback">
-          <h2><span class="no">13</span> Companion · state on the keys</h2>
+          <h2>Companion · state on the keys</h2>
           <p class="lede">
             The module exposes state two ways: <strong>variables</strong> you
             bind to key text, and <strong>feedbacks</strong> that recolor a key
@@ -382,7 +479,7 @@
                 <tr><td><code>health</code> · <code>health_message</code></td><td><code>ok</code> / <code>degraded</code> / <code>offline</code> / <code>auth_error</code> + detail.</td></tr>
                 <tr><td><code>api_enabled</code></td><td><code>false</code> when the middleware kill-switch is off.</td></tr>
                 <tr><td><code>quota_used</code> · <code>quota_limit</code> · <code>quota_remaining</code></td><td>YouTube quota counters.</td></tr>
-                <tr><td><code>undo_label</code></td><td>What <strong>Undo</strong> would revert.</td></tr>
+                <tr><td><code>undo_label</code></td><td>What <strong>Undo</strong> would revert. Blank when there is nothing to undo on the current target.</td></tr>
                 <tr><td><code>dashboard_url</code></td><td>The configured base URL — handy for bookmarks and custom integrations.</td></tr>
               </tbody>
             </table>
@@ -459,11 +556,13 @@
         </section>
 
         <footer>
-          LAN-only. No auth. Keep it off the open internet.<br />
+          On an install without accounts, anyone who can reach this app's port can change the
+          broadcast: keep it on your own network.<br />
           Interactive API console at <code>/docs</code> · dashboard at
           <code>/</code>.
         </footer>
       </main>
+      </div>
     </div>
 
     <script src="./assets/nav.js"></script>

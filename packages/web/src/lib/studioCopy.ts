@@ -1,0 +1,62 @@
+import { STREAM_TAB_WARNING_RIDING, type LiveEligibility } from "@app/shared";
+
+/**
+ * The dashboard's own copy about YouTube Studio, under PR #83's rule: opening Studio's Stream tab
+ * creates a public, auto-start broadcast on the key (PRD-18, Test 4 round 2). So anything this
+ * app can do itself (delete, Edit to attach a key or set the privacy) points at the Broadcasts
+ * page, and copy that does send the operator to Studio names a page that is not the Stream tab
+ * (Content) or carries the warning. The server and shared copy follow the same rule, guarded by
+ * #83's `studioGuard.test.ts`; this file's guard is `studioCopy.test.ts`.
+ *
+ * Every Studio sentence here is riding-mode copy, and riding mode can refuse this app's edits and
+ * deletes too (`changesRefused`). So the cleanup it names is Studio's Content page, which deletes
+ * a video or makes it private without the Stream tab — #83's riding wording, word for word.
+ */
+
+/** #83's riding warning, from the shared glossary so the two cannot drift. */
+export const STREAM_TAB_WARNING = STREAM_TAB_WARNING_RIDING;
+
+/**
+ * Where in Studio to make a broadcast when this app may not: Manage → Schedule stream, never the
+ * Stream tab, with the warning in the same breath.
+ */
+export const SCHEDULE_IN_STUDIO = `Schedule it in YouTube Studio (Live Control Room, Manage tab, Schedule stream) with the privacy you want. ${STREAM_TAB_WARNING}`;
+
+/**
+ * Whether YouTube refuses this app's Edit and Delete as well as creating broadcasts. YouTube's live
+ * errors page lists `insufficientLivePermissions` and `liveStreamingNotEnabled` on
+ * liveBroadcasts.insert, .update and .delete, but `livePermissionBlocked` on insert alone. A riding
+ * channel with no reason recorded, or one this app does not know, is locked too: offering Delete
+ * only for YouTube to refuse it is the worse mistake.
+ */
+export function changesRefused(eligibility: LiveEligibility): boolean {
+  return eligibility.mode === "riding" && eligibility.reason !== "livePermissionBlocked";
+}
+
+/** Beside a locked Edit or Delete: why, and where it can be done instead. */
+export const CHANGES_REFUSED_REASON =
+  "YouTube won't let this app change or delete broadcasts here. Make it private or delete it in YouTube Studio under Content.";
+
+/** The Broadcasts page while YouTube refuses this channel's edits and deletes. */
+export const CHANGES_REFUSED_NOTE =
+  "YouTube won't let this app edit or delete broadcasts, so Edit and Delete are off. To remove one, make it private or delete it in YouTube Studio under Content.";
+
+/** The Broadcasts page while riding for a reason that still allows edits and deletes. */
+export const RIDING_CAN_CHANGE =
+  "YouTube won't let this channel create broadcasts, but this app can still edit and delete them.";
+
+/** Spec 4.2, reworded to point at this app's own Delete and Edit where YouTube allows them. Under "Why?" on a leftover row. */
+export function leftoverExplanation(refused: boolean): string {
+  const what =
+    "On the key OBS uses, but this app did not make it. Usually Studio's Stream tab made it. If it starts on its own, it can air instead of yours.";
+  return refused
+    ? `${what} If it's not tonight's show, make it private or delete it in YouTube Studio under Content.`
+    : `${what} If it's not tonight's show, delete it on the Broadcasts page. If it is, use Edit to set its title and privacy.`;
+}
+
+/** Under a target conflict whose remedy is a delete, while YouTube refuses this app's deletes. */
+export const STRAYS_IN_STUDIO =
+  "YouTube won't let this app delete broadcasts here. Make the extra ones private or delete them in YouTube Studio under Content.";
+
+/** The empty list while YouTube refuses to let this app create broadcasts. */
+export const RIDING_EMPTY = `YouTube won't let this app create broadcasts here. ${SCHEDULE_IN_STUDIO}`;

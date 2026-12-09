@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
 
-const body = z.object({ apiEnabled: z.boolean() });
+// Companion sends this (its API switch action), so the field says what it takes — see ./fields.ts.
+const body = z.object({ apiEnabled: z.boolean({ error: "apiEnabled must be true or false." }) });
 
 /**
  * Master API switch (dashboard kill-switch). When off, the middleware makes no YouTube calls

@@ -8,6 +8,7 @@ import {
   goVariables,
   hasStudioLeftover,
   nothingWillAir,
+  plainVariables,
   bearerHeaders,
   categoryChoices,
   COMPANION_COLORS,
@@ -165,6 +166,14 @@ describe('formatLastError', () => {
   it('joins code and message as "CODE: message"', () => {
     expect(formatLastError({ code: 'INVALID_PRESET', message: 'no such preset' })).toBe(
       'INVALID_PRESET: no such preset',
+    );
+  });
+
+  it('carries the public-off-air refusal as the server worded it', () => {
+    const message =
+      'Not made public: nothing is on air and no broadcast is chosen. Choose one on Broadcasts, or go live first.';
+    expect(formatLastError({ code: 'PUBLIC_NEEDS_NAMED_TARGET', message })).toBe(
+      `PUBLIC_NEEDS_NAMED_TARGET: ${message}`,
     );
   });
 
@@ -727,7 +736,7 @@ describe('goBody (PRD-18)', () => {
   it('needs neither preset nor title: an existing prepared broadcast is reused without one', () => {
     const { body, error } = goBody({ start: 'now' }, NOW);
     expect(error).toBeUndefined();
-    expect(body).toEqual({ scheduledStartTime: new Date(NOW).toISOString() });
+    expect(body).toEqual({});
   });
 
   it('builds the same body as prepare when a preset is chosen', () => {
@@ -735,7 +744,54 @@ describe('goBody (PRD-18)', () => {
     expect(body).toMatchObject({ presetId: 'friday', privacyStatus: 'unlisted' });
   });
 
+  it('sends no start time for "now", so the app uses its own now and a double press is one press', () => {
+    // Resolved here, "now" differs by milliseconds between two presses, and the app could not
+    // tell a double press from two different requests.
+    for (const start of ['now', ' NOW ']) {
+      expect(goBody({ presetId: 'friday', start }, NOW).body).not.toHaveProperty('scheduledStartTime');
+      expect(goBody({ start }, NOW).body).not.toHaveProperty('scheduledStartTime');
+    }
+  });
+
+  it('keeps an explicit start time, which is part of what the press asks for', () => {
+    expect(goBody({ presetId: 'friday', start: '+45m' }, NOW).body?.scheduledStartTime).toBe(
+      new Date(NOW + 45 * 60_000).toISOString(),
+    );
+  });
+
   it('refuses an unreadable start time before anything is sent', () => {
     expect(goBody({ start: 'whenever' }, NOW).error).toBeTruthy();
+  });
+});
+
+describe('plainVariables (PRD-18 review)', () => {
+  it('strips the bidi isolates the server wraps titles in, which a key would draw as boxes', () => {
+    const vars = plainVariables({
+      go_message: 'Going live on “⁨صلاة العشاء⁩”, prepared earlier.',
+      last_error: 'GO_REFUSED: “⁨Last week⁩” is public',
+    });
+    expect(vars).toEqual({
+      go_message: 'Going live on “صلاة العشاء”, prepared earlier.',
+      last_error: 'GO_REFUSED: “Last week” is public',
+    });
+  });
+
+  it('strips every isolate (LRI, RLI, FSI, PDI) from the server-worded messages', () => {
+    for (const key of ['go_message', 'last_error', 'health_message', 'target_conflict_message']) {
+      expect(plainVariables({ [key]: '⁦a⁩ ⁧b⁩ ⁨c⁩' })[key]).toBe('a b c');
+    }
+  });
+
+  it('leaves titles and every other variable exactly as they came: an operator may type an isolate on purpose', () => {
+    const titles = {
+      live_title: '⁧صلاة العشاء⁩ — Friday',
+      prepared_title: '⁨Eid⁩',
+      air_title: '⁦x⁩',
+      studio_leftover_title: '⁨Last week⁩',
+      target_title: '⁧t⁩',
+      active_preset_title: '⁨p⁩',
+    };
+    expect(plainVariables(titles)).toEqual(titles);
+    expect(plainVariables({ n: 3, b: true, s: 'plain', u: undefined })).toEqual({ n: 3, b: true, s: 'plain', u: undefined });
   });
 });

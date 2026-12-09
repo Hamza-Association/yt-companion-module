@@ -1,4 +1,5 @@
 // @ts-check
+import { EventEmitter } from "node:events";
 import { describe, it, expect, vi } from "vitest";
 import {
   resolvePort,
@@ -7,6 +8,8 @@ import {
   trayTemplate,
   pickBundledClient,
   installPromptOptions,
+  createStartupGate,
+  onFirstLoadSettled,
 } from "./host.mjs";
 
 describe("resolvePort", () => {
@@ -227,5 +230,98 @@ describe("installPromptOptions", () => {
     const options = installPromptOptions("2.5.0");
     expect(options.message).toContain("2.5.0");
     expect(options.detail).toMatch(/mid-stream/);
+  });
+});
+
+// A second launch while the first is still starting its server. The first instance's
+// `second-instance` handler used to create a window on the spot — there was none yet — and then
+// startup created its own: two windows, one of them pointed at a server not yet listening.
+describe("createStartupGate", () => {
+  it("does not show a window before startup has finished, only remembers it was asked for", () => {
+    const gate = createStartupGate();
+    const show = vi.fn();
+    gate.request(show);
+    gate.request(show);
+    expect(show).not.toHaveBeenCalled();
+    // Startup creates the one window, then asks whether anybody wanted it brought forward.
+    expect(gate.finish()).toBe(true);
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it("reports nothing to bring forward when no second launch happened during startup", () => {
+    expect(createStartupGate().finish()).toBe(false);
+  });
+
+  it("shows the window straight away once startup has finished", () => {
+    const gate = createStartupGate();
+    gate.finish();
+    const show = vi.fn();
+    gate.request(show);
+    expect(show).toHaveBeenCalledOnce();
+  });
+
+  it("spends a request made before startup: finish() reports it once, never again", () => {
+    const gate = createStartupGate();
+    gate.request(vi.fn());
+    expect(gate.finish()).toBe(true);
+    expect(gate.finish()).toBe(false);
+  });
+});
+
+// "Startup has finished" means the first page load has settled, not that the window object
+// exists: show()/focus() on a window whose page had not loaded crashed the packed app. And it
+// must settle on a *failed* load too, or a launch noted during startup is silently dropped.
+describe("onFirstLoadSettled", () => {
+  const page = () => new EventEmitter();
+
+  it("fires once the page finishes loading, and stops listening for the failure", () => {
+    const contents = page();
+    const settled = vi.fn();
+    onFirstLoadSettled(contents, settled);
+    expect(settled).not.toHaveBeenCalled();
+
+    contents.emit("did-finish-load");
+    expect(settled).toHaveBeenCalledOnce();
+    expect(contents.listenerCount("did-finish-load")).toBe(0);
+    expect(contents.listenerCount("did-fail-load")).toBe(0);
+  });
+
+  it("fires when the first load fails, so a request noted during startup is not lost", () => {
+    const contents = page();
+    const settled = vi.fn();
+    onFirstLoadSettled(contents, settled);
+
+    contents.emit("did-fail-load");
+    expect(settled).toHaveBeenCalledOnce();
+    expect(contents.listenerCount("did-finish-load")).toBe(0);
+  });
+
+  it("fires once, however many load events follow", () => {
+    const contents = page();
+    const settled = vi.fn();
+    onFirstLoadSettled(contents, settled);
+    contents.emit("did-fail-load");
+    contents.emit("did-finish-load");
+    contents.emit("did-finish-load");
+    expect(settled).toHaveBeenCalledOnce();
+  });
+
+  it("holds every request until then, then answers them with one show", () => {
+    // The whole sequence main.mjs wires: requests arrive before the window, and between the
+    // window being created and its page loading. None may reach show() early.
+    const gate = createStartupGate();
+    const contents = page();
+    const show = vi.fn();
+    gate.request(show); // second launch while the server starts
+    onFirstLoadSettled(contents, () => {
+      if (gate.finish()) show();
+    });
+    gate.request(show); // tray click after the window exists, before its page has loaded
+    expect(show).not.toHaveBeenCalled();
+
+    contents.emit("did-finish-load");
+    expect(show).toHaveBeenCalledOnce();
+    gate.request(show); // from here on, straight through
+    expect(show).toHaveBeenCalledTimes(2);
   });
 });

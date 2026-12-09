@@ -12,8 +12,9 @@ import type {
  * re-writing it, so "degraded" reads the same everywhere and can never drift.
  *
  * This module is the health-state slice of that glossary. Keep the `meaning` text in lockstep with
- * the guide's health table (packages/server/public/guide/api.html, §07); the guide is static HTML and
- * can't import this at runtime, so the two are aligned by hand and this map is the authority.
+ * the guide's health table (packages/server/public/guide/api.html, "Feedback endpoints" →
+ * GET /api/feedback/health); the guide is static HTML and can't import this at runtime, so the
+ * two are aligned by hand and this map is the authority.
  */
 
 /** Which affordance a degraded/offline/auth_error state routes the operator to for a fix. */
@@ -60,6 +61,25 @@ export const BROADCAST_STATE = {
 export function describeBroadcastState(status: BroadcastStatusFlags): BroadcastState {
   return status.isLive ? BROADCAST_STATE.live : BROADCAST_STATE.idle;
 }
+
+/**
+ * Said wherever copy sends an operator into YouTube Studio by a way that can pass through its
+ * Stream tab: opening that tab creates a public, auto-start broadcast on the encoder's key (PRD-18,
+ * Test 4 round 2). Creating a stream key, ending a broadcast, binding a key and scheduling all go
+ * through Live Control Room, which YouTube's help does not say avoids the tab. The cleanup it
+ * names works in riding mode too: Studio's Content page deletes a video without the Stream tab
+ * (YouTube Help, "Replace or delete your video").
+ */
+export const STREAM_TAB_WARNING =
+  "Opening Studio's Stream tab creates a public broadcast on the encoder's key; delete it afterwards, on the Broadcasts page or in YouTube Studio under Content.";
+
+/**
+ * The same warning for riding mode, where YouTube may refuse this app's deletes as well as its
+ * creates (its errors page lists two of the three riding reasons on liveBroadcasts.delete), so the
+ * only cleanup named is Studio's Content page.
+ */
+export const STREAM_TAB_WARNING_RIDING =
+  "Opening Studio's Stream tab creates a public broadcast on the encoder's key; make it private or delete it afterwards in YouTube Studio under Content.";
 
 /**
  * The action slice of the glossary: the operator actions PRD-07 §2 (#10) enumerates — apply a
@@ -129,19 +149,22 @@ export interface TargetConflictTerm {
 export const TARGET_CONFLICT_GLOSSARY: Record<TargetConflict["code"], TargetConflictTerm> = {
   SHARED_STREAM_KEY: {
     label: "Two broadcasts share your stream key",
-    remedy: "Delete the one you are not starting, then refresh.",
+    remedy: "Delete the one you are not starting, then re-check.",
   },
   MULTIPLE_UPCOMING: {
     label: "More than one broadcast is waiting",
-    remedy: "Delete the strays in YouTube Studio, then refresh.",
+    // One sentence for both modes: the banner that shows it does not know the mode, and riding
+    // mode may refuse this app's deletes (two of the three riding reasons are listed on
+    // liveBroadcasts.delete).
+    remedy: "Delete the extra ones on the Broadcasts page (or, while riding along, in YouTube Studio under Content), then re-check.",
   },
   TARGET_DRIFT: {
     label: "The broadcast being edited changed on its own",
-    remedy: "Close Studio's stream page so it stops creating broadcasts, then refresh.",
+    remedy: "Close Studio's Stream tab, delete the broadcast it made on the Broadcasts page (or, while riding along, in YouTube Studio under Content), then re-check.",
   },
   PINNED_TARGET_GONE: {
     label: "The broadcast you pinned no longer exists",
-    remedy: "Pick the broadcast to edit again, or clear the pin to go back to automatic.",
+    remedy: "Pick another broadcast to edit, or choose automatically.",
   },
 };
 
@@ -175,28 +198,27 @@ export interface IngestionTerm {
 export const INGESTION_GLOSSARY: Record<IngestionState, IngestionTerm> = {
   receiving: {
     label: "Receiving video",
-    meaning: "YouTube is getting the encoder's video on this key right now.",
+    meaning: "YouTube is getting video on this key.",
     keyColor: "Green",
-    remedy: "Nothing to do — the encoder is through.",
+    remedy: "Nothing to do.",
   },
   problems: {
     label: "Arriving with problems",
-    meaning:
-      "Video is reaching YouTube on this key, but YouTube is unhappy with it — bitrate, frame rate or a dropped connection.",
+    meaning: "Video is arriving, but with problems: bitrate, frame rate or a dropped connection.",
     keyColor: "Yellow",
-    remedy: "Check the encoder's bitrate and network before the show; viewers may see buffering.",
+    remedy: "Check the encoder's bitrate and network. Viewers may see buffering.",
   },
   "no-data": {
     label: "Nothing arriving",
-    meaning: "YouTube is seeing no video on this key — the encoder is not pushing, or is pushing somewhere else.",
+    meaning: "No video is arriving on this key.",
     keyColor: "Red",
-    remedy: "Start the encoder, and check it is pushing to this key rather than another one.",
+    remedy: "Start the encoder, and check it streams to this key.",
   },
   unknown: {
     label: "Not known",
-    meaning: "YouTube has not said what it is seeing on this key — nothing has been read yet, or it answered with something this app does not recognise.",
+    meaning: "YouTube hasn't said what it sees on this key yet.",
     keyColor: "Grey",
-    remedy: "Re-check, and if it persists open YouTube Studio for the authoritative answer.",
+    remedy: "Re-check. If it stays, check that OBS is sending.",
   },
 };
 
@@ -274,17 +296,15 @@ export interface TargetTerm {
 export const TARGET_GLOSSARY: Record<TargetKind, TargetTerm> = {
   live: {
     label: "The broadcast on air",
-    meaning: "A stream is active, so edits land on the broadcast currently airing.",
+    meaning: "Edits go to the broadcast on air.",
   },
   upcoming: {
     label: "The next upcoming broadcast",
-    meaning:
-      "Nothing is on air, so edits land on the next scheduled broadcast — the one you pinned, or the one the app picked.",
+    meaning: "Nothing is on air, so edits go to the next broadcast: the one you chose, or the app's pick.",
   },
   none: {
     label: "No broadcast",
-    meaning:
-      "This channel has nothing on air and nothing scheduled, so there is nothing to edit — create a broadcast or go live on YouTube first.",
+    meaning: "Nothing is on air or scheduled, so there is nothing to edit. Prepare a broadcast on Schedule, or go live.",
   },
 };
 
@@ -318,27 +338,24 @@ export interface TargetStateTerm {
 export const TARGET_STATE_GLOSSARY: Record<TargetState, TargetStateTerm> = {
   live: {
     label: "On air",
-    meaning:
-      "A broadcast is airing, so the target is not in doubt — the encoder feeds exactly one broadcast and edits land on it.",
+    meaning: "A broadcast is on air, so edits go to it.",
   },
   pinned: {
     label: "Pinned",
-    meaning:
-      "Nothing is on air, and you pinned the broadcast edits land on — so the target is your answer, not a guess.",
+    meaning: "You chose the broadcast edits go to.",
   },
   guessed: {
     label: "Best guess",
     meaning:
-      "Nothing is on air and nothing is pinned, so edits land on the upcoming broadcast the app ranked highest — which may not be the one you start. Pin the right one on the Broadcasts page to be sure.",
+      "Edits go to the broadcast the app thinks is next. It may not be the one you start. Choose it on the Broadcasts page to be sure.",
   },
   unknown: {
     label: "Not known yet",
-    meaning:
-      "The app has not read the channel since it started, so where a press would land is not known yet. It settles on the next refresh — wait for it before pressing anything that writes.",
+    meaning: "The app hasn't read the channel yet. Wait before pressing anything that changes YouTube.",
   },
   none: {
     label: "No broadcast",
-    meaning: "There is nothing on air and nothing upcoming, so there is nothing to edit.",
+    meaning: "Nothing is on air or upcoming, so there is nothing to edit.",
   },
 };
 
@@ -420,22 +437,22 @@ export interface LiveEligibilityTerm {
 export const LIVE_ELIGIBILITY_GLOSSARY: Record<LiveEligibilityMode, LiveEligibilityTerm> = {
   unknown: {
     label: "Not yet known",
-    meaning:
-      "This app hasn't tried to create a broadcast on this channel yet, so whether YouTube will allow it is still an open question.",
-    remedy: "Prepare a broadcast once and the answer is recorded.",
+    meaning: "The app hasn't created a broadcast on this channel yet.",
+    remedy: "Prepare one to find out.",
   },
   driving: {
     label: "Creating broadcasts",
-    meaning:
-      "YouTube allows this channel to create broadcasts, so this app can prepare and schedule them for you.",
+    meaning: "YouTube lets this app create broadcasts on this channel.",
     remedy: "",
   },
   riding: {
     label: "Riding along",
-    meaning:
-      "YouTube is refusing to let this channel create broadcasts. That is YouTube's decision about the channel, not a fault in this app or in your sign-in.",
+    meaning: "YouTube won't let this channel create broadcasts. That is YouTube's choice, not a sign-in fault.",
     remedy:
-      "Create the broadcast in YouTube Studio. Everything else here still works — the list, the signal-in readout and the player all follow whatever Studio made.",
+      // Riding mode may also refuse this app's edits and deletes (YouTube lists two of the three
+      // riding reasons on liveBroadcasts.update and .delete too), so the cleanup here is Studio's
+      // Content page, not the Broadcasts page.
+      `Schedule the broadcast in YouTube Studio (Live Control Room, Manage tab, Schedule stream) with the privacy you want. ${STREAM_TAB_WARNING_RIDING} Everything else here still works.`,
   },
 };
 
@@ -471,24 +488,22 @@ export interface PreparedTerm {
 export const PREPARED_GLOSSARY: Record<PreparedState, PreparedTerm> = {
   prepared: {
     label: "Prepared and bound",
-    meaning:
-      "Tonight's broadcast exists on the channel with its title and link already set, and it is bound to the ingestion key the encoder pushes to.",
+    meaning: "Tonight's broadcast is ready, with its title and link, on the key the encoder uses.",
     keyColor: "Green",
-    remedy: "Nothing to do — start the encoder when it is time.",
+    remedy: "Nothing to do. Start the encoder when it is time.",
   },
   unbound: {
     label: "Prepared, not bound",
-    meaning:
-      "The broadcast exists and its link works, but no ingestion key is bound to it — so nothing the encoder sends will reach it.",
+    meaning: "The broadcast and its link exist, but it has no stream key, so nothing the encoder sends reaches it.",
     keyColor: "Yellow",
-    remedy:
-      "Bind the key to it in YouTube Studio, or delete it and prepare again. Do not prepare a second one on top: that puts two links in the world.",
+    // Edit makes the same bind call, so when YouTube refused the bind (or refuses this channel's
+    // live requests: riding along) Edit is refused the same way and Studio is the route.
+    remedy: `Set its key with Edit on the Broadcasts page. If YouTube refused the key or this app is riding along, set it in YouTube Studio instead (Live Control Room, Manage tab, then this broadcast). ${STREAM_TAB_WARNING} Or delete it on the Broadcasts page and prepare again. Don't prepare a second one: that makes two links.`,
   },
   none: {
     label: "Nothing prepared",
-    meaning: "This app has not created a broadcast for the show ahead — there is nothing waiting on the channel.",
+    meaning: "No broadcast is prepared for the next show.",
     keyColor: "Grey",
-    remedy:
-      "Prepare one, or carry on without: this app can still ride along with a broadcast made in YouTube Studio.",
+    remedy: "Prepare one on the Schedule page, or carry on: the app also follows a broadcast made elsewhere.",
   },
 };

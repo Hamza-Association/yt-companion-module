@@ -20,6 +20,8 @@ import {
   resolvePort,
   windowOpenAction,
   trayTemplate,
+  createStartupGate,
+  onFirstLoadSettled,
 } from "./host.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -33,7 +35,14 @@ process.env.PORT = String(PORT);
 process.env.DATA_DIR = resolveDataDir(process.env, app.getPath("userData"));
 
 // Only one instance may own the server port — focus the existing window on a second launch.
-if (!app.requestSingleInstanceLock()) {
+//
+// app.quit() does not stop this module: it asks the app to quit and returns, and the rest of the
+// file keeps running. The result is kept so the startup below can be skipped in a second
+// instance, the way Electron's own example nests it in the `else` branch. Without that, a second
+// launch could reach whenReady() first and try to start a second server on the same port — an
+// "address in use" error dialog in front of an operator who only double-clicked the icon twice.
+const isPrimaryInstance = app.requestSingleInstanceLock();
+if (!isPrimaryInstance) {
   app.quit();
 }
 
@@ -113,8 +122,8 @@ function createTray() {
   tray = new Tray(image);
   tray.setToolTip("YT Companion");
   refreshTrayMenu();
-  tray.on("click", showWindow);
-  tray.on("double-click", showWindow);
+  tray.on("click", requestWindow);
+  tray.on("double-click", requestWindow);
 }
 
 // The tray is the update surface for now: a downloaded update shows up as a menu entry the
@@ -127,7 +136,7 @@ function refreshTrayMenu() {
       trayTemplate(updates?.getState(), {
         onInstall: () => void installUpdate(),
         onCheck: () => void updates?.check(),
-        onShow: showWindow,
+        onShow: requestWindow,
         onOpenInBrowser: () => void shell.openExternal(APP_URL),
         onQuit: () => {
           quitting = true;
@@ -234,9 +243,20 @@ async function loadBundledClient() {
   }
 }
 
-app.on("second-instance", showWindow);
+// Everything that asks for the window — a second launch, a tray click, the tray's "Open
+// dashboard" — goes through this gate rather than straight to showWindow(). Until the first page
+// load has settled the request is only remembered (see createStartupGate): before the window
+// exists, showing it would create a second one; and between the window being created and its
+// page loading, show()/focus() is what crashed the packed app.
+const startup = createStartupGate();
+function requestWindow() {
+  startup.request(showWindow);
+}
+app.on("second-instance", requestWindow);
 
 app.whenReady().then(async () => {
+  // A second launch is already on its way out (see isPrimaryInstance): start nothing.
+  if (!isPrimaryInstance) return;
   try {
     await startEmbeddedServer();
   } catch (err) {
@@ -249,11 +269,19 @@ app.whenReady().then(async () => {
   }
   createTray();
   createWindow();
+  // The one window now exists, but startup is not over until its first page load settles —
+  // finished or failed. Only then is the gate opened, and a launch or tray click that arrived in
+  // the meantime answered by bringing this window forward.
+  if (mainWindow) {
+    onFirstLoadSettled(mainWindow.webContents, () => {
+      if (startup.finish()) showWindow();
+    });
+  }
   startUpdates();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
-    else showWindow();
+    else requestWindow();
   });
 });
 

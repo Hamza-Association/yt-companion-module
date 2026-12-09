@@ -7,13 +7,13 @@ import {
   streamOptionLabel,
 } from "./streamBinding.js";
 
-const stream = (id: string, title: string, streamName: string | null = null): StreamInfo => ({
+const stream = (id: string, title: string, keyHint: string | null = null): StreamInfo => ({
   id,
   title,
-  streamName,
+  keyHint,
 });
 
-const streams = [stream("a", "Main", "key-1"), stream("b", "Backup")];
+const streams = [stream("a", "Main", "…mnop"), stream("b", "Backup")];
 
 describe("isStaleBinding", () => {
   it("is false when the id inherits the default (null)", () => {
@@ -34,11 +34,11 @@ describe("isStaleBinding", () => {
 });
 
 describe("streamOptionLabel", () => {
-  it("joins title and streamName with an em dash", () => {
-    expect(streamOptionLabel(stream("a", "Main", "key-1"))).toBe("Main — key-1");
+  it("joins title and the key hint with an em dash", () => {
+    expect(streamOptionLabel(stream("a", "Main", "…mnop"))).toBe("Main — …mnop");
   });
 
-  it("shows only the title when streamName is absent", () => {
+  it("shows only the title when there is no key hint", () => {
     expect(streamOptionLabel(stream("b", "Backup"))).toBe("Backup");
   });
 });
@@ -49,7 +49,7 @@ describe("bindingLabel", () => {
   });
 
   it("names a known stream the way the picker does", () => {
-    expect(bindingLabel("a", streams)).toBe("Main — key-1");
+    expect(bindingLabel("a", streams)).toBe("Main — …mnop");
   });
 
   it("names an id no live stream carries, and says so", () => {
@@ -69,7 +69,7 @@ describe("describeBindingChange", () => {
 
   it("names both sides of a change between two live streams", () => {
     expect(describeBindingChange("a", "b", streams)).toEqual({
-      from: "Main — key-1",
+      from: "Main — …mnop",
       to: "Backup",
       clearing: false,
     });
@@ -77,7 +77,7 @@ describe("describeBindingChange", () => {
 
   it("flags clearing the binding, which is a change like any other", () => {
     expect(describeBindingChange("a", null, streams)).toEqual({
-      from: "Main — key-1",
+      from: "Main — …mnop",
       to: "not set",
       clearing: true,
     });

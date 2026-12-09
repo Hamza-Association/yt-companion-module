@@ -91,3 +91,19 @@ export function applyBroadcastEdit(
 
   return next;
 }
+
+/**
+ * The resource without `status.privacyStatus`, taken out of both sides of a write so the guard
+ * (which refuses any field `current` has and `next` lacks) does not stop it.
+ *
+ * For a write that must never touch privacy: prepare-and-go setting a far-off broadcast aside.
+ * Re-sending the value it read would be the same value, unless someone changed it between the
+ * read and the write, and then the write would put the old one back, public included. Left out,
+ * YouTube keeps whatever it is: the `liveBroadcasts.update` reference
+ * (developers.google.com/youtube/v3/live/docs/liveBroadcasts/update, request body, `status`) says
+ * "Omitting status.privacyStatus preserves its existing value", since the 2023-08-01 revision.
+ */
+export function withoutPrivacy(resource: BroadcastResource): BroadcastResource {
+  const { privacyStatus: _dropped, ...status } = resource.status ?? {};
+  return { ...resource, status };
+}

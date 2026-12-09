@@ -146,3 +146,51 @@ export function installPromptOptions(version) {
 
 /** The dialog index that means "go ahead" — paired with installPromptOptions' button order. */
 export const INSTALL_CONFIRMED = 0;
+
+/**
+ * Holds "show the window" requests until startup has made the window.
+ *
+ * A second launch reaches the first instance as a `second-instance` event, and that can arrive
+ * while the first is still awaiting its server. Showing a window then means *creating* one — none
+ * exists yet — and startup goes on to create its own: two windows, one orphaned and loaded
+ * against a server that was not listening. So before startup finishes a request is only noted;
+ * `finish()` says whether one was, and startup brings its single window forward if so.
+ * @returns {{ request: (show: () => void) => void, finish: () => boolean }}
+ */
+export function createStartupGate() {
+  let started = false;
+  let requested = false;
+  return {
+    request(show) {
+      if (started) show();
+      else requested = true;
+    },
+    finish() {
+      started = true;
+      const wanted = requested;
+      requested = false;
+      return wanted;
+    },
+  };
+}
+
+/**
+ * Calls `settled` once, when the window's first page load is over — finished or failed.
+ *
+ * This, not "the window object exists", is when startup counts as done: show()/focus() on a
+ * window whose page had not loaded crashed the packed app (SIGTRAP), and a second launch or a
+ * tray click can land in exactly that gap. Both outcomes settle it, because a load that fails
+ * (the server answered late, say) would otherwise leave every held request unanswered. Whichever
+ * event fires first removes the listener for the other.
+ * @param {Pick<import("node:events").EventEmitter, "once" | "off">} webContents
+ * @param {() => void} settled
+ */
+export function onFirstLoadSettled(webContents, settled) {
+  const done = () => {
+    webContents.off("did-finish-load", done);
+    webContents.off("did-fail-load", done);
+    settled();
+  };
+  webContents.once("did-finish-load", done);
+  webContents.once("did-fail-load", done);
+}

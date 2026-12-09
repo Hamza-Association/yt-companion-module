@@ -1,6 +1,10 @@
-import { ActivityPanel } from "../components/ActivityPanel.js";
+import { ActivityFeed } from "../features/activity/ActivityFeed.js";
 
-/** The in-memory event feed (PRD-06 §3), on the page it now owns. */
+/** Activity (spec 4.15): a live feed of what this app did. Separate from the audit log in Settings. */
 export function ActivityPage() {
-  return <ActivityPanel />;
+  return (
+    <div className="flex flex-col gap-4">
+      <ActivityFeed />
+    </div>
+  );
 }

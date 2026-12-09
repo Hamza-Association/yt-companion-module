@@ -34,8 +34,13 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((s) => new Promise<void>((r) => s.close(() => r()))));
 });
 
-async function call(url: string, method: "GET" | "POST" = "GET") {
-  const res = await fetch(url, { method });
+async function call(url: string, method: "GET" | "POST" = "GET", body?: unknown) {
+  const res = await fetch(url, {
+    method,
+    ...(body === undefined
+      ? {}
+      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
@@ -129,7 +134,7 @@ describe("POST /api/dashboard/app/update/check", () => {
     const url = await boot();
     const { status, body } = await call(`${url}/api/dashboard/app/update/check`, "POST");
     expect(status).toBe(409);
-    expect(body.error).toMatch(/does not update itself/i);
+    expect(body.error).toEqual({ code: "UPDATE_UNSUPPORTED", message: expect.stringMatching(/does not update itself/i) });
   });
 });
 
@@ -142,10 +147,34 @@ describe("POST /api/dashboard/app/update/install", () => {
       check: async () => ({ state: { status: "downloaded", version: "2.2.0" }, checked: true }),
     };
     const url = await boot({ updates });
-    const { status } = await call(`${url}/api/dashboard/app/update/install`, "POST");
+    const { status } = await call(`${url}/api/dashboard/app/update/install`, "POST", {
+      confirm: true,
+    });
     expect(status).toBe(202);
     expect(installAndRestart).toHaveBeenCalledTimes(1);
   });
+
+  // A restart mid-show is the one thing the updater must never cause, and a bare POST used to be
+  // enough to cause it. The tray asks first; so does this.
+  it.each([undefined, {}, { confirm: false }, { confirm: "true" }])(
+    "does not restart without an explicit confirm: true (body %j)",
+    async (body) => {
+      const installAndRestart = vi.fn(() => true);
+      const updates: UpdateHost = {
+        getState: () => ({ status: "downloaded", version: "2.2.0" }),
+        installAndRestart,
+        check: async () => ({ state: { status: "downloaded", version: "2.2.0" }, checked: true }),
+      };
+      const url = await boot({ updates });
+      const res = await call(`${url}/api/dashboard/app/update/install`, "POST", body);
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe("CONFIRMATION_REQUIRED");
+      // The refusal carries the question, so a caller that is not the dashboard can still ask it.
+      expect(res.body.confirmation.warning).toMatch(/mid-stream/);
+      expect(res.body.confirmation.field).toBe("confirm");
+      expect(installAndRestart).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses when nothing is staged — never a no-op restart", async () => {
     const updates: UpdateHost = {
@@ -156,13 +185,32 @@ describe("POST /api/dashboard/app/update/install", () => {
     const url = await boot({ updates });
     const { status, body } = await call(`${url}/api/dashboard/app/update/install`, "POST");
     expect(status).toBe(409);
-    expect(body.error).toMatch(/no update is staged/i);
+    expect(body.error).toEqual({ code: "NO_UPDATE_STAGED", message: expect.stringMatching(/no downloaded update/i) });
   });
 
   it("refuses on a host with no updater at all", async () => {
     const url = await boot();
     const { status, body } = await call(`${url}/api/dashboard/app/update/install`, "POST");
     expect(status).toBe(409);
-    expect(body.error).toMatch(/does not update itself/i);
+    expect(body.error).toEqual({ code: "UPDATE_UNSUPPORTED", message: expect.stringMatching(/does not update itself/i) });
+  });
+});
+
+// Spec 5.9: every update refusal reaches the operator as a sentence, so every one answers in the
+// standard error body the dashboard reads — never a bare string it cannot.
+describe("update route refusals use the standard error body", () => {
+  it("answers a failed check with a code and a sentence", async () => {
+    const updates: UpdateHost = {
+      getState: () => ({ status: "idle" }),
+      installAndRestart: () => false,
+      check: async () => {
+        throw new Error("feed unreachable");
+      },
+    };
+    const url = await boot({ updates });
+    const { status, body } = await call(`${url}/api/dashboard/app/update/check`, "POST");
+    expect(status).toBe(500);
+    expect(body.error.code).toBe("UPDATE_CHECK_FAILED");
+    expect(body.error.message).toMatch(/could not check for updates/i);
   });
 });

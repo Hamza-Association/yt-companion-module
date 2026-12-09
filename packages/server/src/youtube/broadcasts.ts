@@ -2,7 +2,7 @@ import type { youtube_v3 } from "googleapis";
 import { AppError } from "../core/errors.js";
 import { mapYouTubeError } from "./client.js";
 import { BROADCAST_PARTS } from "./broadcastWrite.js";
-import { writeBroadcastWithCategory } from "./category.js";
+import { writeBroadcastWithCategory, type CategoryWriteHooks } from "./category.js";
 import type { BroadcastResource, ResolvedPlan } from "../core/resolve.js";
 
 // Dedupe noisy warnings across the 60s refresh loop — only log when the situation changes.
@@ -145,7 +145,7 @@ function conflictAmong(
     if (sharing.length > 1) {
       return {
         code: "SHARED_STREAM_KEY",
-        message: `${sharing.length} upcoming broadcasts are bound to the same stream key — only one will go to air, and edits may land on the other. Delete the ones you are not using.`,
+        message: `${sharing.length} upcoming broadcasts share one stream key. Only one will air, and edits may go to the other. Delete the extra ones.`,
         ids: sharing.map((b) => b.id!).filter(Boolean),
       };
     }
@@ -153,7 +153,7 @@ function conflictAmong(
 
   return {
     code: "MULTIPLE_UPCOMING",
-    message: `${candidates.length} upcoming broadcasts exist — edits target “${isolate(chosen.snippet?.title ?? chosen.id)}”, which may not be the one you start. Delete the strays to be sure.`,
+    message: `${candidates.length} upcoming broadcasts. Edits go to “${isolate(chosen.snippet?.title ?? chosen.id)}”, which may not be the one you start. Delete the extra ones.`,
     ids: candidates.map((b) => b.id!).filter(Boolean),
   };
 }
@@ -239,8 +239,8 @@ export async function resolveTarget(
     const gone: TargetConflict = {
       code: "PINNED_TARGET_GONE",
       message: fallback
-        ? `The broadcast you pinned no longer exists — edits are back to targeting “${isolate(fallback.chosen.snippet?.title ?? fallback.chosen.id)}”, chosen automatically. Pin the right one again.`
-        : "The broadcast you pinned no longer exists, and there is no other upcoming broadcast to fall back to.",
+        ? `The broadcast you chose is gone. Edits now go to “${isolate(fallback.chosen.snippet?.title ?? fallback.chosen.id)}”, picked automatically. Choose another on the Broadcasts page if that's wrong.`
+        : "The broadcast you chose is gone, and no other broadcast is upcoming.",
       ids: [pinnedId, ...(fallback?.chosen.id ? [fallback.chosen.id] : [])],
     };
     if (fallback) {
@@ -351,19 +351,26 @@ export async function getBroadcast(
  *   1. writeBroadcast — the one guarded liveBroadcasts.update path (issue 056), carrying
  *      snippet.categoryId when a category was resolved (PRD-18); `videos.update` only when
  *      YouTube's answer shows the category did not land on the broadcast.
- *   2. liveBroadcasts.bind — bind the stream, if a streamBoundId was resolved.
+ *   2. liveBroadcasts.bind — bind the stream, if a streamBoundId was resolved and the broadcast is
+ *      not on it already. YouTube refuses a bind by the broadcast's status
+ *      (`liveBroadcastBindingNotAllowed`), so re-binding a live one to its own key would fail a
+ *      change that had nothing left to do.
+ *
+ * `hooks` hear each write as it lands (see {@link CategoryWriteHooks}), so a caller keeping an
+ * undo point learns what changed even when a later step — the bind — then fails.
  */
 export async function applyPlan(
   yt: youtube_v3.Youtube,
   plan: ResolvedPlan,
+  hooks: CategoryWriteHooks = {},
 ): Promise<void> {
   const broadcastId = plan.broadcast.id;
   if (!broadcastId)
     throw new AppError("NO_TARGET_FOUND", "Resolved broadcast has no id");
 
-  await writeBroadcastWithCategory(yt, plan.original, plan.broadcast, plan.categoryId);
+  await writeBroadcastWithCategory(yt, plan.original, plan.broadcast, plan.categoryId, hooks);
 
-  if (plan.streamBoundId !== null) {
+  if (plan.streamBoundId !== null && plan.streamBoundId !== plan.original.contentDetails?.boundStreamId) {
     await bindStream(yt, broadcastId, plan.streamBoundId);
   }
 }
