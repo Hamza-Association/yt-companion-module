@@ -16,6 +16,7 @@ export class JsonStore {
   private cache: Store | null = null;
   /** Serializes writes so concurrent saves never interleave. */
   private writeChain: Promise<unknown> = Promise.resolve();
+  private readonly writeListeners = new Set<() => void>();
 
   constructor(filePath: string) {
     this.filePath = filePath;
@@ -66,12 +67,32 @@ export class JsonStore {
       const validated = storeSchema.parse(result);
       await this.persist(validated);
       this.cache = validated;
+      for (const listener of this.writeListeners) {
+        // A listener's bug is not the write's: the store has already landed, and the caller is
+        // owed its success.
+        try {
+          listener();
+        } catch (err) {
+          console.error("[store] write listener failed:", err);
+        }
+      }
       return validated;
     };
     const next = this.writeChain.then(run, run);
     // Keep the chain alive regardless of individual failures.
     this.writeChain = next.catch(() => undefined);
     return next;
+  }
+
+  /**
+   * Called after every write that lands, once `get()` already returns the new store. Not called
+   * for a write that fails. Returns an unsubscribe function.
+   */
+  onWrite(listener: () => void): () => void {
+    this.writeListeners.add(listener);
+    return () => {
+      this.writeListeners.delete(listener);
+    };
   }
 
   private async persist(store: Store): Promise<void> {

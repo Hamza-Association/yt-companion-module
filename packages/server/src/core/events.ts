@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import type { JsonStore } from "../storage/jsonStore.js";
 
 /**
  * A lightweight "state may have changed" signal. Producers (the state cache, action runner,
@@ -23,4 +24,15 @@ export class StateEvents extends EventEmitter {
       this.off("change", listener);
     };
   }
+}
+
+/**
+ * Every store write is a possible change to what subscribers see: a preset's slug or title (the
+ * button label and images), the pin, settings. Before this, nothing announced those writes, so a
+ * slug edit reached Companion only with the next unrelated change or the 25 s heartbeat resend.
+ * Consumers dedupe by `changeSignature`, so a write that changes nothing visible costs one
+ * snapshot build and sends nothing. Returns an unsubscribe function.
+ */
+export function announceStoreWrites(store: JsonStore, events: StateEvents): () => void {
+  return store.onWrite(() => events.emitChange());
 }
