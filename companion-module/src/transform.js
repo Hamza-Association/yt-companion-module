@@ -829,3 +829,116 @@ export function streamChoices(streams) {
     ...(streams ?? []).map((s) => ({ id: s.id, label: s.title ?? s.id })),
   ];
 }
+
+/**
+ * What a newly added "Privacy: set" action starts on. Private, because a key dragged onto the deck
+ * and pressed before anyone opened its options must never be what makes a show public. Companion
+ * copies an option's default into an action only when the action is created, so keys already on
+ * the deck keep the status they were saved with.
+ */
+export const PRIVACY_SET_DEFAULT = 'private';
+
+/**
+ * The Update action's "keep the key the broadcast has" choice: a marker the module turns into
+ * `keepStream: true`, never sent as a stream id.
+ */
+export const KEEP_CURRENT_KEY = '__keep__';
+
+/**
+ * The Update action's key choices: keep the current key (the default for new actions), the
+ * default key from Settings, which is what `''` has always meant and what buttons saved before
+ * this still hold, then each key by name.
+ * @param {Array<{ id: string, title?: string }>} streams
+ */
+export function updateStreamChoices(streams) {
+  return [
+    { id: KEEP_CURRENT_KEY, label: 'Keep current key' },
+    { id: '', label: 'Default key from Settings (moves the broadcast to it)' },
+    ...(streams ?? []).map((s) => ({ id: s.id, label: s.title ?? s.id })),
+  ];
+}
+
+/**
+ * The request fields for the Update action's key choice. Keep → `keepStream: true`, which the
+ * server answers by leaving the binding alone. The default choice sends nothing, so the server
+ * binds the default key from Settings, as it always has. A key sends its id.
+ * @param {unknown} choice
+ * @returns {{ keepStream?: true, streamBoundId?: string }}
+ */
+export function updateStreamFields(choice) {
+  if (choice === KEEP_CURRENT_KEY) return { keepStream: true };
+  if (typeof choice === 'string' && choice !== '') return { streamBoundId: choice };
+  return {};
+}
+
+/**
+ * The failure an action-bus answer carries, as the `last_error` text, or null when it is not one.
+ * The bus always answers HTTP 200 and puts `success:false` in the body, so a press the server
+ * refused looks like a success to Companion unless the module says otherwise.
+ * @param {any} json
+ * @returns {string | null}
+ */
+export function actionRejection(json) {
+  if (!json || json.success !== false) return null;
+  return formatLastError(json.error);
+}
+
+/**
+ * The failure an HTTP answer to a press carries, as the `last_error` text, or null when it is not
+ * one. A refusal in the body wins, whatever the status. An error status with no refusal in it — a
+ * proxy's 502, an Express 404, an empty body — is a failure too: the press did not land, and
+ * reading it as a success would clear `last_error` for nothing.
+ * @param {any} json
+ * @param {{ ok: boolean, status: number, path: string }} http
+ * @returns {string | null}
+ */
+export function answerRejection(json, http) {
+  // Only an error object says why; a bare string or null in its place reads "unknown error", and
+  // on an error status the status itself says more.
+  const readable = json?.error !== null && typeof json?.error === 'object';
+  if (!http.ok) {
+    return readable ? formatLastError(json.error) : formatLastError({ message: `${http.path} failed: HTTP ${http.status}` });
+  }
+  return actionRejection(json);
+}
+
+/**
+ * What `$(ytmeta:last_error)` reads once an answer to a press is in: the refusal for a refused
+ * press (answerRejection), the warning for one that landed with a part left undone (a preset whose
+ * description could not be built), and blank for a clean landing — so a failure from an hour ago
+ * stops reading as the state of things the moment a press works.
+ * @param {any} json
+ * @param {{ ok: boolean, status: number, path: string }} [http] the HTTP answer; a 200 when left out
+ * @returns {string}
+ */
+export function lastErrorAfter(json, http = { ok: true, status: 200, path: '' }) {
+  const rejection = answerRejection(json, http);
+  if (rejection) return rejection;
+  return typeof json?.warning === 'string' ? json.warning.trim() : '';
+}
+
+/**
+ * Whether a state push says the app's preset list changed since the last one, so the preset
+ * dropdowns must be read again. Only a known version that moves counts: the first frame follows a
+ * list read on connect anyway, and an app older than `presetsVersion` sends none.
+ * @param {Record<string, any> | undefined} prev
+ * @param {Record<string, any> | undefined} next
+ */
+export function presetsChanged(prev, next) {
+  const before = prev?.presetsVersion;
+  const after = next?.presetsVersion;
+  return typeof before === 'string' && typeof after === 'string' && before !== after;
+}
+
+/** Said when a preset key is pressed before anyone chose its preset. */
+export const NO_PRESET_CHOSEN = 'No preset on this key yet: edit the button and choose a preset.';
+
+/**
+ * Preset choices for an action that starts on none: a newly added key names no preset, so pressing
+ * it unconfigured refuses clearly instead of applying whichever preset happened to sort first —
+ * which may well be a public one.
+ * @param {Array<{ id: string, title?: string, slug?: string }>} presets
+ */
+export function presetChoicesOrNone(presets) {
+  return [{ id: '', label: '— choose a preset —' }, ...presetChoices(presets)];
+}

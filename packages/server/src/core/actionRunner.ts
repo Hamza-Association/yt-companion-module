@@ -304,14 +304,26 @@ export interface ManualEdit {
  */
 export type EditRecorder = (before: BroadcastResource, edit: ManualEdit) => CategoryWriteHooks;
 
+/** One task waiting for the queue: `go` starts it. `capped` is false for a Broadcasts-page edit. */
+interface Waiter {
+  go: () => void;
+  capped: boolean;
+}
+
 /**
- * Serializes actions with a single global busy flag and a depth-1 queue (PRD §5.5).
- * At most one action runs at a time; at most one may wait. A third concurrent request
- * is rejected with BUSY_TRY_AGAIN.
+ * Serializes actions with a single global busy flag and a queue, first come first served (PRD
+ * §5.5). At most one task runs at a time. At most one action may wait: a third concurrent action
+ * is rejected with BUSY_TRY_AGAIN. A Broadcasts-page edit or delete is not capped: a person typed
+ * it, so it waits its turn however many wait, and never meets BUSY_TRY_AGAIN. Nor is a go-live
+ * replay counted, so it never takes the place of the operator's next press.
  */
 export class ActionRunner {
   private busy = false;
-  private queued: (() => void) | null = null;
+  private waiters: Waiter[] = [];
+  /** The action waiting for the queue, if one is: the one the cap counts. Edits are not counted. */
+  private get queued(): (() => void) | null {
+    return this.waiters.find((w) => w.capped)?.go ?? null;
+  }
   /**
    * When an operator action last landed metadata on YouTube. Read only by replayPending, to tell
    * "my latched payload is still the newest thing the operator asked for" from "they have edited
@@ -329,6 +341,12 @@ export class ActionRunner {
   private refusalRefresh: Promise<void> | null = null;
   /** The Undo running or queued, which a second press joins (see joinUndo). */
   private undo: UndoInFlight | null = null;
+  /**
+   * Broadcasts deleted from YouTube while this process runs (noteDeleted). A go-live latch or undo
+   * point naming one is never applied, even when the store write that should have cleared it
+   * failed — a full or read-only disk leaves both on disk, and memory with them.
+   */
+  private deleted = new Set<string>();
 
   constructor(
     private readonly yt: youtube_v3.Youtube,
@@ -635,6 +653,12 @@ export class ActionRunner {
         "Nothing to undo — the last change was saved by an earlier version that did not record which broadcast it was made to, so it cannot be undone safely.",
       );
     }
+    if (this.deleted.has(point.targetId)) {
+      throw new AppError(
+        "NO_UNDO_AVAILABLE",
+        "Nothing to undo — the broadcast the last change was made to has been deleted.",
+      );
+    }
     return { ...point, targetId: point.targetId };
   }
 
@@ -657,12 +681,15 @@ export class ActionRunner {
    * - **Never back to public**: an edit that hides a public broadcast saves a point without its
    *   privacy, so Undo leaves it hidden.
    * An edit of any other broadcast changes none of these: the point, and the latch, are another
-   * broadcast's. The route sends only edits of the point's or the latch's broadcast here (see
-   * queuesEdit); every other edit has nothing to record and runs directly, outside the queue.
+   * broadcast's, so it records nothing.
    *
-   * In the queue, from the read to the write, so the point it saves is what the broadcast was just
-   * before the edit — no action lands in between — and an Undo pressed meanwhile waits for it. A
-   * third request while one runs and one waits is BUSY_TRY_AGAIN, as for any action.
+   * Every edit runs in the queue, from the read to the write, whatever it records. An action on
+   * the same broadcast PUTs the whole resource from its own earlier read, so an edit landing
+   * between that read and that write is overwritten, and the other way round the edit puts back
+   * what the action just wrote: someone hiding a public broadcast mid-press got it put back to
+   * public. In the queue, the point it saves is also what the broadcast was just before the edit,
+   * and an Undo pressed meanwhile waits for it. An edit is never refused for a full queue: it waits
+   * its turn behind whatever is there (enqueue's `capped`).
    */
   async runBroadcastEdit<T>(id: string, task: (record: EditRecorder) => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
@@ -701,17 +728,26 @@ export class ActionRunner {
           await this.recordEdit(id, landed.save, editsMetadata).catch((e: unknown) => this.unrecorded(e));
         }
       }
-    });
+    }, { capped: false });
   }
 
   /**
-   * Whether a Broadcasts-page edit of `id` has anything to record, and so runs in the queue: the
-   * undo point or the go-live latch names that broadcast. Any other edit runs directly, as it did
-   * before — no busy flash, no BUSY_TRY_AGAIN for an edit of next week's broadcast.
+   * Runs a Broadcasts-page delete of a broadcast in the queue, as an edit is (runBroadcastEdit):
+   * never refused for a full queue, and never between an action's read and its write. So a press
+   * on the broadcast lands before the delete reads it, and a go-live latch or undo point that press
+   * saves is there for the delete to forget, rather than armed just after it looked.
    */
-  queuesEdit(id: string): boolean {
-    const c = this.store.get().cache;
-    return c.undoSnapshot?.targetId === id || c.pendingMetadata?.targetId === id;
+  async runBroadcastDelete<T>(task: () => Promise<T>): Promise<T> {
+    return this.enqueue(task, { capped: false });
+  }
+
+  /**
+   * Records that YouTube has deleted broadcast `id`, the moment it has: from then on a go-live
+   * latch or an undo point naming it is refused (replayPending, undoablePoint). The delete route
+   * also clears both from the store, but that write can fail, and the broadcast is gone either way.
+   */
+  noteDeleted(id: string): void {
+    this.deleted.add(id);
   }
 
   /**
@@ -751,7 +787,13 @@ export class ActionRunner {
     this.assertEnabled();
     const { payload } = replayablePayload(pending.payload);
     if (!hasReplayableField(payload)) return null;
+    // A latch for a deleted broadcast is never applied, wherever it was meant to land.
+    const forDeleted = () => this.deleted.has(pending.targetId) || this.deleted.has(targetId);
+    if (forDeleted()) return null;
+    // Not counted toward the one waiting action: it is the app's own catch-up, and the operator's
+    // press once live (going public) must still be let wait behind it, not refused.
     return this.enqueue(async () => {
+      if (forDeleted()) return null;
       // The replay queues behind operator actions, so by the time it runs an action that started
       // moments earlier may already have written newer metadata to the broadcast that aired.
       // Writing the older latched payload on top would silently revert that edit — precisely when
@@ -762,7 +804,7 @@ export class ActionRunner {
       }
       const replay = { targetId, boundStreamId: pending.boundStreamId ?? null };
       return this.applyPayload(payload, { skipDefaults: true, replay });
-    });
+    }, { capped: false });
   }
 
   /**
@@ -1114,19 +1156,21 @@ export class ActionRunner {
   }
 
   /**
-   * Runs `task` under the busy flag. If busy and the queue slot is free, waits for the
-   * current task to finish then runs. If busy and already queued, rejects immediately.
+   * Runs `task` under the busy flag. If busy, waits its turn: waiters run in the order they came.
+   * An action (`capped`, the default) is rejected immediately when another action already waits;
+   * an edit or delete is not (see the class note).
    *
-   * The busy flag is *held across the handoff* to the queued waiter — it is only
+   * The busy flag is *held across the handoff* to the next waiter — it is only
    * cleared when there is no waiter. This prevents a fresh request from slipping into
-   * the gap while the queued continuation is still a pending microtask.
+   * the gap while the waiter's continuation is still a pending microtask.
    */
-  private async enqueue<T>(task: () => Promise<T>): Promise<T> {
+  private async enqueue<T>(task: () => Promise<T>, opts: { capped?: boolean } = {}): Promise<T> {
+    const capped = opts.capped ?? true;
     if (this.busy) {
-      if (this.queued) throw new AppError("BUSY_TRY_AGAIN");
-      // Wait for the in-flight task to signal us. busy remains true throughout.
+      if (capped && this.queued) throw new AppError("BUSY_TRY_AGAIN");
+      // Wait for the tasks ahead to signal us. busy remains true throughout.
       await new Promise<void>((resolve) => {
-        this.queued = resolve;
+        this.waiters.push({ go: resolve, capped });
       });
     } else {
       this.setBusy(true);
@@ -1134,11 +1178,10 @@ export class ActionRunner {
     try {
       return await task();
     } finally {
-      const next = this.queued;
-      this.queued = null;
+      const next = this.waiters.shift();
       if (next) {
         // Hand the (still-held) busy flag to the waiter.
-        next();
+        next.go();
       } else {
         this.setBusy(false);
       }

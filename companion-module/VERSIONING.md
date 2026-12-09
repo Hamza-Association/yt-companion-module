@@ -11,14 +11,16 @@ version untouched, an operator who re-imports the `.tgz` may keep running the **
 warning, or Companion may refuse to replace it. Bumping the version on every shipped change is what
 makes "re-add the module → it shows as a new version → nothing breaks" true.
 
-Two files carry the version and they **must always match**:
+Three files carry the version and they **must always match**:
 
 - `companion-module/package.json` → `version`
 - `companion-module/companion/manifest.json` → `version`
+- `companion-module/package-lock.json` → `version` and `packages[""].version` (npm rewrites these
+  to package.json's on the next install, so a stale pair turns up as an unrelated diff)
 
-A preflight (`scripts/check-version.mjs`) runs automatically before `npm run companion:package` and
-**fails the build** if they drift. Never edit either version by hand — use the bump script so both
-move together.
+A preflight (`scripts/check-version.mjs`) runs in `npm run companion:check` and automatically
+before `npm run companion:package`, and **fails** if any of them drifts. Never edit a version by
+hand — use the bump script so they all move together.
 
 ## The rule
 
@@ -75,7 +77,7 @@ npm run companion:package       # → companion-module/yt-companion-middleware-<
 ## Checklist for every module change
 
 - [ ] Behaviour change has a matching **version bump** (`companion:bump`) in the same PR.
-- [ ] `package.json` and `manifest.json` versions **match** (the build guard enforces this).
+- [ ] `package.json`, `manifest.json` and `package-lock.json` versions **match** (the build guard enforces this).
 - [ ] Renames/removals have an **appended** upgrade script in `src/upgrades.js`.
 - [ ] New behaviour is covered by tests; `npm run companion:test` passes.
 - [ ] `npm run companion:package` produces a `.tgz` named for the **new** version.

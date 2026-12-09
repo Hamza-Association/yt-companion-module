@@ -260,6 +260,18 @@
             <code>BUSY_TRY_AGAIN</code>. This covers the realistic "click, then
             a catch-up click" without a full queue.
           </p>
+          <p>
+            Edits and deletes from the Broadcasts page
+            (<code>PATCH</code> and confirmed <code>DELETE</code> on
+            <code>/api/dashboard/broadcasts/:id</code>) take their turn in the
+            same queue, so an action never lands between an edit's read and its
+            write, and an edit never lands between an action's. They are never
+            refused for a full queue: they wait, and they do not count toward
+            the one waiting action. Neither does the app re-applying a change
+            when a broadcast goes live, so it never takes the place of the
+            operator's next press. The dashboard shows "Processing" while one
+            runs.
+          </p>
 
           <h3 id="before-live">Changes made before going live</h3>
           <p>

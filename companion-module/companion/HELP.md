@@ -127,10 +127,12 @@ flags them and has the delete.
 or `failed`, and why. Only `ready` means starting OBS airs this app's broadcast.
 
 `last_error` holds the code + message of the most recent **failed** action (e.g.
-`INVALID_PRESET: no such preset`, `MISSING_TEMPLATE_VARS: …`). By default action errors surface
-only in Companion's **log panel**; bind `last_error` to a button's text to see the latest failure
-on a key for on-stream debugging. It starts blank and is never cleared by a state update — it only
-changes when another action fails, so the last failure stays visible.
+`INVALID_PRESET: no such preset`, `MISSING_TEMPLATE_VARS: …`). A press the app refused is also
+reported to Companion as a failed action. By default action errors surface only in Companion's
+**log panel**; bind `last_error` to a button's text to see the latest failure
+on a key for on-stream debugging. It starts blank. The next action that lands clears it again, or
+shows its warning there (for example a preset whose description was kept as it was). State updates
+never touch it.
 
 ## Feedbacks
 
@@ -210,6 +212,20 @@ long text; use the image feedbacks there.
 Apply preset (dropdown + optional template-vars JSON), Update live metadata (title required),
 Privacy toggle, Privacy set, Undo, Refresh from YouTube, Refresh lists — all hit the middleware's
 `/api/action/*` bus (Refresh lists re-fetches the preset/category/stream dropdowns).
+
+Update live metadata's **Stream key** starts on **Keep current key** for a new action: the
+broadcast stays on the key it has. **Default key from Settings** moves it to the app's default key
+(what buttons added before 2.10.0 do). **Privacy set** starts on `private` for a new action; keys
+already on the deck keep the status they were saved with. **Apply preset** and **Request fill**
+start on no preset: a new key pressed before its preset is chosen is refused, and sends nothing.
+
+**Needs a matching app.** Module 2.10.0 needs the app release that includes PR #101 (`keepStream` on `/api/action/update`, `presetsVersion` on the state push). An older app ignores `keepStream`, so **Keep current key** binds the default key from Settings there, exactly as the old choice did; and the preset dropdowns only follow the app on **Refresh lists**. Update the app first.
+
+A press the app refuses fails the action in Companion's log, with the reason on `last_error`, and so does one that never reached it (a lost connection, or an HTTP error such as a proxy's 502). That
+holds for Apply preset, Request fill, Update live metadata, Privacy toggle, Privacy set, Undo,
+Refresh from YouTube and Prepare tonight's broadcast. **Prepare and go** is the exception: its
+refusal is an answer, not a fault. It lands on `$(ytmeta:go_state)` for the Logic step after it in
+the Action Group, which must run to see `refused` and keep OBS from starting.
 
 **Request fill (popup on dashboard / phone push)** — for a preset the operator must type values
 into. A key cannot prompt for input, so this asks the middleware to surface the fill page: any

@@ -37,6 +37,15 @@ import {
 	streamChoices,
 	wsHandshakeOptions,
 	wsUrl,
+	answerRejection,
+	lastErrorAfter,
+	NO_PRESET_CHOSEN,
+	presetChoicesOrNone,
+	presetsChanged,
+	KEEP_CURRENT_KEY,
+	PRIVACY_SET_DEFAULT,
+	updateStreamChoices,
+	updateStreamFields,
 } from './src/transform.js'
 import { UpgradeScripts } from './src/upgrades.js'
 
@@ -91,6 +100,9 @@ function errText(err) {
  * A named middleware list item (category or bound stream), `{ id, title }`.
  * @typedef {{ id: string, title?: string }} NamedItem
  */
+
+/** A refusal from the prepare route: already logged, said on last_error by the catch. */
+class PrepareRefused extends Error {}
 
 /**
  * Companion module for the YouTube Live Metadata Control middleware.
@@ -160,8 +172,8 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.defineFeedbacks()
 		this.defineActions()
 		this.definePresets()
-		// last_error starts blank and is only ever set by a failed action — state frames never clear it,
-		// so a key bound to it stays empty until something actually fails (issue 029).
+		// last_error starts blank. A failed action sets it and the next action that lands clears it (or
+		// puts its warning there); state frames never touch it (issue 029).
 		this.setVariableValues({ dashboard_url: this.config.url, last_error: '', ...linkVariables(this.link) })
 		await this.refreshLists()
 		this.connectWs()
@@ -259,32 +271,59 @@ class YtMiddlewareInstance extends InstanceBase {
 	}
 
 	/**
-	 * POSTs to the middleware action bus and logs a warning if the server rejects the request.
+	 * POSTs to the middleware action bus. A press the server refused, or that never reached it, is
+	 * reported as a failed action: logged, put on `$(ytmeta:last_error)`, and thrown, so Companion
+	 * logs the action as failed instead of counting it a success. The bus answers HTTP 200 with
+	 * `success:false` in the body, so without the throw a refused press looked like one that worked.
 	 * @param {string} path
 	 * @param {Record<string, any>} [body]
 	 */
 	async postAction(path, body) {
+		/** @type {any} */
+		let json
+		/** @type {{ ok: boolean, status: number, path: string }} */
+		let http
 		try {
 			const res = await fetch(joinUrl(this.config.url, path), {
 				method: 'POST',
 				headers: this.headers(),
 				body: JSON.stringify(body ?? {}),
 			})
-			const json = /** @type {any} */ (await res.json().catch(() => ({})))
+			json = await res.json().catch(() => ({}))
+			http = { ok: res.ok, status: res.status, path }
 			if (!res.ok) this.noteAuthFailure(res.status)
-			if (json && json.success === false) {
-				this.log('warn', `${path} rejected: ${json.error?.code ?? 'unknown'} ${json.error?.message ?? ''}`)
-				// Surface the rejection on the `last_error` variable so an operator can bind it to a key
-				// for on-stream debugging (e.g. INVALID_PRESET, MISSING_TEMPLATE_VARS) — issue 029.
-				this.setVariableValues({ last_error: formatLastError(json.error) })
-			}
 			// No poll here: the server pushes a fresh state frame over the WS after every mutation.
 		} catch (err) {
 			const message = errText(err)
 			this.log('error', `${path} failed: ${message}`)
 			// A transport failure is still a failed action: record it on `last_error` too.
-			this.setVariableValues({ last_error: formatLastError({ message: `${path} failed: ${message}` }) })
+			const lastError = formatLastError({ message: `${path} failed: ${message}` })
+			this.setVariableValues({ last_error: lastError })
+			throw new Error(lastError)
 		}
+		// The refusal (e.g. INVALID_PRESET, MISSING_TEMPLATE_VARS — issue 029), the warning of a press
+		// that landed with part of it left undone, or blank once a press lands cleanly.
+		this.setVariableValues({ last_error: lastErrorAfter(json, http) })
+		const rejection = answerRejection(json, http)
+		if (rejection) {
+			this.log('warn', `${path} rejected: ${rejection}`)
+			throw new Error(rejection)
+		}
+		if (json?.warning) this.log('warn', `${path}: ${json.warning}`)
+	}
+
+	/**
+	 * Refuses a preset press whose key names no preset — a newly added action, never configured.
+	 * Nothing is sent; the reason goes on `$(ytmeta:last_error)` and the action fails.
+	 * @param {string} actionId
+	 * @param {unknown} presetId
+	 */
+	refuseNoPreset(actionId, presetId) {
+		if (presetId) return
+		this.log('warn', `${actionId}: ${NO_PRESET_CHOSEN}`)
+		const lastError = formatLastError({ code: 'INVALID_REQUEST', message: NO_PRESET_CHOSEN })
+		this.setVariableValues({ last_error: lastError })
+		throw new Error(lastError)
 	}
 
 	/**
@@ -316,8 +355,8 @@ class YtMiddlewareInstance extends InstanceBase {
 				this.noteAuthFailure(res.status)
 				const error = json?.error ?? { message: `HTTP ${res.status}` }
 				this.log('warn', `${path} rejected: ${error.code ?? 'unknown'} ${error.message ?? ''}`)
-				this.setVariableValues({ last_error: formatLastError(error) })
-				return
+				// A refusal fails the action, as on the action bus, so Companion does not count it done.
+				throw new PrepareRefused(formatLastError(error))
 			}
 			const prepared = json?.prepared
 			this.log('info', `Prepared \u201c${prepared?.title ?? 'broadcast'}\u201d \u2014 ${prepared?.watchUrl ?? 'no link returned'}`)
@@ -327,11 +366,15 @@ class YtMiddlewareInstance extends InstanceBase {
 				// public link rather than fixing the first.
 				this.log('warn', `${path}: ${json.warning}`)
 				this.setVariableValues({ last_error: formatLastError({ code: 'PREPARE_INCOMPLETE', message: json.warning }) })
+			} else {
+				this.setVariableValues({ last_error: '' })
 			}
 		} catch (err) {
-			const message = errText(err)
-			this.log('error', `${path} failed: ${message}`)
-			this.setVariableValues({ last_error: formatLastError({ message: `${path} failed: ${message}` }) })
+			const lastError =
+				err instanceof PrepareRefused ? err.message : formatLastError({ message: `${path} failed: ${errText(err)}` })
+			if (!(err instanceof PrepareRefused)) this.log('error', lastError)
+			this.setVariableValues({ last_error: lastError })
+			throw new Error(lastError)
 		}
 	}
 
@@ -394,6 +437,9 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.defineActions()
 		this.definePresets()
 		this.checkFeedbacks(...LIST_FEEDBACK_IDS)
+		// The variables that read the preset list (active_preset_title) were last set from the old
+		// one: a rename would otherwise show only on the next state frame.
+		this.setVariableValues(mapVariables(this.latest, this.presets))
 		if (this.authError) this.updateStatus(InstanceStatus.AuthenticationFailure, this.authError)
 	}
 
@@ -505,16 +551,29 @@ class YtMiddlewareInstance extends InstanceBase {
 				return
 			}
 			if (msg?.event !== 'state') return
-			const next = msg.state ?? {}
-			const images = changedImageFeedbacks(this.latest, next)
-			const imageVariables = changedImageVariables(this.latest, next)
-			this.latest = next
-			this.setVariableValues({ ...mapVariables(this.latest, this.presets), ...imageVariables })
-			this.checkFeedbacks(...STATE_FEEDBACK_IDS, ...images)
+			this.onState(msg.state ?? {})
 		})
 
 		ws.on('close', () => this.onWsDown('WebSocket closed'))
 		ws.on('error', (err) => this.onWsDown(errText(err)))
+	}
+
+	/**
+	 * Takes in one state frame from the socket. A frame saying the app's preset list changed also
+	 * re-reads the lists, so a preset saved in the dashboard reaches the dropdowns without anyone
+	 * pressing Refresh lists.
+	 * @param {Record<string, any>} next
+	 */
+	onState(next) {
+		const presetsMoved = presetsChanged(this.latest, next)
+		const images = changedImageFeedbacks(this.latest, next)
+		const imageVariables = changedImageVariables(this.latest, next)
+		this.latest = next
+		this.setVariableValues({ ...mapVariables(this.latest, this.presets), ...imageVariables })
+		this.checkFeedbacks(...STATE_FEEDBACK_IDS, ...images)
+		if (presetsMoved) {
+			this.refreshLists().catch((err) => this.log('warn', `refreshing the preset list failed: ${errText(err)}`))
+		}
 	}
 
 	/** @param {string} message */
@@ -876,8 +935,9 @@ class YtMiddlewareInstance extends InstanceBase {
 						type: 'dropdown',
 						id: 'presetId',
 						label: 'Preset',
-						default: this.presets[0]?.id ?? '',
-						choices: presetChoices(this.presets),
+						// None until chosen: a new key must not apply whichever preset sorts first.
+						default: '',
+						choices: presetChoicesOrNone(this.presets),
 					},
 					{
 						type: 'textinput',
@@ -889,6 +949,7 @@ class YtMiddlewareInstance extends InstanceBase {
 					ON_AIR_ONLY_OPTION,
 				],
 				callback: async (a) => {
+					this.refuseNoPreset('apply_preset', a.options.presetId)
 					if (this.refusedOffAir('apply_preset', a.options)) return
 					/** @type {Record<string, any>} */
 					const body = { presetId: a.options.presetId }
@@ -910,14 +971,17 @@ class YtMiddlewareInstance extends InstanceBase {
 						type: 'dropdown',
 						id: 'presetId',
 						label: 'Preset',
-						default: this.presets[0]?.id ?? '',
-						choices: presetChoices(this.presets),
+						default: '',
+						choices: presetChoicesOrNone(this.presets),
 					},
 				],
 				// A key can't prompt for input (Companion has no open-URL action either), so this asks the
 				// middleware to surface the fill page instead: any open dashboard pops the fill dialog, and
 				// with ntfy configured server-side the operator's phone gets a tap-to-open notification.
-				callback: (a) => this.postAction('/api/dashboard/fill-request', { presetId: a.options.presetId }),
+				callback: (a) => {
+					this.refuseNoPreset('request_fill', a.options.presetId)
+					return this.postAction('/api/dashboard/fill-request', { presetId: a.options.presetId })
+				},
 			},
 			prepare_broadcast: {
 				name: 'Prepare tonight\u2019s broadcast',
@@ -991,8 +1055,9 @@ class YtMiddlewareInstance extends InstanceBase {
 						// into the world, so a press that could not have worked never becomes one.
 						const message = error ?? 'Nothing to prepare.'
 						this.log('warn', `prepare_broadcast: ${message}`)
-						this.setVariableValues({ last_error: formatLastError({ code: 'INVALID_REQUEST', message }) })
-						return
+						const lastError = formatLastError({ code: 'INVALID_REQUEST', message })
+						this.setVariableValues({ last_error: lastError })
+						throw new Error(lastError)
 					}
 					return this.prepareBroadcast(body)
 				},
@@ -1068,7 +1133,15 @@ class YtMiddlewareInstance extends InstanceBase {
 						],
 					},
 					{ type: 'dropdown', id: 'category', label: 'Category', default: '', choices: categoryChoices(this.categories) },
-					{ type: 'dropdown', id: 'streamBoundId', label: 'Bound stream', default: '', choices: streamChoices(this.streams) },
+					{
+						type: 'dropdown',
+						id: 'streamBoundId',
+						label: 'Stream key',
+						// New actions keep the key the broadcast has. '' (the default key from Settings) is what
+						// buttons saved before this hold, and they keep doing what they did.
+						default: KEEP_CURRENT_KEY,
+						choices: updateStreamChoices(this.streams),
+					},
 					ON_AIR_ONLY_OPTION,
 				],
 				callback: async (a) => {
@@ -1084,7 +1157,7 @@ class YtMiddlewareInstance extends InstanceBase {
 					if (description) body.description = description
 					if (a.options.privacyStatus) body.privacyStatus = a.options.privacyStatus
 					if (a.options.category) body.category = a.options.category
-					if (a.options.streamBoundId) body.streamBoundId = a.options.streamBoundId
+					Object.assign(body, updateStreamFields(a.options.streamBoundId))
 					return this.postAction('/api/action/update', body)
 				},
 			},
@@ -1103,7 +1176,8 @@ class YtMiddlewareInstance extends InstanceBase {
 						type: 'dropdown',
 						id: 'status',
 						label: 'Status',
-						default: 'public',
+						// Only for newly added actions: keys already on the deck keep the status they were saved with.
+						default: PRIVACY_SET_DEFAULT,
 						choices: [
 							{ id: 'public', label: 'public' },
 							{ id: 'unlisted', label: 'unlisted' },

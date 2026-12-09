@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  actionRejection,
+  answerRejection,
+  lastErrorAfter,
+  NO_PRESET_CHOSEN,
+  presetChoicesOrNone,
+  presetsChanged,
+  KEEP_CURRENT_KEY,
+  PRIVACY_SET_DEFAULT,
+  updateStreamChoices,
+  updateStreamFields,
   airVariables,
   apiHeaders,
   authErrorMessage,
@@ -953,5 +963,115 @@ describe('plainVariables (PRD-18 review)', () => {
     };
     expect(plainVariables(titles)).toEqual(titles);
     expect(plainVariables({ n: 3, b: true, s: 'plain', u: undefined })).toEqual({ n: 3, b: true, s: 'plain', u: undefined });
+  });
+});
+
+describe('Privacy: set — what a newly added action starts on', () => {
+  it('starts on private, never public', () => {
+    // A key added and pressed before anyone looked at its options must not make a show public.
+    expect(PRIVACY_SET_DEFAULT).toBe('private');
+  });
+});
+
+describe('Update: which key the broadcast ends up on', () => {
+  const streams = [{ id: 's1', title: 'OBS Laptop' }];
+
+  it('offers keeping the current key first, then the Settings default said plainly, then each key', () => {
+    const choices = updateStreamChoices(streams);
+    expect(choices[0]).toEqual({ id: KEEP_CURRENT_KEY, label: expect.stringMatching(/keep/i) });
+    // The choice existing buttons hold: '' still means the default key, and its label says it moves.
+    expect(choices[1].id).toBe('');
+    expect(choices[1].label).toMatch(/default key from settings/i);
+    expect(choices[1].label).toMatch(/move|re-?bind/i);
+    expect(choices.slice(2)).toEqual([{ id: 's1', label: 'OBS Laptop' }]);
+  });
+
+  it('keeps the current key with keepStream, which the server honours', () => {
+    expect(updateStreamFields(KEEP_CURRENT_KEY)).toEqual({ keepStream: true });
+  });
+
+  it('sends nothing for the default choice, so a button saved before this keeps binding the default key', () => {
+    expect(updateStreamFields('')).toEqual({});
+    expect(updateStreamFields(undefined)).toEqual({});
+  });
+
+  it('sends a chosen key as streamBoundId', () => {
+    expect(updateStreamFields('s1')).toEqual({ streamBoundId: 's1' });
+  });
+});
+
+describe('actionRejection — a press the server refused is a failed action', () => {
+  it('is the last_error text when the body says success:false', () => {
+    expect(actionRejection({ success: false, error: { code: 'MISSING_TEMPLATE_VARS', message: 'needs lessonNum' } })).toBe(
+      'MISSING_TEMPLATE_VARS: needs lessonNum',
+    );
+  });
+
+  it('is null for a success, or a body that is not the action envelope', () => {
+    expect(actionRejection({ success: true })).toBeNull();
+    expect(actionRejection({})).toBeNull();
+    expect(actionRejection(null)).toBeNull();
+  });
+});
+
+describe('lastErrorAfter — what last_error reads once an answer is in', () => {
+  it('is the refusal for a refused press', () => {
+    expect(lastErrorAfter({ success: false, error: { code: 'X', message: 'no' } })).toBe('X: no');
+  });
+  it('is the warning for a press that landed with one', () => {
+    expect(lastErrorAfter({ success: true, warning: '  The description was kept.  ' })).toBe('The description was kept.');
+  });
+  it('is blank for a press that landed cleanly, so an old failure stops showing', () => {
+    expect(lastErrorAfter({ success: true })).toBe('');
+    expect(lastErrorAfter({ success: true, warning: '' })).toBe('');
+  });
+});
+
+describe('presetsChanged — when the preset dropdowns need reading again', () => {
+  it('is true only when a known version moves', () => {
+    expect(presetsChanged({ presetsVersion: 'a' }, { presetsVersion: 'b' })).toBe(true);
+    expect(presetsChanged({ presetsVersion: 'a' }, { presetsVersion: 'a' })).toBe(false);
+  });
+  it('is false for the first frame, which follows a list read anyway, and for an app that sends none', () => {
+    expect(presetsChanged({}, { presetsVersion: 'a' })).toBe(false);
+    expect(presetsChanged(undefined, { presetsVersion: 'a' })).toBe(false);
+    expect(presetsChanged({ presetsVersion: 'a' }, {})).toBe(false);
+  });
+});
+
+describe('presetChoicesOrNone — a preset dropdown that starts on none', () => {
+  it('leads with a blank choice that asks for a preset, then the presets', () => {
+    const choices = presetChoicesOrNone([{ id: 'p1', title: 'Jumu\u2019ah', slug: 'JUM' }]);
+    expect(choices[0]).toEqual({ id: '', label: expect.stringMatching(/choose a preset/i) });
+    expect(choices.slice(1)).toEqual([{ id: 'p1', label: 'JUM \u00b7 Jumu\u2019ah' }]);
+  });
+  it('says what to do when pressed unconfigured', () => {
+    expect(NO_PRESET_CHOSEN).toMatch(/choose a preset/i);
+  });
+});
+
+describe('answerRejection — the failure an HTTP answer carries', () => {
+  const ok = { ok: true, status: 200, path: '/api/action/undo' };
+  it('is the body\'s refusal, whatever the status', () => {
+    expect(answerRejection({ success: false, error: { code: 'X', message: 'no' } }, ok)).toBe('X: no');
+    expect(answerRejection({ error: { code: 'INVALID_REQUEST', message: 'bad' } }, { ...ok, ok: false, status: 400 })).toBe('INVALID_REQUEST: bad');
+  });
+  it('is the HTTP status when an error answer says nothing (a proxy 502, a 404)', () => {
+    expect(answerRejection({}, { ...ok, ok: false, status: 502 })).toBe('/api/action/undo failed: HTTP 502');
+    expect(answerRejection(undefined, { ...ok, ok: false, status: 404 })).toBe('/api/action/undo failed: HTTP 404');
+  });
+  it('is the HTTP status when the error is not an object it can read (a bare string)', () => {
+    expect(answerRejection({ error: 'boom' }, { ...ok, ok: false, status: 500 })).toBe('/api/action/undo failed: HTTP 500');
+    expect(answerRejection({ error: null }, { ...ok, ok: false, status: 500 })).toBe('/api/action/undo failed: HTTP 500');
+  });
+  it('is null for a 2xx answer that is not a refusal', () => {
+    expect(answerRejection({ success: true }, ok)).toBeNull();
+    expect(answerRejection({}, ok)).toBeNull();
+  });
+});
+
+describe('lastErrorAfter — with the HTTP answer', () => {
+  it('reads the HTTP failure, not blank, for an error answer without a body', () => {
+    expect(lastErrorAfter({}, { ok: false, status: 502, path: '/api/action/undo' })).toBe('/api/action/undo failed: HTTP 502');
   });
 });
