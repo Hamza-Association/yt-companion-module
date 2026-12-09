@@ -427,6 +427,40 @@ export const IMAGE_FEEDBACKS = Object.freeze([
 ]);
 
 /**
+ * The PNG an image feedback draws, as Companion's `png64` takes it, read from the field
+ * `IMAGE_FEEDBACKS` names for it. Undefined when there is no image (or no such image feedback).
+ * @param {string} feedbackId
+ * @param {Record<string, any> | undefined} state
+ * @returns {string | undefined}
+ */
+export function imageFeedbackPng(feedbackId, state) {
+  const entry = IMAGE_FEEDBACKS.find((f) => f.feedbackId === feedbackId);
+  return entry ? toPng64(state?.[entry.field]) : undefined;
+}
+
+/**
+ * Every feedback re-checked on every state frame. The image feedbacks are not in it: they are
+ * re-checked only when their PNG changed (`changedImageFeedbacks`). `go_state` is not either: it
+ * follows the module's own prepare-and-go answer, not the server's frames, and is re-checked
+ * when that answer changes. src/presets.test.js fails if a feedback falls outside all three.
+ */
+export const STATE_FEEDBACK_IDS = Object.freeze([
+  'on_air',
+  'busy',
+  'api_disabled',
+  'target_conflict',
+  'target_is_guessed',
+  'health_state',
+  'health_color',
+  'ingestion_state',
+  'active_preset',
+  'link_down',
+  'prepared_state',
+  'nothing_will_air',
+  'studio_leftover',
+]);
+
+/**
  * The image feedbacks whose PNG differs between two state frames, so only those are re-checked.
  * The server pushes a frame on every change (a busy flag, a quota count), and each re-check of an
  * image feedback sends a 288 px PNG to Companion. The PNGs are compared as Companion receives them

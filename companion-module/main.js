@@ -17,6 +17,7 @@ import {
 	goVariables,
 	hasStudioLeftover,
 	healthColor,
+	imageFeedbackPng,
 	isLinkDown,
 	joinUrl,
 	linkVariables,
@@ -28,30 +29,12 @@ import {
 	prepareBody,
 	presetButtons,
 	presetChoices,
+	STATE_FEEDBACK_IDS,
 	streamChoices,
-	toPng64,
 	wsHandshakeOptions,
 	wsUrl,
 } from './src/transform.js'
 import { UpgradeScripts } from './src/upgrades.js'
-
-// Re-checked on every state frame. The two image feedbacks (slug_image, title_image) are not in
-// this list: they are re-checked only when their PNG changed (`changedImageFeedbacks`).
-const STATE_FEEDBACK_IDS = [
-	'on_air',
-	'busy',
-	'api_disabled',
-	'target_conflict',
-	'target_is_guessed',
-	'health_state',
-	'health_color',
-	'ingestion_state',
-	'active_preset',
-	'link_down',
-	'prepared_state',
-	'nothing_will_air',
-	'studio_leftover',
-]
 
 /**
  * The "Only when on air" option, shared by every action that writes to the resolved target
@@ -631,7 +614,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				description: 'Draws the slug/label PNG (Arabic-safe) onto the button.',
 				options: [],
 				callback: () => {
-					const png64 = toPng64(this.latest?.slugPng)
+					const png64 = imageFeedbackPng('slug_image', this.latest)
 					return png64 ? { png64 } : {}
 				},
 			},
@@ -641,7 +624,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				description: 'Draws the full broadcast-title PNG (Arabic-safe) onto the button.',
 				options: [],
 				callback: () => {
-					const png64 = toPng64(this.latest?.titlePng)
+					const png64 = imageFeedbackPng('title_image', this.latest)
 					return png64 ? { png64 } : {}
 				},
 			},
