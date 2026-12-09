@@ -893,11 +893,13 @@ export function actionRejection(json) {
  * @returns {string | null}
  */
 export function answerRejection(json, http) {
-  const rejection = actionRejection(json);
-  if (rejection) return rejection;
-  if (http.ok) return null;
-  if (json?.error) return formatLastError(json.error);
-  return formatLastError({ message: `${http.path} failed: HTTP ${http.status}` });
+  // Only an error object says why; a bare string or null in its place reads "unknown error", and
+  // on an error status the status itself says more.
+  const readable = json?.error !== null && typeof json?.error === 'object';
+  if (!http.ok) {
+    return readable ? formatLastError(json.error) : formatLastError({ message: `${http.path} failed: HTTP ${http.status}` });
+  }
+  return actionRejection(json);
 }
 
 /**

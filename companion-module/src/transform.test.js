@@ -1060,6 +1060,10 @@ describe('answerRejection — the failure an HTTP answer carries', () => {
     expect(answerRejection({}, { ...ok, ok: false, status: 502 })).toBe('/api/action/undo failed: HTTP 502');
     expect(answerRejection(undefined, { ...ok, ok: false, status: 404 })).toBe('/api/action/undo failed: HTTP 404');
   });
+  it('is the HTTP status when the error is not an object it can read (a bare string)', () => {
+    expect(answerRejection({ error: 'boom' }, { ...ok, ok: false, status: 500 })).toBe('/api/action/undo failed: HTTP 500');
+    expect(answerRejection({ error: null }, { ...ok, ok: false, status: 500 })).toBe('/api/action/undo failed: HTTP 500');
+  });
   it('is null for a 2xx answer that is not a refusal', () => {
     expect(answerRejection({ success: true }, ok)).toBeNull();
     expect(answerRejection({}, ok)).toBeNull();
