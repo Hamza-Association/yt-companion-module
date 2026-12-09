@@ -10,6 +10,27 @@
  * starts on "(choose)". Every request that changes something names what it changes in `changes`,
  * and the console asks before sending it.
  */
+/**
+ * What a write's question says, as a function of the body it would send (a string `changes` gets
+ * ", and makes it public" from console.js when the body asks for public). A privacy write says the
+ * privacy it sets, and a toggle says it can make a private broadcast public; an update names the
+ * key it binds.
+ */
+const privacyChange = (body) =>
+  body.status === "public"
+    ? "it makes the broadcast public on YouTube"
+    : body.status
+      ? "it makes the broadcast " + body.status + " on YouTube"
+      : "it flips who can see the broadcast on YouTube: a private one becomes public, a public one private";
+const updateChange = (body) =>
+  "it rewrites the broadcast's title and details on YouTube" +
+  (body.privacyStatus === "public" ? ", and makes it public" : "") +
+  (body.streamBoundId
+    ? ", and binds it to the key " + body.streamBoundId
+    : body.keepStream === true
+      ? ""
+      : ", and binds it to the default key from Settings, moving it off the key it is on");
+
 window.BUSES = [
   {
     id: "feedback", name: "Feedback bus", auth: "open",
@@ -27,6 +48,13 @@ window.BUSES = [
       { m:"GET", path:"/api/feedback/active-preset", cost:"cached", auth:false,
         desc:"Superset endpoint: the active preset's id <em>and its saved definition</em>, plus the core status/health/busy signals — so one poll can drive a whole button (text, on-air color, health lamp, highlight) and read the applied preset's own title/privacy/category. <code>activePreset</code> is null when none is active or it was deleted. <code>displayLabel</code> is a Latin-safe label (slug → id → <code>\"Custom\"</code>); <code>slugPng</code> / <code>titlePng</code> are that label and the live title as base64 PNGs (no <code>data:</code> prefix), drawn with an Arabic-capable font. <code>titlePng</code> is null when there is no title.",
         resp:'{ activePresetId, activePreset: { id, title, slug, description, privacyStatus, category, streamBoundId, titleFallback, descriptionFallback } | null, title, displayLabel, slugPng, titlePng, privacyStatus, isLive, noTarget, busy, health, apiEnabled, quotaRemaining }' },
+      { m:"GET", path:"/api/feedback/slug.png", cost:"cached", auth:false,
+        desc:"The active preset's button label (its slug, else its id, else \"Custom\") drawn as a PNG with an Arabic-capable font, for a button that loads an image by URL. Always draws. The same image is <code>slugPng</code> (base64) on the state push. Answers an image, so open it in a browser: the console shows it as raw bytes." },
+      { m:"GET", path:"/api/feedback/preset-labels", cost:"cached", auth:false,
+        desc:"Every preset's key label drawn as a PNG (base64, no data-URI prefix), keyed by preset id: its slug, or its title when it has none. The Companion module reads it with the preset list and puts it on apply keys whose label Companion's fonts would draw as boxes.",
+        resp:'{ "<presetId>": "<base64 png>", … }' },
+      { m:"GET", path:"/api/feedback/title.png", cost:"cached", auth:false,
+        desc:"The target's full title drawn as a PNG, as <code>titlePng</code> is on the state push. 404 when there is no title to draw. Answers an image, so open it in a browser: the console shows it as raw bytes." },
       { m:"SSE", path:"/api/feedback/stream", cost:"cached", auth:false, sse:true,
         desc:"Server-Sent Events push of full dashboard state on every change — an alternative to polling. Lower latency for the go-live transition." },
       { m:"WS", path:"/api/feedback/ws", cost:"cached", auth:false, ws:true,
@@ -57,7 +85,7 @@ window.BUSES = [
           {k:"expectTargetId", t:"text", hint:"target id you saw (state's status.broadcastId) — refuses with TARGET_CHANGED if another broadcast is the target now"},
         ],
         resp:'{ success, status: { broadcastId, title, privacyStatus, isLive, noTarget }, target: { id, isLive } }' },
-      { m:"POST", path:"/api/action/privacy", changes:"it changes who can see the broadcast on YouTube", cost:"live", auth:false,
+      { m:"POST", path:"/api/action/privacy", changes:privacyChange, cost:"live", auth:false,
         desc:"Flip visibility mid-stream. Choose an explicit status, or <code>(toggle)</code> to swap private↔public. Does not re-apply the default category or re-bind the stream. Public off air (set, or toggled from private) needs a chosen broadcast (<code>PUBLIC_NEEDS_NAMED_TARGET</code>, see the bus).",
         body:[
           {k:"status", t:"select", opts:["(toggle)","public","unlisted","private"], req:true, hint:"(toggle) flips private↔public"},
@@ -196,6 +224,109 @@ window.BUSES = [
         desc:"SSE push of dashboard state — the dashboard's fallback transport. Behind the session guard, like the rest of this bus." },
       { m:"WS", path:"/api/dashboard/ws", cost:"local", auth:true, ws:true,
         desc:"WebSocket push of dashboard state (same handler as /api/feedback/ws), but session-guarded: the upgrade itself is refused with 401 where an admin is seeded. The dashboard's preferred transport, with SSE then polling as fallbacks. Re-sends state on the ~25s heartbeat and on any inbound frame, so a late-added consumer converges without a state change." },
+    ]
+  },
+  {
+    id: "broadcasts", name: "Broadcasts", auth: "session",
+    desc: "The channel's broadcasts and what this app made: list, prepare, edit, delete; which broadcast edits go to (the pin); whether video is arriving; the activity feed; and the dashboard's own base for the actions. Behind the session guard like the Config bus. <strong>Costs quota</strong> marks a route that calls YouTube; one that changes a broadcast on YouTube says so in its description, and a route that creates or deletes one is also <strong>live</strong> for an audience: a prepared broadcast has a working link from the moment it exists. Every YouTube route answers 409 <code>SERVICE_DISABLED</code> while the API switch is off. Errors carry an HTTP status as well as the <code>{ success:false, error }</code> body.",
+    endpoints: [
+      { m:"GET", path:"/api/dashboard/broadcasts", cost:"live", auth:true,
+        desc:"Which broadcast will air: the channel's active and upcoming broadcasts and its keys, read now (typically 3 units, one more per extra page), each with the verdict and the reason. Read-only and on demand; nothing polls it.",
+        resp:'{ entries: [{ id, title, scheduledStartTime, privacyStatus, lifeCycleStatus, boundStreamId, boundStreamTitle, autoStart, isLive, willAir, leftover, appCreated, reason }], contested, …, quotaUnits, readAt }' },
+      { m:"GET", path:"/api/dashboard/broadcasts/prepared", cost:"local", auth:true,
+        desc:"What this app created (the \"Made here\" list), newest first, from the ownership record: no YouTube call. A preset, an ad-hoc update, a privacy change, an Undo or an edit keeps each record's title and privacy in step with the broadcast.",
+        resp:'[{ id, title, privacyStatus, scheduledStartTime, streamId, watchUrl, createdAt, presetId, airedAt, retiredAt, retiredReason }]' },
+      { m:"POST", path:"/api/dashboard/broadcasts/prepare", changes:"it creates a new broadcast on YouTube, with a working link", cost:"live", auth:true,
+        desc:"<strong>Live:</strong> creates a broadcast on the channel, bound to an existing key with auto-start and auto-stop on, so it starts when OBS starts. Its watch link works at once. 2 units (insert and bind), plus 51 at most when the category falls back to the video write, plus the sweep of this app's old unused broadcasts. From a preset (<code>presetId</code>, with <code>vars</code>) or a typed <code>title</code>. Privacy, then the preset's, then public; this form makes you choose one, and asks with the word <em>public</em> when it is: <strong>choose private or unlisted for a test</strong>. Key and category: the request's, then the preset's, then the app default. 200 even when the bind failed (<code>warning</code> says so), so the id is never lost.",
+        body:[
+          {k:"presetId", t:"text", hint:"preset id — blank for a one-off with a title"},
+          {k:"vars", t:"json", hint:"JSON object of template values, e.g. {\"lesson\": \"41\"}"},
+          {k:"title", t:"text", hint:"one-off title, when no preset"},
+          {k:"description", t:"textarea"},
+          {k:"privacyStatus", t:"select", opts:["private","unlisted","public"], req:true, hint:"required here: left out, a one-off is created public"},
+          {k:"category", t:"text", hint:"category id — blank: the preset's, then the default"},
+          {k:"streamId", t:"text", hint:"stream id — blank: the preset's, then the default"},
+          {k:"scheduledStartTime", t:"text", req:true, hint:"ISO-8601, e.g. 2026-12-11T18:00:00Z"},
+        ],
+        resp:'{ prepared: { id, title, privacyStatus, scheduledStartTime, streamId, watchUrl, … }, quotaUnits, warning }' },
+      { m:"POST", path:"/api/dashboard/broadcasts/prepare-and-go", changes:"it may create or change a broadcast on YouTube so that OBS can start", cost:"live", auth:true,
+        desc:"<strong>Live:</strong> one press that makes sure a broadcast of this app's is bound to the key with auto-start on (reusing one already made, else preparing one from the preset), then says whether OBS may start. It never starts OBS. Broadcasts of this app's on the key that belong to another show have their auto-start turned off. Same body as prepare, with the start time optional (now). <code>go.state</code>: <code>ready</code> (200), <code>refused</code> (409, or 400), <code>failed</code> (502, or 409). Start OBS only on <code>ready</code>.",
+        body:[
+          {k:"presetId", t:"text", hint:"preset id"},
+          {k:"vars", t:"json", hint:"JSON object of template values"},
+          {k:"title", t:"text", hint:"one-off title, when no preset"},
+          {k:"privacyStatus", t:"select", opts:["","private","unlisted","public"]},
+          {k:"streamId", t:"text", hint:"stream id — blank: the preset's, then the default"},
+          {k:"scheduledStartTime", t:"text", hint:"ISO-8601 — blank means now"},
+        ],
+        resp:'{ go: { state, message, reused, broadcast, leftovers } }  // plus { success:false, error } when not ready' },
+      { m:"POST", path:"/api/dashboard/broadcasts/retire", changes:"it deletes this app's old, unused broadcasts from YouTube", cost:"live", auth:true,
+        desc:"<strong>Live:</strong> the cleanup sweep, now: deletes broadcasts this app made that never aired and are past their time. Never one that aired, never one it did not make. One read, plus one write per delete.",
+        resp:'{ retired, aired, gone, failed: [{ id, title, message }], quotaUnits }' },
+      { m:"GET", path:"/api/dashboard/broadcasts/:id/edit", cost:"live", auth:true,
+        desc:"Everything the edit form needs about one broadcast: its editable fields, which of them YouTube still accepts in its state, and its category. Two reads (the broadcast, and the video for the category).",
+        pathParams:[ {k:"id", req:true} ],
+        resp:'{ id, title, description, scheduledStartTime, scheduledEndTime, privacyStatus, …, category, categoryNote, quotaUnits }' },
+      { m:"PATCH", path:"/api/dashboard/broadcasts/:id", changes:"it changes this broadcast on YouTube", cost:"live", auth:true,
+        desc:"Change a broadcast after it exists. <strong>Send only the fields that changed</strong>: the write re-sends the whole resource, and a field sent is a field written. Title, description, times, privacy and category in any state, mid-show included; the key and the <code>enable…</code> flags only while it is <code>created</code> or <code>ready</code> (refused first, in words, after that). An empty edit is a 400. A read plus a write (2 units), plus 51 when the category falls back to the video write, plus 1 for a rebind. Making it public here does not ask: the dashboard asks before it sends.",
+        pathParams:[ {k:"id", req:true} ],
+        raw:{ hint:"Only the fields to change.",
+          shape:'{\n  "title": "Friday khutbah",\n  "privacyStatus": "unlisted"\n}' },
+        resp:'{ id, quotaUnits }' },
+      { m:"DELETE", path:"/api/dashboard/broadcasts/:id", changes:"it deletes this broadcast from YouTube, and its link stops working", cost:"live", auth:true,
+        desc:"<strong>Live:</strong> deletes a broadcast from the channel, on a person's say-so. Refused with 409 <code>CONFIRMATION_REQUIRED</code> and the question (<code>confirmation</code>) until the body is <code>{\"confirm\": true}</code>. A broadcast that has aired is never deleted (409). One read, then the delete. Deleting the pinned broadcast clears the pin (<code>pinCleared</code>).",
+        pathParams:[ {k:"id", req:true} ],
+        raw:{ hint:"Without confirm:true it only answers with the question.",
+          shape:'{\n  "confirm": true\n}' },
+        resp:'{ retired, appCreated, pinCleared, quotaUnits }' },
+      { m:"GET", path:"/api/dashboard/target", cost:"local", auth:true,
+        desc:"The pinned broadcast: where actions land while nothing is on air. Null while the app chooses automatically. The state push's <code>target</code> says whether the pin is the one in force.",
+        resp:'{ id, label, pinnedAt }  // null when nothing is pinned' },
+      { m:"PUT", path:"/api/dashboard/target", changes:"it changes which broadcast actions land on", cost:"local", auth:true,
+        desc:"Pin the broadcast edits go to, or <code>null</code> to go back to choosing automatically. <code>label</code> is display only. Refreshes the cache at once. Changes nothing on YouTube, but every action after it lands on the broadcast you name.",
+        raw:{ hint:"\"id\": null unpins.",
+          shape:'{\n  "id": "abc123",\n  "label": "Friday khutbah"\n}' },
+        resp:'{ id, label, pinnedAt }  // null when unpinned' },
+      { m:"GET", path:"/api/dashboard/ingestion", cost:"live", auth:true,
+        desc:"Is video arriving on the default key? One read (1 unit), written back to the cache so Companion's ingestion feedback shows it too. With no default key set, or one the channel no longer has, <code>readout</code> is null and <code>unavailable</code> says why.",
+        resp:'{ readout: { state, label, meaning, remedy, checkedAt, … } | null, unavailable, quotaUnits }' },
+      { m:"GET", path:"/api/dashboard/logs", cost:"local", auth:true,
+        desc:"The activity feed, newest first: what the app did and what it refused, kept in memory since the last start.",
+        resp:'[{ ts, level, category, code, message }]' },
+      { m:"POST", path:"/api/dashboard/action/preset", changes:"it applies this preset to the broadcast on YouTube", cost:"live", auth:true,
+        desc:"<strong>Live:</strong> the dashboard's base for <code>/api/action/preset</code>: the same handler, behind the session guard. See the Action bus.",
+        body:[
+          {k:"presetId", t:"text", req:true, hint:"preset id"},
+          {k:"vars", t:"json", hint:"JSON object, e.g. {\"lesson\": \"41\"}"},
+          {k:"expectTargetId", t:"text", hint:"target id you saw (state's status.broadcastId)"},
+        ] },
+      { m:"POST", path:"/api/dashboard/action/update", changes:updateChange, cost:"live", auth:true,
+        desc:"<strong>Live:</strong> the dashboard's base for <code>/api/action/update</code> (the Ad-hoc update): the same handler, behind the session guard. See the Action bus. Blank optional fields inherit app defaults — a blank <code>streamBoundId</code> binds the default key from Settings, which moves the broadcast off the key it is on. Send <code>keepStream: true</code> to leave the broadcast on the key it has (the default category still applies); sending it with a <code>streamBoundId</code> is refused with <code>INVALID_REQUEST</code>. This form starts on <em>Keep current key</em>, and leaves <code>keepStream</code> out once a key is named.",
+        body:[
+          {k:"title", t:"text", req:true},
+          {k:"description", t:"textarea"},
+          {k:"privacyStatus", t:"select", opts:["","private","unlisted","public"], hint:"blank keeps the broadcast's privacy"},
+          {k:"category", t:"text", hint:"category id — blank inherits default"},
+          {k:"keepStream", t:"select", json:true, opts:["true",""], dropIf:"streamBoundId",
+            labels:{"true":"Keep current key (keepStream: true)", "":"Default key from Settings (omit)"},
+            hint:"true leaves the broadcast on the key it has now instead of binding the default — left out when streamBoundId is filled in"},
+          {k:"streamBoundId", t:"text", hint:"stream id to bind instead — blank: keepStream decides"},
+          {k:"expectTargetId", t:"text", hint:"target id you saw (state's status.broadcastId)"},
+        ] },
+      { m:"POST", path:"/api/dashboard/action/privacy", changes:privacyChange, cost:"live", auth:true,
+        desc:"<strong>Live:</strong> the dashboard's base for <code>/api/action/privacy</code>: the same handler, behind the session guard. The dashboard always sends an explicit <code>status</code>. See the Action bus.",
+        body:[
+          {k:"status", t:"select", opts:["(toggle)","private","unlisted","public"], req:true, hint:"(toggle) flips private↔public"},
+          {k:"expectTargetId", t:"text", hint:"target id you saw (state's status.broadcastId)"},
+        ] },
+      { m:"POST", path:"/api/dashboard/action/undo", changes:"it puts the broadcast's last change back on YouTube", cost:"live", auth:true,
+        desc:"<strong>Live:</strong> the dashboard's base for <code>/api/action/undo</code>: the same handler, behind the session guard. See the Action bus.",
+        body:[
+          {k:"expectTargetId", t:"text", hint:"target id you saw (state's status.broadcastId)"},
+          {k:"expectUndoAt", t:"text", hint:"state's undo.capturedAt"},
+        ] },
+      { m:"POST", path:"/api/dashboard/action/refresh", changes:"it reads YouTube now, which costs quota", cost:"live", auth:true,
+        desc:"The dashboard's base for <code>/api/action/refresh</code> (<em>Refresh from YouTube</em>): the same handler, behind the session guard. See the Action bus." },
     ]
   },
 ];

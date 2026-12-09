@@ -126,7 +126,19 @@ function list(titles: string[]): string {
   return titles.map(quote).join(", ");
 }
 
-export function pinName(pin: TargetPin): string {
+/** A broadcast the app has a current title for: a list row, or the target in the state push. */
+export interface KnownTitle {
+  id: string | null;
+  title: string | null;
+}
+
+/**
+ * The pinned broadcast's name. The label is the title as it read when it was pinned, and goes stale
+ * the moment the broadcast is renamed (an ad-hoc update, a preset, an edit). So the title the app
+ * holds now for that broadcast comes first; the label, then the id, only when it holds none.
+ */
+export function pinName(pin: TargetPin, ...known: Array<KnownTitle | null | undefined>): string {
+  for (const k of known) if (k && k.id === pin.id && k.title?.trim()) return k.title;
   return pin.label?.trim() ? pin.label : pin.id;
 }
 
@@ -134,11 +146,16 @@ export function pinName(pin: TargetPin): string {
  * Where a press will land, in exactly one sentence or none (spec 4.2). The disagreement warning
  * is the more specific of the two, so it wins over the plain on-air sentence.
  */
-export function whereActionsLand(entries: BroadcastListEntry[], pin: TargetPin | null): string | null {
+export function whereActionsLand(
+  entries: BroadcastListEntry[],
+  pin: TargetPin | null,
+  current?: KnownTitle | null,
+): string | null {
   const live = entries.filter((e) => e.isLive);
   if (pin) {
-    const name = pinName(pin);
     const pinned = entries.find((e) => e.id === pin.id);
+    // The pushed state is refreshed on a timer and after every write; the list only when read.
+    const name = pinName(pin, current, pinned);
     if (!pinned) {
       return `You chose ${quote(name)}, which is gone. Edits go to the broadcast the app picks.`;
     }
@@ -158,12 +175,12 @@ export function whereActionsLand(entries: BroadcastListEntry[], pin: TargetPin |
 }
 
 /** What the list says while the API switch is off — and where actions will go once it is on. */
-export function pausedLines(pin: TargetPin | null, manage: boolean): [string, string] {
+export function pausedLines(pin: TargetPin | null, manage: boolean, known?: KnownTitle | null): [string, string] {
   const what = manage ? "the channel's broadcasts" : "which broadcast will air";
   return [
     `The YouTube API is paused. Turn it on to see ${what}.`,
     pin
-      ? `Once it's on, edits go to ${quote(pinName(pin))}.`
+      ? `Once it's on, edits go to ${quote(pinName(pin, known))}.`
       : "Once it's on, edits go to the broadcast the app picks.",
   ];
 }

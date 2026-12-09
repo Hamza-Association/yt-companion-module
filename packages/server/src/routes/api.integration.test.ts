@@ -1683,6 +1683,76 @@ describe("preparing a broadcast is a deliberate press, never a side effect", () 
 });
 
 /**
+ * A tester's report: the "Made here" list, the delete question and the `prepared` state push kept
+ * the title a broadcast was prepared with after an ad-hoc update, a preset, a privacy toggle, an
+ * Undo or a Companion press renamed it. Only a Broadcasts-page edit updated the record. Every write
+ * the action runner lands now updates the record of the broadcast it wrote, and only that one.
+ */
+describe("the record of a broadcast made here follows the action runner's writes", () => {
+  const record = (id: string, title: string) => ({
+    id,
+    title,
+    privacyStatus: "private" as const,
+    scheduledStartTime: null,
+    streamId: "s1",
+    watchUrl: `https://www.youtube.com/watch?v=${id}`,
+    createdAt: "2026-12-01T10:00:00.000Z",
+    presetId: null,
+    airedAt: null,
+    retiredAt: null,
+    retiredReason: null,
+  });
+  const prepared = async (id = "bc1") =>
+    ((await call("GET", "/api/dashboard/broadcasts/prepared")).body as Array<{ id: string; title: string; privacyStatus: string }>).find(
+      (p) => p.id === id,
+    );
+
+  beforeEach(async () => {
+    await h.store.update((s) => {
+      s.preparedBroadcasts = [record("bc1", "Original title"), record("other", "Someone else")];
+    });
+  });
+
+  it("takes the title and privacy of an ad-hoc update", async () => {
+    const res = await call("POST", "/api/action/update", { title: "Renamed", privacyStatus: "unlisted" });
+    expect(res.body.success).toBe(true);
+    expect(await prepared()).toMatchObject({ title: "Renamed", privacyStatus: "unlisted" });
+    expect(await prepared("other")).toMatchObject({ title: "Someone else", privacyStatus: "private" });
+  });
+
+  it("takes the title of an applied preset", async () => {
+    const id = await createPreset({ title: "From the preset", privacyStatus: "unlisted" });
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.success).toBe(true);
+    expect(await prepared()).toMatchObject({ title: "From the preset", privacyStatus: "unlisted" });
+  });
+
+  it("takes a privacy change, and Undo puts the record back with the broadcast", async () => {
+    expect((await call("POST", "/api/action/update", { title: "Renamed" })).body.success).toBe(true);
+    expect(await prepared()).toMatchObject({ title: "Renamed" });
+    expect((await call("POST", "/api/action/privacy", { status: "unlisted" })).body.success).toBe(true);
+    expect(await prepared()).toMatchObject({ title: "Renamed", privacyStatus: "unlisted" });
+    expect((await call("POST", "/api/action/undo", {})).body.success).toBe(true);
+    expect(await prepared()).toMatchObject({ title: "Renamed", privacyStatus: "private" });
+  });
+
+  it("names the broadcast in the state push by its new title", async () => {
+    h.state.broadcast = { ...liveBroadcast(), status: { privacyStatus: "private", lifeCycleStatus: "ready" } };
+    h.state.upcoming = [h.state.broadcast];
+    await call("POST", "/api/action/update", { title: "Renamed" });
+    const state = await call("GET", "/api/dashboard/state");
+    expect(state.body.prepared.title).toBe("Renamed");
+  });
+
+  it("creates no record for a broadcast this app did not make", async () => {
+    await h.store.update((s) => {
+      s.preparedBroadcasts = [record("other", "Someone else")];
+    });
+    await call("POST", "/api/action/update", { title: "Renamed" });
+    expect((await call("GET", "/api/dashboard/broadcasts/prepared")).body.map((p: { id: string }) => p.id)).toEqual(["other"]);
+  });
+});
+
+/**
  * PRD-18. Mounted beside the broadcasts router, so what only shows up here is that the path
  * reaches its own handler rather than a broadcasts `/:id` route. The fake's list never shows the
  * bind, as YouTube's can lag it, so the second press also proves a sequential press reuses.

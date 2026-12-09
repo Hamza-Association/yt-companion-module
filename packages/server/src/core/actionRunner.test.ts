@@ -676,6 +676,60 @@ describe("ActionRunner.runUndo — the category", () => {
     expect(c.state).toEqual({ category: "27", title: "Old" });
   });
 
+  /** A "Made here" record for the channel's broadcast, as a preparation writes it. */
+  const madeHere = () =>
+    store.update((s) => {
+      s.preparedBroadcasts = [
+        {
+          id: "live-1",
+          title: "Old",
+          privacyStatus: "private",
+          scheduledStartTime: null,
+          streamId: null,
+          watchUrl: "https://www.youtube.com/watch?v=live-1",
+          createdAt: "2026-12-01T10:00:00.000Z",
+          presetId: null,
+          airedAt: null,
+          retiredAt: null,
+          retiredReason: null,
+        },
+      ];
+    });
+
+  // Review of #104: the record follows what is on YouTube, even when a later step of the press fails.
+  it("updates the Made-here record when the broadcast write landed and a later step failed", async () => {
+    await madeHere();
+    const c = channel(true, { bindFails: true });
+    await expect(
+      c.runner.runUpdate({ title: "New", privacyStatus: "unlisted", streamBoundId: "stream-2" }),
+    ).rejects.toThrow();
+    expect(c.state.title).toBe("New");
+    expect(store.get().preparedBroadcasts[0]).toMatchObject({ title: "New", privacyStatus: "unlisted" });
+  });
+
+  it("does not fail a press whose write landed when only the Made-here record cannot be saved", async () => {
+    await madeHere();
+    const c = channel(true);
+    const update = store.update.bind(store);
+    // A store that refuses exactly the record write (a full disk, say) and takes every other one.
+    vi.spyOn(store, "update").mockImplementation(async (mutator, opts) => {
+      const probe = structuredClone(store.get());
+      mutator(probe);
+      if (JSON.stringify(probe.preparedBroadcasts) !== JSON.stringify(store.get().preparedBroadcasts)) {
+        throw new Error("disk full");
+      }
+      return update(mutator, opts);
+    });
+
+    const result = await c.runner.runUpdate({ title: "New" });
+
+    expect(result.status.title).toBe("New");
+    expect(c.state.title).toBe("New");
+    expect(c.warnings()).toContain('The change landed, but the "Made here" list could not be updated: disk full');
+    vi.restoreAllMocks();
+    expect(store.get().preparedBroadcasts[0]?.title).toBe("Old");
+  });
+
   it("keeps the undo point when a press fails before its write lands", async () => {
     const c = channel(true);
     await c.runner.runUpdate({ title: "Misfire" });

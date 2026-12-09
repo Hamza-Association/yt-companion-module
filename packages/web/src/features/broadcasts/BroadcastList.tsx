@@ -66,6 +66,8 @@ function useBroadcastList() {
   const pin = d.state?.targetPin ?? null;
   return {
     store,
+    /** The target's title as the state push has it now: newer than the pin's saved label. */
+    current: d.state ? { id: d.state.status.broadcastId, title: d.state.status.title } : null,
     listing: store.listing,
     entries: store.listing?.entries ?? [],
     pin,
@@ -205,7 +207,7 @@ function ListState({ m, manage, skeleton }: { m: ListModel; manage: boolean; ske
   if (!m.apiOn)
     return (
       <div className="grid gap-1 text-sm">
-        {pausedLines(m.pin, manage).map((line) => (
+        {pausedLines(m.pin, manage, m.current).map((line) => (
           <p key={line} className="text-muted-foreground first:text-foreground">
             {line}
           </p>
@@ -225,7 +227,7 @@ function ListState({ m, manage, skeleton }: { m: ListModel; manage: boolean; ske
 function Verdict({ m }: { m: ListModel }) {
   const listing = m.listing;
   const tone = listing ? verdictTone(listing) : null;
-  const landing = listing ? whereActionsLand(m.entries, m.pin) : null;
+  const landing = listing ? whereActionsLand(m.entries, m.pin, m.current) : null;
   // Kept through lost contact, the verdict keeps its words but not its green or amber; so does a
   // verdict the live readout has moved on from.
   const asOf = m.verdictAt;
@@ -336,7 +338,7 @@ function Rows({ m, manage }: { m: ListModel; manage: boolean }) {
       {listing && entries.length === 0 && <EmptyList riding={m.riding} />}
       {pin && listing && !entries.some((e) => e.id === pin.id) && (
         <p className="text-xs text-muted-foreground">
-          Target: <Bidi>{pinName(pin)}</Bidi>, not in this list.
+          Target: <Bidi>{pinName(pin, m.current)}</Bidi>, not in this list.
         </p>
       )}
     </>

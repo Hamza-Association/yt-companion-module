@@ -81,6 +81,7 @@ describe("docs console pages", () => {
   it("splits the console into one page per bus", () => {
     expect(pagesIn(docsDir).sort()).toEqual([
       "action.html",
+      "broadcasts.html",
       "config.html",
       "feedback.html",
       "index.html",
@@ -90,7 +91,7 @@ describe("docs console pages", () => {
   });
 
   it("names its bus, so the shared renderer knows what to draw", () => {
-    for (const bus of ["feedback", "action", "presets", "config"]) {
+    for (const bus of ["feedback", "action", "presets", "config", "broadcasts"]) {
       expect(read(path.join(docsDir, `${bus}.html`))).toContain(`data-bus="${bus}"`);
     }
     expect(read(path.join(docsDir, "index.html"))).not.toContain("data-bus=");
@@ -98,7 +99,7 @@ describe("docs console pages", () => {
 
   it("keeps the endpoint data and the tester in shared assets", () => {
     const buses = read(path.join(docsDir, "assets", "buses.js"));
-    for (const bus of ["feedback", "action", "presets", "config"]) {
+    for (const bus of ["feedback", "action", "presets", "config", "broadcasts"]) {
       expect(buses).toContain(`id: "${bus}"`);
     }
     // The routes the console documents — a dropped one here means an undocumented endpoint.
@@ -109,6 +110,8 @@ describe("docs console pages", () => {
       "/api/action/preset",
       "/api/action/undo",
       "/api/dashboard/presets",
+      "/api/dashboard/broadcasts",
+      "/api/dashboard/target",
     ]) {
       expect(buses).toContain(route);
     }
