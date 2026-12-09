@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Ban, CirclePause, Plus, Power, TriangleAlert } from "lucide-react";
 import { canCreateBroadcasts, isolate } from "@app/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -27,6 +27,7 @@ import {
   describePrepareCost,
   describeRetire,
   draftForPreset,
+  followPreset,
   keyHint,
   privacyHint,
   withPrivacy,
@@ -84,6 +85,8 @@ export function PrepareForm({
 
   const riding = d.state ? !canCreateBroadcasts(d.state.liveEligibility) : false;
   const preset = presets.find((p) => p.id === draft.presetId) ?? null;
+  // A preset edited after it was chosen: an untouched privacy follows it (see followPreset).
+  useEffect(() => setDraft((prev) => followPreset(prev, preset)), [preset]);
   const fields = useMemo(() => (preset ? extractVars(preset) : []), [preset]);
   const missing = missingVars(fields, draft.vars);
   const title = createdTitle(draft, preset);
@@ -502,7 +505,8 @@ function KeyField({
   const from = inherited(null, presetKey, d.settings?.defaultStreamBoundId);
   const stale = value === null && isStaleBinding(from.id, d.streams);
   const none = value === null && from.id === null;
-  const obsLine = keyHint(value, from, d.settings?.defaultStreamBoundId);
+  const defaultKey = d.settings?.defaultStreamBoundId ?? null;
+  const obsLine = keyHint(value, from, defaultKey, isStaleBinding(defaultKey, d.streams));
   const label = (sid: string) => {
     const s = d.streams.find((x) => x.id === sid);
     return isolate(s ? streamOptionLabel(s) : `id ${sid}`);

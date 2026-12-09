@@ -23,8 +23,11 @@ const streams = [
   { id: "s-2", title: "Backup", keyHint: null },
 ] as unknown as Dashboard["streams"];
 
-function show(over: { status?: Record<string, unknown>; target?: Record<string, unknown> } = {}) {
+function show(
+  over: { status?: Record<string, unknown>; target?: Record<string, unknown>; liveness?: Dashboard["liveness"] } = {},
+) {
   const d = fakeDashboard({
+    ...(over.liveness ? { liveness: over.liveness } : {}),
     state: fakeState({
       status: { title: "Friday khutbah", privacyStatus: "private", ...over.status },
       target: { state: "pinned", label: "Pinned", title: "Friday khutbah", ...over.target },
@@ -84,6 +87,49 @@ describe("Ad-hoc privacy starts on the broadcast's own", () => {
   it("says “Keep as it is” on its own when the privacy is not known", () => {
     show({ status: { privacyStatus: null } });
     expect(optionText(select("Privacy"))).toBe("Keep as it is");
+  });
+});
+
+describe("Ad-hoc privacy while the connection is not live", () => {
+  // Review of #103: the cached privacy may be stale then, so the option does not name it.
+  it("says “Keep as it is” without naming a privacy it may have wrong", () => {
+    show({ liveness: { kind: "lost", receivedAt: Date.now() } });
+    expect(optionText(select("Privacy"))).toBe("Keep as it is");
+  });
+});
+
+describe("Ad-hoc opens fresh every time", () => {
+  it("starts on Keep again after a push that chose another privacy and key", async () => {
+    const d = fakeDashboard({
+      state: fakeState({ status: { title: "Friday khutbah", privacyStatus: "private" } }),
+      settings: { defaultCategory: null, defaultStreamBoundId: "s-obs" },
+      streams,
+    });
+    const view = render(
+      <WithDashboard value={d}>
+        <AdHocDialog open onOpenChange={vi.fn()} />
+      </WithDashboard>,
+    );
+    fireEvent.change(select("Privacy"), { target: { value: "unlisted" } });
+    fireEvent.change(select("Stream key"), { target: { value: "s-2" } });
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Tonight" } });
+    const closed = (
+      <WithDashboard value={d}>
+        <AdHocDialog open={false} onOpenChange={vi.fn()} />
+      </WithDashboard>
+    );
+    view.rerender(closed);
+    view.rerender(
+      <WithDashboard value={d}>
+        <AdHocDialog open onOpenChange={vi.fn()} />
+      </WithDashboard>,
+    );
+    expect(optionText(select("Privacy"))).toBe("Keep as it is (Private)");
+    expect(optionText(select("Stream key"))).toBe("Keep current key");
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("");
+    await pushTitle();
+    const [payload] = (d.pushAdHoc as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(payload).toEqual({ title: "Tonight", keepStream: true });
   });
 });
 

@@ -1156,8 +1156,10 @@ outside cancels.
 - **Inputs:**
   - Title: required, has focus, direction from content;
   - Description;
-  - Privacy: default "Keep as it is ({current})", which sends no privacy;
-  - Category: inherits the default;
+  - Privacy: default "Keep as it is ({current})", which sends no privacy; "({current})" is left
+    out while the connection is not live, as the cached value may be stale;
+  - Category: inherits the default (a default category from Settings applies even when privacy
+    and key are kept: the server has no "keep the category");
   - Stream key: default "Keep current key" (`keepStream: true`); the default key or a key chosen
     here can still be picked; a stale default key id is warned about.
 - **Push.** "Push update" ("Pushing…") calls `POST /api/dashboard/action/update`.

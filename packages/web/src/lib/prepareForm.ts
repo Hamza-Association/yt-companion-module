@@ -119,15 +119,33 @@ export function withPrivacy(draft: PrepareDraft, privacyStatus: PrivacyStatus): 
   return { ...draft, privacyStatus, privacyTouched: true };
 }
 
-/** Where the privacy shown came from, said under the control. */
+/**
+ * An untouched privacy follows the preset as it is now: a preset edited (on the Presets page, or in
+ * another tab) after it was chosen here would otherwise leave the form sending its old privacy
+ * under a hint that says "From the preset.". The same draft back when there is nothing to follow.
+ */
+export function followPreset(draft: PrepareDraft, preset: Preset | null): PrepareDraft {
+  if (draft.privacyTouched || !preset || draft.privacyStatus === preset.privacyStatus) return draft;
+  return { ...draft, privacyStatus: preset.privacyStatus };
+}
+
+/**
+ * Where the privacy shown came from, said under the control, and only what is true of it now:
+ * "From the preset." while it is the preset's current value and untouched, "Public by default."
+ * while it is the untouched default with no preset, and the preset's deletion said outright.
+ */
 export function privacyHint(draft: PrepareDraft, preset: Preset | null): string {
-  if (draft.privacyTouched) return "Chosen for this broadcast.";
-  return preset ? "From the preset." : "Public by default.";
+  if (!draft.privacyTouched) {
+    if (preset && draft.privacyStatus === preset.privacyStatus) return "From the preset.";
+    if (!preset && draft.presetId !== null) return "From a preset that was deleted. Choose a privacy here.";
+    if (!preset && draft.privacyStatus === EMPTY_DRAFT.privacyStatus) return "Public by default.";
+  }
+  return "Chosen for this broadcast.";
 }
 
 /**
  * The key's first hint line. "The key OBS uses." only when the key the broadcast gets is the app
- * default (the one Settings says OBS streams to); a key chosen here that is not says so, as the
+ * default (the one Settings says OBS streams to) and that key is on the channel; a key chosen here that is not says so, as the
  * category does. A key the preset brings that is not the default gets no line of its own: the
  * "Now …, from the preset." line names it.
  */
@@ -135,9 +153,11 @@ export function keyHint(
   chosen: string | null,
   from: { id: string | null; source: "chosen" | "preset" | "default" | "none" },
   defaultKey: string | null | undefined,
+  /** The default key is not on the channel: then it is not the key OBS uses, whatever Settings say. */
+  defaultStale = false,
 ): string | null {
   const effective = chosen ?? from.id;
-  if (defaultKey && effective === defaultKey) return "The key OBS uses.";
+  if (defaultKey && effective === defaultKey) return defaultStale ? null : "The key OBS uses.";
   if (chosen !== null) return "Chosen for this broadcast.";
   return null;
 }

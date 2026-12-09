@@ -10,6 +10,7 @@ import {
   describePrepareCost,
   describeRetire,
   draftForPreset,
+  followPreset,
   effectiveCategory,
   inherited,
   isoToLocalInput,
@@ -146,7 +147,42 @@ describe("privacyHint", () => {
   });
 });
 
+describe("privacyHint against the preset as it is now", () => {
+  it("does not say “From the preset.” once the preset's privacy differs from the form's", () => {
+    const p = preset({ privacyStatus: "unlisted" });
+    const fromPreset = draftForPreset(draft(), p);
+    expect(privacyHint(fromPreset, preset({ privacyStatus: "private" }))).not.toBe("From the preset.");
+  });
+
+  it("says the preset was deleted rather than “Public by default.”", () => {
+    const fromPreset = draftForPreset(draft(), preset({ privacyStatus: "unlisted" }));
+    expect(privacyHint(fromPreset, null)).toBe("From a preset that was deleted. Choose a privacy here.");
+  });
+});
+
+describe("followPreset", () => {
+  it("keeps an untouched privacy on the preset's current value", () => {
+    const fromPreset = draftForPreset(draft(), preset({ privacyStatus: "unlisted" }));
+    expect(followPreset(fromPreset, preset({ privacyStatus: "private" })).privacyStatus).toBe("private");
+  });
+
+  it("leaves a chosen privacy, and the draft itself when nothing changed", () => {
+    const chose = withPrivacy(draftForPreset(draft(), preset()), "public");
+    expect(followPreset(chose, preset({ privacyStatus: "private" }))).toBe(chose);
+    const same = draftForPreset(draft(), preset());
+    expect(followPreset(same, preset())).toBe(same);
+    expect(followPreset(same, null)).toBe(same);
+  });
+});
+
 describe("keyHint", () => {
+  it("says nothing about OBS while the default key is not on the channel", () => {
+    expect(keyHint(null, { id: "obs", source: "default" }, "obs", true)).toBeNull();
+    expect(keyHint("obs", { id: "obs", source: "default" }, "obs", true)).toBeNull();
+    expect(keyHint("other", { id: "obs", source: "default" }, "obs", true)).toBe("Chosen for this broadcast.");
+  });
+
+
   it("says the key is the one OBS uses only when it is the app default", () => {
     expect(keyHint(null, { id: "obs", source: "default" }, "obs")).toBe("The key OBS uses.");
     expect(keyHint("obs", { id: "obs", source: "default" }, "obs")).toBe("The key OBS uses.");

@@ -43,9 +43,12 @@ export function adHocLanding(state: DashboardState): string {
   return named;
 }
 
-/** "Keep as it is (Private)", or without the brackets while the privacy is not known. */
-export function keepPrivacyLabel(current: string | null | undefined): string {
-  return current === "public" || current === "unlisted" || current === "private"
+/**
+ * "Keep as it is (Private)", or without the brackets while the privacy is not known: none read,
+ * or a cached one that may be stale because the connection is not live.
+ */
+export function keepPrivacyLabel(current: string | null | undefined, fresh = true): string {
+  return fresh && (current === "public" || current === "unlisted" || current === "private")
     ? `Keep as it is (${privacyWord(current)})`
     : "Keep as it is";
 }
@@ -56,7 +59,8 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const id = useId();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  // Privacy and key open on the broadcast's own: a title-only push changes the title only. Opening
+  // Privacy and key open on the broadcast's own, so a title-only push leaves them as they are (the
+  // default category from Settings still applies: the server has no "keep the category"). Opening
   // on Public asked "Make public?" of a private broadcast, and opening on the default key moved the
   // broadcast to the encoder's key without a word.
   const [privacy, setPrivacy] = useState<PrivacyStatus | typeof KEEP>(KEEP);
@@ -161,7 +165,7 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                   value={privacy}
                   onChange={(e) => setPrivacy(e.target.value as PrivacyStatus | typeof KEEP)}
                 >
-                  <NativeSelectOption value={KEEP}>{keepPrivacyLabel(d.state?.status.privacyStatus)}</NativeSelectOption>
+                  <NativeSelectOption value={KEEP}>{keepPrivacyLabel(d.state?.status.privacyStatus, d.liveness.kind === "live")}</NativeSelectOption>
                   <NativeSelectOption value="public">Public</NativeSelectOption>
                   <NativeSelectOption value="unlisted">Unlisted</NativeSelectOption>
                   <NativeSelectOption value="private">Private</NativeSelectOption>
