@@ -72,7 +72,11 @@ standing dashboard warning, and that window closes on evidence.
 `display_label` (slug → preset id → "Custom"), `live_title`, `active_preset_id`,
 `active_preset_title`, `is_live`, `no_target`, `privacy`, `health` (`ok`/`degraded`/`offline`/`auth_error`), `health_message`, `busy`,
 `api_enabled`, `quota_used`, `quota_limit`, `quota_remaining`, `undo_label`, `last_error`, `dashboard_url`,
-`link`, `link_up`.
+`link`, `link_up`, `slug_png`, `title_png`.
+
+`slug_png` and `title_png` are the two Arabic-safe pictures (the same ones the image feedbacks
+draw) as `data:image/png;base64,…` text, for an **Image element** on a Companion 5 button. They
+change only when the picture does. See **Arabic image as an element (Companion 5)** below.
 
 `link` is the state socket: `connected`, `connecting` or `disconnected`. Every other variable is a
 reading the server pushed — while `link` is not `connected`, they are all as old as the outage and
@@ -164,6 +168,23 @@ changes when another action fails, so the last failure stays visible.
   | `degraded` | A transient failure, still retrying. | Yellow |
   | `offline` | Network unreachable (firewall / DNS / no internet) — not an auth problem. | Grey |
   | `auth_error` | Refresh token dead — needs manual reauth. | Red |
+
+### Arabic image as an element (Companion 5)
+
+The image feedbacks fill the whole key. On Companion 5 you can instead place the picture where
+you want it, next to other text or boxes:
+
+1. Edit a button → **Style** → **+** (add element) → **Image**.
+2. In the Image element's **Content** section, click the button at the end of the **Image** row to
+   switch it to an expression, and type `$(ytmeta:slug_png)` (the label) or `$(ytmeta:title_png)`
+   (the full title). Use your connection's label in place of `ytmeta` if you renamed it.
+3. Set **X %**, **Y %**, **Width %** and **Height %** under **Position & Size**, and **Fill Mode**
+   (*Fit* keeps the whole picture).
+
+The picture follows the active preset by itself. Under the expression Companion shows what it
+evaluates to; it should start with `data:image/png`. Blank means the server has no picture to
+draw (for example no live title yet). On Companion 3.x/4.x these variables exist but are only
+long text; use the image feedbacks there.
 
 ## Actions
 

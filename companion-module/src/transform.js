@@ -418,13 +418,25 @@ export function toPng64(value) {
 }
 
 /**
- * The two image feedbacks and the state field each one draws.
- * @type {ReadonlyArray<{ feedbackId: string, field: string }>}
+ * The two images the server draws: the state field each comes in, the image feedback that puts
+ * it on a whole key, and the variable that carries it for an Image element (Companion 5).
+ * @type {ReadonlyArray<{ feedbackId: string, field: string, variableId: string }>}
  */
 export const IMAGE_FEEDBACKS = Object.freeze([
-  { feedbackId: 'slug_image', field: 'slugPng' },
-  { feedbackId: 'title_image', field: 'titlePng' },
+  { feedbackId: 'slug_image', field: 'slugPng', variableId: 'slug_png' },
+  { feedbackId: 'title_image', field: 'titlePng', variableId: 'title_png' },
 ]);
+
+/**
+ * A middleware PNG as a `data:image/png;base64,` URI, the form Companion's Image element takes
+ * from an expression, or '' when there is no image (an Image element given '' draws nothing).
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function toPngDataUri(value) {
+  const png64 = toPng64(value);
+  return png64 ? `data:image/png;base64,${png64}` : '';
+}
 
 /**
  * The PNG an image feedback draws, as Companion's `png64` takes it, read from the field
@@ -473,6 +485,23 @@ export function changedImageFeedbacks(prev, next) {
   return IMAGE_FEEDBACKS.filter(({ field }) => toPng64(prev?.[field]) !== toPng64(next?.[field])).map(
     ({ feedbackId }) => feedbackId,
   );
+}
+
+/**
+ * The image variables (`slug_png`, `title_png`) whose PNG differs between two state frames, as
+ * data URIs. Same comparison as `changedImageFeedbacks`, so a variable and its feedback always
+ * change together, and the ~30 KB strings are only sent to Companion when the picture changed.
+ * @param {Record<string, any> | undefined} prev the last frame applied ({} after a restart)
+ * @param {Record<string, any> | undefined} next the frame just received
+ * @returns {Record<string, string>}
+ */
+export function changedImageVariables(prev, next) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const { field, variableId } of IMAGE_FEEDBACKS) {
+    if (toPng64(prev?.[field]) !== toPng64(next?.[field])) out[variableId] = toPngDataUri(next?.[field]);
+  }
+  return out;
 }
 
 /**

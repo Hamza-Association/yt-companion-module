@@ -11,6 +11,7 @@ import {
   plainVariables,
   bearerHeaders,
   changedImageFeedbacks,
+  changedImageVariables,
   imageFeedbackPng,
   categoryChoices,
   COMPANION_COLORS,
@@ -31,6 +32,7 @@ import {
   streamChoices,
   targetVariables,
   toPng64,
+  toPngDataUri,
   wsHandshakeOptions,
   wsUrl,
 } from './transform.js';
@@ -143,6 +145,63 @@ describe('changedImageFeedbacks', () => {
 
   it('tolerates a missing previous state', () => {
     expect(changedImageFeedbacks(undefined, { slugPng: A })).toEqual(['slug_image']);
+  });
+});
+
+describe('toPngDataUri', () => {
+  it('wraps raw base64 in the data URI an Image element takes', () => {
+    expect(toPngDataUri('iVBORw0KGgo=')).toBe('data:image/png;base64,iVBORw0KGgo=');
+  });
+
+  it('does not double a prefix the server already sent', () => {
+    expect(toPngDataUri('data:image/png;base64,iVBORw0KGgo=')).toBe('data:image/png;base64,iVBORw0KGgo=');
+  });
+
+  it('is empty when there is no image, so an Image element bound to it draws nothing', () => {
+    expect(toPngDataUri(null)).toBe('');
+    expect(toPngDataUri('  ')).toBe('');
+    expect(toPngDataUri(undefined)).toBe('');
+  });
+});
+
+describe('changedImageVariables', () => {
+  const A = 'iVBORw0KGgoAAAA=';
+  const B = 'iVBORw0KGgoBBBB=';
+
+  it('sets both variables on the first frame after a (re)start', () => {
+    expect(changedImageVariables({}, { slugPng: A, titlePng: B })).toEqual({
+      slug_png: `data:image/png;base64,${A}`,
+      title_png: `data:image/png;base64,${B}`,
+    });
+  });
+
+  it('sets nothing when neither PNG changed', () => {
+    // Each value is a ~30 KB string: resending it on every busy/quota frame is the waste to avoid.
+    expect(changedImageVariables({ slugPng: A, titlePng: B, busy: false }, { slugPng: A, titlePng: B, busy: true })).toEqual({});
+  });
+
+  it('sets only the variable whose PNG changed', () => {
+    expect(changedImageVariables({ slugPng: A, titlePng: B }, { slugPng: B, titlePng: B })).toEqual({
+      slug_png: `data:image/png;base64,${B}`,
+    });
+  });
+
+  it('blanks a variable whose image went away', () => {
+    expect(changedImageVariables({ slugPng: A, titlePng: B }, { slugPng: A, titlePng: null })).toEqual({ title_png: '' });
+  });
+
+  it('changes exactly when the matching image feedback is re-checked', () => {
+    const frames = [{}, { slugPng: A }, { slugPng: A, titlePng: B }, { slugPng: B, titlePng: B }, { slugPng: B }];
+    for (let i = 1; i < frames.length; i++) {
+      const vars = Object.keys(changedImageVariables(frames[i - 1], frames[i]));
+      const feedbacks = changedImageFeedbacks(frames[i - 1], frames[i]);
+      expect(vars.map((v) => v.replace('_png', '_image'))).toEqual(feedbacks);
+    }
+  });
+
+  it('passes through plainVariables untouched', () => {
+    const vars = changedImageVariables({}, { slugPng: A, titlePng: B });
+    expect(plainVariables(vars)).toEqual(vars);
   });
 });
 

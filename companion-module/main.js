@@ -10,6 +10,7 @@ import {
 	authErrorMessage,
 	categoryChoices,
 	changedImageFeedbacks,
+	changedImageVariables,
 	COMPANION_COLORS,
 	formatLastError,
 	GO_WORKING,
@@ -499,8 +500,9 @@ class YtMiddlewareInstance extends InstanceBase {
 			if (msg?.event !== 'state') return
 			const next = msg.state ?? {}
 			const images = changedImageFeedbacks(this.latest, next)
+			const imageVariables = changedImageVariables(this.latest, next)
 			this.latest = next
-			this.setVariableValues(mapVariables(this.latest, this.presets))
+			this.setVariableValues({ ...mapVariables(this.latest, this.presets), ...imageVariables })
 			this.checkFeedbacks(...STATE_FEEDBACK_IDS, ...images)
 		})
 
@@ -602,6 +604,10 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'dashboard_url', name: 'Dashboard base URL' },
 			{ variableId: 'link', name: 'Server link (connected/connecting/disconnected)' },
 			{ variableId: 'link_up', name: 'Server link is up' },
+			// The two Arabic-safe PNGs as data URIs, for an Image element on a Companion 5 button
+			// (image property as the expression $(ytmeta:slug_png)). Set only when the picture changes.
+			{ variableId: 'slug_png', name: 'Button label image (PNG data URI, for an Image element)' },
+			{ variableId: 'title_png', name: 'Live title image (PNG data URI, for an Image element)' },
 		])
 	}
 
