@@ -23,7 +23,9 @@ poll interval to configure. It auto-reconnects with backoff. **Actions** stay HT
 - The **middleware is running and reachable** from the machine running Companion — e.g.
   `http://<APP_IP>:8080` opens the dashboard. (See the repo root README for running it via Docker
   or `npm run dev`.)
-- **Companion 3.x or newer** (this module targets module-api `~1.11`, Node 22 runtime).
+- **Companion 3.5 or newer** (this module targets module-api `~1.11`, Node 22 runtime; 3.5.0 is the
+  first release that accepts module-api 1.11). Importing the package (Method A below) needs 4.0 or
+  newer. The operators run 5.1.x, and the module is checked on 5.1.4.
 - **Node.js ≥ 22** on the machine where you build the package (only needed to run
   `npm run companion:package` from the repo root once).
 

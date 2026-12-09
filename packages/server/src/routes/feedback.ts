@@ -5,7 +5,12 @@ import { renderTextPng } from "../core/titleImage.js";
 
 /**
  * Feedback endpoints (PRD §5.4). Served entirely from the in-app cache — never a live
- * YouTube call — so Companion polling every 5s costs zero YouTube quota.
+ * YouTube call — so reading them costs zero YouTube quota, however often they are read.
+ *
+ * The Companion module (companion-module/) does not poll these: it holds the WebSocket at
+ * /api/feedback/ws (routes/socket.ts), which pushes a state frame on every change. These HTTP
+ * routes are for anything that pulls instead, such as Companion's Generic HTTP module on its
+ * own poll interval, or a browser.
  */
 export function feedbackRouter(ctx: AppContext): Router {
   const router = Router();
@@ -86,7 +91,7 @@ function sendPng(res: import("express").Response, base64: string | null): void {
   }
   const buf = Buffer.from(base64, "base64");
   res.setHeader("Content-Type", "image/png");
-  // Short cache: the image only changes when the title/label does, but Companion may poll.
+  // No cache: the image changes whenever the title/label does, and a poller must see it then.
   res.setHeader("Cache-Control", "no-cache");
   res.send(buf);
 }

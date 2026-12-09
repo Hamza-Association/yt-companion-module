@@ -10,6 +10,8 @@ import {
   nothingWillAir,
   plainVariables,
   bearerHeaders,
+  changedImageFeedbacks,
+  imageFeedbackPng,
   categoryChoices,
   COMPANION_COLORS,
   formatLastError,
@@ -106,6 +108,55 @@ describe('toPng64', () => {
     expect(toPng64('')).toBeUndefined();
     expect(toPng64('   ')).toBeUndefined();
     expect(toPng64(42)).toBeUndefined();
+  });
+});
+
+describe('changedImageFeedbacks', () => {
+  const A = 'iVBORw0KGgoAAAA=';
+  const B = 'iVBORw0KGgoBBBB=';
+
+  it('names both image feedbacks on the first frame after a (re)start', () => {
+    expect(changedImageFeedbacks({}, { slugPng: A, titlePng: B })).toEqual(['slug_image', 'title_image']);
+  });
+
+  it('names nothing when neither PNG changed', () => {
+    // The usual frame: a busy flag or a quota count moved, the images did not. Re-sending two
+    // 288px PNGs to Companion for it is the waste this exists to stop.
+    const prev = { slugPng: A, titlePng: B, busy: false };
+    expect(changedImageFeedbacks(prev, { slugPng: A, titlePng: B, busy: true })).toEqual([]);
+  });
+
+  it('names only the image whose PNG changed', () => {
+    expect(changedImageFeedbacks({ slugPng: A, titlePng: B }, { slugPng: B, titlePng: B })).toEqual(['slug_image']);
+    expect(changedImageFeedbacks({ slugPng: A, titlePng: A }, { slugPng: A, titlePng: B })).toEqual(['title_image']);
+  });
+
+  it('names an image that went away, so the key stops showing the old one', () => {
+    expect(changedImageFeedbacks({ slugPng: A, titlePng: B }, { slugPng: A, titlePng: null })).toEqual(['title_image']);
+  });
+
+  it('does not count a data-URI prefix or stray whitespace as a change', () => {
+    // Compared as Companion receives them (after toPng64), not as raw strings.
+    expect(changedImageFeedbacks({ slugPng: A }, { slugPng: `data:image/png;base64,${A}` })).toEqual([]);
+    expect(changedImageFeedbacks({ titlePng: null }, { titlePng: '' })).toEqual([]);
+  });
+
+  it('tolerates a missing previous state', () => {
+    expect(changedImageFeedbacks(undefined, { slugPng: A })).toEqual(['slug_image']);
+  });
+});
+
+describe('imageFeedbackPng', () => {
+  it('reads each image feedback from its own state field', () => {
+    const state = { slugPng: 'iVBORslug=', titlePng: 'data:image/png;base64,iVBORtitle=' };
+    expect(imageFeedbackPng('slug_image', state)).toBe('iVBORslug=');
+    expect(imageFeedbackPng('title_image', state)).toBe('iVBORtitle=');
+  });
+
+  it('is undefined with no image, no state, or an unknown feedback', () => {
+    expect(imageFeedbackPng('title_image', { titlePng: null })).toBeUndefined();
+    expect(imageFeedbackPng('slug_image', undefined)).toBeUndefined();
+    expect(imageFeedbackPng('on_air', { slugPng: 'iVBORslug=' })).toBeUndefined();
   });
 });
 

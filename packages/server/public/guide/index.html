@@ -112,7 +112,10 @@
             successful action and on a background timer
             (<code>REFRESH_INTERVAL_SECONDS</code>, default 60s) to catch
             out-of-band changes like a stream you ended from YouTube Studio.
-            Companion can poll every 5 seconds and spend zero YouTube quota.
+            Reading the feedback endpoints spends zero YouTube quota however often
+            they are read, so Companion's Generic HTTP module can poll them. This
+            app's own Companion module does not poll: it holds a WebSocket and the
+            server pushes it a fresh state frame on every change.
           </p>
         </section>
 
