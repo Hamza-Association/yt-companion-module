@@ -140,6 +140,16 @@ describe("Made here", () => {
     expect(api.broadcasts.list).toHaveBeenCalled();
   });
 
+  it("shows the server's warning when YouTube deleted it but the app could not record that", async () => {
+    const warning =
+      "Deleted “خطبة الجمعة: الصبر — الشيخ” from YouTube, but the app could not record it as removed (ENOSPC), so “Made here” may still list it. Nothing more needs deleting.";
+    vi.spyOn(api.broadcasts, "remove").mockResolvedValue({ retired: null, appCreated: true, pinCleared: false, quotaUnits: 50, warning });
+    show(<MadeHere made={made({ records: [record()] })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete: خطبة الجمعة: الصبر — الشيخ" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete from YouTube" }));
+    expect(await screen.findByText(warning)).toBeTruthy();
+  });
+
   it("will not delete while the API is paused, and says why beside the button", () => {
     show(<MadeHere made={made({ records: [record()] })} />, { apiEnabled: false });
     const del = screen.getByRole("button", { name: /^Delete:/ }) as HTMLButtonElement;

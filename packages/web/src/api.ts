@@ -439,6 +439,12 @@ export const api = {
         /** True when this broadcast was the edit target, and the pin has just been cleared. */
         pinCleared: boolean;
         quotaUnits: number;
+        /**
+         * Present only when YouTube deleted the broadcast but the app's own bookkeeping after it
+         * failed (the record not stamped removed, or a waiting title or Undo not cleared). The
+         * delete itself worked; this says what did not, in the server's words.
+         */
+        warning?: string;
       }>(`/api/dashboard/broadcasts/${encodeURIComponent(id)}`, {
         method: "DELETE",
         body: JSON.stringify({ confirm: true }),

@@ -26,6 +26,7 @@ import {
   verdictTone,
   whenLabel,
   whereActionsLand,
+  type DeleteAftermath,
 } from "../../lib/broadcastList.js";
 import { ensureBroadcasts, readBroadcasts, useBroadcasts } from "../../lib/broadcastStore.js";
 import { messageOf } from "../../lib/flash.js";
@@ -40,6 +41,7 @@ import {
   leftoverExplanation,
 } from "../../lib/studioCopy.js";
 import { LastKnownIcon } from "../status/tone.js";
+import { DeleteAftermathNote } from "./DeleteWarning.js";
 import { RowActions } from "./RowActions.js";
 
 
@@ -276,7 +278,7 @@ function Rows({ m, manage }: { m: ListModel; manage: boolean }) {
   const now = useNow(30_000);
   const [pinning, setPinning] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
-  const [aftermath, setAftermath] = useState<string | null>(null);
+  const [aftermath, setAftermath] = useState<DeleteAftermath | null>(null);
   const { listing, entries, pin } = m;
   const liveCount = entries.filter((e) => e.isLive).length;
 
@@ -303,9 +305,9 @@ function Rows({ m, manage }: { m: ListModel; manage: boolean }) {
   return (
     <>
       {aftermath && (
-        <p role="status" className="text-sm font-medium">
-          {aftermath}
-        </p>
+        <div role="status" className="grid gap-1">
+          <DeleteAftermathNote aftermath={aftermath} />
+        </div>
       )}
       {pinError && (
         <p className="text-sm text-destructive" role="alert">
@@ -388,7 +390,7 @@ function BroadcastRow({
   now: number;
   manage: boolean;
   locked: boolean;
-  onDeleted: (aftermath: string | null) => void;
+  onDeleted: (aftermath: DeleteAftermath | null) => void;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);

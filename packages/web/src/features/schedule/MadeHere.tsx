@@ -22,14 +22,14 @@ import { api, type PreparedBroadcast } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { useNow } from "../../hooks/use-now.js";
 import { useAnnouncement } from "../../lib/announcer.js";
-import { pinClearedLine } from "../../lib/broadcastList.js";
+import { aftermathText, deleteAftermath, type DeleteAftermath } from "../../lib/broadcastList.js";
 import { invalidateBroadcasts, readBroadcasts } from "../../lib/broadcastStore.js";
 import { copyText } from "../../lib/clipboard.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { canCopyPrepared, canDeletePrepared, preparedStatus } from "../../lib/preparedList.js";
 import { CHANGES_REFUSED_REASON, changesRefused } from "../../lib/studioCopy.js";
 import { useCopied } from "../../lib/useCopied.js";
-import { DeleteWarning } from "../broadcasts/DeleteWarning.js";
+import { DeleteAftermathNote, DeleteWarning } from "../broadcasts/DeleteWarning.js";
 
 export interface MadeHereRecord {
   records: PreparedBroadcast[] | null;
@@ -121,10 +121,10 @@ export function MadeHere({ made }: { made: MadeHereRecord }) {
         : null;
   const [copied, markCopied] = useCopied();
   const [fallback, setFallback] = useState<string | null>(null);
-  const [aftermath, setAftermath] = useState<string | null>(null);
+  const [aftermath, setAftermath] = useState<DeleteAftermath | null>(null);
   const firstRead = made.reading && made.records === null && made.error === null;
   useAnnouncement(firstRead ? "Reading what this app has made…" : null, "polite");
-  useAnnouncement(aftermath, "polite");
+  useAnnouncement(aftermathText(aftermath), "polite");
 
   if (!firstRead && made.error === null && (made.records?.length ?? 0) === 0) return null;
 
@@ -151,7 +151,7 @@ export function MadeHere({ made }: { made: MadeHereRecord }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {aftermath && <p className="text-sm font-medium">{aftermath}</p>}
+        <DeleteAftermathNote aftermath={aftermath} />
         {deleteReason && made.records?.some(canDeletePrepared) && (
           <p id={`${id}-delete-reason`} className="text-xs text-muted-foreground">
             {deleteReason}
@@ -213,7 +213,7 @@ function MadeHereRow({
   /** The id of the line saying why Delete is off, or null while it is on. */
   deleteReasonId: string | null;
   onCopy: () => void;
-  onDeleted: (aftermath: string | null) => void;
+  onDeleted: (aftermath: DeleteAftermath | null) => void;
 }) {
   const d = useDashboard();
   const [asking, setAsking] = useState(false);
@@ -228,7 +228,7 @@ function MadeHereRow({
       const res = await api.broadcasts.remove(record.id);
       setAsking(false);
       flash("Deleted from YouTube");
-      onDeleted(res.pinCleared ? pinClearedLine(record.title) : null);
+      onDeleted(deleteAftermath(record.title, res));
       if (res.pinCleared) api.state().then(d.applyState, () => {});
       invalidateBroadcasts();
       void readBroadcasts();
