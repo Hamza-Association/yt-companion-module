@@ -16,8 +16,7 @@
   ],
   "allowScripts": {
     "esbuild@0.25.12": true,
-    "esbuild@0.28.1": true,
-    "esbuild@0.21.5": true
+    "esbuild@0.28.1": true
   },
   "scripts": {
     "dev": "npm run dev -w @app/server",
@@ -64,6 +63,6 @@
     "react-dom": "^19.3.1",
     "typescript": "^5.7.2",
     "vite": "^6.4.6",
-    "vitest": "^2.1.8"
+    "vitest": "^4.1.12"
   }
 }

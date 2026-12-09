@@ -27,7 +27,7 @@ state, so there is nothing to poll.
    **yt-companion-middleware**, add it.
 3. Set **Middleware base URL** to that host, and paste the **Device token** if the deployment
    issues them. Save — the status pill goes **Connecting → OK**.
-4. Confirm it works: set any key's text to `$(ytmeta:display_label)`.
+4. Confirm it works: set any key's text to `$(ytmeta:link)`; it reads `connected`.
 5. On a key, add a **feedback** (image or boolean) and/or an **action** from the tables below.
 
 After editing presets in the dashboard, run the **Refresh preset/category/stream lists** action
@@ -37,17 +37,29 @@ once so the dropdowns pick up the change.
 
 Open the **Presets** tab for ready-made buttons — the quickest way to build a page:
 
-- **Apply preset** category — one button *per middleware preset*, already labelled with its slug,
-  already wired to the apply action, and already carrying the *Active preset is…* highlight. Drag
+- **Apply preset** category — one button *per middleware preset*, already labelled with its slug
+  (its title when it has none), already wired to the apply action, and already carrying the *Active preset is…* highlight. Drag
   one onto a key and it applies + self-labels + lights up when active, no config. After editing
-  presets in the dashboard, run **Refresh preset/category/stream lists** so new ones appear.
+  presets in the dashboard, run **Refresh preset/category/stream lists** so new ones appear. An
+  Arabic label goes on the key as a picture, because Companion's fonts draw Arabic as boxes.
 - **State & controls** category — Arabic-safe title/label images, on-air & busy indicators,
   privacy toggle, undo, refresh, the API kill-switch toggle, and the *Prepare tonight's broadcast*
   key with its *Prepared broadcast* readout beside it. Set the preset and start time on the
   prepare key after dropping it: it ships with neither, because a button that guessed them would
-  create a public broadcast from a guess. Also here: *Will anything air?* (red when nothing will,
-  amber when a broadcast this app did not make is on the OBS key) and the *Prepare and go* key
-  (see **Going live from one key** below).
+  create a public broadcast from a guess. Also here: *Will anything air?* (amber when nothing will,
+  when two broadcasts could air, or when a broadcast this app did not make is on the OBS key; its
+  second line says which), *Undo* (its second line says what a press would do: `nothing`, `ready`,
+  or `to public` when it would also change the privacy) and the
+  *Prepare and go* key (see **Going live from one key** below).
+
+The presets share one look: the same text size, a dark key at rest with a label line then a value
+line, green when ready, blue while working, violet for the active preset, red only for on air, and
+amber when something needs you. Every preset turns magenta while the server can't be reached.
+The pictures (titles, Arabic labels) are white text with no outline, drawn for that dark key: on a
+light colour of your own they are hard to read.
+
+Buttons already on the deck keep the look they were dropped with: drag a key from the Presets tab
+again to get the current one. The pictures change by themselves, because the server draws them.
 
 Every dropped button stays fully editable afterwards.
 
@@ -69,9 +81,11 @@ standing dashboard warning, and that window closes on evidence.
 
 ## Variables
 
-`display_label` (slug → preset id → "Custom"), `live_title`, `active_preset_id`,
+`display_label` (slug → preset id → "Custom"; an Arabic slug draws as boxes as key text, so use
+the label picture for it), `live_title`, `active_preset_id`,
 `active_preset_title`, `is_live`, `no_target`, `privacy`, `health` (`ok`/`degraded`/`offline`/`auth_error`), `health_message`, `busy`,
-`api_enabled`, `quota_used`, `quota_limit`, `quota_remaining`, `undo_label`, `last_error`, `dashboard_url`,
+`api_enabled`, `quota_used`, `quota_limit`, `quota_remaining`, `undo_label`, `undo_state` (`nothing`,
+`ready`, or `to public` and so on when undo would change the privacy), `last_error`, `dashboard_url`,
 `link`, `link_up`, `slug_png`, `title_png`.
 
 `slug_png` and `title_png` are the two Arabic-safe pictures (the same ones the image feedbacks
@@ -123,6 +137,9 @@ changes when another action fails, so the last failure stays visible.
 - **Image: button label (slug)** — draws the slug/label PNG onto the button.
 - **Image: full live title** — draws the full broadcast-title PNG onto the button.
   Add one as the button's feedback; a two-state button can toggle slug ↔ title.
+- **Image: a preset's label** — draws the chosen preset's label (its slug, or its title when it has
+  none) as a picture. The apply keys of presets with an Arabic label use it. It is read with the
+  preset list, so after renaming a preset run **Refresh preset/category/stream lists**.
 - **On air / Busy / API disabled / Health state is… / Active preset is…** — boolean feedbacks
   that recolor a key. *Active preset is…* highlights the key whose preset is currently applied.
 - **Server unreachable (no live link)** — magenta, and the one to add to any key you would
@@ -153,11 +170,13 @@ changes when another action fails, so the last failure stays visible.
   on one stream key, a stray upcoming event), while this fires whenever the aim was inferred at
   all — usually correctly. Different colour for that reason: one colour for both would train you
   to ignore the one that matters. Pair it with `$(ytmeta:target_title)`.
-- **Nothing will air** — red, true when no upcoming broadcast is both on OBS's key and set to
+- **Nothing will air** — amber, true when no upcoming broadcast is both on OBS's key and set to
   auto-start, so starting OBS airs nothing. It stays off while the app has not read the channel:
   not known is not nothing.
 - **Studio leftover on the OBS key** — amber, true when a broadcast this app did not make is on
   OBS's key. Pair it with `$(ytmeta:studio_leftover_title)`.
+- **Will anything air? is…** — lights on the air state you pick. *Two could air* (the default) is
+  the one worth a colour: two broadcasts are on OBS's key and YouTube, not this app, picks which.
 - **Prepare-and-go answer is…** — lights on the last *Prepare and go* answer you pick: *Working*,
   *Ready*, *Refused*, *Failed*.
 - **Health color (auto)** — recolors a key to the current middleware health, no config:
