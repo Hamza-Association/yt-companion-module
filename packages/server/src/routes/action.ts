@@ -21,14 +21,24 @@ const presetBody = z.object({
   expectTargetId,
 });
 
-const updateBody = z.object({
-  title: requiredText("title"),
-  description: text("description").optional(),
-  privacyStatus: privacy("privacyStatus").optional(),
-  category: nonEmptyText("category").nullable().optional(),
-  streamBoundId: nonEmptyText("streamBoundId").nullable().optional(),
-  expectTargetId,
-});
+// `keepStream: true` leaves the broadcast on the key it is bound to now. Without it, an update that
+// names no `streamBoundId` binds the default key from Settings, as it always has — which moved a
+// broadcast to the OBS laptop's key when the operator only meant to change its title. It suppresses
+// only that default: the default category still applies. Naming a key and asking to keep the
+// current one is a contradiction, refused rather than guessed at.
+const updateBody = z
+  .object({
+    title: requiredText("title"),
+    description: text("description").optional(),
+    privacyStatus: privacy("privacyStatus").optional(),
+    category: nonEmptyText("category").nullable().optional(),
+    streamBoundId: nonEmptyText("streamBoundId").nullable().optional(),
+    keepStream: z.boolean({ error: "keepStream must be true or false." }).optional(),
+    expectTargetId,
+  })
+  .refine((b) => !(b.keepStream === true && typeof b.streamBoundId === "string"), {
+    error: "Send either keepStream or streamBoundId, not both: keepStream keeps the key the broadcast has.",
+  });
 
 // `status` sets an explicit privacy; omit it (or pass mode:"toggle") to flip private<->public.
 const privacyBody = z.object({
@@ -68,9 +78,11 @@ export function actionRouter(ctx: AppContext): Router {
   router.post("/update", async (req, res) => {
     try {
       // The precondition is not a field of the broadcast: kept out of the payload that is written.
-      const { expectTargetId, ...payload } = updateBody.parse(req.body);
+      // So is keepStream: it says how the payload is applied, not a value to write.
+      const { expectTargetId, keepStream, ...payload } = updateBody.parse(req.body);
       const result = await ctx.runner.runUpdate(payload satisfies MetadataPayload, {
         expectTargetId,
+        keepStream,
       });
       res.json({ success: true, ...result });
     } catch (err) {

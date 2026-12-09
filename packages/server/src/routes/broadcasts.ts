@@ -26,6 +26,7 @@ import {
 } from "@app/shared";
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
 import { resolvePresetText } from "../core/template.js";
+import type { EditRecorder } from "../core/actionRunner.js";
 import { privacyStatusSchema, type PreparedBroadcast } from "../storage/schema.js";
 import { isolate, type BroadcastListing } from "@app/shared";
 import { nonEmptyText, privacy, requiredText, templateVars, text } from "./fields.js";
@@ -423,103 +424,21 @@ export function broadcastsRouter(ctx: AppContext): Router {
     }
 
     const id = req.params.id;
-    let current;
+    // In the action queue, read to write, and recorded there as the newest change this app made
+    // to that broadcast — so Undo reverts this edit, not the change before it (runBroadcastEdit).
+    let reply: EditReply;
     try {
-      current = await getBroadcast(ctx.yt, id);
+      reply = await ctx.runner.runBroadcastEdit(id, (record) => editBroadcast(ctx, id, edit, record));
     } catch (err) {
-      const mapped = mapYouTubeError(err);
-      res.status(mapped.code === "NO_TARGET_FOUND" ? 404 : 502).json(toErrorBody(mapped));
+      // The queue was full (BUSY_TRY_AGAIN): nothing was read or written.
+      res.status(409).json(toErrorBody(err));
       return;
     }
-    let units = QUOTA_COST["liveBroadcasts.list"];
-
-    // Refused before anything is written, and named field by field: "the setup is locked" is
-    // only useful if the operator can tell which of the controls they touched is the locked one.
-    // Cast as everywhere else this repo hands a googleapis resource to the read-modify-write
-    // path: `BroadcastResource` is the deliberately-loose shape those functions traverse.
-    const resource = current as BroadcastResource;
-    const lock = lockOf(resource);
-    const attempted = setupFieldsIn(edit);
-    if (lock.locked && attempted.length > 0) {
-      res.status(409).json(
-        toErrorBody(
-          new AppError(
-            "BROADCAST_STATE_LOCKED",
-            `“${isolate(current.snippet?.title ?? id)}” cannot have ${attempted.join(", ")} changed. ${lock.reason}`,
-          ),
-        ),
-      );
-      return;
+    if (reply.refresh) {
+      // Retiming reorders the will-air ranking, so the rail's answer may have just changed.
+      void ctx.cache.refresh({ force: true });
     }
-
-    // The broadcast body only when the edit actually touches it — category included, since it
-    // rides in the same write now (PRD-18). A rebind-only press re-sends nothing.
-    const touchesBroadcast = Object.keys(edit).some((k) => k !== "streamId");
-    // Separate calls, and nothing rolls the earlier ones back: a failure on the rebind leaves the
-    // broadcast write in place. So what landed is tracked and said in the refusal, because
-    // "could not save" over a title that *was* saved is what gets an operator to press again and
-    // change something twice.
-    // Units are counted per attempt, the way the quota tracker counts them, so a refusal still
-    // states what the press spent.
-    const landed: string[] = [];
-    try {
-      if (touchesBroadcast) {
-        await writeBroadcastWithCategory(
-          ctx.yt,
-          resource,
-          applyBroadcastEdit(resource, edit),
-          edit.category ?? null,
-          {
-            spend: (method) => {
-              units += QUOTA_COST[method];
-            },
-            // The category is the one field that can still fail after this point, on its video
-            // fallback, so it is only called saved once the whole write has returned.
-            onBroadcastWritten: () => {
-              landed.push(...Object.keys(edit).filter((k) => k !== "streamId" && k !== "category"));
-            },
-          },
-        );
-        if (edit.category !== undefined) landed.push("category");
-      }
-      if (edit.streamId !== undefined) {
-        units += QUOTA_COST["liveBroadcasts.bind"];
-        await rebind(ctx.yt, id, edit.streamId);
-        landed.push("streamId");
-      }
-    } catch (err) {
-      // Whatever landed before the failure is what the channel now has, and the ownership record
-      // has to say so — a half-applied edit that leaves a stale record is the same sweep hazard
-      // as an unrecorded one.
-      await syncPreparedAfterEdit(ctx, id, pick(edit, landed));
-      const mapped = mapYouTubeError(err);
-      const message =
-        landed.length > 0
-          ? `${mapped.message} Already saved: ${landed.join(", ")}.`
-          : mapped.message;
-      // A refusal the operator can act on is not a 502: 502 files it with the outages nobody can
-      // do anything about, and this one has a next step in its own message.
-      res
-        .status(mapped.code === "BROADCAST_STATE_LOCKED" || mapped.code === "BROADCAST_WRITE_UNSAFE" ? 409 : 502)
-        .json({ ...toErrorBody(new AppError(mapped.code, message)), quotaUnits: units });
-      return;
-    }
-
-    // The ownership record carries its own copy of the title, the privacy and the scheduled
-    // start — the "Made here" list, the delete confirmation and, above all, the sweep read from
-    // it rather than from YouTube. Left stale, retiming a broadcast into the future leaves a
-    // past start on the record and the next sweep deletes the broadcast just retimed.
-    await syncPreparedAfterEdit(ctx, id, edit);
-
-    ctx.logger.push({
-      level: "info",
-      category: "action",
-      code: null,
-      message: `Edited “${isolate(edit.title ?? current.snippet?.title ?? id)}” — changed ${Object.keys(edit).join(", ")}.`,
-    });
-    // Retiming reorders the will-air ranking, so the rail's answer may have just changed.
-    void ctx.cache.refresh({ force: true });
-    res.json({ id, quotaUnits: units });
+    res.status(reply.status).json(reply.body);
   });
 
 
@@ -895,4 +814,127 @@ function editViewOf(b: youtube_v3.Schema$LiveBroadcast): Omit<BroadcastEditView,
     // YouTube's own default when the object is absent (see broadcastWrite.ts).
     enableMonitorStream: details.monitorStream?.enableMonitorStream ?? true,
   };
+}
+
+/** What the edit route answers, decided inside the action queue and sent once it is left. */
+interface EditReply {
+  status: number;
+  body: unknown;
+  /** The edit landed: look at the channel again, outside the queue. */
+  refresh: boolean;
+}
+
+/**
+ * The body of `PATCH /:id` (issue 070), run inside the action queue by runBroadcastEdit. `record`
+ * gives the hooks that build the undo point as the broadcast write lands. See the route for the
+ * rules this follows.
+ */
+async function editBroadcast(
+  ctx: AppContext,
+  id: string,
+  edit: BroadcastEdit,
+  record: EditRecorder,
+): Promise<EditReply> {
+  let current;
+  try {
+    current = await getBroadcast(ctx.yt, id);
+  } catch (err) {
+    const mapped = mapYouTubeError(err);
+    return { status: mapped.code === "NO_TARGET_FOUND" ? 404 : 502, body: toErrorBody(mapped), refresh: false };
+  }
+  let units = QUOTA_COST["liveBroadcasts.list"];
+
+  // Refused before anything is written, and named field by field: "the setup is locked" is
+  // only useful if the operator can tell which of the controls they touched is the locked one.
+  // Cast as everywhere else this repo hands a googleapis resource to the read-modify-write
+  // path: `BroadcastResource` is the deliberately-loose shape those functions traverse.
+  const resource = current as BroadcastResource;
+  const lock = lockOf(resource);
+  const attempted = setupFieldsIn(edit);
+  if (lock.locked && attempted.length > 0) {
+    return {
+      status: 409,
+      body: toErrorBody(
+        new AppError(
+          "BROADCAST_STATE_LOCKED",
+          `“${isolate(current.snippet?.title ?? id)}” cannot have ${attempted.join(", ")} changed. ${lock.reason}`,
+        ),
+      ),
+      refresh: false,
+    };
+  }
+
+  // The undo point of this edit, built from the read above as the write lands.
+  const undoHooks = record(resource, edit);
+  // The broadcast body only when the edit actually touches it — category included, since it
+  // rides in the same write now (PRD-18). A rebind-only press re-sends nothing.
+  const touchesBroadcast = Object.keys(edit).some((k) => k !== "streamId");
+  // Separate calls, and nothing rolls the earlier ones back: a failure on the rebind leaves the
+  // broadcast write in place. So what landed is tracked and said in the refusal, because
+  // "could not save" over a title that *was* saved is what gets an operator to press again and
+  // change something twice.
+  // Units are counted per attempt, the way the quota tracker counts them, so a refusal still
+  // states what the press spent.
+  const landed: string[] = [];
+  try {
+    if (touchesBroadcast) {
+      await writeBroadcastWithCategory(
+        ctx.yt,
+        resource,
+        applyBroadcastEdit(resource, edit),
+        edit.category ?? null,
+        {
+          spend: (method) => {
+            units += QUOTA_COST[method];
+          },
+          // The category is the one field that can still fail after this point, on its video
+          // fallback, so it is only called saved once the whole write has returned.
+          onBroadcastWritten: (categoryOnBroadcast) => {
+            landed.push(...Object.keys(edit).filter((k) => k !== "streamId" && k !== "category"));
+            undoHooks.onBroadcastWritten?.(categoryOnBroadcast);
+          },
+          onVideoCategoryReplaced: undoHooks.onVideoCategoryReplaced,
+        },
+      );
+      if (edit.category !== undefined) landed.push("category");
+    }
+    if (edit.streamId !== undefined) {
+      units += QUOTA_COST["liveBroadcasts.bind"];
+      await rebind(ctx.yt, id, edit.streamId);
+      landed.push("streamId");
+      // A rebind-only edit wrote no broadcast, so nothing above said it landed.
+      if (!touchesBroadcast) undoHooks.onBroadcastWritten?.(false);
+    }
+  } catch (err) {
+    // Whatever landed before the failure is what the channel now has, and the ownership record
+    // has to say so — a half-applied edit that leaves a stale record is the same sweep hazard
+    // as an unrecorded one.
+    await syncPreparedAfterEdit(ctx, id, pick(edit, landed));
+    const mapped = mapYouTubeError(err);
+    const message =
+      landed.length > 0
+        ? `${mapped.message} Already saved: ${landed.join(", ")}.`
+        : mapped.message;
+    // A refusal the operator can act on is not a 502: 502 files it with the outages nobody can
+    // do anything about, and this one has a next step in its own message.
+    return {
+      status: mapped.code === "BROADCAST_STATE_LOCKED" || mapped.code === "BROADCAST_WRITE_UNSAFE" ? 409 : 502,
+      body: { ...toErrorBody(new AppError(mapped.code, message)), quotaUnits: units },
+      refresh: false,
+    };
+  }
+
+  // The ownership record carries its own copy of the title, the privacy and the scheduled
+  // start — the "Made here" list, the delete confirmation and, above all, the sweep read from
+  // it rather than from YouTube. Left stale, retiming a broadcast into the future leaves a
+  // past start on the record and the next sweep deletes the broadcast just retimed.
+  await syncPreparedAfterEdit(ctx, id, edit);
+
+  ctx.logger.push({
+    level: "info",
+    category: "action",
+    code: null,
+    message: `Edited “${isolate(edit.title ?? current.snippet?.title ?? id)}” — changed ${Object.keys(edit).join(", ")}.`,
+  });
+  return { status: 200, body: { id, quotaUnits: units }, refresh: true };
 }

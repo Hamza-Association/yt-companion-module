@@ -210,6 +210,15 @@ describe("GET /api/dashboard/broadcasts", () => {
  * Changing a broadcast that already exists (issue 070). The route's whole job is to be the one
  * place an edit happens: a read, the merge, and `writeBroadcast` — never a bare update.
  */
+/**
+ * The edit runs in the action queue (runBroadcastEdit), which also records it for Undo. These tests
+ * are about the YouTube calls, so the queue here just runs the edit and records nothing; the
+ * queue and the undo point are covered against the real runner in api.integration.test.ts.
+ */
+const passThroughRunner = {
+  runBroadcastEdit: (_id: string, task: (record: () => object) => Promise<unknown>) => task(() => ({})),
+} as unknown as AppContext["runner"];
+
 describe("PATCH /api/dashboard/broadcasts/:id", () => {
   let close: (() => Promise<void>) | null = null;
   afterEach(async () => {
@@ -255,6 +264,7 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
       } as unknown as AppContext["store"],
       logger: { push: () => {} } as unknown as AppContext["logger"],
       cache: { refresh: async () => {} } as unknown as AppContext["cache"],
+      runner: passThroughRunner,
     };
   }
 
@@ -563,6 +573,7 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
       } as unknown as AppContext["store"],
       logger: { push: () => {} } as unknown as AppContext["logger"],
       cache: { refresh: async () => {} } as unknown as AppContext["cache"],
+      runner: passThroughRunner,
     };
   }
 

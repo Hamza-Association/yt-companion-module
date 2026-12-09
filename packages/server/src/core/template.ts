@@ -19,6 +19,10 @@ export interface ResolvedPresetText {
   resolvedVars: ResolvedVar[];
   /** Missing variable names across both fields (only when a field has no fallback). */
   missing: string[];
+  /** The title's share of `missing`: names its text needs and nothing supplied, with no fallback. */
+  titleMissing: string[];
+  /** The description's share of `missing`, likewise. */
+  descriptionMissing: string[];
 }
 
 interface VarRef {
@@ -172,5 +176,7 @@ export function resolvePresetText(
     description: description.text,
     resolvedVars,
     missing: [...new Set([...title.missing, ...description.missing])],
+    titleMissing: title.missing,
+    descriptionMissing: description.missing,
   };
 }

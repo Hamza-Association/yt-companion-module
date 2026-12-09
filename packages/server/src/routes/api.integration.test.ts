@@ -44,6 +44,8 @@ interface FakeState {
   inserts: youtube_v3.Schema$LiveBroadcast[];
   /** Every regionCode videoCategories.list was called with — the cache tests read this. */
   categoryRegions: string[];
+  /** Every stream liveBroadcasts.bind was asked to bind, in order. Unset: not recorded. */
+  binds?: string[];
 }
 
 /** The slice of the YouTube API this app actually calls. Everything else is left undefined. */
@@ -83,7 +85,10 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
         else state.broadcast = body;
         return { data: body };
       },
-      bind: async () => ({ data: {} }),
+      bind: async (params: youtube_v3.Params$Resource$Livebroadcasts$Bind) => {
+        state.binds?.push(params.streamId!);
+        return { data: {} };
+      },
       insert: async (params: youtube_v3.Params$Resource$Livebroadcasts$Insert) => {
         await guard();
         const body = (params.requestBody ?? {}) as youtube_v3.Schema$LiveBroadcast;
@@ -274,7 +279,7 @@ afterEach(async () => {
 
 /** GET/POST helper returning status + parsed body together — every assertion needs both. */
 async function call(
-  method: "GET" | "POST" | "PUT" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   route: string,
   body?: unknown,
 ): Promise<{ status: number; body: any }> {
@@ -1789,5 +1794,165 @@ describe("the Companion address setting", () => {
     expect(forbidden).toMatchObject({ action: "tried to change the Companion address", outcome: "refused", status: 403 });
     expect(invalid).toMatchObject({ action: "tried to change the Companion address", outcome: "failed", status: 400 });
     for (const entry of [forbidden, invalid]) expect(entry.action).not.toMatch(/^(changed|set|cleared)\b/);
+  });
+});
+
+/**
+ * What a tester found pressing the real keys (December 2026). Each block is the tester's repro.
+ */
+describe("a preset whose template is missing a value", () => {
+  it("uses the fallback title when the description needs the same missing value", async () => {
+    // The tester's preset: the lesson number in the title and in the description, a fallback for
+    // the title only. The description's missing value used to refuse the whole press, so the
+    // fallback title never landed.
+    const id = await createPreset({
+      title: "Lesson {lessonNum}",
+      titleFallback: "Weekly lesson",
+      description: "Lesson {lessonNum} of the series",
+      privacyStatus: "private",
+    });
+
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+
+    expect(res.body).toMatchObject({ success: true, status: { title: "Weekly lesson" } });
+    expect(h.state.broadcast?.snippet?.title).toBe("Weekly lesson");
+    // Nothing usable for the description, so it is left as it was rather than blanked.
+    expect(h.state.broadcast?.snippet?.description).toBe("desc");
+    const feed = (await call("GET", "/api/dashboard/logs")).body as Array<{ level: string; message: string }>;
+    expect(feed.some((e) => e.level === "warn" && /description/i.test(e.message) && e.message.includes("lessonNum"))).toBe(
+      true,
+    );
+  });
+
+  it("fails out loud, on the press and on the activity feed, when no title can be built", async () => {
+    const id = await createPreset({ title: "Lesson {lessonNum}", description: "", privacyStatus: "private" });
+
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(false);
+    expect(res.body.error.code).toBe("MISSING_TEMPLATE_VARS");
+    expect(res.body.error.message).toContain("lessonNum");
+    expect(res.body.error.message).toMatch(/fallback title/);
+    expect(res.body.error.message).toMatch(/nothing changed/i);
+    expect(h.state.broadcast?.snippet?.title).toBe("Original title");
+    const feed = (await call("GET", "/api/dashboard/logs")).body as Array<{ code: string | null; message: string }>;
+    expect(feed.some((e) => e.code === "MISSING_TEMPLATE_VARS" && e.message.includes("lessonNum"))).toBe(true);
+  });
+});
+
+describe("Update: keep the current key (keepStream)", () => {
+  beforeEach(async () => {
+    h.state.binds = [];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-laptop" });
+  });
+
+  it("still binds the default key when the option is absent", async () => {
+    const res = await call("POST", "/api/action/update", { title: "Ad hoc" });
+    expect(res.body.success).toBe(true);
+    expect(h.state.binds).toEqual(["s-laptop"]);
+  });
+
+  it("leaves the bound stream alone when asked to, on both bases", async () => {
+    for (const base of ["/api/action", "/api/dashboard/action"]) {
+      const res = await call("POST", `${base}/update`, { title: `Kept ${base}`, keepStream: true });
+      expect(res.body, base).toMatchObject({ success: true, status: { title: `Kept ${base}` } });
+    }
+    expect(h.state.binds).toEqual([]);
+  });
+
+  it("refuses keepStream together with a stream to bind, writing nothing", async () => {
+    const res = await call("POST", "/api/action/update", { title: "Both", keepStream: true, streamBoundId: "s2" });
+    expect(res.body).toMatchObject({ success: false, error: { code: "INVALID_REQUEST" } });
+    expect(res.body.error.message).toMatch(/keepStream/);
+    expect(h.state.broadcast?.snippet?.title).toBe("Original title");
+    expect(h.state.binds).toEqual([]);
+  });
+
+  it("rejects a keepStream that is not true or false", async () => {
+    const res = await call("POST", "/api/action/update", { title: "x", keepStream: "yes" });
+    expect(res.body).toMatchObject({ success: false, error: { code: "INVALID_REQUEST" } });
+  });
+});
+
+describe("Undo after a manual edit on the Broadcasts page", () => {
+  it("reverts the manual edit, not the change before it", async () => {
+    await call("POST", "/api/action/update", { title: "Ad hoc" });
+    const edit = await call("PATCH", "/api/dashboard/broadcasts/bc1", {
+      title: "Fixed by hand",
+      privacyStatus: "unlisted",
+    });
+    expect(edit.status).toBe(200);
+    expect(h.state.broadcast?.snippet?.title).toBe("Fixed by hand");
+    // The dashboard's Undo now names the state the edit replaced.
+    const shown = (await call("GET", "/api/dashboard/state")).body.undo;
+    expect(shown).toMatchObject({ label: "Ad hoc", privacy: "private" });
+
+    const res = await call("POST", "/api/action/undo");
+
+    expect(res.body).toMatchObject({ success: true, status: { title: "Ad hoc", privacyStatus: "private" } });
+    expect(h.state.broadcast?.snippet?.title).toBe("Ad hoc");
+    expect(h.state.broadcast?.status?.privacyStatus).toBe("private");
+  });
+
+  it("leaves the undo point alone when the edit is on another broadcast", async () => {
+    h.state.upcoming = [
+      {
+        id: "bc9",
+        snippet: { title: "Next week", description: "", scheduledStartTime: new Date(Date.now() + 7 * 86400_000).toISOString() },
+        status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+        contentDetails: { boundStreamId: "s1" },
+      },
+    ];
+    await call("POST", "/api/action/update", { title: "Ad hoc" });
+    const before = (await call("GET", "/api/dashboard/state")).body.undo;
+
+    expect((await call("PATCH", "/api/dashboard/broadcasts/bc9", { title: "Next week, renamed" })).status).toBe(200);
+
+    expect((await call("GET", "/api/dashboard/state")).body.undo).toEqual(before);
+    const res = await call("POST", "/api/action/undo");
+    expect(res.body).toMatchObject({ success: true, status: { title: "Original title" } });
+  });
+
+  it("drops the go-live latch for the broadcast it edited", async () => {
+    // Idle: an action latches its intent for the broadcast YouTube may mint at go-live.
+    const idle = {
+      id: "bc5",
+      snippet: { title: "Tonight", description: "", scheduledStartTime: new Date(Date.now() + 3600_000).toISOString() },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    };
+    h.state.broadcast = null;
+    h.state.upcoming = [idle];
+    await call("POST", "/api/action/update", { title: "Tonight, lesson 4" });
+    expect(h.store.get().cache.pendingMetadata?.targetId).toBe("bc5");
+
+    expect((await call("PATCH", "/api/dashboard/broadcasts/bc5", { title: "Tonight, lesson 5" })).status).toBe(200);
+
+    expect(h.store.get().cache.pendingMetadata).toBeNull();
+  });
+});
+
+describe("Undo puts the active preset back", () => {
+  it("lights the preset that was active before the undone change", async () => {
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    expect((await call("GET", "/api/dashboard/state")).body.activePresetId).toBe(id);
+    await call("POST", "/api/action/update", { title: "Ad hoc" });
+    expect((await call("GET", "/api/dashboard/state")).body.activePresetId).toBeNull();
+
+    const res = await call("POST", "/api/action/undo");
+
+    expect(res.body).toMatchObject({ success: true, status: { title: "Jumu'ah" } });
+    expect((await call("GET", "/api/dashboard/state")).body.activePresetId).toBe(id);
+  });
+
+  it("leaves no preset lit when none was active before the undone change", async () => {
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+
+    await call("POST", "/api/action/undo");
+
+    expect((await call("GET", "/api/dashboard/state")).body.activePresetId).toBeNull();
   });
 });
