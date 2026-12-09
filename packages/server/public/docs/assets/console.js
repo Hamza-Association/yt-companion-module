@@ -134,8 +134,14 @@
     if (!pr.ok) return showLocalError(mon, pr.err);
     const bb = buildBody(ep, strip);
     if (!bb.ok) return showLocalError(mon, bb.err);
-    // `changes` may depend on what is sent: the key a write binds, or that it makes something public.
-    const changes = typeof ep.changes === "function" ? ep.changes(bb.body || {}) : ep.changes;
+    // `changes` may depend on what is sent (a function of the body: the key a write binds). Any
+    // write whose body asks for public says so in words, so a test stream is never made public by
+    // a press that did not say "public".
+    const body = bb.body || {};
+    const changes =
+      typeof ep.changes === "function"
+        ? ep.changes(body)
+        : ep.changes && ep.changes + (body.privacyStatus === "public" ? ", and makes it public" : "");
     if (changes && !(await askFirst(strip, changes))) return;
 
     const path = pr.path;
