@@ -303,8 +303,10 @@ feeds exactly one broadcast, so there is nothing to disambiguate.
 
 **Off air**, it lands on the app's **best guess**. The middleware drops upcoming broadcasts left
 over from more than 12 hours ago, then ranks what remains — a broadcast YouTube just minted for
-this session first, then still-to-start over past-due, then encoder-bound over an empty stub, then
-soonest scheduled — and writes to the winner. That may not be the one you start, and from the deck
+this session first, then anything due within a day over anything further off, then the start
+closest to now either way (a show running 20 minutes late beats tomorrow's), and only between
+broadcasts within about 15 minutes of each other, encoder-bound over an empty stub — and writes to
+the winner. That may not be the one you start, and from the deck
 the two presses look identical. The **Broadcasts page** on the dashboard shows the same evidence
 and is where the guess is settled: pin the right broadcast and `target_state` reads `pinned`.
 

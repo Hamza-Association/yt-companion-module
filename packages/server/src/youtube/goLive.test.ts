@@ -262,8 +262,24 @@ describe("decideGo", () => {
       expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "tonight" } });
     });
 
-    it("wakes the one made from the press's own preset; with no preset named, the soonest", () => {
+    // With no preset named, the one closest to now: the same ordering the target uses
+    // (closeness.ts), so the broadcast a press wakes is the one Companion's next press edits.
+    it("wakes the one made from the press's own preset; with no preset named, the closest to now", () => {
       const early = at("early", "Early", "2026-12-08T18:30:00Z", { autoStart: false });
+      const late = at("late", "Running late", "2026-12-08T18:45:00Z", { autoStart: false });
+      const later = at("later", "Later", "2026-12-08T20:30:00Z", { autoStart: false });
+      const pick = (upcoming: ReturnType<typeof at>[]) =>
+        decideGo({
+          ...base,
+          nowMs: SUNDAY_PRESS,
+          presetId: null,
+          upcoming,
+          records: upcoming.map((b) => record(b.id!)),
+        });
+      // 25 minutes overdue against 5 minutes ahead: the one 5 minutes ahead.
+      expect(pick([early, sundayParked])).toMatchObject({ kind: "wake", broadcast: { id: "sun" } });
+      // 10 minutes late against 95 minutes ahead: the show running late.
+      expect(pick([later, late])).toMatchObject({ kind: "wake", broadcast: { id: "late" } });
       const decision = (presetId: string | null) =>
         decideGo({
           ...base,
@@ -273,7 +289,7 @@ describe("decideGo", () => {
           records: [record("sun", { presetId: "sunday" }), record("early", { presetId: "other" })],
         });
       expect(decision("sunday")).toMatchObject({ kind: "wake", broadcast: { id: "sun" } });
-      expect(decision(null)).toMatchObject({ kind: "wake", broadcast: { id: "early" } });
+      expect(decision("other")).toMatchObject({ kind: "wake", broadcast: { id: "early" } });
     });
 
     it("never wakes another show's broadcast for a press that names its preset: it makes its own", () => {

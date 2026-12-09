@@ -277,7 +277,25 @@ describe("pickUpcoming", () => {
     expect(pickUpcoming([real], NOW)?.conflict).toBeNull();
   });
 
-  it("still prefers readiness over schedule — a bound encoder beats a sooner stub", () => {
+  it("prefers readiness between broadcasts about equally close — a bound encoder beats a stub at the same time", () => {
+    const stub = {
+      id: "stub",
+      status: { lifeCycleStatus: "created" },
+      snippet: { scheduledStartTime: hoursAhead(1) },
+    };
+    const bound = {
+      id: "bound",
+      status: { lifeCycleStatus: "ready" },
+      snippet: { scheduledStartTime: hoursAhead(1) },
+    };
+    expect(pickUpcoming([stub, bound], NOW)?.chosen.id).toBe("bound");
+    expect(pickUpcoming([bound, stub], NOW)?.chosen.id).toBe("bound");
+    // A few minutes apart is still "the same time": readiness decides inside the 15-minute bucket.
+    const boundLater = { ...bound, snippet: { scheduledStartTime: hoursAhead(1.1) } };
+    expect(pickUpcoming([stub, boundLater], NOW)?.chosen.id).toBe("bound");
+  });
+
+  it("does not let readiness outrank closeness — a stub due in an hour beats a bound broadcast due in five", () => {
     const stub = {
       id: "stub",
       status: { lifeCycleStatus: "created" },
@@ -288,7 +306,41 @@ describe("pickUpcoming", () => {
       status: { lifeCycleStatus: "testing" },
       snippet: { scheduledStartTime: hoursAhead(5) },
     };
-    expect(pickUpcoming([stub, bound], NOW)?.chosen.id).toBe("bound");
+    expect(pickUpcoming([stub, bound], NOW)?.chosen.id).toBe("stub");
+  });
+
+  // Shows often start 10-30 minutes late. Tonight's show 20 minutes past its slot is the one about
+  // to air; tomorrow's, inside the day horizon, must not take the target, or a Companion press
+  // edits tomorrow's broadcast just as tonight's goes live.
+  it("keeps tonight's show running 20 minutes late over tomorrow's, due within the day", () => {
+    const late = {
+      id: "late",
+      status: { lifeCycleStatus: "ready" },
+      snippet: { scheduledStartTime: hoursAgo(20 / 60), publishedAt: hoursAgo(5) },
+      contentDetails: { boundStreamId: "stream-main", enableAutoStart: true },
+    };
+    const tomorrow = {
+      id: "tomorrow",
+      status: { lifeCycleStatus: "ready" },
+      snippet: { scheduledStartTime: hoursAhead(10), publishedAt: hoursAgo(1) },
+      contentDetails: { boundStreamId: "stream-main", enableAutoStart: true },
+    };
+    expect(pickUpcoming([tomorrow, late], NOW)?.chosen.id).toBe("late");
+    expect(pickUpcoming([late, tomorrow], NOW)?.chosen.id).toBe("late");
+  });
+
+  it("drops a stub three hours overdue for the show due in an hour, ready or not", () => {
+    const overdue = {
+      id: "overdue",
+      status: { lifeCycleStatus: "ready" },
+      snippet: { scheduledStartTime: hoursAgo(3) },
+    };
+    const soon = {
+      id: "soon",
+      status: { lifeCycleStatus: "created" },
+      snippet: { scheduledStartTime: hoursAhead(1) },
+    };
+    expect(pickUpcoming([overdue, soon], NOW)?.chosen.id).toBe("soon");
   });
 
   it("falls back to stale candidates when every upcoming is stale", () => {

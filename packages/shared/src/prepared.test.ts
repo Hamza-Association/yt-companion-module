@@ -116,6 +116,20 @@ describe("summarizePrepared (issue 063)", () => {
     expect(readout.state).toBe("unbound");
   });
 
+  // Same ordering as the target (pickUpcoming): closest to now, so a show running late is still
+  // the one reported, not tomorrow's.
+  it("reports tonight's show running 20 minutes late over tomorrow's", () => {
+    const late = record({ id: "late", scheduledStartTime: "2026-09-03T17:40:00.000Z" });
+    const tomorrow = record({ id: "tomorrow", scheduledStartTime: "2026-09-04T04:00:00.000Z" });
+    expect(summarizePrepared([tomorrow, late], NOW).id).toBe("late");
+  });
+
+  it("reports the show due in an hour over one three hours overdue", () => {
+    const overdue = record({ id: "overdue", scheduledStartTime: "2026-09-03T15:00:00.000Z" });
+    const soon = record({ id: "soon", scheduledStartTime: "2026-09-03T19:00:00.000Z" });
+    expect(summarizePrepared([overdue, soon], NOW).id).toBe("soon");
+  });
+
   // A tester made a broadcast days ahead on the Vertical key. The panel went green and said it was
   // "on the key the encoder uses": it only checked that the record had *a* key.
   describe("checks the bound key against the key the encoder uses", () => {

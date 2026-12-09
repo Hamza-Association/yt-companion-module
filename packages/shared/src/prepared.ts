@@ -12,6 +12,7 @@
  * the channel; the sweep (issue 064) is what reconciles the record with reality.
  */
 import type { PreparedBroadcast } from "./schema.js";
+import { closenessStep } from "./closeness.js";
 import { PREPARED_GLOSSARY, PREPARED_KEY_UNCHECKED, type PreparedState, type PreparedTerm } from "./glossary.js";
 
 /**
@@ -50,8 +51,8 @@ export interface PreparedReadout extends PreparedTerm {
  * the question has moved on — the on-air lamp answers it from then, and a "prepared" key still lit
  * through the service is one more surface showing yesterday's news.
  *
- * "Next" is the soonest scheduled start, and being bound never promotes a broadcast over a sooner
- * one. The unbound broadcast an hour from now is the one that will fail, and reporting the tidy
+ * "Next" is the start closest to now (a show running late included, see closeness.ts), and being
+ * bound never promotes a broadcast over a closer one. The unbound broadcast an hour from now is the one that will fail, and reporting the tidy
  * one behind it would hide exactly the fault this readout exists to show.
  */
 export function summarizePrepared(
@@ -66,7 +67,16 @@ export function summarizePrepared(
   encoderStreamId?: string | null,
 ): PreparedReadout {
   const standing = (records ?? []).filter((r) => isStanding(r, nowMs));
-  standing.sort((a, b) => dueAt(a) - dueAt(b));
+  // Closest to now first, the target's own ordering (closeness.ts), so a show running late is
+  // still the one reported rather than tomorrow's. Inside one step: still to start over overdue,
+  // then the exact distance.
+  standing.sort(
+    (a, b) =>
+      closenessStep(dueAt(a), nowMs) - closenessStep(dueAt(b), nowMs) ||
+      Number(dueAt(a) < nowMs) - Number(dueAt(b) < nowMs) ||
+      Math.abs(dueAt(a) - nowMs) - Math.abs(dueAt(b) - nowMs) ||
+      dueAt(a) - dueAt(b),
+  );
   const next = standing[0];
   if (!next) return { state: "none", ...PREPARED_GLOSSARY.none, ...empty() };
   const known = typeof encoderStreamId === "string" && encoderStreamId !== "";

@@ -43,9 +43,9 @@ const STALE_UPCOMING_MS = 12 * 60 * 60 * 1000;
  * broadcast three days ahead on another key, and "Choose automatically" moved to it from the show
  * about to air: the show had slipped a few minutes past its slot (the past-due rank) or was still
  * `created` (the readiness rank), and either was enough. A day is the widest gap between "set up
- * this afternoon for tonight" and the show; anything further is another show's. Past the horizon
- * only the start time orders broadcasts, soonest first — readiness says a key is attached, not
- * that this is the next show.
+ * this afternoon for tonight" and the show; anything further is another show's. Inside and past
+ * the horizon alike, time orders broadcasts first (closeness.ts); readiness says a key is
+ * attached, not that this is the next show.
  */
 export const TARGET_HORIZON_MS = 24 * 60 * 60 * 1000;
 
@@ -61,7 +61,7 @@ export const TARGET_HORIZON_MS = 24 * 60 * 60 * 1000;
  */
 export type { TargetConflict } from "../storage/schema.js";
 import type { TargetConflict } from "../storage/schema.js";
-import { isolate } from "@app/shared";
+import { closenessStep, isolate } from "@app/shared";
 
 export interface TargetResolution extends TargetInfo {
   /** Non-null when the pick is ambiguous — surfaced to the operator, never thrown. */
@@ -112,23 +112,26 @@ export function pickUpcoming(
   const candidates = fresh.length > 0 ? fresh : upcoming;
 
   // Closest to air first: the broadcast YouTube just minted for this session, then anything due
-  // within the horizon over anything days away, then still-to-start over past-due, then
-  // encoder-bound over a stub, then soonest scheduled, then newest. Past the horizon, soonest first.
+  // within the horizon over anything days away, then the start closest to now in either direction
+  // (closeness.ts, in 15-minute steps), then — only between broadcasts about equally close —
+  // encoder-bound over a stub and still-to-start over past-due, then the exact distance, then
+  // newest.
   //
   // The mint rank leads because it is the one signal that identifies the broadcast going to air
-  // outright. Readiness deliberately sits *below* past-due: it used to lead, and a stray left in
-  // `testing` from earlier today then beat the freshly-minted `ready` broadcast — exactly the
-  // miss the past-due rank was added to prevent. The create-time tiebreak matters because the
-  // mint lands moments before going live, so when scheduled times tie, newest is the real one.
+  // outright. Closeness leads the rest because shows often start 10-30 minutes late: tonight's show
+  // 20 minutes past its slot is the one about to air, and tomorrow's must not take the target from
+  // it, or a Companion press edits tomorrow's broadcast just as tonight's goes live. Readiness and
+  // past-due used to rank ahead of time and each let a far broadcast win. The create-time tiebreak
+  // matters because the mint lands moments before going live, so when start times tie, newest is
+  // the real one.
   const sorted = [...candidates].sort(
     (a, b) =>
       mintRank(b, now) - mintRank(a, now) ||
       horizonRank(a, now) - horizonRank(b, now) ||
-      // Both days away: the sooner one is the next show, bound or not.
-      (horizonRank(a, now) === 1 ? scheduledStartMs(a) - scheduledStartMs(b) : 0) ||
-      pastDueRank(a, now) - pastDueRank(b, now) ||
+      closenessStep(scheduledAt(a), now) - closenessStep(scheduledAt(b), now) ||
       readinessRank(b) - readinessRank(a) ||
-      scheduledCompare(a, b, now) ||
+      pastDueRank(a, now) - pastDueRank(b, now) ||
+      distanceMs(a, now) - distanceMs(b, now) ||
       createTimeMs(b) - createTimeMs(a),
   );
 
@@ -456,17 +459,14 @@ function horizonRank(b: youtube_v3.Schema$LiveBroadcast, now: number): number {
 function pastDueRank(b: youtube_v3.Schema$LiveBroadcast, now: number): number {
   return scheduledStartMs(b) < now - AUTO_START_MINT_MS ? 1 : 0;
 }
-/**
- * Soonest first among broadcasts still to start; most recent first among past-due ones, where
- * "just missed its slot" is far more likely to be the show than "was due this morning".
- */
-function scheduledCompare(
-  a: youtube_v3.Schema$LiveBroadcast,
-  b: youtube_v3.Schema$LiveBroadcast,
-  now: number,
-): number {
-  const [as, bs] = [scheduledStartMs(a), scheduledStartMs(b)];
-  return pastDueRank(a, now) === 1 ? bs - as : as - bs;
+/** The scheduled start in ms, or NaN when there is none (closenessStep reads that as furthest). */
+function scheduledAt(b: youtube_v3.Schema$LiveBroadcast): number {
+  return Date.parse(b.snippet?.scheduledStartTime ?? "");
+}
+/** How far the scheduled start is from now, either way; no start time sorts last. */
+function distanceMs(b: youtube_v3.Schema$LiveBroadcast, now: number): number {
+  const at = scheduledAt(b);
+  return Number.isNaN(at) ? Number.MAX_SAFE_INTEGER : Math.abs(at - now);
 }
 /** Higher = closer to going live. Prefers an encoder-bound broadcast over a stub. */
 function readinessRank(b: youtube_v3.Schema$LiveBroadcast): number {
