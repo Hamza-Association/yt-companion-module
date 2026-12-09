@@ -31,6 +31,8 @@ export interface ResolvedVar {
 export interface PresetActionResult {
   success: boolean;
   resolvedVars?: ResolvedVar[];
+  /** The press landed, but the preset's description could not be built, so the broadcast kept its own. */
+  warning?: string;
   error?: { code: string; message: string };
 }
 
@@ -227,6 +229,12 @@ export interface DashboardState {
    * (spec 5.6, trigger 3) — the latch otherwise lived only inside the server.
    */
   armed: boolean;
+  /**
+   * A short fingerprint of the preset list. It moves whenever a preset is added, edited or
+   * removed, so a client keeping its own copy (Companion's preset dropdowns) knows to read
+   * `GET /api/dashboard/presets` again. Opaque: compare it, never parse it.
+   */
+  presetsVersion: string;
 }
 
 /**

@@ -183,7 +183,10 @@
                   <li>
                     <strong>Undo last change</strong> puts back what this app's last change
                     replaced: title, description, privacy, stream binding and category. It only
-                    ever undoes on the broadcast that change was made to.
+                    ever undoes on the broadcast that change was made to. An edit you save on the
+                    Broadcasts page to that broadcast is the last change too, so Undo takes back the
+                    edit, except that it never makes public again a broadcast the edit hid. Deleting
+                    a broadcast also forgets the change waiting to be re-applied to it and its Undo. The preset key that was lit before the change lights again.
                   </li>
                   <li>
                     <strong>Toggle privacy</strong> flips the target between private and public.
@@ -417,8 +420,10 @@
                 <strong>fallback</strong>. Those variables report <code>source: "fallback"</code>.
               </li>
               <li>
-                Something has no value <em>and</em> there is no fallback: refused with
-                <code>MISSING_TEMPLATE_VARS</code>, naming what is missing.
+                Something has no value <em>and</em> there is no fallback: for the title, the press
+                is refused with <code>MISSING_TEMPLATE_VARS</code>, naming what is missing, and
+                nothing changes. For the description, the press still applies and the broadcast
+                keeps the description it had. Either way the activity feed says so.
               </li>
             </ol>
             <p>Title and description are decided separately: one falling back never drags the other.</p>

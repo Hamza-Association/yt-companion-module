@@ -45,6 +45,13 @@ interface FakeState {
   inserts: youtube_v3.Schema$LiveBroadcast[];
   /** Every regionCode videoCategories.list was called with — the cache tests read this. */
   categoryRegions: string[];
+  /** Every stream liveBroadcasts.bind was asked to bind, in order. Unset: not recorded. */
+  binds?: string[];
+  /**
+   * Latency on one write: the next liveBroadcasts.update waits here, after its caller's read and
+   * before it lands, then the hold is used up. `reached` is set once a write is waiting on it.
+   */
+  holdNextUpdate?: { until: Promise<void>; reached: boolean };
 }
 
 /** The slice of the YouTube API this app actually calls. Everything else is left undefined. */
@@ -75,6 +82,11 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
         params: youtube_v3.Params$Resource$Livebroadcasts$Update,
       ) => {
         await guard();
+        const hold = state.holdNextUpdate;
+        if (hold && !hold.reached) {
+          hold.reached = true;
+          await hold.until;
+        }
         const body = params.requestBody as youtube_v3.Schema$LiveBroadcast;
         // Write back to whichever broadcast the request names, not unconditionally to the active
         // one: with several upcoming events on the channel, "which one did the write land on" is
@@ -84,7 +96,21 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
         else state.broadcast = body;
         return { data: body };
       },
-      bind: async () => ({ data: {} }),
+      bind: async (params: youtube_v3.Params$Resource$Livebroadcasts$Bind) => {
+        state.binds?.push(params.streamId!);
+        // Only while a test records binds, so the tests that never asked keep the channel as it was.
+        if (state.binds) {
+          const bound = [...items(), ...(state.upcoming ?? [])].find((b) => b.id === params.id);
+          if (bound) bound.contentDetails = { ...(bound.contentDetails ?? {}), boundStreamId: params.streamId! };
+        }
+        return { data: {} };
+      },
+      delete: async (params: youtube_v3.Params$Resource$Livebroadcasts$Delete) => {
+        await guard();
+        if (state.broadcast?.id === params.id) state.broadcast = null;
+        state.upcoming = (state.upcoming ?? []).filter((b) => b.id !== params.id);
+        return { data: {} };
+      },
       insert: async (params: youtube_v3.Params$Resource$Livebroadcasts$Insert) => {
         await guard();
         const body = (params.requestBody ?? {}) as youtube_v3.Schema$LiveBroadcast;
@@ -141,6 +167,8 @@ interface Harness {
   events: StateEvents;
   /** Exposed so a test can wait for the action queue to fill, rather than guess how long it takes. */
   runner: ActionRunner;
+  /** The activity feed, so a test can read what a route said there. */
+  logger: Logger;
   /**
    * Resolves once every cache refresh started so far has finished, the ones a route fires and
    * does not await included (the pin, a prepare). A test waits for exactly those instead of a
@@ -241,6 +269,7 @@ async function boot(): Promise<Harness> {
     state,
     events,
     runner,
+    logger,
     refreshesSettled: async () => {
       // Looped: a refresh can start another (a forced one chains behind the one in flight).
       while (refreshes.size > 0) await Promise.allSettled([...refreshes]);
@@ -275,7 +304,7 @@ afterEach(async () => {
 
 /** GET/POST helper returning status + parsed body together — every assertion needs both. */
 async function call(
-  method: "GET" | "POST" | "PUT" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   route: string,
   body?: unknown,
 ): Promise<{ status: number; body: any }> {
@@ -1800,5 +1829,641 @@ describe("the Companion address setting", () => {
     expect(forbidden).toMatchObject({ action: "tried to change the Companion address", outcome: "refused", status: 403 });
     expect(invalid).toMatchObject({ action: "tried to change the Companion address", outcome: "failed", status: 400 });
     for (const entry of [forbidden, invalid]) expect(entry.action).not.toMatch(/^(changed|set|cleared)\b/);
+  });
+});
+
+/**
+ * What a tester found pressing the real keys (December 2026). Each block is the tester's repro.
+ */
+describe("a preset whose template is missing a value", () => {
+  it("uses the fallback title when the description needs the same missing value", async () => {
+    // The tester's preset: the lesson number in the title and in the description, a fallback for
+    // the title only. The description's missing value used to refuse the whole press, so the
+    // fallback title never landed.
+    const id = await createPreset({
+      title: "Lesson {lessonNum}",
+      titleFallback: "Weekly lesson",
+      description: "Lesson {lessonNum} of the series",
+      privacyStatus: "private",
+    });
+
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+
+    expect(res.body).toMatchObject({ success: true, status: { title: "Weekly lesson" } });
+    // Said on the press itself too, so Companion can put it on a key.
+    expect(res.body.warning).toMatch(/description/i);
+    expect(res.body.warning).toMatch(/kept|as it was/i);
+    expect(res.body.warning).toContain("lessonNum");
+    expect(h.state.broadcast?.snippet?.title).toBe("Weekly lesson");
+    // Nothing usable for the description, so it is left as it was rather than blanked.
+    expect(h.state.broadcast?.snippet?.description).toBe("desc");
+    const feed = (await call("GET", "/api/dashboard/logs")).body as Array<{ level: string; message: string }>;
+    expect(feed.some((e) => e.level === "warn" && /description/i.test(e.message) && e.message.includes("lessonNum"))).toBe(
+      true,
+    );
+  });
+
+  it("fails out loud, on the press and on the activity feed, when no title can be built", async () => {
+    const id = await createPreset({ title: "Lesson {lessonNum}", description: "", privacyStatus: "private" });
+
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(false);
+    expect(res.body.error.code).toBe("MISSING_TEMPLATE_VARS");
+    expect(res.body.error.message).toContain("lessonNum");
+    expect(res.body.error.message).toMatch(/fallback title/);
+    expect(res.body.error.message).toMatch(/nothing changed/i);
+    expect(h.state.broadcast?.snippet?.title).toBe("Original title");
+    const feed = (await call("GET", "/api/dashboard/logs")).body as Array<{ code: string | null; message: string }>;
+    expect(feed.some((e) => e.code === "MISSING_TEMPLATE_VARS" && e.message.includes("lessonNum"))).toBe(true);
+  });
+});
+
+describe("Update: keep the current key (keepStream)", () => {
+  beforeEach(async () => {
+    h.state.binds = [];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-laptop" });
+  });
+
+  it("still binds the default key when the option is absent", async () => {
+    const res = await call("POST", "/api/action/update", { title: "Ad hoc" });
+    expect(res.body.success).toBe(true);
+    expect(h.state.binds).toEqual(["s-laptop"]);
+  });
+
+  it("leaves the bound stream alone when asked to, on both bases", async () => {
+    for (const base of ["/api/action", "/api/dashboard/action"]) {
+      const res = await call("POST", `${base}/update`, { title: `Kept ${base}`, keepStream: true });
+      expect(res.body, base).toMatchObject({ success: true, status: { title: `Kept ${base}` } });
+    }
+    expect(h.state.binds).toEqual([]);
+  });
+
+  it("refuses keepStream together with a stream to bind, writing nothing", async () => {
+    const res = await call("POST", "/api/action/update", { title: "Both", keepStream: true, streamBoundId: "s2" });
+    expect(res.body).toMatchObject({ success: false, error: { code: "INVALID_REQUEST" } });
+    expect(res.body.error.message).toMatch(/keepStream/);
+    expect(h.state.broadcast?.snippet?.title).toBe("Original title");
+    expect(h.state.binds).toEqual([]);
+  });
+
+  it("rejects a keepStream that is not true or false", async () => {
+    const res = await call("POST", "/api/action/update", { title: "x", keepStream: "yes" });
+    expect(res.body).toMatchObject({ success: false, error: { code: "INVALID_REQUEST" } });
+  });
+});
+
+describe("Undo after a manual edit on the Broadcasts page", () => {
+  it("reverts the manual edit, not the change before it", async () => {
+    await call("POST", "/api/action/update", { title: "Ad hoc" });
+    const edit = await call("PATCH", "/api/dashboard/broadcasts/bc1", {
+      title: "Fixed by hand",
+      privacyStatus: "unlisted",
+    });
+    expect(edit.status).toBe(200);
+    expect(h.state.broadcast?.snippet?.title).toBe("Fixed by hand");
+    // The dashboard's Undo now names the state the edit replaced.
+    const shown = (await call("GET", "/api/dashboard/state")).body.undo;
+    expect(shown).toMatchObject({ label: "Ad hoc", privacy: "private" });
+
+    const res = await call("POST", "/api/action/undo");
+
+    expect(res.body).toMatchObject({ success: true, status: { title: "Ad hoc", privacyStatus: "private" } });
+    expect(h.state.broadcast?.snippet?.title).toBe("Ad hoc");
+    expect(h.state.broadcast?.status?.privacyStatus).toBe("private");
+  });
+
+  it("leaves the undo point alone when the edit is on another broadcast", async () => {
+    h.state.upcoming = [
+      {
+        id: "bc9",
+        snippet: { title: "Next week", description: "", scheduledStartTime: new Date(Date.now() + 7 * 86400_000).toISOString() },
+        status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+        contentDetails: { boundStreamId: "s1" },
+      },
+    ];
+    await call("POST", "/api/action/update", { title: "Ad hoc" });
+    const before = (await call("GET", "/api/dashboard/state")).body.undo;
+
+    expect((await call("PATCH", "/api/dashboard/broadcasts/bc9", { title: "Next week, renamed" })).status).toBe(200);
+
+    expect((await call("GET", "/api/dashboard/state")).body.undo).toEqual(before);
+    const res = await call("POST", "/api/action/undo");
+    expect(res.body).toMatchObject({ success: true, status: { title: "Original title" } });
+  });
+
+  it("drops the go-live latch for the broadcast it edited", async () => {
+    // Idle: an action latches its intent for the broadcast YouTube may mint at go-live.
+    const idle = {
+      id: "bc5",
+      snippet: { title: "Tonight", description: "", scheduledStartTime: new Date(Date.now() + 3600_000).toISOString() },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    };
+    h.state.broadcast = null;
+    h.state.upcoming = [idle];
+    await call("POST", "/api/action/update", { title: "Tonight, lesson 4" });
+    expect(h.store.get().cache.pendingMetadata?.targetId).toBe("bc5");
+
+    expect((await call("PATCH", "/api/dashboard/broadcasts/bc5", { title: "Tonight, lesson 5" })).status).toBe(200);
+
+    expect(h.store.get().cache.pendingMetadata).toBeNull();
+  });
+});
+
+describe("Undo puts the active preset back", () => {
+  it("lights the preset that was active before the undone change", async () => {
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    expect((await call("GET", "/api/dashboard/state")).body.activePresetId).toBe(id);
+    await call("POST", "/api/action/update", { title: "Ad hoc" });
+    expect((await call("GET", "/api/dashboard/state")).body.activePresetId).toBeNull();
+
+    const res = await call("POST", "/api/action/undo");
+
+    expect(res.body).toMatchObject({ success: true, status: { title: "Jumu'ah" } });
+    expect((await call("GET", "/api/dashboard/state")).body.activePresetId).toBe(id);
+  });
+
+  it("leaves no preset lit when none was active before the undone change", async () => {
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+
+    await call("POST", "/api/action/undo");
+
+    expect((await call("GET", "/api/dashboard/state")).body.activePresetId).toBeNull();
+  });
+});
+
+describe("review of #101: an edit's undo point never makes a broadcast public", () => {
+  it("live: public key, then the broadcast is hidden on the Broadcasts page, then Undo — it stays hidden", async () => {
+    expect((await call("POST", "/api/action/privacy", { status: "public" })).body.success).toBe(true);
+    expect(h.state.broadcast?.status?.privacyStatus).toBe("public");
+    expect((await call("PATCH", "/api/dashboard/broadcasts/bc1", { privacyStatus: "private" })).status).toBe(200);
+
+    const res = await call("POST", "/api/action/undo");
+
+    expect(res.body.success).toBe(true);
+    expect(h.state.broadcast?.status?.privacyStatus).toBe("private");
+  });
+
+  it("off air, on the broadcast prepared here: the same press, edit and Undo leave it private", async () => {
+    const start = new Date(Date.now() + 3600_000).toISOString();
+    h.state.broadcast = null;
+    h.state.upcoming = [
+      {
+        id: "made-1",
+        snippet: { title: "Tonight", description: "", scheduledStartTime: start },
+        status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+        contentDetails: { boundStreamId: "s1" },
+      },
+    ];
+    await h.store.update((s) => {
+      s.preparedBroadcasts = [
+        {
+          id: "made-1",
+          title: "Tonight",
+          privacyStatus: "private",
+          scheduledStartTime: start,
+          streamId: "s1",
+          watchUrl: "https://youtube.com/watch?v=made-1",
+          createdAt: new Date().toISOString(),
+          presetId: null,
+          airedAt: null,
+          retiredAt: null,
+          retiredReason: null,
+        },
+      ];
+    });
+    expect((await call("POST", "/api/action/privacy", { status: "public" })).body.success).toBe(true);
+    expect(h.state.upcoming[0].status?.privacyStatus).toBe("public");
+    expect((await call("PATCH", "/api/dashboard/broadcasts/made-1", { privacyStatus: "private" })).status).toBe(200);
+
+    const res = await call("POST", "/api/action/undo");
+
+    expect(res.body.success).toBe(true);
+    expect(h.state.upcoming[0].status?.privacyStatus).toBe("private");
+  });
+
+  it("still restores a privacy that was not public before the edit", async () => {
+    await call("POST", "/api/action/update", { title: "Ad hoc" });
+    await call("PATCH", "/api/dashboard/broadcasts/bc1", { privacyStatus: "unlisted" });
+    await call("POST", "/api/action/undo");
+    expect(h.state.broadcast?.status?.privacyStatus).toBe("private");
+  });
+});
+
+describe("review of #101: every edit and delete waits its turn in the action queue", () => {
+  /** Fills the action queue (one running, one waiting) with actions that hold it until released. */
+  function holdQueue() {
+    const releases: Array<() => void> = [];
+    const enqueue = (h.runner as unknown as { enqueue: (t: () => Promise<void>) => Promise<void> }).enqueue.bind(h.runner);
+    const held = [0, 1].map(() => enqueue(() => new Promise<void>((r) => releases.push(r))));
+    return async () => {
+      // The waiting one only gets its release once it runs.
+      while (releases.length > 0 || h.runner.isBusy()) {
+        releases.shift()?.();
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      await Promise.all(held);
+    };
+  }
+
+  /** Holds the next broadcast write until the returned release is called. */
+  function holdNextWrite() {
+    let release!: () => void;
+    h.state.holdNextUpdate = { until: new Promise<void>((r) => (release = r)), reached: false };
+    return release;
+  }
+  const writeHeld = () => vi.waitFor(() => expect(h.state.holdNextUpdate?.reached).toBe(true), WAIT);
+  /** Long enough for a request that is not waiting on the queue to have run to its end. */
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+
+  const nextWeek = () => ({
+    id: "bc9",
+    snippet: { title: "Next week", description: "", scheduledStartTime: new Date(Date.now() + 7 * 86400_000).toISOString() },
+    status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+    contentDetails: { boundStreamId: "s1" },
+  });
+
+  it("action then edit: hiding a public broadcast mid-press stays hidden", async () => {
+    // Verified on the fake server: the edit landed while the press was between its read and its
+    // write, and the press's PUT of the whole resource put the broadcast back to public.
+    h.state.broadcast = { ...liveBroadcast(), status: { privacyStatus: "public", lifeCycleStatus: "live" } };
+    const release = holdNextWrite();
+    const press = call("POST", "/api/action/update", { title: "Ad hoc" });
+    await writeHeld();
+
+    const edit = call("PATCH", "/api/dashboard/broadcasts/bc1", { privacyStatus: "private" });
+    await settle();
+    release();
+    const [pressed, edited] = await Promise.all([press, edit]);
+
+    expect(pressed.body.success).toBe(true);
+    expect(edited.status).toBe(200);
+    expect(h.state.broadcast?.status?.privacyStatus).toBe("private");
+    expect(h.state.broadcast?.snippet?.title).toBe("Ad hoc");
+  });
+
+  it("edit then action: the press does not write back what the edit just changed", async () => {
+    const release = holdNextWrite();
+    const edit = call("PATCH", "/api/dashboard/broadcasts/bc1", { description: "Fixed by hand" });
+    await writeHeld();
+
+    const press = call("POST", "/api/action/update", { title: "Ad hoc" });
+    await settle();
+    release();
+    const [edited, pressed] = await Promise.all([edit, press]);
+
+    expect(edited.status).toBe(200);
+    expect(pressed.body.success).toBe(true);
+    expect(h.state.broadcast?.snippet?.description).toBe("Fixed by hand");
+    expect(h.state.broadcast?.snippet?.title).toBe("Ad hoc");
+  });
+
+  it("an edit waits however full the queue is, rather than being refused", async () => {
+    h.state.upcoming = [nextWeek()];
+    const release = holdQueue();
+    await vi.waitFor(() => expect(h.runner.isBusy()).toBe(true), WAIT);
+
+    const edit = call("PATCH", "/api/dashboard/broadcasts/bc9", { title: "Next week, renamed" });
+    await settle();
+    // Still waiting: nothing written yet.
+    expect(h.state.upcoming[0].snippet?.title).toBe("Next week");
+    await release();
+
+    const res = await edit;
+    expect(res.status).toBe(200);
+    expect(h.state.upcoming[0].snippet?.title).toBe("Next week, renamed");
+  });
+
+  it("the one-waiting cap still counts actions, and never the edits waiting with them", async () => {
+    let open!: () => void;
+    h.state.gate = new Promise<void>((r) => (open = r));
+    const first = call("POST", "/api/action/update", { title: "a" });
+    await vi.waitFor(() => expect(h.runner.isBusy()).toBe(true), WAIT);
+    const edits = [0, 1].map(() => call("PATCH", "/api/dashboard/broadcasts/bc1", { description: "by hand" }));
+    await settle();
+    // Two edits wait, and an action may still wait behind them.
+    const second = call("POST", "/api/action/update", { title: "b" });
+    await vi.waitFor(() => {
+      expect((h.runner as unknown as { queued: unknown }).queued).not.toBeNull();
+    }, WAIT);
+    // A third action is one too many, as always.
+    const third = await call("POST", "/api/action/update", { title: "c" });
+    expect(third.body.error.code).toBe("BUSY_TRY_AGAIN");
+    open();
+    const answers = await Promise.all([first, ...edits, second]);
+    expect(answers.map((a) => a.status)).toEqual([200, 200, 200, 200]);
+    expect(h.state.broadcast?.snippet?.title).toBe("b");
+    expect(h.state.broadcast?.snippet?.description).toBe("by hand");
+  });
+
+  it("a go-live replay waiting behind an edit does not take the action's place: a press is still let wait", async () => {
+    // The operator's public press once live is exactly the press that must not be refused.
+    let finishEdit!: () => void;
+    const edit = h.runner.runBroadcastEdit("bc1", () => new Promise<void>((r) => (finishEdit = r)));
+    await vi.waitFor(() => expect(h.runner.isBusy()).toBe(true), WAIT);
+    const replay = h.runner.replayPending(
+      { targetId: "bc0", payload: { title: "Latched" }, capturedAt: new Date(Date.now() - 1000).toISOString(), boundStreamId: "s1" } as never,
+      "bc1",
+    ).catch((e: unknown) => e);
+    await settle();
+
+    const press = call("POST", "/api/action/privacy", { status: "public" });
+    await settle();
+    finishEdit();
+    const pressed = await press;
+    await Promise.all([edit, replay]);
+
+    expect(pressed.body.error?.code).not.toBe("BUSY_TRY_AGAIN");
+    expect(pressed.body.success).toBe(true);
+  });
+
+  it("an edit of a broadcast Undo and the latch know nothing of records nothing", async () => {
+    h.state.upcoming = [nextWeek()];
+    await call("POST", "/api/action/update", { title: "Ad hoc" });
+    const point = h.store.get().cache.undoSnapshot;
+
+    expect((await call("PATCH", "/api/dashboard/broadcasts/bc9", { title: "Next week, renamed" })).status).toBe(200);
+
+    expect(h.store.get().cache.undoSnapshot).toEqual(point);
+  });
+
+  it("an edit of the broadcast the go-live latch is for drops the latch", async () => {
+    const idle = {
+      id: "bc5",
+      snippet: { title: "Tonight", description: "", scheduledStartTime: new Date(Date.now() + 3600_000).toISOString() },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    };
+    h.state.broadcast = null;
+    h.state.upcoming = [idle];
+    await call("POST", "/api/action/update", { title: "Tonight, lesson 4" });
+    // The undo point is elsewhere: the latch alone ties this broadcast to the edit.
+    await h.store.update((s) => {
+      s.cache.undoSnapshot = null;
+    });
+
+    expect((await call("PATCH", "/api/dashboard/broadcasts/bc5", { title: "Tonight, lesson 5" })).status).toBe(200);
+
+    expect(h.store.get().cache.pendingMetadata).toBeNull();
+  });
+
+  it("answers 500 when the queued edit fails for a reason of this app's own", async () => {
+    vi.spyOn(h.runner, "runBroadcastEdit").mockRejectedValueOnce(new Error("disk full"));
+
+    const res = await call("PATCH", "/api/dashboard/broadcasts/bc1", { title: "Fixed by hand" });
+
+    expect(res.status).toBe(500);
+  });
+
+  it("a delete waits for a press already on its broadcast, then forgets the latch that press armed", async () => {
+    const test = {
+      id: "bc7",
+      snippet: { title: "Test", description: "", scheduledStartTime: new Date(Date.now() + 3600_000).toISOString() },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s-vertical" },
+    };
+    h.state.broadcast = null;
+    h.state.upcoming = [test];
+    const release = holdNextWrite();
+    const press = call("POST", "/api/action/update", { title: "TEST QA — delete me" });
+    await writeHeld();
+
+    const removal = call("DELETE", "/api/dashboard/broadcasts/bc7", { confirm: true });
+    await settle();
+    release();
+    const [, removed] = await Promise.all([press, removal]);
+
+    expect(removed.status).toBe(200);
+    expect(h.store.get().cache.pendingMetadata).toBeNull();
+    expect(h.store.get().cache.undoSnapshot).toBeNull();
+  });
+});
+
+describe("review of #101: the edits that leave the undo point alone, and the ones that do not", () => {
+  it("a retime-only edit keeps the undo point, so the change before it can still be undone", async () => {
+    await call("POST", "/api/action/update", { title: "Ad hoc" });
+    const before = h.store.get().cache.undoSnapshot;
+
+    const retime = new Date(Date.now() + 2 * 3600_000).toISOString();
+    expect((await call("PATCH", "/api/dashboard/broadcasts/bc1", { scheduledStartTime: retime })).status).toBe(200);
+
+    expect(h.store.get().cache.undoSnapshot).toEqual(before);
+    expect((await call("POST", "/api/action/undo")).body.status.title).toBe("Original title");
+  });
+
+  it("a rebind-only edit replaces the undo point, so Undo puts the key back", async () => {
+    h.state.binds = [];
+    h.state.broadcast = null;
+    h.state.upcoming = [
+      {
+        id: "bc5",
+        snippet: { title: "Tonight", description: "", scheduledStartTime: new Date(Date.now() + 3600_000).toISOString() },
+        status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+        contentDetails: { boundStreamId: "s1" },
+      },
+    ];
+    await call("POST", "/api/action/update", { title: "Tonight, lesson 4", keepStream: true });
+
+    expect((await call("PATCH", "/api/dashboard/broadcasts/bc5", { streamId: "s2" })).status).toBe(200);
+    expect(h.store.get().cache.undoSnapshot?.label).toBe("Tonight, lesson 4");
+
+    await call("POST", "/api/action/undo");
+    expect(h.state.binds).toEqual(["s2", "s1"]);
+    expect(h.state.upcoming[0].snippet?.title).toBe("Tonight, lesson 4");
+  });
+});
+
+describe("review of #101: deleting a broadcast forgets what was waiting for it", () => {
+  it("drops the go-live latch and the undo point that name the deleted broadcast", async () => {
+    // The tester's repro: a test broadcast renamed while idle, then deleted. Its title stayed
+    // armed for the next broadcast YouTube starts on that key.
+    const test = {
+      id: "bc7",
+      snippet: { title: "Test", description: "", scheduledStartTime: new Date(Date.now() + 3600_000).toISOString() },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s-vertical" },
+    };
+    h.state.broadcast = null;
+    h.state.upcoming = [test];
+    await call("POST", "/api/action/update", { title: "TEST QA — delete me" });
+    expect(h.store.get().cache.pendingMetadata?.targetId).toBe("bc7");
+    expect(h.store.get().cache.undoSnapshot?.targetId).toBe("bc7");
+
+    const res = await call("DELETE", "/api/dashboard/broadcasts/bc7", { confirm: true });
+
+    expect(res.status).toBe(200);
+    expect(h.store.get().cache.pendingMetadata).toBeNull();
+    expect(h.store.get().cache.undoSnapshot).toBeNull();
+  });
+
+  it("keeps a latch and an undo point that name another broadcast", async () => {
+    h.state.upcoming = [
+      {
+        id: "bc8",
+        snippet: { title: "Spare", description: "", scheduledStartTime: new Date(Date.now() + 86400_000).toISOString() },
+        status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+        contentDetails: { boundStreamId: "s1" },
+      },
+    ];
+    await call("POST", "/api/action/update", { title: "Ad hoc" });
+    const point = h.store.get().cache.undoSnapshot;
+
+    expect((await call("DELETE", "/api/dashboard/broadcasts/bc8", { confirm: true })).status).toBe(200);
+
+    expect(h.store.get().cache.undoSnapshot).toEqual(point);
+  });
+
+  /** A broadcast this app made, renamed while idle: its latch and undo point name it. */
+  async function madeAndRenamed() {
+    const made = {
+      id: "made-1",
+      snippet: { title: "Tonight", description: "", scheduledStartTime: new Date(Date.now() + 3600_000).toISOString() },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    };
+    h.state.broadcast = null;
+    h.state.upcoming = [made];
+    await h.store.update((s) => {
+      s.preparedBroadcasts = [
+        {
+          id: "made-1",
+          title: "Tonight",
+          privacyStatus: "private",
+          scheduledStartTime: made.snippet.scheduledStartTime,
+          streamId: "s1",
+          watchUrl: "https://youtube.com/watch?v=made-1",
+          createdAt: new Date().toISOString(),
+          presetId: null,
+          airedAt: null,
+          retiredAt: null,
+          retiredReason: null,
+        },
+      ];
+    });
+    await call("POST", "/api/action/update", { title: "TEST QA — delete me" });
+    expect(h.store.get().cache.pendingMetadata?.targetId).toBe("made-1");
+    expect(h.store.get().cache.undoSnapshot?.targetId).toBe("made-1");
+  }
+
+  /** Fails store writes once YouTube no longer has the broadcast: every one, or only the first. */
+  function failWritesAfterTheDelete(which: "first" | "every") {
+    const update = h.store.update.bind(h.store);
+    const failures = { count: 0 };
+    vi.spyOn(h.store, "update").mockImplementation(async (fn, opts) => {
+      if (h.state.upcoming?.length === 0 && (which === "every" || failures.count === 0)) {
+        failures.count++;
+        throw new Error("disk full");
+      }
+      return update(fn, opts);
+    });
+    return failures;
+  }
+
+  it("still forgets them when recording the deletion fails after YouTube deleted it, and says which part failed", async () => {
+    await madeAndRenamed();
+    // The first store write after YouTube's delete is the retired stamp: that one fails.
+    const failures = failWritesAfterTheDelete("first");
+
+    const res = await call("DELETE", "/api/dashboard/broadcasts/made-1", { confirm: true });
+
+    expect(failures.count).toBe(1);
+    expect(h.state.upcoming).toEqual([]);
+    expect(res.status).toBe(200);
+    expect(res.body.warning).toMatch(/from YouTube, but the app could not record it/);
+    expect(res.body.warning).toMatch(/disk full/);
+    // Not stamped retired, so the reply does not say it was.
+    expect(res.body.retired).toBeNull();
+    expect(h.store.get().cache.pendingMetadata).toBeNull();
+    expect(h.store.get().cache.undoSnapshot).toBeNull();
+    expect(h.logger.list().some((e) => e.level === "error" && /disk full/.test(e.message))).toBe(true);
+  });
+
+  it("on a full disk, never replays or undoes onto the deleted broadcast, though its latch and point stay on disk", async () => {
+    await madeAndRenamed();
+    const pending = h.store.get().cache.pendingMetadata!;
+    failWritesAfterTheDelete("every");
+
+    const res = await call("DELETE", "/api/dashboard/broadcasts/made-1", { confirm: true });
+
+    expect(h.state.upcoming).toEqual([]);
+    expect(res.status).toBe(200);
+    expect(res.body.retired).toBeNull();
+    expect(res.body.warning).toMatch(/could not clear/);
+    expect(res.body.warning).toMatch(/will not be applied/);
+    // Every write failed, so both are still in the store...
+    expect(h.store.get().cache.pendingMetadata?.targetId).toBe("made-1");
+    expect(h.store.get().cache.undoSnapshot?.targetId).toBe("made-1");
+
+    // ...and neither is ever applied. The show goes live on the same key:
+    const show = { ...liveBroadcast(), id: "show-1", snippet: { title: "The real show", description: "" } };
+    show.contentDetails = { boundStreamId: "s1" };
+    h.state.broadcast = show;
+    expect(await h.runner.replayPending(pending, "show-1")).toBeNull();
+    const undo = await call("POST", "/api/action/undo", {});
+    expect(undo.body.success).toBe(false);
+    expect(undo.body.error.code).toBe("NO_UNDO_AVAILABLE");
+    expect(h.state.broadcast?.snippet?.title).toBe("The real show");
+  });
+});
+
+describe("review of #101: keepStream and the default category; Undo and the active preset", () => {
+  it("keepStream still applies the default category", async () => {
+    h.state.binds = [];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: "20", defaultStreamBoundId: "s-laptop" });
+
+    const res = await call("POST", "/api/action/update", { title: "Kept", keepStream: true });
+
+    expect(res.body.success).toBe(true);
+    expect(h.state.binds).toEqual([]);
+    expect((h.state.broadcast?.snippet as { categoryId?: string } | undefined)?.categoryId).toBe("20");
+  });
+
+  it("lights no preset when the one active before has been deleted since", async () => {
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    await call("POST", "/api/action/update", { title: "Ad hoc" });
+    expect((await call("DELETE", `/api/dashboard/presets/${id}`)).status).toBeLessThan(300);
+
+    const res = await call("POST", "/api/action/undo");
+
+    expect(res.body).toMatchObject({ success: true, status: { title: "Jumu'ah" } });
+    expect((await call("GET", "/api/dashboard/state")).body.activePresetId).toBeNull();
+  });
+
+  it("undoes a point saved before points carried the active preset, lighting none", async () => {
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    await call("POST", "/api/action/update", { title: "Ad hoc" });
+    await h.store.update((s) => {
+      delete (s.cache.undoSnapshot as { activePreset?: unknown }).activePreset;
+    });
+
+    const res = await call("POST", "/api/action/undo");
+
+    expect(res.body).toMatchObject({ success: true, status: { title: "Jumu'ah" } });
+    expect((await call("GET", "/api/dashboard/state")).body.activePresetId).toBeNull();
+  });
+});
+
+describe("the state push says when the preset list changed", () => {
+  it("carries a presetsVersion that moves when a preset is added, edited or removed, and only then", async () => {
+    const first = (await call("GET", "/api/dashboard/state")).body.presetsVersion;
+    expect(typeof first).toBe("string");
+    expect((await call("GET", "/api/dashboard/state")).body.presetsVersion).toBe(first);
+
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "private" });
+    const added = (await call("GET", "/api/dashboard/state")).body.presetsVersion;
+    expect(added).not.toBe(first);
+
+    expect((await call("PUT", `/api/dashboard/presets/${id}`, { title: "Jumu'ah khutbah", privacyStatus: "private" })).status).toBe(200);
+    const edited = (await call("GET", "/api/dashboard/state")).body.presetsVersion;
+    expect(edited).not.toBe(added);
+
+    await call("DELETE", `/api/dashboard/presets/${id}`);
+    expect((await call("GET", "/api/dashboard/state")).body.presetsVersion).toBe(first);
   });
 });

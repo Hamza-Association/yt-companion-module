@@ -76,6 +76,16 @@ export const undoSnapshotSchema = z.object({
    * activity feed that the category stayed, instead of leaving it standing without a word.
    */
   categoryUnknown: z.boolean().optional(),
+  /**
+   * The preset that was active on that broadcast before the change: what lights its key, so Undo
+   * can light it again. `title` is the text that preset wrote, which the active-preset check
+   * compares with the broadcast's title. Null when no preset was active; absent on a point saved
+   * before this field, which Undo treats the same.
+   */
+  activePreset: z
+    .object({ id: z.string(), title: z.string().nullable() })
+    .nullable()
+    .optional(),
 });
 export type UndoSnapshot = z.infer<typeof undoSnapshotSchema>;
 
