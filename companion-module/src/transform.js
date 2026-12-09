@@ -2,6 +2,9 @@
 // Pure helpers for the YT Companion middleware module. Kept free of the Companion SDK so they
 // can be unit-tested directly (see transform.test.js) without a running Companion instance.
 
+/** Arabic (and other right-to-left scripts), which Companion's bundled fonts cannot draw. */
+const RTL_SCRIPT = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+
 /**
  * Maps the middleware's nested `DashboardState` (as carried by the WebSocket `state` frame) onto
  * Companion variable values. Tolerates a missing/partial state (e.g. an early frame before the
@@ -17,6 +20,9 @@ export function mapVariables(state, presets = []) {
   const active = (presets ?? []).find((p) => p.id === s.activePresetId);
   return {
     display_label: s.displayLabel ?? '',
+    // The label a key's text can show: Companion's fonts draw an Arabic slug as boxes, so the
+    // preset's id stands in for it (the slug image key shows the slug itself)
+    key_label: RTL_SCRIPT.test(s.displayLabel ?? '') ? (s.activePresetId ?? '') : (s.displayLabel ?? ''),
     live_title: status.title ?? '',
     active_preset_id: s.activePresetId ?? '',
     active_preset_title: active?.title ?? '',
@@ -715,6 +721,14 @@ export const COMPANION_COLORS = {
 };
 
 /**
+ * The one text size every preset key uses, in every state. It matches the other Companion modules on
+ * the studio's Stream Deck (ATEM auto-switch, OBS multi-RTMP), so keys from all three read as one
+ * set; at 10.5 "disconnected" on the link key still fit, at 11 it breaks. A number never shrinks,
+ * so anything larger breaks words; 'auto' would size each key differently.
+ */
+export const PRESET_TEXT_SIZE = 10;
+
+/**
  * Builds Companion **preset buttons** (the drag-drop templates in the Presets tab) — one per
  * middleware preset. Each arrives already labelled with the preset's slug/title, already wired to
  * the `apply_preset` action, and already carrying the `active_preset` highlight feedback, so an
@@ -728,12 +742,14 @@ export function presetButtons(presets) {
   const defs = {};
   for (const p of presets ?? []) {
     const slug = p.slug?.trim();
-    const text = slug || p.title || p.id;
+    // Slug, else the id, as the server's own button label does (PRD §5.4): never the title, and
+    // never an Arabic slug, which Companion's fonts draw as a row of boxes (the image keys show it)
+    const text = slug && !RTL_SCRIPT.test(slug) ? slug : p.id;
     defs[`apply_${p.id}`] = {
       type: 'button',
       category: 'Apply preset',
       name: p.title || p.id,
-      style: { text, size: '14', color: rgb(255, 255, 255), bgcolor: COMPANION_COLORS.presetIdle },
+      style: { text, size: PRESET_TEXT_SIZE, color: rgb(255, 255, 255), bgcolor: COMPANION_COLORS.presetIdle },
       steps: [{ down: [{ actionId: 'apply_preset', options: { presetId: p.id, vars: '' } }], up: [] }],
       feedbacks: [
         {

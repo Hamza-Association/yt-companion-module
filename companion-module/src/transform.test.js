@@ -62,6 +62,7 @@ describe('mapVariables', () => {
     );
     expect(vars).toMatchObject({
       display_label: 'أنوار الصحيح',
+      key_label: 'p1',
       live_title: 'بث مباشر',
       active_preset_id: 'p1',
       active_preset_title: 'Friday Khutbah',
@@ -87,6 +88,7 @@ describe('mapVariables', () => {
   it('fills safe defaults for a missing/partial payload', () => {
     const vars = mapVariables(undefined);
     expect(vars.display_label).toBe('');
+    expect(vars.key_label).toBe('');
     expect(vars.live_title).toBe('');
     expect(vars.is_live).toBe(false);
     expect(vars.quota_remaining).toBe(0);
@@ -315,6 +317,14 @@ describe('nextApiEnabled', () => {
   });
 });
 
+describe('key_label', () => {
+  it('is the label a key can draw: the slug, the preset id for an Arabic slug, or Custom', () => {
+    expect(mapVariables({ displayLabel: 'JUMUAH', activePresetId: 'jumuah' }).key_label).toBe('JUMUAH');
+    expect(mapVariables({ displayLabel: 'الصيام', activePresetId: 'siyam' }).key_label).toBe('siyam');
+    expect(mapVariables({ displayLabel: 'Custom', activePresetId: null }).key_label).toBe('Custom');
+  });
+});
+
 describe('presetButtons', () => {
   it('builds one drag-drop button per middleware preset, keyed apply_<id>', () => {
     const defs = presetButtons([{ id: 'p1', title: 'Friday Khutbah', slug: 'khutbah' }]);
@@ -332,9 +342,14 @@ describe('presetButtons', () => {
     expect(b.feedbacks[0]).toMatchObject({ feedbackId: 'active_preset', options: { presetId: 'p1' } });
   });
 
-  it('falls back to title then id for the button text', () => {
-    expect(presetButtons([{ id: 'p1', title: 'T', slug: '  ' }]).apply_p1.style.text).toBe('T');
+  it('falls back to the id, never the title (often Arabic: boxes on a key), as the server does', () => {
+    expect(presetButtons([{ id: 'p1', title: 'T', slug: '  ' }]).apply_p1.style.text).toBe('p1');
     expect(presetButtons([{ id: 'p2' }]).apply_p2.style.text).toBe('p2');
+  });
+
+  it('shows the id when the slug is Arabic, which Companion would draw as boxes', () => {
+    expect(presetButtons([{ id: 'siyam', title: 'درس الفقه: أحكام الصيام', slug: 'الصيام' }]).apply_siyam.style.text).toBe('siyam');
+    expect(presetButtons([{ id: 'p3', slug: 'JUMUAH 2' }]).apply_p3.style.text).toBe('JUMUAH 2');
   });
 
   it('returns an empty map for no presets', () => {

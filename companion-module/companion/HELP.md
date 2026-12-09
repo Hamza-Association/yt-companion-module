@@ -45,9 +45,13 @@ Open the **Presets** tab for ready-made buttons — the quickest way to build a 
   privacy toggle, undo, refresh, the API kill-switch toggle, and the *Prepare tonight's broadcast*
   key with its *Prepared broadcast* readout beside it. Set the preset and start time on the
   prepare key after dropping it: it ships with neither, because a button that guessed them would
-  create a public broadcast from a guess. Also here: *Will anything air?* (red when nothing will,
-  amber when a broadcast this app did not make is on the OBS key) and the *Prepare and go* key
-  (see **Going live from one key** below).
+  create a public broadcast from a guess. Also here: *Will anything air?* (amber when nothing will,
+  or when a broadcast this app did not make is on the OBS key; its second line says which) and the
+  *Prepare and go* key (see **Going live from one key** below).
+
+The presets share one look: the same text size, a dark key at rest with a label line then a value
+line, green when ready, blue while working, violet for the active preset, red only for on air, and
+amber when something needs you. Every preset turns magenta while the server can't be reached.
 
 Every dropped button stays fully editable afterwards.
 
@@ -69,7 +73,7 @@ standing dashboard warning, and that window closes on evidence.
 
 ## Variables
 
-`display_label` (slug → preset id → "Custom"), `live_title`, `active_preset_id`,
+`display_label` (slug → preset id → "Custom"), `key_label` (the same, but the preset id when the slug is Arabic, so a key's text never shows boxes), `live_title`, `active_preset_id`,
 `active_preset_title`, `is_live`, `no_target`, `privacy`, `health` (`ok`/`degraded`/`offline`/`auth_error`), `health_message`, `busy`,
 `api_enabled`, `quota_used`, `quota_limit`, `quota_remaining`, `undo_label`, `last_error`, `dashboard_url`,
 `link`, `link_up`, `slug_png`, `title_png`.
@@ -153,7 +157,7 @@ changes when another action fails, so the last failure stays visible.
   on one stream key, a stray upcoming event), while this fires whenever the aim was inferred at
   all — usually correctly. Different colour for that reason: one colour for both would train you
   to ignore the one that matters. Pair it with `$(ytmeta:target_title)`.
-- **Nothing will air** — red, true when no upcoming broadcast is both on OBS's key and set to
+- **Nothing will air** — amber, true when no upcoming broadcast is both on OBS's key and set to
   auto-start, so starting OBS airs nothing. It stays off while the app has not read the channel:
   not known is not nothing.
 - **Studio leftover on the OBS key** — amber, true when a broadcast this app did not make is on

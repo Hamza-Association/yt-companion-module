@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { COMPANION_COLORS, IMAGE_FEEDBACKS, STATE_FEEDBACK_IDS } from './transform.js';
+import { COMPANION_COLORS, IMAGE_FEEDBACKS, PRESET_TEXT_SIZE, STATE_FEEDBACK_IDS } from './transform.js';
 
 // The preset definitions live in main.js, next to the SDK calls that publish them. To read them
 // without a running Companion, the SDK is swapped for a recorder: `runEntrypoint` hands back the
@@ -105,6 +105,39 @@ describe('preset feedbacks', () => {
     expect(ids.indexOf('link_down')).toBe(ids.length - 1);
     expect(ids.filter((/** @type {string} */ id) => id === 'link_down')).toHaveLength(1);
     expect(preset.feedbacks.at(-1).style.bgcolor).toBe(COMPANION_COLORS.linkDown);
+  });
+
+  // While the module can't reach the server every key turns magenta, whatever else it shows, so
+  // nothing on the deck keeps showing a stale reading
+  it.each(entries)('%s: ends with the link-down look', (_id, preset) => {
+    expect(preset.feedbacks.at(-1)?.feedbackId).toBe('link_down');
+  });
+
+  // Every key reads as one set with the other modules on the deck: one fixed text size in every
+  // state (a number never shrinks, 'auto' sizes each key on its own) and one surface at rest
+  it('uses one fixed text size and one surface at rest on every key', () => {
+    const sizes = new Set();
+    const surfaces = new Set();
+    for (const preset of Object.values(presets)) {
+      sizes.add(preset.style.size);
+      surfaces.add(preset.style.bgcolor);
+      for (const fb of preset.feedbacks ?? []) if (fb.style?.size !== undefined) sizes.add(fb.style.size);
+    }
+    expect([...sizes]).toEqual([PRESET_TEXT_SIZE]);
+    expect([...surfaces]).toEqual([COMPANION_COLORS.presetIdle]);
+  });
+
+  // Companion's fonts have no Arabic, so Arabic in a key's text draws as boxes. A preset with no
+  // slug shows its id, not its title; the title goes on a key only as a PNG
+  it('never puts an Arabic title on a key as text', () => {
+    const instance = new captured.Instance();
+    instance.presets = [{ id: 'fiqh', title: 'درس الفقه', slug: '' }];
+    instance.defineFeedbacks();
+    instance.definePresets();
+    expect(instance.presetDefinitions.apply_fiqh.style.text).toBe('fiqh');
+    for (const preset of Object.values(instance.presetDefinitions)) {
+      expect(/** @type {any} */ (preset).style.text ?? '').not.toMatch(/[\u0600-\u06FF]|live_title\)|display_label\)|undo_label/);
+    }
   });
 
   it('puts the link-down look on both image keys', () => {
