@@ -7,7 +7,7 @@ build nobody can tell is new.
 | Module | Version lives in | Bumped by | Shipped as |
 |---|---|---|---|
 | **Desktop app** (Electron installer + portable exe) | the **git tag** (`v2.1.0`) | pushing the tag | `.exe` attached to the GitHub Release |
-| **Companion module** | `companion-module/package.json` **and** `companion/manifest.json` (must match) | `npm run companion:bump` | `.tgz` attached to the GitHub Release |
+| **Companion module** | `companion-module/package.json`, `companion/manifest.json` and `package-lock.json` (must match) | `npm run companion:bump` | `.tgz` attached to the GitHub Release |
 
 The `Release` workflow ([.github/workflows/release.yml](.github/workflows/release.yml)) builds both
 and publishes the Release. It runs on any pushed `v*` tag.
@@ -21,7 +21,7 @@ autopilot.
   commit, per [companion-module/VERSIONING.md](companion-module/VERSIONING.md). Companion only
   treats a re-imported `.tgz` as a new build when its `manifest.json` version changes; ship a
   behaviour change at the old version and operators silently keep the old build. Renames/removals
-  also need an upgrade script. The build guard fails if `package.json` and `manifest.json` drift.
+  also need an upgrade script. The build guard fails if `package.json`, `manifest.json` or `package-lock.json` drift.
 
   ```bash
   npm run companion:bump patch|minor|major   # from repo root, same PR as the change
