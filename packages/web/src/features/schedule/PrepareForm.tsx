@@ -27,6 +27,9 @@ import {
   describePrepareCost,
   describeRetire,
   draftForPreset,
+  keyHint,
+  privacyHint,
+  withPrivacy,
   effectiveCategory,
   inherited,
   missingVars,
@@ -291,14 +294,14 @@ export function PrepareForm({
                   value={draft.privacyStatus}
                   disabled={locked}
                   aria-describedby={[`${id}-privacy-hint`, lockReason].filter(Boolean).join(" ")}
-                  onChange={(e) => set({ privacyStatus: e.target.value as PrivacyStatus })}
+                  onChange={(e) => setDraft((prev) => withPrivacy(prev, e.target.value as PrivacyStatus))}
                 >
                   <NativeSelectOption value="public">Public</NativeSelectOption>
                   <NativeSelectOption value="unlisted">Unlisted</NativeSelectOption>
                   <NativeSelectOption value="private">Private</NativeSelectOption>
                 </NativeSelect>
                 <FieldDescription id={`${id}-privacy-hint`}>
-                  {preset ? "From the preset." : "Public by default."}
+                  {privacyHint(draft, preset)}
                 </FieldDescription>
               </Field>
             </div>
@@ -499,6 +502,7 @@ function KeyField({
   const from = inherited(null, presetKey, d.settings?.defaultStreamBoundId);
   const stale = value === null && isStaleBinding(from.id, d.streams);
   const none = value === null && from.id === null;
+  const obsLine = keyHint(value, from, d.settings?.defaultStreamBoundId);
   const label = (sid: string) => {
     const s = d.streams.find((x) => x.id === sid);
     return isolate(s ? streamOptionLabel(s) : `id ${sid}`);
@@ -523,7 +527,7 @@ function KeyField({
         ))}
       </NativeSelect>
       <FieldDescription id={hintId}>
-        <span className="block">The key OBS uses.</span>
+        {obsLine && <span className="block">{obsLine}</span>}
         {value === null && (
           <span className={cn("block", (stale || none) && "text-warning")}>
             {stale

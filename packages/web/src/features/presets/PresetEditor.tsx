@@ -29,7 +29,7 @@ export const STALE_KEY_WARNING =
 
 /**
  * "New preset" and "Edit preset" (spec 4.11). Title first and focused; the button label, the
- * fallbacks, then privacy (public for a new one), category and key, each of which can follow the
+ * fallbacks, then privacy (private for a new one), category and key, each of which can follow the
  * default in Settings. A key no live stream carries is warned about and still saved.
  */
 export function PresetEditor({

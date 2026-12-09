@@ -765,11 +765,14 @@ It is the afternoon's job, done once, at a keyboard (issue 062).
 - **Starts.** The date-and-time input (4.22). Required.
 - **Privacy.** Public, unlisted or private.
   - Defaults to public.
-  - Follows the chosen preset's privacy.
-  - Goes back to public when the preset is cleared.
+  - Follows the chosen preset's privacy, and goes back to public when the preset is cleared, only
+    while the operator has not chosen a privacy here. A privacy they chose stays.
+  - Hint: "From the preset." while it is the untouched preset value, "Public by default." while it
+    is the untouched default, "Chosen for this broadcast." once chosen here.
 - **Category.** A blank choice "— the preset's, then the app default —".
 - **Ingestion key.** The same blank choice, with the hint "The key OBS already holds. Preparing
-  never makes a new one."
+  never makes a new one." "The key OBS uses." only when the key is the app default; a key chosen
+  here that is not says "Chosen for this broadcast."
 
 **Before the press.**
 - Terms **(exact)**: "It starts when OBS starts, and ends when OBS stops. Nothing else has to be
@@ -1078,7 +1081,8 @@ Logic in `lib/watch.ts` (`describeWatch`).
   required".
 - **Description**, with the same live variable list.
 - **Description fallback.**
-- **Privacy status**: public, unlisted or private. Default public.
+- **Privacy status**: public, unlisted or private. Default private: the operator starts a stream
+  private or unlisted and presses the public key once live.
 - **Category.** A blank choice "— inherit default: {label | none} —".
 - **Stream binding.** The same inherit choice. A key id that no live stream on the channel carries
   is warned about, but not blocked: "No live stream on this channel has that ID — the binding will
@@ -1142,16 +1146,20 @@ outside cancels.
 
 **Purpose.** A one-off metadata write without a preset.
 
-- **Where it lands**, stated first **(exact, `describeTarget`)**:
-  - "Will update the broadcast on air"; or
-  - "Will update the next upcoming broadcast"; or, with no target, the meaning: "This channel has
-    nothing on air and nothing scheduled, so there is nothing to edit — create a broadcast or go
-    live on YouTube first." It never promises a write it cannot make.
+- **Where it lands**, stated first, by title and by how the target was chosen (`state.target`):
+  - "Will update “{title}” (the broadcast on air)"; or
+  - "Will update “{title}” (pinned)"; or
+  - "Will update “{title}” (the app's best guess: pin it on Broadcasts to be sure)"; or, with no
+    target, the meaning: "This channel has nothing on air and nothing scheduled, so there is
+    nothing to edit — create a broadcast or go live on YouTube first." It never promises a write it
+    cannot make.
 - **Inputs:**
   - Title: required, has focus, direction from content;
   - Description;
-  - Privacy: default public;
-  - Category and Stream binding: inherit the default; a stale key id is warned about.
+  - Privacy: default "Keep as it is ({current})", which sends no privacy;
+  - Category: inherits the default;
+  - Stream key: default "Keep current key" (`keepStream: true`); the default key or a key chosen
+    here can still be picked; a stale default key id is warned about.
 - **Push.** "Push update" ("Pushing…") calls `POST /api/dashboard/action/update`.
   - Success: message "Ad-hoc update pushed", and the form closes.
   - Failure: the error message.
@@ -2375,7 +2383,8 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 130. One input per template variable; required ones marked; reset on preset change. [T]
 131. The variable values are sent, so the broadcast is not made under fallback text. [T]
 132. Start time is required (date and time input). [T]
-133. Privacy opens on public, follows the preset, and returns to public when the preset clears. [T]
+133. Privacy opens on public, follows the preset, and returns to public when the preset clears,
+   while the operator has not chosen one; a chosen privacy stays. [T]
 134. Category and key, each with "the preset's, then the app default".
 135. Hint that preparing never makes a new key.
 136. The terms are stated before the press: starts and ends with OBS. [T]
@@ -2482,7 +2491,7 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 205. Live list of detected variables with defaults.
 206. Button label (slug) with its reason (Arabic renders as boxes on buttons).
 207. Title fallback and description fallback.
-208. Privacy default public.
+208. Privacy default private.
 209. Category and key inherit the default when blank.
 210. A stale key id is warned about but not blocked.
 211. Save, Cancel, Escape and a press outside. A named dialog with focus kept inside. [PR #70]
@@ -2512,8 +2521,9 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 
 ### Ad-hoc update
 
-231. States where it lands: on air, next upcoming, or nothing to edit. [T]
-232. Title required, description, privacy, category and key with stale warning.
+231. States where it lands, by title: on air, pinned, the app's best guess, or nothing to edit. [T]
+232. Title required, description, privacy (keeps the broadcast's by default), category and key
+   (keeps the broadcast's by default) with stale warning. [T]
 233. Push update; success closes; failure reports.
 234. A named dialog with focus kept inside. [PR #70]
 

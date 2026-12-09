@@ -198,7 +198,7 @@ Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of s
 | 130 | One input per template variable; required ones marked; reset on preset change. [T] | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` |  |
 | 131 | The variable values are sent, so the broadcast is not made under fallback text. [T] | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` |  |
 | 132 | Start time is required (date and time input). [T] | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` |  |
-| 133 | Privacy opens on public, follows the preset, and returns to public when the preset clears. [T] | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` | Making it public asks first (dashboard rule). |
+| 133 | Privacy opens on public, follows the preset, and returns to public when the preset clears, while the operator has not chosen one; a chosen privacy stays. [T] | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` | Making it public asks first (dashboard rule). |
 | 134 | Category and key, each with "the preset's, then the app default". | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` |  |
 | 135 | Hint that preparing never makes a new key. | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` |  |
 | 136 | The terms are stated before the press: starts and ends with OBS. [T] | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` |  |
@@ -303,7 +303,7 @@ Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of s
 | 205 | Live list of detected variables with defaults. | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
 | 206 | Button label (slug) with its reason (Arabic renders as boxes on buttons). | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
 | 207 | Title fallback and description fallback. | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
-| 208 | Privacy default public. | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
+| 208 | Privacy default private. | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
 | 209 | Category and key inherit the default when blank. | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
 | 210 | A stale key id is warned about but not blocked. | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
 | 211 | Save, Cancel, Escape and a press outside. A named dialog with focus kept inside. [PR #70] | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
@@ -336,8 +336,8 @@ Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of s
 
 | # | Item | Status | Where | Note |
 |---|---|---|---|---|
-| 231 | States where it lands: on air, next upcoming, or nothing to edit. [T] | Done, tested | `features/live/AdHocDialog.tsx`; `features/status/StatusShell.ported.test.tsx` (old AdHocModal assertions) | Making it public asks first (dashboard rule). |
-| 232 | Title required, description, privacy, category and key with stale warning. | Done | `features/live/AdHocDialog.tsx` | Making it public asks first (dashboard rule). |
+| 231 | States where it lands, by title: on air, pinned, the app's best guess, or nothing to edit. [T] | Done, tested | `features/live/AdHocDialog.tsx`; `AdHocDialog.test.tsx`, `features/status/StatusShell.ported.test.tsx` | Making it public asks first (dashboard rule). |
+| 232 | Title required, description, privacy (keeps the broadcast's by default), category and key (keeps the broadcast's by default) with stale warning. [T] | Done, tested | `features/live/AdHocDialog.tsx`; `AdHocDialog.test.tsx` | Making it public asks first (dashboard rule). |
 | 233 | Push update; success closes; failure reports. | Done, tested | `features/live/AdHocDialog.tsx`; `features/PublicOnce.test.tsx` | Pushes once while in flight, with the target it was decided on (review of #85). |
 | 234 | A named dialog with focus kept inside. [PR #70] | Done | Radix Dialog |  |
 

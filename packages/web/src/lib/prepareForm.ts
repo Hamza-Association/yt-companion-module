@@ -78,6 +78,11 @@ export interface PrepareDraft {
   /** A `datetime-local` value in the operator's own clock, or "" until both halves are given. */
   startsAt: string;
   privacyStatus: PrivacyStatus;
+  /**
+   * The operator chose the privacy on this form. From then on it is theirs: choosing or clearing a
+   * preset no longer changes it.
+   */
+  privacyTouched: boolean;
   category: string | null;
   streamId: string | null;
 }
@@ -89,21 +94,52 @@ export const EMPTY_DRAFT: PrepareDraft = {
   vars: {},
   startsAt: "",
   privacyStatus: "public",
+  privacyTouched: false,
   category: null,
   streamId: null,
 };
 
 /**
- * Choosing (or clearing) a preset: its variables start blank, and privacy follows it — back to
- * public when it is cleared, so a preset's "unlisted" never lingers on a one-off.
+ * Choosing (or clearing) a preset: its variables start blank. Privacy follows it only while the
+ * operator has not chosen one here — back to public when it is cleared, so a preset's "unlisted"
+ * never lingers on a one-off. A privacy they chose stays: picking a public preset after choosing
+ * Private must not put the broadcast out public.
  */
 export function draftForPreset(draft: PrepareDraft, preset: Preset | null): PrepareDraft {
   return {
     ...draft,
     presetId: preset?.id ?? null,
     vars: {},
-    privacyStatus: preset ? preset.privacyStatus : "public",
+    privacyStatus: draft.privacyTouched ? draft.privacyStatus : preset ? preset.privacyStatus : "public",
   };
+}
+
+/** The operator chose a privacy on the form. */
+export function withPrivacy(draft: PrepareDraft, privacyStatus: PrivacyStatus): PrepareDraft {
+  return { ...draft, privacyStatus, privacyTouched: true };
+}
+
+/** Where the privacy shown came from, said under the control. */
+export function privacyHint(draft: PrepareDraft, preset: Preset | null): string {
+  if (draft.privacyTouched) return "Chosen for this broadcast.";
+  return preset ? "From the preset." : "Public by default.";
+}
+
+/**
+ * The key's first hint line. "The key OBS uses." only when the key the broadcast gets is the app
+ * default (the one Settings says OBS streams to); a key chosen here that is not says so, as the
+ * category does. A key the preset brings that is not the default gets no line of its own: the
+ * "Now …, from the preset." line names it.
+ */
+export function keyHint(
+  chosen: string | null,
+  from: { id: string | null; source: "chosen" | "preset" | "default" | "none" },
+  defaultKey: string | null | undefined,
+): string | null {
+  const effective = chosen ?? from.id;
+  if (defaultKey && effective === defaultKey) return "The key OBS uses.";
+  if (chosen !== null) return "Chosen for this broadcast.";
+  return null;
 }
 
 /** The title as it will actually be created: a preset's with its variables resolved, or the typed one. */
