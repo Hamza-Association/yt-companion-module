@@ -13,6 +13,7 @@ import { StateEvents, announceStoreWrites } from "../core/events.js";
 import { Logger } from "../core/logger.js";
 import { FillRequests } from "../core/fillRequests.js";
 import { mountApiRoutes, mountAuditTrail, mountBootRoutes } from "../app.js";
+import { renderTextPng } from "../core/titleImage.js";
 import { AuditLog } from "../audit/log.js";
 import { attachStateSocket } from "./socket.js";
 import { HEARTBEAT_MS } from "./stream.js";
@@ -879,6 +880,16 @@ describe("feedback routes (cache-served, zero quota)", () => {
     expect(png.headers.get("content-type")).toBe("image/png");
     const title = await call("GET", "/api/feedback/title.png");
     expect(title.status).toBe(404);
+  });
+
+  it("serves each preset's label as an image, the title when there is no slug", async () => {
+    // The apply keys need these: Companion's fonts draw an Arabic label as boxes
+    const fiqh = await createPreset({ title: "درس الفقه", slug: "" });
+    const jumuah = await createPreset({ title: "خطبة الجمعة", slug: "الجمعة" });
+    const res = await call("GET", "/api/feedback/preset-labels");
+    expect(res.status).toBe(200);
+    expect(res.body[fiqh]).toBe(renderTextPng("درس الفقه", "slug"));
+    expect(res.body[jumuah]).toBe(renderTextPng("الجمعة", "slug"));
   });
 });
 

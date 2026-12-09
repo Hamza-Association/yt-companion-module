@@ -131,7 +131,7 @@
               once the WebSocket is up. Stuck on <strong>Connection
               failure</strong> means a wrong/unreachable URL or a rejected token
               — fix it and it reconnects on its own. Confirm live: set any key's
-              text to <code>$(ytmeta:display_label)</code>.
+              text to <code>$(ytmeta:link)</code>; it reads <code>connected</code>.
             </p>
             <p>
               Nobody watches that pill mid-show, though — the operator is looking
@@ -163,7 +163,11 @@
             your dashboard. Each drops with:
           </p>
           <ul>
-            <li>its <strong>slug</strong> as the button text (Latin-safe label);</li>
+            <li>
+              its <strong>slug</strong> as the button text, or its title when it
+              has none. A label in Arabic goes on the key as a picture instead,
+              because Companion's fonts draw Arabic as boxes;
+            </li>
             <li>the <strong>Apply preset</strong> action already bound to that preset's id;</li>
             <li>
               the <strong>Active preset is…</strong> feedback already pointed at
@@ -198,19 +202,19 @@
                 </tr>
                 <tr>
                   <td><strong>On-air indicator</strong></td>
-                  <td>Shows <code>$(ytmeta:live_title)</code>, turns red while live.</td>
+                  <td>Shows the live title as a picture (so an Arabic title draws), turns red while live.</td>
                 </tr>
                 <tr>
                   <td><strong>Busy indicator</strong></td>
-                  <td>Shows the active label, turns blue while an action is applying.</td>
+                  <td>Shows the active preset's label as a picture, turns blue while an action is applying.</td>
                 </tr>
                 <tr>
                   <td><strong>Privacy toggle</strong></td>
-                  <td>Flips private ↔ public; label shows the current <code>$(ytmeta:privacy)</code>.</td>
+                  <td>Flips private ↔ public; its second line shows the current <code>$(ytmeta:privacy)</code>.</td>
                 </tr>
                 <tr>
                   <td><strong>Undo last change</strong></td>
-                  <td>Reverts the last change; label shows <code>$(ytmeta:undo_label)</code>.</td>
+                  <td>Reverts the last change; its second line shows <code>$(ytmeta:undo_state)</code>, what a press would do: <code>nothing</code> when it would be refused, <code>ready</code>, or <code>to public</code> (and so on) when it would also change the privacy.</td>
                 </tr>
                 <tr>
                   <td><strong>Refresh from YouTube</strong> / <strong>Refresh lists</strong></td>
@@ -222,6 +226,22 @@
                 </tr>
               </tbody>
             </table>
+          </div>
+          <p>
+            The presets share one look: the same text size, a dark key at rest
+            with a label line then a value line, green when ready, blue while
+            working, violet for the active preset, red only for on air, and
+            amber when something needs you. Every preset turns magenta while the
+            server can't be reached. The pictures (titles, Arabic labels) are
+            white text with no outline, drawn for that dark key: on a light
+            colour of your own they are hard to read.
+          </p>
+          <div class="callout">
+            <p>
+              Buttons already on the deck keep the look they were dropped with:
+              drag a key from the Presets tab again to get the current one. The
+              pictures change by themselves, because the server draws them.
+            </p>
           </div>
           <div class="deck" role="img" aria-label="Example Stream Deck layout">
             <div class="key live">
@@ -328,9 +348,12 @@
                     on the broadcast it was made to, never on another one. Once
                     a different broadcast is the target (the show ended, say),
                     it refuses and changes nothing.
-                    <code>$(ytmeta:undo_label)</code> on the key tells the
-                    operator what "undo" will revert before they press it, and
-                    goes blank while there is nothing it would do. An Undo that
+                    The <em>Undo</em> preset's second line,
+                    <code>$(ytmeta:undo_state)</code>, tells the operator what a
+                    press will do before they press it: <code>nothing</code>
+                    while it would be refused, <code>ready</code>, or
+                    <code>to public</code> (and so on) when it would also change
+                    the privacy. An Undo that
                     would put public back, off air: see <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
@@ -471,7 +494,7 @@
                 <tr><th>Variable</th><th>Meaning</th></tr>
               </thead>
               <tbody>
-                <tr><td><code>display_label</code></td><td>Button label: slug → preset id → <code>Custom</code> (Latin-safe).</td></tr>
+                <tr><td><code>display_label</code></td><td>Button label: slug → preset id → <code>Custom</code>. An Arabic slug draws as boxes as key text, so use the label picture for it.</td></tr>
                 <tr><td><code>live_title</code></td><td>Live broadcast title (may be Arabic — use the image feedback to render it).</td></tr>
                 <tr><td><code>active_preset_id</code> / <code>active_preset_title</code></td><td>Id / title of the currently applied preset.</td></tr>
                 <tr><td><code>is_live</code> · <code>no_target</code> · <code>busy</code></td><td>On Air / no broadcast target / action in progress.</td></tr>
@@ -480,6 +503,7 @@
                 <tr><td><code>api_enabled</code></td><td><code>false</code> when the middleware kill-switch is off.</td></tr>
                 <tr><td><code>quota_used</code> · <code>quota_limit</code> · <code>quota_remaining</code></td><td>YouTube quota counters.</td></tr>
                 <tr><td><code>undo_label</code></td><td>What <strong>Undo</strong> would revert. Blank when there is nothing to undo on the current target.</td></tr>
+                <tr><td><code>undo_state</code></td><td>What a press of <strong>Undo</strong> would do: <code>nothing</code> (it would be refused), <code>ready</code>, or <code>to public</code> and so on when it would also change the privacy. The <em>Undo</em> preset shows this rather than <code>undo_label</code>: a title in Arabic is a row of boxes on a key.</td></tr>
                 <tr><td><code>dashboard_url</code></td><td>The configured base URL — handy for bookmarks and custom integrations.</td></tr>
                 <tr><td><code>slug_png</code> · <code>title_png</code></td><td>The label and full-title pictures (Arabic-safe) as <code>data:image/png;base64,…</code> text, for an <strong>Image element</strong> on a Companion 5 button. Changes only when the picture does.</td></tr>
               </tbody>
@@ -495,6 +519,7 @@
               <tbody>
                 <tr><td><strong>Image: button label (slug)</strong></td><td>image</td><td>Draws the slug PNG — Arabic-safe.</td></tr>
                 <tr><td><strong>Image: full live title</strong></td><td>image</td><td>Draws the full title PNG — Arabic-safe.</td></tr>
+                <tr><td><strong>Image: a preset's label</strong></td><td>image</td><td>Draws the chosen preset's label (its slug, or its title when it has none) as a picture — Arabic-safe. The apply keys of presets with an Arabic label use it. It is read with the preset list, so after renaming a preset run <strong>Refresh lists</strong>.</td></tr>
                 <tr><td><strong>On Air</strong></td><td>boolean</td><td>While <code>is_live</code>. Default red.</td></tr>
                 <tr><td><strong>Busy</strong></td><td>boolean</td><td>While an action applies. Default blue.</td></tr>
                 <tr><td><strong>API disabled</strong></td><td>boolean</td><td>When the kill-switch is off. Default amber with black text.</td></tr>
@@ -529,7 +554,9 @@
             with a bundled Arabic font (shaped + joined), and the module turns
             them into the two <strong>image feedbacks</strong> above —
             <strong>Image: button label (slug)</strong> and
-            <strong>Image: full live title</strong>.
+            <strong>Image: full live title</strong>. A third,
+            <strong>Image: a preset's label</strong>, draws one chosen preset's
+            label: the apply keys of presets with an Arabic label carry it.
           </p>
           <p>
             <strong>On Companion 5</strong> you can also place the picture yourself,
