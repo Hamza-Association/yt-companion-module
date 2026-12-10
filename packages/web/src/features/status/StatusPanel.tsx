@@ -7,7 +7,9 @@ import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Bidi } from "@/components/bidi";
+import { Bidi, Quoted } from "@/components/bidi";
+import { api } from "../../api.js";
+import { flash, messageOf } from "../../lib/flash.js";
 import { cn } from "@/lib/utils";
 import { useDashboard } from "../../app/dashboard.js";
 import { useNow } from "../../hooks/use-now.js";
@@ -16,6 +18,7 @@ import { clockTime, isOutOfDate } from "../../lib/liveness.js";
 import { airAsOf, asOfLabel, stateAsOf } from "../../lib/lastKnown.js";
 import { QUOTA_LEVEL_WORD, airSuffix, nothingWillAirUrgent, quotaReadout } from "../../lib/statusSummary.js";
 import { stamp } from "../../lib/broadcastList.js";
+import { bindingLabel } from "../../lib/streamBinding.js";
 import { AIR_LOOK, HEALTH_LOOK, LastKnownIcon, TARGET_LOOK, TONE_TEXT, ToneIcon } from "./tone.js";
 import { OnAirTally } from "./readouts.js";
 
@@ -166,6 +169,8 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
         )}
       </Readout>
 
+      {state.latch && <LatchLine latch={state.latch} />}
+
       {/* Paused, the app makes no YouTube calls, so "Healthy" would vouch for a link nobody is using. */}
       <Readout label="Health" asOf={asOf} explain={paused ? PAUSED_HEALTH : health.meaning} explainLabel="What this means">
         <p className="flex items-center gap-1.5 font-medium">
@@ -207,6 +212,62 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
     </>
   );
 }
+
+/**
+ * The armed go-live latch, with a way to drop it (tester report 4, item 2). It used to live only
+ * inside the server, and the only way to clear it was editing store.json.
+ */
+function LatchLine({ latch }: { latch: NonNullable<DashboardState["latch"]> }) {
+  const { streams } = useDashboard();
+  const key = latch.streamId ? bindingLabel(latch.streamId, streams) : null;
+  const [busy, setBusy] = useState(false);
+  const disarm = async () => {
+    setBusy(true);
+    try {
+      const { disarmed } = await api.latch.disarm();
+      flash(disarmed ? "Disarmed. Nothing will be applied when a broadcast goes live." : "Nothing was waiting.");
+    } catch (err) {
+      flash(messageOf(err), "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Readout label="Waiting for go-live" asOf={null} explain={LATCH_MEANING}>
+      <p>
+        Waiting to apply {latch.title ? <Quoted>{latch.title}</Quoted> : "the last change"}
+        {latch.privacyStatus ? ` (${privacyLabel(latch.privacyStatus)})` : ""} when another broadcast goes live
+        {key ? (
+          <>
+            {" "}
+            on <Quoted>{key}</Quoted>
+          </>
+        ) : (
+          " on its key"
+        )}
+        .
+      </p>
+      {/* Which broadcast already has it. Once applied, that one usually carries this very title. */}
+      {latch.targetTitle && (
+        <p className="mt-1 text-muted-foreground">
+          {latch.targetTitle === latch.title ? (
+            "Already on the target broadcast."
+          ) : (
+            <>
+              Already on <Quoted>{latch.targetTitle}</Quoted>.
+            </>
+          )}
+        </p>
+      )}
+      <Button size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => void disarm()}>
+        Disarm
+      </Button>
+    </Readout>
+  );
+}
+
+const LATCH_MEANING =
+  "A preset or update was applied while nothing was on air. For six hours, if YouTube starts a different broadcast on the same stream key, the app applies it to that broadcast too (never making it public). Disarm drops it; nothing is sent to YouTube.";
 
 function Controls() {
   const d = useDashboard();

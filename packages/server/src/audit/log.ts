@@ -485,6 +485,8 @@ const ROUTES: ReadonlyArray<{
   { method: "POST", pattern: /^\/api(\/dashboard)?\/action\/undo$/i, action: "undid the last change", notable: false, broadcast: true },
   { method: "POST", pattern: /^\/api(\/dashboard)?\/action\/refresh$/i, action: "refreshed from YouTube", notable: false },
   { method: "PUT", pattern: /^\/api\/dashboard\/target$/i, action: "changed the go-live target", notable: false, broadcast: true },
+  // The handler names the broadcast the waiting title was for (routes/latch.ts).
+  { method: "DELETE", pattern: /^\/api\/dashboard\/latch$/i, action: "disarmed the waiting title", notable: false },
   // Notable, unlike the rest of running the show: this one puts a broadcast — and a link people
   // may already hold — into the world, and "who created this" is a question with a wrong answer.
   { method: "POST", pattern: /^\/api\/dashboard\/broadcasts\/prepare$/i, action: "prepared a broadcast", notable: true, broadcast: true },

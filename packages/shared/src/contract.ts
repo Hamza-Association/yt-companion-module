@@ -248,6 +248,22 @@ export interface DashboardState {
    */
   armed: boolean;
   /**
+   * What the armed latch will apply, so the dashboard can show it with a Disarm (tester report 4,
+   * item 2): the title and privacy written while idle, the broadcast they were written to, and the
+   * key the replay waits on. The replay lands on a *different* broadcast that goes live on that
+   * key (the one written to already carries the title). Null whenever `armed` is false.
+   */
+  latch: {
+    title: string | null;
+    privacyStatus: PrivacyStatus | null;
+    targetId: string;
+    /** That broadcast's title when the app holds it (the target, or one it prepared); else null. */
+    targetTitle: string | null;
+    /** The stream key a broadcast must go live on to receive it; null when unknown (no replay). */
+    streamId: string | null;
+    capturedAt: string;
+  } | null;
+  /**
    * A short fingerprint of the preset list. It moves whenever a preset is added, edited or
    * removed, so a client keeping its own copy (Companion's preset dropdowns) knows to read
    * `GET /api/dashboard/presets` again. Opaque: compare it, never parse it.

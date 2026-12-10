@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { JsonStore } from "../storage/jsonStore.js";
-import { latchArmed, type StateCache } from "./stateCache.js";
+import { latchArmed, replayablePayload, type StateCache } from "./stateCache.js";
 import type { ActionRunner } from "./actionRunner.js";
 import type { QuotaTracker } from "./quota.js";
 import type { FillRequests } from "./fillRequests.js";
@@ -74,8 +74,36 @@ export function buildDashboardState(
       apiEnabled: store.get().service.apiEnabled,
       now: Date.now(),
     }),
+    latch: latchReadout(c, store.get().service.apiEnabled, store.get().preparedBroadcasts),
     presetsVersion: presetsVersion(store.get().presets),
     pinGone: pinGoneFor(store).read({ targetId: c.status.broadcastId, pinnedId: store.get().targetPin?.id ?? null }),
+  };
+}
+
+/**
+ * What the armed latch will apply, for the dashboard's "Waiting to apply" line and its Disarm
+ * (tester report 4, item 2). Null exactly when `armed` is false: the same lifetime, the same
+ * switch, nothing on air.
+ */
+export function latchReadout(
+  c: CacheState,
+  apiEnabled: boolean,
+  prepared: ReadonlyArray<{ id: string; title: string }>,
+): DashboardState["latch"] {
+  const pending = c.pendingMetadata;
+  if (!pending || !latchArmed({ cache: c, apiEnabled, now: Date.now() })) return null;
+  const targetTitle =
+    c.status.broadcastId === pending.targetId && c.status.title
+      ? c.status.title
+      : (prepared.find((p) => p.id === pending.targetId)?.title ?? null);
+  return {
+    title: pending.payload.title ?? null,
+    // What the replay will send: it never makes a broadcast public, so a public privacy is dropped.
+    privacyStatus: replayablePayload(pending.payload).payload.privacyStatus ?? null,
+    targetId: pending.targetId,
+    targetTitle,
+    streamId: pending.boundStreamId ?? null,
+    capturedAt: pending.capturedAt,
   };
 }
 
@@ -230,6 +258,8 @@ export function changeSignature(s: DashboardState): string {
     // Arming and disarming change whether "Nothing will air" is urgent on the dashboard, so they
     // push on their own rather than waiting for something else to move.
     s.armed,
+    // What is waiting, so a second apply while armed (a new title) reaches the Disarm line.
+    s.latch ? [s.latch.capturedAt, s.latch.title, s.latch.privacyStatus] : null,
     // A preset saved, renamed or deleted has to reach Companion's dropdowns without a keypress.
     s.presetsVersion,
     // Every tab says the pinned broadcast was deleted, and stops saying it, together.

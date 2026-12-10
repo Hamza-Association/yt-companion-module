@@ -612,6 +612,34 @@ describe("the activity feed and the audit log hear the switch and the refusals",
   });
 });
 
+// Tester report 4, item 2: the latch could be cleared only by editing store.json.
+describe("DELETE /api/dashboard/latch (Disarm)", () => {
+  it("clears the waiting title, says so on /activity, and records who", async () => {
+    await h.store.update((s) => {
+      s.cache.pendingMetadata = {
+        payload: { title: "Tonight's lesson", privacyStatus: "unlisted" },
+        targetId: "bc1",
+        capturedAt: new Date().toISOString(),
+        boundStreamId: "s1",
+      };
+    });
+    const res = await call("DELETE", "/api/dashboard/latch");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ disarmed: true });
+    expect(h.store.get().cache.pendingMetadata).toBeNull();
+    expect(h.logger.list().some((e) => /Disarmed: “.Tonight's lesson.” will not be applied/.test(e.message))).toBe(true);
+    await h.audit.settled();
+    const [entry] = await h.audit.list();
+    expect(entry).toMatchObject({ action: "disarmed the waiting title", outcome: "ok", target: "bc1" });
+  });
+
+  it("answers that nothing was waiting, and changes nothing", async () => {
+    const res = await call("DELETE", "/api/dashboard/latch");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ disarmed: false });
+  });
+});
+
 /**
  * Companion shows `error.message` as it stands, in its log and on button-sized variables. zod 4's
  * own wording ("Invalid input: expected string, received undefined") is long and names no field,

@@ -60,6 +60,7 @@ function state(over: Partial<DashboardState> = {}): DashboardState {
     targetConflict: null,
     air: null,
     armed: false,
+    latch: null,
     presetsVersion: "v1",
     pinGone: null,
     ...over,
@@ -674,5 +675,79 @@ describe("buildDashboardState: the prepared key and the signal key", () => {
     expect(changeSignature(state({ signalKey: { streamId: "a", source: "target" } }))).not.toBe(
       changeSignature(state({ signalKey: { streamId: "a", source: "default" } })),
     );
+  });
+});
+
+// Tester report 4, item 2: the go-live latch was invisible and could only be cleared by editing
+// store.json. The state now names what is waiting, so the dashboard can show it with a Disarm.
+describe("buildDashboardState: the waiting latch", () => {
+  const build = (pending: unknown, opts: { isLive?: boolean; apiEnabled?: boolean } = {}) => {
+    const cache = cacheSchema.parse({
+      status: { broadcastId: "bc-9", title: "Friday khutbah", privacyStatus: "unlisted", isLive: opts.isLive ?? false },
+      pendingMetadata: pending,
+    });
+    return buildDashboardState(
+      {
+        get: () =>
+          ({
+            presets: [],
+            service: { apiEnabled: opts.apiEnabled ?? true },
+            targetPin: null,
+            defaults: { defaultStreamBoundId: null },
+            liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
+            preparedBroadcasts: [],
+          }) as unknown as Store,
+      } as JsonStore,
+      {
+        snapshot: () => cache,
+        activePresetId: () => null,
+        failurePersists: () => false,
+        signalKey: () => null,
+      } as unknown as StateCache,
+      { isBusy: () => false } as unknown as ActionRunner,
+      { snapshot: () => ({ date: "2026-12-10", used: 0, limit: 10000, remaining: 10000 }) } as unknown as QuotaTracker,
+      { pending: () => null } as unknown as FillRequests,
+    );
+  };
+  const pending = (over: Record<string, unknown> = {}) => ({
+    payload: { title: "Tonight's lesson", privacyStatus: "unlisted" },
+    targetId: "bc-9",
+    capturedAt: new Date().toISOString(),
+    boundStreamId: "s1",
+    ...over,
+  });
+
+  it("names the title, the privacy and the broadcast it waits for", () => {
+    const s = build(pending());
+    expect(s.armed).toBe(true);
+    expect(s.latch).toEqual({
+      title: "Tonight's lesson",
+      privacyStatus: "unlisted",
+      targetId: "bc-9",
+      targetTitle: "Friday khutbah",
+      streamId: "s1",
+      capturedAt: expect.any(String),
+    });
+  });
+
+  it("is null when nothing waits, when it is stale, on air, or paused", () => {
+    expect(build(null).latch).toBeNull();
+    expect(build(pending({ capturedAt: new Date(Date.now() - 7 * 3_600_000).toISOString() })).latch).toBeNull();
+    expect(build(pending(), { isLive: true }).latch).toBeNull();
+    expect(build(pending(), { apiEnabled: false }).latch).toBeNull();
+  });
+
+  // A replay never makes a broadcast public (replayablePayload), so "(Public)" would promise
+  // something that does not happen.
+  it("leaves out a public privacy, which the replay drops", () => {
+    expect(build(pending({ payload: { title: "T", privacyStatus: "public" } })).latch?.privacyStatus).toBeNull();
+  });
+
+  it("leaves the title of a broadcast it cannot name out", () => {
+    expect(build(pending({ targetId: "other" })).latch?.targetTitle).toBeNull();
+  });
+
+  it("pushes when the latch is disarmed or replaced", () => {
+    expect(changeSignature(build(pending()))).not.toBe(changeSignature(build(pending({ payload: { title: "Other" } }))));
   });
 });

@@ -77,6 +77,34 @@ describe("Status panel (ported from StatusRail and HealthExplainer)", () => {
     expect(screen.getByText("Not worked out while the YouTube API is paused.")).toBeTruthy();
   });
 
+  // Tester report 4, item 2: the go-live latch was invisible, and only an edit of store.json
+  // could drop it.
+  it("names the title waiting for the next live broadcast, and disarms it on request", async () => {
+    const disarm = vi.spyOn(api.latch, "disarm").mockResolvedValue({ disarmed: true });
+    const latch = { title: "Tonight's lesson", privacyStatus: "unlisted", targetId: "b1", targetTitle: "Friday khutbah", streamId: "s1", capturedAt: "2026-12-10T10:00:00Z" };
+    const streams = [{ id: "s1", title: "Main hall", keyHint: null }];
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: true, latch }), streams } as never));
+    // The replay lands on a different broadcast going live on the key; the one written to has it.
+    const line = screen.getByText(/Waiting to apply/).closest("p")!;
+    expect(line.textContent).toBe("Waiting to apply “Tonight's lesson” (Unlisted) when another broadcast goes live on “Main hall”.");
+    expect(screen.getByText(/Already on/).closest("p")!.textContent).toBe("Already on “Friday khutbah”.");
+    fireEvent.click(screen.getByRole("button", { name: "Disarm" }));
+    await waitFor(() => expect(disarm).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not repeat the title when the broadcast it was written to already carries it", () => {
+    const latch = { title: "Tonight's lesson", privacyStatus: null, targetId: "b1", targetTitle: "Tonight's lesson", streamId: null, capturedAt: "2026-12-10T10:00:00Z" };
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: true, latch }) }));
+    expect(screen.getByText(/Waiting to apply/).closest("p")!.textContent).toBe("Waiting to apply “Tonight's lesson” when another broadcast goes live on its key.");
+    expect(screen.getByText("Already on the target broadcast.")).toBeTruthy();
+  });
+
+  it("shows no waiting line when nothing is armed", () => {
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: false, latch: null }) }));
+    expect(screen.queryByText(/Waiting to apply/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Disarm" })).toBeNull();
+  });
+
   it("shows the health label and keeps its meaning folded away until asked, wired to what it opens", () => {
     show(<StatusPanel />, fakeDashboard({ state: panelState() }));
     expect(screen.getByText("Healthy")).toBeTruthy();
