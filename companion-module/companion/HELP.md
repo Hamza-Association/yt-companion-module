@@ -285,18 +285,29 @@ broadcast and YouTube will not let one be set aside, it refuses before making or
 broadcast (it may still tidy away this app's own old leftovers); when it reuses or wakes one, it
 reads `failed` instead. If setting aside fails after tonight's was made,
 `go_state` reads `failed`, tonight's is kept with its auto-start off, and nothing airs until you
-fix it and press again. One of its own on the key with
-auto-start off is used too when the press is within 3 hours of its start, and, if the button names
-a preset, was made from that preset: auto-start is turned back on, and the link stays the same.
-A button with a *Start time* wakes only the one with that start. A button that names one of its
-broadcasts (by its *Start time*, to the minute, or else its preset) never goes ahead on another:
-if the one it names has auto-start off (or is more than 3 hours off) while another one this app
-made on the key still has auto-start on, it **refuses**, naming both. Untick *Start when the
-encoder starts* on the other one on the Broadcasts page and press again, or press for the other
-one if that is what should air. (A 9:00 lecture set aside and a 10:00 prayer still ticked: the
-lecture's button at 9:05 refuses rather than air the prayer. With the prayer unticked too, it
-wakes the lecture.)
-Only when there is none does it create one from the chosen preset
+fix it and press again.
+
+Which broadcast a button **names**: the one with its *Start time*, to the minute, among this app's
+broadcasts on the key; else, if it has a preset, one made from that preset that starts within 3
+hours (or started up to 3 hours ago). A broadcast further off is never named by its preset, so
+next week's, made early from the same weekly preset, never stands in for this week's. A *Start
+time* that matches none of them (`now`, or `+45m`) names nothing, and the preset, if any, decides.
+
+One of its own on the key with auto-start off is used too: auto-start is turned back on, and the
+link stays the same. If the button names one, that is the one, and no other: named by its *Start
+time* it is woken however far off its start is. If the button names none but has a preset, nothing
+is woken and a new one is made. With neither, the one with auto-start off that is within 3 hours
+of its start and next to air is woken.
+
+A button that names one never goes ahead on another. If the one it names has auto-start off (or
+was made moments ago and YouTube's list does not show it yet) while others this app made on the
+key still have auto-start on, it **refuses**, naming each with its start. Untick *Start when the
+encoder starts* on each of the others on the Broadcasts page and press again, and it uses the one
+it names; or press for the other one if that is what should air. (A 9:00 lecture set aside and a
+10:00 prayer still ticked: the lecture's button at 9:05 refuses rather than air the prayer. With
+the prayer unticked too, it wakes the lecture.)
+
+Only when there is nothing to reuse or wake does it create one from the chosen preset
 (start `now` by default) and attach it to the key. Pressing
 twice never makes two, and a press with different options while one is running waits for it and
 then gets its own answer. It **refuses**, and `go_state` reads `refused`, when something public
