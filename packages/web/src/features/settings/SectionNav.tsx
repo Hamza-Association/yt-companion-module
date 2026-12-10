@@ -28,10 +28,10 @@ const LOOK_FOR_MS = 5_000;
  * card into view and focuses its heading. The page is lazy and some cards wait on a read, so it
  * keeps looking for a few seconds rather than giving up on the first render.
  */
-export function useHashFocus(): void {
+export function useHashFocus(land: (hash: string) => string = (h) => h): void {
   const { hash } = useLocation();
   useEffect(() => {
-    const id = decodeURIComponent(hash.replace(/^#/, ""));
+    const id = land(decodeURIComponent(hash.replace(/^#/, "")));
     if (!id) return;
     const started = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -41,7 +41,8 @@ export function useHashFocus(): void {
     };
     attempt();
     return () => clearTimeout(timer);
-  }, [hash]);
+    // Keyed on the hash alone: the session the landing reads does not change while a page is open.
+  }, [hash]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** A link to another section of this page: it scrolls there and focuses the heading. */

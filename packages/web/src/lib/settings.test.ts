@@ -5,6 +5,7 @@ import {
   CROSS_SITE_OVERRIDDEN,
   NO_REACHABLE_ADDRESS,
   noReachableAddress,
+  landingFor,
   OWN_ADDRESS_REFUSAL,
   baseUrlSourceLine,
   companionAddressCommit,
@@ -397,6 +398,20 @@ describe("which sections a session sees", () => {
     expect(settingsBlocks({ admin: true, accounts: false, crossSite: false })).not.toContain("cross-site");
     // With nothing else in it, People & access is left out rather than shown empty.
     expect(ids({ admin: true, accounts: false, crossSite: false })).not.toContain("access");
+  });
+});
+
+describe("where an anchor lands for this session", () => {
+  it("lands a part this session never sees on the section it lives in", () => {
+    expect(landingFor("companion-address", { admin: false, accounts: true })).toBe("companion");
+    expect(landingFor("companion-address", { admin: true, accounts: true })).toBe("companion-address");
+  });
+
+  it("still resolves the old names, and leaves sections and shown parts alone", () => {
+    expect(landingFor("app-defaults", { admin: false, accounts: true })).toBe("new-broadcasts");
+    expect(landingFor("phone-push", { admin: false, accounts: true })).toBe("phone-push");
+    expect(landingFor("advanced", { admin: false, accounts: true })).toBe("advanced");
+    expect(landingFor("nothing-here", { admin: false, accounts: true })).toBe("nothing-here");
   });
 });
 

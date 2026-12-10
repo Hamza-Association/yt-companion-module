@@ -84,7 +84,7 @@ export function PublicBaseUrlField({ notify }: { notify: NotifySettings }) {
       type="url"
       inputMode="url"
       saved={notify.current.publicBaseUrl}
-      placeholder="https://stream-pc.tail1234.ts.net"
+      placeholder="http://100.64.0.7:8080"
       description={
         readOnly
           ? "Only an admin can change this. Blank uses this computer's network address."
@@ -164,7 +164,7 @@ function FillPopupsField() {
           {on ? "On" : "Off"}
         </span>
       </div>
-      <FieldDescription id={`${id}-desc`}>This browser only. Other screens and phone push are not affected.</FieldDescription>
+      <FieldDescription id={`${id}-desc`}>This browser only: other screens and phone push are not affected. With it off, if no other screen is open and phone push is off, a Request fill press reaches nobody.</FieldDescription>
     </Field>
   );
 }

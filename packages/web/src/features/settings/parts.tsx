@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Copy, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -258,15 +258,24 @@ export function Disclosure({
   label,
   children,
   defaultOpen = false,
+  openWhen = false,
   help,
 }: {
   label: string;
   children: ReactNode;
   defaultOpen?: boolean;
+  /**
+   * Opens it when this turns true (a saved value arrived on a hard load), and never closes it: an
+   * operator who closed it, or is changing what is inside, keeps it as they left it.
+   */
+  openWhen?: boolean;
   /** An (i) beside the button, never inside it. */
   help?: SettingHelpText;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(defaultOpen || openWhen);
+  useEffect(() => {
+    if (openWhen) setOpen(true);
+  }, [openWhen]);
   const trigger = (
     <CollapsibleTrigger asChild>
       <Button variant="ghost" size="sm" className="-ml-2.5 h-auto min-h-8 w-fit max-w-full text-left whitespace-normal">

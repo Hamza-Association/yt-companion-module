@@ -8,6 +8,8 @@ import { setFillPopups } from "../../lib/fillPopups.js";
 import { openFill, resetFill } from "../../lib/presetFill.js";
 import { resetPresets, setPresets } from "../../lib/presetStore.js";
 import { PresetFillHost } from "./PresetFillHost.js";
+import { isolate } from "@app/shared";
+import { templateLabel } from "../../lib/template.js";
 
 /**
  * Fill requests from Companion (spec 4.12, 6.1): every open dashboard opens the step once per
@@ -175,6 +177,23 @@ describe("with fill pop-ups off on this device", () => {
     host(request("r1"));
     await act(async () => {});
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // Off must not mean nobody hears it (review of #114): a toast says so, without taking the
+  // screen, and Open still opens the step for this request.
+  it("says the request came, without opening anything, and Open opens it", async () => {
+    setFillPopups(false);
+    library([lesson]);
+    const info = vi.spyOn(toast, "info");
+    host(request("r1"));
+    await waitFor(() => expect(info).toHaveBeenCalled());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const [message, options] = info.mock.calls[0]!;
+    expect(message).toBe(`Companion asked to fill “${isolate(templateLabel(lesson.title))}”. Pop-ups are off here.`);
+    const action = (options as { action: { label: string; onClick: (e: unknown) => void } }).action;
+    expect(action.label).toBe("Open");
+    act(() => action.onClick({ preventDefault() {} }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
   });
 
   it("still opens the step the operator opens", async () => {

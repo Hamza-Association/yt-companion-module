@@ -548,6 +548,7 @@ function RefusedReturn({ refusal }: { refusal: Refusal }) {
         <a href={COMPANION_ADDRESS_SETTING_URL} className="w-fit font-medium text-primary underline underline-offset-4">
           Settings → Companion address
         </a>
+        <p className="text-xs text-muted-foreground">Only an admin can set it. If you aren't one, ask an admin.</p>
       </AlertDescription>
     </Alert>
   );

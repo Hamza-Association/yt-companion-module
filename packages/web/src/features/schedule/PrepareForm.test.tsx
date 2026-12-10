@@ -323,7 +323,7 @@ describe("creating", () => {
     chooseStart();
     fireEvent.click(createButton());
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ prepared: made, warning: null }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ prepared: made, warning: null, notice: null }));
     expect(prepare.mock.calls[0]![0]).toEqual({
       presetId: "p1",
       vars: { topic: "الصبر", speaker: "الشيخ" },

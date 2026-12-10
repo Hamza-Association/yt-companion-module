@@ -7,6 +7,7 @@ import { useDashboard } from "../../app/dashboard.js";
 import { announce } from "../../lib/announcer.js";
 import { decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
 import { fillPopupsOn } from "../../lib/fillPopups.js";
+import { toast } from "sonner";
 import { flash } from "../../lib/flash.js";
 import {
   FillRequestTracker,
@@ -40,8 +41,11 @@ export const unknownPresetMessage = (id: string) => `Companion asked to fill unk
  * A step Companion opened closes when its request ends — unless someone has typed in it. One the
  * operator opened, or one being typed in, is never taken away: a newer request waits for it to
  * close, and opens then if it is still pending. A dashboard whose "Fill pop-ups on this device" is
- * off opens none of Companion's requests.
+ * off opens none of Companion's requests: it says each one in a toast with Open instead.
  */
+/** As long as the server holds a fill request (30 s), so Open is offered while it can be answered. */
+export const FILL_REQUEST_TOAST_MS = 30_000;
+
 export function PresetFillHost() {
   const d = useDashboard();
   const pending = d.state?.fillRequest ?? null;
@@ -59,7 +63,6 @@ export function PresetFillHost() {
       // "Fill pop-ups on this device" is off here (Settings → Notifications): this dashboard lets
       // Companion's request pass. Read at the request, so a change applies to the next one. The
       // step the operator opens from Presets is not a pop-up, and still opens.
-      if (!fillPopupsOn()) return;
       let preset = getPresets().presets?.find((p) => p.id === request.presetId);
       if (!preset) {
         const fresh = await readPresets();
@@ -70,6 +73,23 @@ export function PresetFillHost() {
           flash(unknownPresetMessage(request.presetId), "err");
           return;
         }
+      }
+      if (!fillPopupsOn()) {
+        // Off means no pop-up, not that nobody hears it: a toast that takes nothing over says the
+        // request came, and Open opens it here while it lasts (review of #114).
+        const found = preset;
+        toast.info(`Companion asked to fill “${isolate(templateLabel(found.title))}”. Pop-ups are off here.`, {
+          id: `fill-request-${request.id}`,
+          duration: FILL_REQUEST_TOAST_MS,
+          action: {
+            label: "Open",
+            onClick: () => {
+              const live = stillPending(request, pendingRef.current);
+              openFill(found, live ? { kind: "request", requestId: request.id } : undefined);
+            },
+          },
+        });
+        return;
       }
       if (isBusyFill(getFillSession())) {
         waiting.current = request;

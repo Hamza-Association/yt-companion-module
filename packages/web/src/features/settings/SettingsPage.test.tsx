@@ -270,6 +270,9 @@ describe("getting to a section", () => {
     ["companion-setup", "no-accounts", "Companion & phones"],
     ["stream-key", "user", "Stream key"],
     ["advanced", "user", "Advanced"],
+    // A part only an admin sees lands on the section it lives in (review of #114): the fill page
+    // sends people to #companion-address whatever their role.
+    ["companion-address", "user", "Companion & phones"],
   ] as const)("lands #%s (as %s) on “%s”", async (hash, kind, heading) => {
     page(kind, `/settings#${hash}`);
     const target = await screen.findByRole("heading", { name: heading });
@@ -439,7 +442,11 @@ describe("privacy for new broadcasts and the same-slot window", () => {
     const select = (await screen.findByLabelText("Privacy for new broadcasts")) as HTMLSelectElement;
     expect(select.value).toBe("public");
     expect([...select.options].map((o) => o.text)).toEqual(["Public", "Unlisted", "Private"]);
-    expect(reasonOf(select)).toMatch(/never changes a broadcast that already exists/);
+    // Says exactly what happens (review of #114): the form asks, and a Companion press that names
+    // no privacy is refused rather than made public by this setting alone.
+    expect(reasonOf(select)).toBe(
+      "Where the Schedule form starts, and it asks before Public. A Companion button whose own privacy and preset's are blank uses it too, but is refused rather than made public by this setting alone. It never changes a broadcast that already exists.",
+    );
     fireEvent.change(select, { target: { value: "unlisted" } });
     expect(api.patchSettings).not.toHaveBeenCalled();
     fireEvent.blur(select);
@@ -461,7 +468,7 @@ describe("privacy for new broadcasts and the same-slot window", () => {
     expect(select.value).toBe("30");
     expect([...select.options].map((o) => o.value)).toEqual(["15", "30", "45", "60"]);
     expect(select.selectedOptions[0]!.text).toBe("30 minutes (default)");
-    expect(reasonOf(select)).toMatch(/pinned on the Broadcasts page always wins/);
+    expect(reasonOf(select)).toBe("A broadcast pinned on the Broadcasts page wins, unless something is already live. Go to Broadcasts");
     fireEvent.change(select, { target: { value: "45" } });
     fireEvent.blur(select);
     await waitFor(() => expect(api.patchSettings).toHaveBeenCalledWith({ tieWindowMinutes: 45 }));
@@ -472,7 +479,9 @@ describe("privacy for new broadcasts and the same-slot window", () => {
     const select = (await screen.findByLabelText("Two or more prepared broadcasts on one key")) as HTMLSelectElement;
     expect(select.value).toBe("soonest");
     expect([...select.options].map((o) => o.text)).toEqual(["Use the soonest (default)", "Refuse"]);
-    expect(reasonOf(select)).toMatch(/Anything public nobody chose is still refused/);
+    expect(reasonOf(select)).toBe(
+      "Anything public nobody chose is still refused. It also decides which of them Companion's buttons change. Use the soonest still refuses if the first is more than 90 minutes past its start.",
+    );
     fireEvent.change(select, { target: { value: "refuse" } });
     fireEvent.blur(select);
     await waitFor(() => expect(api.patchSettings).toHaveBeenCalledWith({ sharedKeyPolicy: "refuse" }));
@@ -485,6 +494,41 @@ describe("privacy for new broadcasts and the same-slot window", () => {
     expect((screen.getByLabelText("Same-slot window") as HTMLSelectElement).value).toBe("60");
     expect((screen.getByLabelText("Two or more prepared broadcasts on one key") as HTMLSelectElement).value).toBe("refuse");
     await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith(expect.objectContaining({ defaultPrivacy: "private", tieWindowMinutes: 60 })));
+  });
+});
+
+describe("the latency for new broadcasts", () => {
+  // A hard load starts with no settings; the saved latency arrives with the read. The option it
+  // sets must not hide behind a closed "More YouTube options" (review of #114).
+  it("opens More YouTube options once a saved latency arrives, and stays shut while none is set", async () => {
+    let answer!: (v: DefaultSettings) => void;
+    api.settings.mockReturnValue(new Promise<DefaultSettings>((r) => (answer = r)));
+    pageOf("no-accounts", { settings: null });
+    await screen.findByRole("button", { name: "More YouTube options" });
+    expect(screen.queryByLabelText("Latency")).toBeNull();
+    await act(async () =>
+      answer({ defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: "low" }),
+    );
+    expect(((await screen.findByLabelText("Latency")) as HTMLSelectElement).value).toBe("low");
+  });
+
+  it("stays shut on a load with no latency saved", async () => {
+    pageOf("no-accounts");
+    await screen.findByRole("button", { name: "More YouTube options" });
+    await act(async () => {});
+    expect(screen.queryByLabelText("Latency")).toBeNull();
+  });
+});
+
+describe("fill pop-ups on this device", () => {
+  // Off on every screen with phone push off means a Request fill press reaches nobody: said where
+  // the switch is turned off (review of #114).
+  it("says what it changes, and when a Request fill press would reach nobody", async () => {
+    pageOf("no-accounts");
+    const toggle = await screen.findByRole("switch", { name: "Fill pop-ups on this device" });
+    expect(reasonOf(toggle)).toBe(
+      "This browser only: other screens and phone push are not affected. With it off, if no other screen is open and phone push is off, a Request fill press reaches nobody.",
+    );
   });
 });
 

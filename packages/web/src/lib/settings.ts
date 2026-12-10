@@ -402,6 +402,19 @@ export function anchorTarget(hash: string): string {
   return ALIASES[hash] ?? hash;
 }
 
+/**
+ * Where a `/settings#…` anchor lands for this session: an old name's section, and a part this
+ * session never sees (the Companion address, for a user) on the section it lives in, so a link
+ * from the fill page lands somewhere rather than nowhere. Cross-site protection is not counted as
+ * never seen: it appears once the server's readout arrives.
+ */
+export function landingFor(hash: string, o: Pick<SettingsSessionView, "admin" | "accounts">): string {
+  const target = anchorTarget(hash);
+  const block = BLOCKS.find((b) => b.id === target);
+  if (block && !shown(block, { ...o, crossSite: true })) return block.section;
+  return target;
+}
+
 export interface SettingsSessionView {
   /** An admin, or anyone on an install without accounts. */
   admin: boolean;
@@ -498,7 +511,7 @@ export const SETTING_HELP = {
   },
   defaultPrivacy: {
     title: "Privacy for new broadcasts",
-    body: "The privacy a new broadcast starts with when no preset or button chooses one: on Schedule, and for Companion's Prepare buttons. It never changes a broadcast that already exists, and Prepare and go won't create a public broadcast unless its button or preset chose public. New presets still start Private.",
+    body: "The privacy a new broadcast starts with when nothing else chooses one; on Schedule the form starts there and asks before Public. A Companion Prepare or Prepare and go button with Privacy blank, whose preset doesn't choose one either, uses it too, but is refused rather than made public by this setting alone: choose Public on the button or the preset instead. It never changes a broadcast that already exists. New presets still start Private.",
     byDefault: "Public.",
   },
   defaultCategory: {
@@ -513,22 +526,22 @@ export const SETTING_HELP = {
   },
   tieWindow: {
     title: "Same-slot window",
-    body: "Broadcasts that start within this many minutes of the closest one count as the same slot. Inside a slot, the one attached to a stream key wins, then the one on the default key. Make it longer if your shows often start late. A broadcast pinned on the Broadcasts page always wins.",
+    body: "A broadcast counts as the same slot as the closest one when its start is no more than this many minutes further from now, early or late counted alike. Inside a slot, one attached to a stream key wins, then one on the default key. Make it longer if your shows often start late. A broadcast pinned on the Broadcasts page wins unless something is already live.",
     byDefault: "30 minutes.",
   },
   sharedKey: {
     title: "Two or more prepared broadcasts on one key",
-    body: "When two or more broadcasts this app prepared wait on the key OBS uses, YouTube decides which one goes live when OBS starts. Use the soonest lets Prepare and go go ahead with the one that starts first and names the others. Refuse stops and names them, so you choose. Either way it refuses if a public broadcast nobody chose could go on air, or if the press is for one that wouldn't air.",
+    body: "When two or more broadcasts this app prepared wait on the key OBS uses, YouTube decides which one goes live when OBS starts, and this setting also decides which of them Companion's buttons change. Use the soonest lets Prepare and go go ahead with the one that starts first and names the others, but still refuses if that one is more than 90 minutes past its start; Refuse stops and names them, so you choose. Either way it refuses if a public broadcast nobody chose could go on air, or if the press is for one that wouldn't air.",
     byDefault: "Use the soonest.",
   },
   appAddress: {
     title: "This app's address",
-    body: "Paste it into the Companion module's “Middleware base URL”. Phones use it for fill links too, unless a Public base URL is set: then phones get that one and Companion keeps this computer's own address.",
-    byDefault: "worked out automatically: PUBLIC_ORIGIN on the server if set, otherwise this computer's address on the network.",
+    body: "Paste it into the Companion module's “Middleware base URL”. Phones use it too, unless it is a name (phones then get this computer's network IP) or a Public base URL is set.",
+    byDefault: "PUBLIC_ORIGIN on the server if set; otherwise the address this page is open at, or this computer's network address when the page is on localhost.",
   },
   publicBaseUrl: {
     title: "Public base URL",
-    body: "The address phones use to open fill links, such as a Tailscale address or a web name. Set it when the address above doesn't open on your phone, or when Companion reaches this app by a name like companion.example.org: a name is never used for a phone's link. PUBLIC_ORIGIN on the server, when set, is used instead.",
+    body: "The address phones use for fill links, such as a Tailscale address like http://100.64.0.7:8080. Set it only when the address phones get doesn't open on your phone (for example, the phone isn't on this network). Phones never get a name, only an IP. PUBLIC_ORIGIN on the server, when set, is used instead.",
     byDefault: "blank (this computer's network address is used).",
   },
   companionAddress: {
@@ -548,7 +561,7 @@ export const SETTING_HELP = {
   },
   fillPopups: {
     title: "Fill pop-ups on this device",
-    body: "When a “Request fill” button is pressed, every open dashboard shows the fill form for about 30 seconds. Turn it off on screens where nobody should answer it, like the stream computer. It only changes this browser; phone push is not affected.",
+    body: "When a “Request fill” button is pressed, every open dashboard shows the fill form for about 30 seconds. Turn it off on screens where nobody should answer it, like the stream computer. It only changes this browser; phone push is not affected. With it off, a request still shows a short note here with Open.",
     byDefault: "On.",
   },
   machines: {
@@ -563,7 +576,7 @@ export const SETTING_HELP = {
   },
   inviteRole: {
     title: "Invite role",
-    body: "Admins can also manage people and the YouTube connection. Users can run the show.",
+    body: "Admins can also manage people, the YouTube connection and the app's settings. Users run the show.",
     byDefault: "User.",
   },
   webhook: {

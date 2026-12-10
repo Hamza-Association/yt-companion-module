@@ -392,7 +392,7 @@ export const api = {
     prepared: () => req<PreparedBroadcast[]>("/api/dashboard/broadcasts/prepared"),
     /** Creates tonight's broadcast and binds it to the existing key — 2 quota units (issue 062, PRD-18). */
     prepare: (input: PrepareInput) =>
-      req<{ prepared: PreparedBroadcast; quotaUnits: number; warning: string | null }>(
+      req<{ prepared: PreparedBroadcast; quotaUnits: number; warning: string | null; notice?: string | null }>(
         "/api/dashboard/broadcasts/prepare",
         { method: "POST", body: JSON.stringify(input) },
       ),

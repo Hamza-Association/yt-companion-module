@@ -15,7 +15,7 @@ import { PeopleCard } from "../features/settings/PeopleCard.js";
 import { SectionNav, useHashFocus } from "../features/settings/SectionNav.js";
 import { clearConnectReturn, readConnectReturn } from "../lib/connectReturn.js";
 import { flash } from "../lib/flash.js";
-import { settingsBlocks, settingsSections, type SettingsSectionId } from "../lib/settings.js";
+import { landingFor, settingsBlocks, settingsSections, type SettingsSectionId } from "../lib/settings.js";
 
 /**
  * Settings (spec 4.16, 7; settings proposal 5.1): ten sections in the order an operator needs
@@ -35,7 +35,8 @@ export function SettingsPage() {
   const [baseUrl, rereadBaseUrl] = useReachableAddress(d.baseUrl);
   const defaults = useDefaults();
   const notify = useNotify(rereadBaseUrl);
-  useHashFocus();
+  // A part this session never sees lands on its section (the fill page links #companion-address).
+  useHashFocus((hash) => (hash ? landingFor(hash, { admin: d.admin, accounts }) : hash));
   useConnectReturn();
 
   const view = { admin: d.admin, accounts, crossSite: crossSite.data !== null };

@@ -179,6 +179,8 @@ describe("FillPage — a refused return, on screen", () => {
     const link = screen.getByRole("link", { name: "Settings → Companion address" });
     expect(link.getAttribute("href")).toBe(COMPANION_ADDRESS_SETTING_URL);
     expect(COMPANION_ADDRESS_SETTING_URL).toBe("/settings#companion-address");
+    // Only an admin changes it (#113): anyone else is told who can (review of #114).
+    expect(screen.getByText("Only an admin can set it. If you aren't one, ask an admin.")).toBeTruthy();
   });
 
   it("refuses redirect=companion with no address saved, after applying", async () => {

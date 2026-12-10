@@ -84,6 +84,23 @@ describe("Share this", () => {
     expect(screen.getByRole("link", { name: "https://www.youtube.com/watch?v=yt1" })).toBeTruthy();
   });
 
+  // A refused latency (review of #114): the broadcast is whole, so this is information beside the
+  // details, never "not everything was saved".
+  it("shows a notice as information beside the details, and still says the link works", () => {
+    const notice = "YouTube would not take the latency set in Settings (Ultra-low), so this broadcast uses YouTube's own.";
+    show(<ShareThis outcome={{ prepared: record(), warning: null, notice }} />, {
+      streams: [{ id: "stream-main", title: "Main hall", cdn: null } as never],
+    });
+    expect(screen.getByText("Created on YouTube. Its link works now.")).toBeTruthy();
+    expect(screen.queryByText(/not everything was saved/)).toBeNull();
+    expect(screen.getByText(/Main hall/)).toBeTruthy();
+    const box = screen.getByText(notice).closest('[data-slot="alert"]');
+    expect(box).toBeTruthy();
+    expect(box!.className).not.toMatch(/warning/);
+    // Not an interruption: read in place, not announced over the heading that took focus.
+    expect(box!.getAttribute("role")).toBeNull();
+  });
+
   it("offers the link to copy by hand when the clipboard cannot be reached", async () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn().mockRejectedValue(new Error("no")) }, configurable: true });
     show(<ShareThis outcome={{ prepared: record(), warning: null }} />);

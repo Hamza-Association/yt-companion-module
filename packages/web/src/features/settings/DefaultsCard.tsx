@@ -151,7 +151,7 @@ export function NewBroadcastsCard({ defaults }: { defaults: Defaults }) {
         label="Privacy for new broadcasts"
         help={SETTING_HELP.defaultPrivacy}
         value={saved.defaultPrivacy ?? "public"}
-        note="Only when no preset chooses one. It never changes a broadcast that already exists, and Public still asks first."
+        note="Where the Schedule form starts, and it asks before Public. A Companion button whose own privacy and preset's are blank uses it too, but is refused rather than made public by this setting alone. It never changes a broadcast that already exists."
         onSave={(next) => save({ defaultPrivacy: next as PrivacyStatus })}
       >
         <NativeSelectOption value="public">Public</NativeSelectOption>
@@ -195,7 +195,7 @@ export function NewBroadcastsCard({ defaults }: { defaults: Defaults }) {
         {savingCategory && <FieldDescription>Saving…</FieldDescription>}
       </Field>
 
-      <Disclosure label="More YouTube options" defaultOpen={saved.latencyPreference !== null}>
+      <Disclosure label="More YouTube options" openWhen={saved.latencyPreference !== null}>
         <SelectSetting
           disabled={readOnly}
           label="Latency"
@@ -233,8 +233,8 @@ export function TargetingCard({ defaults }: { defaults: Defaults }) {
         value={String(saved.tieWindowMinutes ?? DEFAULT_TIE_WINDOW_MINUTES)}
         note={
           <>
-            A broadcast pinned on the Broadcasts page always wins.{" "}
-            <Link to="/broadcasts" className="text-primary underline-offset-4 hover:underline">
+            A broadcast pinned on the Broadcasts page wins, unless something is already live.{" "}
+            <Link to="/broadcasts" className="text-primary underline underline-offset-4">
               Go to Broadcasts
             </Link>
           </>
@@ -263,7 +263,7 @@ export function GoingLiveCard({ defaults }: { defaults: Defaults }) {
         label="Two or more prepared broadcasts on one key"
         help={SETTING_HELP.sharedKey}
         value={saved.sharedKeyPolicy ?? "soonest"}
-        note="Anything public nobody chose is still refused."
+        note="Anything public nobody chose is still refused. It also decides which of them Companion's buttons change. Use the soonest still refuses if the first is more than 90 minutes past its start."
         onSave={(next) => save({ sharedKeyPolicy: next as SharedKeyPolicy })}
       >
         <NativeSelectOption value="soonest">Use the soonest (default)</NativeSelectOption>
