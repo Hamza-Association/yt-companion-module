@@ -237,6 +237,24 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
     expect(ch.inserts).toHaveLength(0);
   });
 
+  // CMP-09 step 7 (QA 2026-12-10): two leftovers were listed, and the advice said "Delete it".
+  it.each([
+    [[bound("aaa", "Live stream", "unlisted")], "Delete it on the Broadcasts page to be sure."],
+    [
+      [bound("aaa", "Live stream", "unlisted"), bound("bbb", "Old talk", "private")],
+      "Delete them on the Broadcasts page to be sure.",
+    ],
+  ])("names the leftovers left on the key, and asks for each to be deleted in the right number (%#)", async (upcoming, advice) => {
+    const ch = channel({ upcoming });
+    const url = await mount(ch);
+
+    const { body } = await press(url);
+
+    expect(body.go.state).toBe("ready");
+    expect(body.go.message).toContain("Also on this key, starting on its own:");
+    expect(body.go.message.endsWith(` YouTube decides which one airs. ${advice}`)).toBe(true);
+  });
+
   it("never creates two on a double press", async () => {
     let release!: () => void;
     const ch = channel({ holdInsert: new Promise<void>((r) => (release = r)) });
