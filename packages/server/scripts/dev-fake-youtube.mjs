@@ -403,13 +403,17 @@ const server = http.createServer(app);
 const wss = attachStateSocket(server, ctx);
 // The same graceful shutdown as server.ts, so a restart of the fake drops Companion's socket the
 // way a restart of the app does: a 1012 close, then the port is free for the next one.
+// A second Ctrl+C (or SIGTERM) while that is under way exits at once.
 let stopping = false;
 const shutdown = () => {
-  if (stopping) return;
+  if (stopping) {
+    console.log("[fake] second signal: exiting now");
+    process.exit(1);
+  }
   stopping = true;
   services.stop();
   void closeServer(server, wss)
-    .then(() => audit.settled())
+    .then(() => Promise.all([audit.settled(), store.settled()]))
     .then(() => process.exit(0));
 };
 process.on("SIGINT", shutdown);
