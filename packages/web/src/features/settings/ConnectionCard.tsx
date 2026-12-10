@@ -10,6 +10,7 @@ import { useDashboard } from "../../app/dashboard.js";
 import { announce } from "../../lib/announcer.js";
 import { describeConnection, type ConnectionView } from "../../lib/connection.js";
 import { flash, messageOf } from "../../lib/flash.js";
+import { SETTING_HELP } from "../../lib/settings.js";
 import { waitForServer } from "../../lib/settingsWait.js";
 import { ConfirmDialog, CopyValue, Disclosure, InlineError, SectionCard } from "./parts.js";
 
@@ -65,7 +66,7 @@ export function ConnectionCard() {
   const view = status ? describeConnection(status) : null;
 
   return (
-    <SectionCard id="youtube-connection" description="The YouTube channel this app controls.">
+    <SectionCard id="youtube-connection" help={SETTING_HELP.youtubeConnection} description="The YouTube channel this app controls.">
       {!view ? (
         checking ? (
           <p className="flex items-center gap-2 text-muted-foreground">
@@ -200,7 +201,7 @@ function AdminControls({
     return (
       <p className="rounded-lg border bg-muted/30 p-3 text-muted-foreground">
         {ENV_GUIDANCE}{" "}
-        <a href="/guide" target="_blank" rel="noreferrer" className="text-primary underline-offset-4 hover:underline">
+        <a href="/guide" target="_blank" rel="noreferrer" className="text-primary underline underline-offset-4">
           Operator guide
         </a>
       </p>
@@ -247,7 +248,7 @@ function AdminControls({
             intro={
               <p className="text-muted-foreground">
                 {MANUAL_GUIDANCE}{" "}
-                <a href="/guide" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline">
+                <a href="/guide" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary underline underline-offset-4">
                   Where do I get these?
                   <ExternalLink aria-hidden className="size-3.5" />
                 </a>
@@ -319,7 +320,7 @@ function OwnClient({
   const [clientSecret, setClientSecret] = useState("");
   const ready = clientId.trim() !== "" && clientSecret.trim() !== "";
   return (
-    <Disclosure label="Use my own Google client instead">
+    <Disclosure label="Use my own Google client instead" help={SETTING_HELP.ownClient}>
       <FieldGroup className="gap-4">
         <Field>
           <FieldLabel htmlFor={`${id}-client`}>Client ID</FieldLabel>

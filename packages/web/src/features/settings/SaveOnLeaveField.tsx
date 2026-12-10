@@ -2,13 +2,16 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import type { SettingHelpText } from "../../lib/settings.js";
 import { InlineError } from "./parts.js";
+import { SettingLabel } from "./SettingHelp.js";
 
 /** What a save answered: the value now saved, or why it was refused (the saved value stays). */
 export type CommitResult = { ok: true; saved: string } | { ok: false; error: string };
 
 /**
  * A text setting that saves when the operator leaves it (spec 4.16.7–4.16.9), or presses Enter.
+ * The page says that rule once, at the top; the field says only "Saving…" while it does.
  *
  * - Shows the saved value, and follows it when it changes elsewhere, unless it is being edited.
  * - A refusal stays under the field in the server's words, with the typed text kept so the typo
@@ -24,8 +27,14 @@ export function SaveOnLeaveField({
   inputMode,
   dirAuto = false,
   disabled = false,
+  help,
+  hideLabel = false,
 }: {
   label: string;
+  /** For a field whose block heading already names it: the label is kept for screen readers. */
+  hideLabel?: boolean;
+  /** The (i) beside the label. */
+  help?: SettingHelpText;
   saved: string;
   onCommit: (draft: string) => Promise<CommitResult>;
   placeholder?: string;
@@ -71,11 +80,23 @@ export function SaveOnLeaveField({
     }
   };
 
-  const describedBy = [description ? `${id}-desc` : null, error ? `${id}-error` : null].filter(Boolean).join(" ") || undefined;
+  // "Saving…" shows in the description's place, so a field with none still says it is saving.
+  const described = description || saving;
+  const describedBy = [described ? `${id}-desc` : null, error ? `${id}-error` : null].filter(Boolean).join(" ") || undefined;
 
   return (
     <Field data-invalid={error ? true : undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      {hideLabel ? (
+        <FieldLabel htmlFor={id} className="sr-only">
+          {label}
+        </FieldLabel>
+      ) : help ? (
+        <SettingLabel htmlFor={id} help={help}>
+          {label}
+        </SettingLabel>
+      ) : (
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      )}
       <Input
         id={id}
         type={type}
@@ -97,7 +118,7 @@ export function SaveOnLeaveField({
           }
         }}
       />
-      {description && (
+      {described && (
         <FieldDescription id={`${id}-desc`} className="flex items-center gap-1.5">
           {saving && <Spinner aria-hidden className="size-3.5" />}
           {saving ? "Saving…" : description}

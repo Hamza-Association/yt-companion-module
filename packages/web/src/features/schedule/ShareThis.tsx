@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
-import { Check, CircleCheck, Copy, TriangleAlert } from "lucide-react";
+import { Check, CircleCheck, Copy, Info, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,7 +16,9 @@ import type { PrepareOutcome } from "./PrepareForm.js";
 /**
  * "Share this" (spec 4.6): what was just created, with its link ready to copy. A partial
  * preparation's warning replaces the details and sits next to the link, because that broadcast is
- * on the channel and must not be created a second time. Shown from the create's own answer, so the
+ * on the channel and must not be created a second time. A notice (the latency YouTube would not
+ * take) is information about a broadcast that landed whole, shown beside the details. Shown from
+ * the create's own answer, so the
  * link stays even if the made-here record cannot be read.
  */
 export function ShareThis({ outcome }: { outcome: PrepareOutcome }) {
@@ -27,6 +29,7 @@ export function ShareThis({ outcome }: { outcome: PrepareOutcome }) {
   const [copied, markCopied] = useCopied();
   const [copyFailed, setCopyFailed] = useState(false);
   const { prepared, warning } = outcome;
+  const notice = outcome.notice ?? null;
   const url = prepared.watchUrl;
 
   // A new outcome takes the reader to it: the form above has just been spent.
@@ -107,6 +110,13 @@ export function ShareThis({ outcome }: { outcome: PrepareOutcome }) {
               <Bidi>{keyName}</Bidi>
             </dd>
           </dl>
+        )}
+        {notice && (
+          // Information about a broadcast that landed whole (the latency YouTube would not take).
+          <Alert role={undefined}>
+            <Info aria-hidden />
+            <AlertDescription className="break-words">{notice}</AlertDescription>
+          </Alert>
         )}
         <p className="text-sm text-muted-foreground">
           Change or remove it on{" "}

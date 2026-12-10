@@ -270,7 +270,7 @@ describe("POST /api/dashboard/broadcasts/retire", () => {
     await fetch(`${url}/prepare`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title: "Tonight", scheduledStartTime: "2026-09-04T18:00:00.000Z" }),
+      body: JSON.stringify({ title: "Tonight", privacyStatus: "unlisted", scheduledStartTime: "2026-09-04T18:00:00.000Z" }),
     });
     expect(runner.queued).toBe(1);
     expect(runner.noted).toEqual(["ours-1"]);
@@ -581,7 +581,7 @@ describe("POST /api/dashboard/broadcasts/prepare, with cleanup", () => {
     fetch(`${url}/prepare`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title: "Tonight", scheduledStartTime: "2026-09-04T18:00:00.000Z" }),
+      body: JSON.stringify({ title: "Tonight", privacyStatus: "unlisted", scheduledStartTime: "2026-09-04T18:00:00.000Z" }),
     });
 
   it("clears the ghosts before creating, so the insert is not the thing that finds the limit", async () => {

@@ -94,6 +94,7 @@ export function startServices(opts: ServiceOptions): Services {
     auth,
     audit,
     regionCode: opts.regionCode,
+    refresh: opts.refresh,
     publicOrigin: opts.publicOrigin,
   };
   const webhooks = new WebhookDispatcher(store, cache, runner, quota, events, fills);

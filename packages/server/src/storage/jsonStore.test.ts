@@ -69,6 +69,7 @@ describe("JsonStore", () => {
       defaultPrivacy: "public",
       tieWindowMinutes: 30,
       sharedKeyPolicy: "soonest",
+      latencyPreference: null,
     });
   });
 
@@ -80,6 +81,7 @@ describe("JsonStore", () => {
     [{ defaultPrivacy: null }, { defaultPrivacy: "private" }, "defaultPrivacy (null)"],
     [{ tieWindowMinutes: 20 }, { tieWindowMinutes: 30 }, "tieWindowMinutes (20)"],
     [{ sharedKeyPolicy: "latest" }, { sharedKeyPolicy: "refuse" }, "sharedKeyPolicy (\"latest\")"],
+    [{ latencyPreference: "fastest" }, { latencyPreference: null }, "latencyPreference (\"fastest\")"],
   ])("loads a store holding %j as %j, and warns once", async (bad, repaired, named) => {
     const file = path.join(dir, "store.json");
     await fs.writeFile(file, JSON.stringify({ ...emptyStore(), defaults: { defaultCategory: "22", defaultStreamBoundId: "s1", ...bad } }));
@@ -93,6 +95,7 @@ describe("JsonStore", () => {
         defaultPrivacy: "public",
         tieWindowMinutes: 30,
         sharedKeyPolicy: "soonest",
+        latencyPreference: null,
         ...repaired,
       });
       expect(warned).toHaveBeenCalledTimes(1);

@@ -5,6 +5,7 @@ import {
   CROSS_SITE_OVERRIDDEN,
   NO_REACHABLE_ADDRESS,
   noReachableAddress,
+  landingFor,
   OWN_ADDRESS_REFUSAL,
   baseUrlSourceLine,
   companionAddressCommit,
@@ -29,6 +30,10 @@ import {
   quietDays,
   requireKeyConsequence,
   settingsSections,
+  settingsBlocks,
+  anchorTarget,
+  SETTING_HELP,
+  SAVE_RULE,
 } from "./settings.js";
 
 // Local-time instants, so the day words do not depend on the zone the tests run in.
@@ -326,11 +331,11 @@ describe("this app's address", () => {
   });
 
   it("says plainly when no other machine can reach it", () => {
-    expect(NO_REACHABLE_ADDRESS).toBe("Other machines can't reach this app. Set a Public base URL under Phone push.");
-    // Only an admin changes Phone push, so anyone else is told who can.
+    expect(NO_REACHABLE_ADDRESS).toBe("Other machines can't reach this app. Set a Public base URL under Companion & phones.");
+    // Only an admin changes the Public base URL, so anyone else is told who can.
     expect(noReachableAddress(true)).toBe(NO_REACHABLE_ADDRESS);
     expect(noReachableAddress(false)).toBe(
-      "Other machines can't reach this app. Ask an admin to set a Public base URL under Phone push.",
+      "Other machines can't reach this app. Ask an admin to set a Public base URL under Companion & phones.",
     );
   });
 
@@ -343,44 +348,111 @@ describe("this app's address", () => {
 describe("which sections a session sees", () => {
   const ids = (o: Parameters<typeof settingsSections>[0]) => settingsSections(o).map((s) => s.id);
 
-  it("gives an admin with accounts every section, in the spec's order", () => {
+  it("gives an admin with accounts every section, in the order an operator needs them", () => {
     expect(ids({ admin: true, accounts: true, crossSite: true })).toEqual([
       "youtube-connection",
+      "stream-key",
+      "new-broadcasts",
+      "targeting",
+      "going-live",
+      "companion",
+      "notifications",
+      "access",
+      "records",
+      "advanced",
+    ]);
+    expect(settingsBlocks({ admin: true, accounts: true, crossSite: true })).toEqual([
+      "companion-address",
+      "phone-push",
       "people",
       "machines",
       "cross-site",
       "audit-log",
-      "app-defaults",
       "state-webhook",
-      "phone-push",
-      "companion-setup",
-      "companion-address",
     ]);
   });
 
-  it("leaves people, machines and the audit log out of an install without accounts", () => {
-    expect(ids({ admin: true, accounts: false, crossSite: true })).toEqual([
-      "youtube-connection",
-      "cross-site",
-      "app-defaults",
-      "state-webhook",
-      "phone-push",
-      "companion-setup",
-      "companion-address",
-    ]);
+  it("leaves people, machines and the records out of an install without accounts", () => {
+    const o = { admin: true, accounts: false, crossSite: true };
+    expect(ids(o)).not.toContain("records");
+    expect(ids(o)).toContain("access");
+    expect(settingsBlocks(o)).toEqual(["companion-address", "phone-push", "cross-site", "state-webhook"]);
   });
 
-  it("shows a user only what everyone may use, and the app's settings to read", () => {
-    expect(ids({ admin: false, accounts: true, crossSite: true })).toEqual([
+  it("shows a user only what everyone may use", () => {
+    const o = { admin: false, accounts: true, crossSite: true };
+    expect(ids(o)).toEqual([
       "youtube-connection",
-      "app-defaults",
-      "state-webhook",
-      "phone-push",
-      "companion-setup",
+      "stream-key",
+      "new-broadcasts",
+      "targeting",
+      "going-live",
+      "companion",
+      "notifications",
+      "advanced",
     ]);
+    expect(settingsBlocks(o)).toEqual(["phone-push", "state-webhook"]);
   });
 
   it("shows cross-site protection only once the server has answered the readout", () => {
-    expect(ids({ admin: true, accounts: false, crossSite: false })).not.toContain("cross-site");
+    expect(settingsBlocks({ admin: true, accounts: false, crossSite: false })).not.toContain("cross-site");
+    // With nothing else in it, People & access is left out rather than shown empty.
+    expect(ids({ admin: true, accounts: false, crossSite: false })).not.toContain("access");
+  });
+});
+
+describe("where an anchor lands for this session", () => {
+  it("lands a part this session never sees on the section it lives in", () => {
+    expect(landingFor("companion-address", { admin: false, accounts: true })).toBe("companion");
+    expect(landingFor("companion-address", { admin: true, accounts: true })).toBe("companion-address");
+  });
+
+  it("still resolves the old names, and leaves sections and shown parts alone", () => {
+    expect(landingFor("app-defaults", { admin: false, accounts: true })).toBe("new-broadcasts");
+    expect(landingFor("phone-push", { admin: false, accounts: true })).toBe("phone-push");
+    expect(landingFor("advanced", { admin: false, accounts: true })).toBe("advanced");
+    expect(landingFor("nothing-here", { admin: false, accounts: true })).toBe("nothing-here");
+  });
+});
+
+describe("old anchors", () => {
+  it("land on the section their card became", () => {
+    expect(anchorTarget("app-defaults")).toBe("new-broadcasts");
+    expect(anchorTarget("companion-setup")).toBe("companion");
+  });
+
+  it("leave every other anchor as it is, the blocks that kept theirs included", () => {
+    for (const id of ["companion-address", "cross-site", "machines", "people", "phone-push", "state-webhook", "audit-log", "youtube-connection"]) {
+      expect(anchorTarget(id)).toBe(id);
+    }
+  });
+});
+
+describe("the (i) help", () => {
+  it("gives every setting a title, one to three sentences, and its default", () => {
+    for (const help of Object.values(SETTING_HELP)) {
+      expect(help.title).not.toBe("");
+      const sentences = help.body.split(/(?<=[.!?])\s+(?=[A-Z“])/);
+      expect(sentences.length, help.title).toBeGreaterThanOrEqual(1);
+      expect(sentences.length, help.title).toBeLessThanOrEqual(4);
+      expect(help.byDefault).not.toBe("");
+    }
+  });
+
+  it("states the defaults main ships with", () => {
+    expect(SETTING_HELP.defaultPrivacy.byDefault).toBe("Public.");
+    expect(SETTING_HELP.tieWindow.byDefault).toBe("30 minutes.");
+    expect(SETTING_HELP.sharedKey.byDefault).toBe("Use the soonest.");
+    expect(SETTING_HELP.latency.byDefault).toMatch(/YouTube's own/);
+    expect(SETTING_HELP.fillPopups.byDefault).toBe("On.");
+  });
+
+  it("names latency's limits from YouTube's reference", () => {
+    expect(SETTING_HELP.latency.body).toMatch(/no captions/);
+    expect(SETTING_HELP.latency.body).toMatch(/1080p/);
+  });
+
+  it("says once, at the top, how changes save", () => {
+    expect(SAVE_RULE).toBe("Changes save when you leave a field. The stream key asks first.");
   });
 });

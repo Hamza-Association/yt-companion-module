@@ -21,6 +21,8 @@
  *   FAKE_LIVE=1     one broadcast is on air, its key receiving video
  *   FAKE_EMPTY=1    the channel has no broadcasts at all
  *   FAKE_RIDING=1   YouTube refuses inserts (riding mode)
+ *   FAKE_LATENCY_REFUSE=1  YouTube refuses an insert that asks for a latency (400
+ *                   invalidLatencyPreferenceOptions), so the retry without it can be seen
  *   FAKE_LATENCY=ms delay every fake API call (default 250) — to see loading states
  *   FAKE_FAIL=offline|auth  every call fails as a network fault or a revoked token
  *   ADMIN_USERNAME + ADMIN_PASSWORD  turn sign-in on, as on a hosted deployment
@@ -65,6 +67,7 @@ const latency = Number.parseInt(process.env.FAKE_LATENCY ?? "250", 10);
 const live = process.env.FAKE_LIVE === "1";
 const empty = process.env.FAKE_EMPTY === "1";
 const riding = process.env.FAKE_RIDING === "1";
+const refuseLatency = process.env.FAKE_LATENCY_REFUSE === "1";
 const fail = process.env.FAKE_FAIL ?? "";
 
 // ---------------------------------------------------------------------------------------------
@@ -260,6 +263,9 @@ const fakeYouTube = {
         throw apiError(403, "liveStreamingNotEnabled", "The user is not enabled for live streaming.");
       }
       const body = p.requestBody ?? {};
+      if (refuseLatency && body.contentDetails?.latencyPreference) {
+        throw apiError(400, "invalidLatencyPreferenceOptions", "Not all settings are supported with the chosen latency preference.");
+      }
       const created = broadcast({
         snippet: { ...body.snippet, publishedAt: iso(0) },
         status: { ...body.status, lifeCycleStatus: "created" },

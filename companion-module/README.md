@@ -205,7 +205,7 @@ so you never need to add a manual refresh after an action.
 | Action | Options | Effect |
 |---|---|---|
 | **Apply preset** | `Preset` (dropdown), `Template vars` (JSON, optional; supports `$(...)`) | Applies the preset. If the preset has template placeholders, pass a JSON object of values. A new action starts on no preset: pressed before one is chosen, it is refused and sends nothing. |
-| **Request fill (popup on dashboard / phone push)** | `Preset` (dropdown) | Asks the middleware to surface the fill page for the preset (`POST /api/dashboard/fill-request`): any open dashboard pops the fill dialog instantly, and with an ntfy topic configured (dashboard → *Phone push*) the operator's phone gets a tap-to-open notification. Unclaimed requests expire after 60 s. A new action starts on no preset, like Apply preset. |
+| **Request fill (popup on dashboard / phone push)** | `Preset` (dropdown) | Asks the middleware to surface the fill page for the preset (`POST /api/dashboard/fill-request`): any open dashboard pops the fill dialog instantly, and with an ntfy topic configured (dashboard → *Settings → Notifications → Phone push*) the operator's phone gets a tap-to-open notification. Unclaimed requests expire after 30 s. A new action starts on no preset, like Apply preset. |
 | **Update live metadata** | `Title` (required, supports `$(...)`), `Description`, `Privacy`, `Category`, `Stream key` | Ad-hoc edit of the live metadata. Empty/"unchanged" fields are omitted; `Title` is always sent. `Stream key`: **Keep current key** (the default for new actions) leaves the broadcast on the key it has; **Default key from Settings** binds the app's default key, moving the broadcast to it (what buttons added before 2.10.0 do); or pick a key. Needs the app release with `keepStream` (PR #101): an older app binds the default key for every choice but a picked key. |
 | **Privacy: toggle private ↔ public** | — | Flips privacy. |
 | **Privacy: set** | `Status` dropdown | Sets `public` / `unlisted` / `private`. A newly added action starts on `private`; keys already on the deck keep the status they were saved with. |
@@ -269,7 +269,7 @@ cannot open a browser anywhere. Bind the **Request fill** action to a key instea
 
 - Any **open dashboard** (desktop app, or the dashboard open on a phone over LAN/Tailscale) pops
   the fill dialog for that preset within a second.
-- With an **ntfy topic** configured in the dashboard's *Phone push* panel, the phone also gets a
+- With an **ntfy topic** configured in the dashboard's *Settings → Notifications → Phone push*, the phone also gets a
   notification; tapping it opens `/fill?preset=<id>` in the phone's browser — works even with no
   dashboard tab open.
 

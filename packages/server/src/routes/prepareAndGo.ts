@@ -12,7 +12,7 @@ import type { BroadcastResource } from "../core/resolve.js";
 import { prepareBroadcast, watchUrlFor, type PrepareInput } from "../youtube/prepare.js";
 import { decideGo, publicUnasked, shortStart, WAKE_WINDOW_MS, type GoBroadcast, type GoParked } from "../youtube/goLive.js";
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
-import { prepareBody, resolvePrepareInput, sweepQuietly } from "./broadcasts.js";
+import { askedPublic as pressAskedPublic, prepareBody, resolvePrepareInput, sweepQuietly } from "./broadcasts.js";
 import { nonEmptyText } from "./fields.js";
 import { noteAudit } from "../audit/middleware.js";
 
@@ -173,8 +173,7 @@ async function goLive(ctx: AppContext, rawBody: GoBody): Promise<Outcome> {
   // Public counts as asked only when the button or its preset chose it. The default privacy in
   // Settings (public unless changed, issue 074) is a starting value, not a choice made here: a
   // press that would create public only because of it is refused (insertAndBind).
-  const askedPublic =
-    body.privacyStatus !== undefined ? body.privacyStatus === "public" : preset?.privacyStatus === "public";
+  const askedPublic = pressAskedPublic(body, state.presets);
 
   let decision;
   try {
@@ -537,7 +536,7 @@ async function insertAndBind(
   }
 
   try {
-    const { broadcast: prepared, warning } = await prepareBroadcast(ctx.yt, input, {
+    const { broadcast: prepared, warning, notice } = await prepareBroadcast(ctx.yt, input, {
       now: new Date().toISOString(),
       // Ours from the moment the insert returns, exactly as the prepare route records it, so the
       // sweep can clean up a half-finished one and the next press can find it.
@@ -568,7 +567,9 @@ async function insertAndBind(
     const set = await setAside(ctx, park, streamId);
     if (!set.ok) return setAsideFailed(ctx, set.failure, made, await parkTonights(ctx, made));
     // Bound, with something smaller left undone (the category): still ready, and said so.
-    const note = warning ? ` ${warning}` : "";
+    // A notice (the latency YouTube would not take) is information about a whole preparation: it
+    // rides on the ready message, never as a failure.
+    const note = `${warning ? ` ${warning}` : ""}${notice ? ` ${notice}` : ""}`;
     return {
       ...ready(ctx, made, false, leftovers, `Prepared “${isolate(made.title)}” and attached it to the key. Starting OBS airs it.${note}${set.note}`),
       parked: set.parked,

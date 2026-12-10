@@ -53,7 +53,10 @@ const INHERIT_LABEL = "— from the preset or default —";
 
 export interface PrepareOutcome {
   prepared: PreparedBroadcast;
+  /** The preparation only half landed: read it before anything else. */
   warning: string | null;
+  /** It landed whole, with something worth knowing (the latency YouTube would not take). */
+  notice?: string | null;
 }
 
 /**
@@ -132,7 +135,7 @@ export function PrepareForm({
       const res = await api.broadcasts.prepare(prepareRequest(draft, preset));
       setDraft(spentDraft);
       setStartStatus("empty");
-      onCreated({ prepared: res.prepared, warning: res.warning });
+      onCreated({ prepared: res.prepared, warning: res.warning, notice: res.notice ?? null });
       announce(
         res.warning
           ? `Created “${isolate(res.prepared.title)}”, but not everything was saved. See Share this.`

@@ -31,6 +31,7 @@ import {
 	nothingWillAir,
 	plainVariables,
 	offAirRefusal,
+	prepareAnswer,
 	prepareBody,
 	LIST_FEEDBACK_IDS,
 	PRESET_TEXT_SIZE,
@@ -374,17 +375,11 @@ class YtMiddlewareInstance extends InstanceBase {
 				// A refusal fails the action, as on the action bus, so Companion does not count it done.
 				throw new PrepareRefused(formatLastError(error))
 			}
-			const prepared = json?.prepared
-			this.log('info', `Prepared \u201c${prepared?.title ?? 'broadcast'}\u201d \u2014 ${prepared?.watchUrl ?? 'no link returned'}`)
-			if (json?.warning) {
-				// The broadcast is on the channel either way, so this is a warning and not an error \u2014
-				// but it is the one an operator must not press through, and pressing again makes a second
-				// public link rather than fixing the first.
-				this.log('warn', `${path}: ${json.warning}`)
-				this.setVariableValues({ last_error: formatLastError({ code: 'PREPARE_INCOMPLETE', message: json.warning }) })
-			} else {
-				this.setVariableValues({ last_error: '' })
-			}
+			// A half-made preparation goes on last_error (pressing again makes a second public link
+			// rather than fixing the first); a notice about a whole one is only logged (prepareAnswer).
+			const answer = prepareAnswer(json)
+			for (const line of answer.logs) this.log(line.level, line.level === 'warn' ? `${path}: ${line.text}` : line.text)
+			this.setVariableValues({ last_error: answer.lastError })
 		} catch (err) {
 			const lastError =
 				err instanceof PrepareRefused ? err.message : formatLastError({ message: `${path} failed: ${errText(err)}` })
@@ -1155,7 +1150,7 @@ class YtMiddlewareInstance extends InstanceBase {
 						label: 'Privacy',
 						default: '',
 						choices: [
-							{ id: '', label: '\u2014 the preset\u2019s, else Settings (Privacy for new broadcasts) \u2014' },
+							{ id: '', label: '\u2014 the preset\u2019s, else Settings (Privacy for new broadcasts); refused if that is Public \u2014' },
 							{ id: 'public', label: 'public' },
 							{ id: 'unlisted', label: 'unlisted' },
 							{ id: 'private', label: 'private' },
@@ -1215,7 +1210,7 @@ class YtMiddlewareInstance extends InstanceBase {
 						label: 'Privacy if one is made',
 						default: '',
 						choices: [
-							{ id: '', label: '— the preset’s, else Settings (Privacy for new broadcasts) —' },
+							{ id: '', label: '— the preset’s, else Settings (Privacy for new broadcasts); refused if that is Public —' },
 							{ id: 'public', label: 'public' },
 							{ id: 'unlisted', label: 'unlisted' },
 							{ id: 'private', label: 'private' },

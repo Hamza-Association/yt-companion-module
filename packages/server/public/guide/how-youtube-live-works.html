@@ -412,7 +412,7 @@
           <h3>In this app</h3>
           <ul>
             <li>
-              <strong>Settings → App defaults → default stream key</strong> is the key OBS pushes
+              <strong>Settings → Stream key → Default stream key</strong> is the key OBS pushes
               to. The <em>Will anything air?</em> answer is read against it.
               <span class="pill">App</span> <code>packages/server/src/youtube/willAir.ts</code>
             </li>
@@ -497,10 +497,10 @@
             they can differ (see the last example).
           </p>
           <p>
-            Two settings in <strong>Settings → App defaults</strong> shape it. The
-            <strong>Same-slot window</strong> is 15, 30, 45 or 60 minutes, 30 by default; before
-            the setting existed it was a fixed 15 minutes. <strong>Two or more prepared broadcasts
-            on one key</strong> is <em>Use the soonest</em> (the default) or <em>Refuse</em>. A
+            Two settings shape it. The <strong>Same-slot window</strong> (Settings → Targeting) is
+            15, 30, 45 or 60 minutes, 30 by default; before the setting existed it was a fixed 15
+            minutes. <strong>Two or more prepared broadcasts on one key</strong> (Settings → Going
+            live) is <em>Use the soonest</em> (the default) or <em>Refuse</em>. A
             saved value the app cannot read is replaced, when the app starts, by the safer one
             (Refuse, 30 minutes), with a warning in the log; a setting that was never saved takes
             the default. <span class="pill">App</span>
@@ -765,8 +765,8 @@
           <p>
             Each of them starts when OBS does, and YouTube picks which (see
             <a href="#yt-obs-start">above</a>). What a press does is the setting
-            <strong>Two or more prepared broadcasts on one key</strong>, in Settings → App
-            defaults.
+            <strong>Two or more prepared broadcasts on one key</strong>, in Settings → Going
+            live.
           </p>
           <ul>
             <li>
@@ -835,10 +835,10 @@
               <span class="pill">App</span> <code>goLive.ts</code>
             </li>
             <li>
-              <strong>Privacy for new broadcasts</strong> is a setting in Settings → App defaults:
+              <strong>Privacy for new broadcasts</strong> is a setting in Settings → New broadcasts:
               the privacy a new broadcast gets when no preset sets one. Public by default. It never
-              changes a broadcast that already exists, and Prepare and go does not count it as
-              asking for public. <span class="pill">App</span>
+              changes a broadcast that already exists, and neither Prepare nor Prepare and go counts
+              it as asking for public: a press that would be public only because of it is refused. <span class="pill">App</span>
               <code>packages/server/src/routes/broadcasts.ts</code> (<code>resolvePrepareInput</code>),
               <code>goLive.ts</code>
             </li>

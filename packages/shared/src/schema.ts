@@ -31,6 +31,17 @@ export type Preset = z.infer<typeof presetSchema>;
 /** Prepare-and-go with two or more of this app's broadcasts on one key: use the soonest, or refuse. */
 export const sharedKeyPolicySchema = z.enum(SHARED_KEY_POLICIES);
 
+/**
+ * YouTube's latency modes for a live broadcast (`liveBroadcast.contentDetails.latencyPreference`,
+ * developers.google.com/youtube/v3/live/docs/liveBroadcasts): `normal` (best for highest-quality
+ * playback and higher resolutions), `low` (near real-time, minimal buffering), `ultraLow` (real-time;
+ * no closed captions, no resolutions above 1080p). It "can't be modified once testing or live
+ * starts", so this app only ever sends it when it creates a broadcast.
+ */
+export const LATENCY_PREFERENCES = ["normal", "low", "ultraLow"] as const;
+export const latencyPreferenceSchema = z.enum(LATENCY_PREFERENCES);
+export type LatencyPreference = z.infer<typeof latencyPreferenceSchema>;
+
 /** App-level default settings — the baseline fallback for every update (PRD §3.1). */
 export const defaultSettingsSchema = z.object({
   defaultCategory: z.string().min(1).nullable().default(null),
@@ -60,22 +71,31 @@ export const defaultSettingsSchema = z.object({
    * before the setting loads with it.
    */
   sharedKeyPolicy: sharedKeyPolicySchema.default(DEFAULT_SHARED_KEY_POLICY),
+  /**
+   * The latency a broadcast this app creates asks YouTube for (prepare and prepare-and-go, at
+   * insert only). Null, the default, sends nothing, so YouTube's own default applies, as it did
+   * before the setting. Never written to a broadcast that already exists: YouTube refuses the
+   * change once a broadcast is testing or live, and an existing one is not this setting's to change.
+   */
+  latencyPreference: latencyPreferenceSchema.nullable().default(null),
 });
 export type DefaultSettings = z.infer<typeof defaultSettingsSchema>;
 
 /**
  * The fallback for a saved setting the store cannot read, when it loads: never the less safe
  * value. An unreadable privacy becomes private (a missing one is still public, the owner's
- * default), an unreadable shared-key policy becomes refuse, an unreadable window the default.
+ * default), an unreadable shared-key policy becomes refuse, an unreadable window the default, and
+ * an unreadable latency none (YouTube's own, as before the setting).
  */
 const UNREADABLE_FALLBACK = {
   defaultPrivacy: "private",
   tieWindowMinutes: DEFAULT_TIE_WINDOW_MINUTES,
   sharedKeyPolicy: "refuse",
+  latencyPreference: null,
 } as const;
 
 /**
- * Repairs, in a store just read from disk, each of the three newer settings that is present but
+ * Repairs, in a store just read from disk, each of the newer settings that is present but
  * unreadable (a hand edit, a backup from a later build), so one bad value does not stop the whole
  * store loading. Returns the repaired copy and a line per repair, for the caller to log. A field
  * that is missing is left for the schema's default. Load time only: every write still validates
@@ -92,7 +112,7 @@ export function repairUnreadableSettings(raw: unknown): { value: unknown; repair
     if (!(field in fixed) || fixed[field] === undefined) continue;
     if (shape[field].safeParse(fixed[field]).success) continue;
     repaired.push(
-      `Settings: the saved ${field} (${JSON.stringify(fixed[field])}) could not be read, so it is ${UNREADABLE_FALLBACK[field]} until changed in Settings.`,
+      `Settings: the saved ${field} (${JSON.stringify(fixed[field])}) could not be read, so it is ${UNREADABLE_FALLBACK[field] ?? "YouTube's own default"} until changed in Settings.`,
     );
     fixed[field] = UNREADABLE_FALLBACK[field];
   }
@@ -647,6 +667,7 @@ export const storeSchema = z.object({
     defaultPrivacy: "public",
     tieWindowMinutes: DEFAULT_TIE_WINDOW_MINUTES,
     sharedKeyPolicy: "soonest",
+    latencyPreference: null,
   }),
   accounts: z.array(accountSchema).prefault([]),
   sessions: z.array(sessionSchema).prefault([]),

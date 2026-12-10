@@ -125,10 +125,24 @@ export function broadcastsRouter(ctx: AppContext): Router {
     }
 
     let input: PrepareInput;
+    let body: z.infer<typeof prepareBody>;
     try {
-      input = resolvePrepareInput(ctx, prepareBody.parse(req.body));
+      body = prepareBody.parse(req.body);
+      input = resolvePrepareInput(ctx, body);
     } catch (err) {
       res.status(400).json(toErrorBody(asAppError(err)));
+      return;
+    }
+
+    // Test streams are never public (owner's rule). Public in Settings is where the dashboard's
+    // Schedule form starts, and that form always names its privacy, after asking about public. A
+    // press that names none (a Companion Prepare button with Privacy blank) would otherwise make
+    // a public broadcast on the strength of the setting alone: refused, before anything is spent,
+    // as prepare-and-go refuses it.
+    if (input.privacyStatus === "public" && !askedPublic(body, ctx.store.get().presets)) {
+      const refusal = new AppError("INVALID_REQUEST", PUBLIC_ONLY_BY_DEFAULT);
+      ctx.logger.push({ level: "warn", category: "action", code: refusal.code, message: refusal.message });
+      res.status(409).json(toErrorBody(refusal));
       return;
     }
 
@@ -140,7 +154,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
     const sweepUnits = await sweepQuietly(ctx);
 
     try {
-      const { broadcast: prepared, warning, quotaUnits } = await prepareBroadcast(ctx.yt, input, {
+      const { broadcast: prepared, warning, notice, quotaUnits } = await prepareBroadcast(ctx.yt, input, {
         now: new Date().toISOString(),
         // Persisted between the insert and the bind, on purpose: from the moment the broadcast
         // exists it is ours to clean up (issue 064), and a bind that fails afterwards must not
@@ -161,9 +175,10 @@ export function broadcastsRouter(ctx: AppContext): Router {
         level: warning ? "warn" : "info",
         category: "action",
         code: null,
-        message: warning
-          ? `Prepared “${isolate(prepared.title)}” — ${prepared.watchUrl} — ${warning}`
-          : `Prepared “${isolate(prepared.title)}” — ${prepared.watchUrl}`,
+        message:
+          `Prepared “${isolate(prepared.title)}” — ${prepared.watchUrl}` +
+          (warning ? ` — ${warning}` : "") +
+          (notice ? ` (${notice})` : ""),
       });
       // A prepared broadcast is usually the next thing to air, so the rail should not wait up to
       // 60s to say so.
@@ -171,7 +186,9 @@ export function broadcastsRouter(ctx: AppContext): Router {
       // 200 even for a half-finished preparation: the broadcast is on the channel with a public
       // link, and an error body would hide the id the operator needs to fix or delete it — and
       // would have them press create again, putting a second public broadcast out there.
-      res.json({ prepared, quotaUnits: quotaUnits + sweepUnits, warning });
+      // `warning`: the preparation only half landed. `notice`: it landed whole, with something
+      // worth knowing (the latency YouTube would not take) — information, never a failure.
+      res.json({ prepared, quotaUnits: quotaUnits + sweepUnits, warning, notice });
     } catch (err) {
       const mapped = mapYouTubeError(err);
       if (isEligibilityError(mapped)) {
@@ -611,6 +628,24 @@ export const prepareBody = z.object({
 });
 
 /**
+ * Whether the press itself chose public: the button's own Privacy when it names one, else its
+ * preset's. The default privacy in Settings is not a choice made by the press (see the prepare
+ * route and prepare-and-go): a broadcast that would be public only because of it is refused.
+ */
+export function askedPublic(
+  body: { presetId?: string | null; privacyStatus?: string },
+  presets: ReadonlyArray<{ id: string; privacyStatus: string }>,
+): boolean {
+  if (body.privacyStatus !== undefined) return body.privacyStatus === "public";
+  const preset = body.presetId ? presets.find((p) => p.id === body.presetId) : undefined;
+  return preset?.privacyStatus === "public";
+}
+
+/** Said when a prepare press would make a public broadcast only because Settings says Public. */
+export const PUBLIC_ONLY_BY_DEFAULT =
+  "Not prepared: this would create a public broadcast only because Settings → New broadcasts says Public, and neither the button nor its preset chose public. Choose a privacy on the button or the preset, then press again.";
+
+/**
  * Turns the request into the fully-resolved insert, or throws the AppError that says why it
  * cannot be one. Preset text is resolved here rather than inside the YouTube call so a missing
  * variable costs nothing.
@@ -679,13 +714,15 @@ export function resolvePrepareInput(
     // The request's privacy, else the preset's (a recorded decision), else the default privacy in
     // Settings: public unless the owner changed it, because that is what this channel's broadcasts
     // are for (issue 074). Only ever the starting value of the broadcast about to be made, never a
-    // change to one that exists. Prepare-and-go still refuses a public nobody asked for: the
-    // setting is not the button choosing it (see `askedPublic`).
+    // change to one that exists. A press that would be public only because of the setting is
+    // refused, by the prepare route and prepare-and-go alike (see `askedPublic`).
     privacyStatus: body.privacyStatus ?? preset?.privacyStatus ?? state.defaults.defaultPrivacy,
     scheduledStartTime: scheduled.toISOString(),
     streamId,
     categoryId,
     presetId: preset?.id ?? null,
+    // Settings → New broadcasts → Latency. Only ever sent when a broadcast is made; null sends none.
+    latencyPreference: state.defaults.latencyPreference ?? null,
   };
 }
 

@@ -14,7 +14,7 @@ import { FillRequests } from '../../packages/server/src/core/fillRequests.js';
 import { buildDashboardState } from '../../packages/server/src/core/snapshot.js';
 import { mountApiRoutes } from '../../packages/server/src/app.js';
 import { Auth } from '../../packages/server/src/auth/actor.js';
-import { apiHeaders, formatLastError, joinUrl, prepareBody } from './transform.js';
+import { apiHeaders, formatLastError, joinUrl, prepareAnswer, prepareBody } from './transform.js';
 
 /**
  * The tracer bullet for issue 063: a key press, the real prepare route, and the readout that comes
@@ -33,6 +33,8 @@ import { apiHeaders, formatLastError, joinUrl, prepareBody } from './transform.j
 interface FakeYouTube {
   bindError?: unknown;
   insertError?: unknown;
+  /** Refuse an insert that asks for a latency, as YouTube's invalidLatencyPreferenceOptions does. */
+  refuseLatency?: boolean;
 }
 
 interface Harness {
@@ -59,6 +61,11 @@ async function boot(): Promise<Harness> {
       list: async () => ({ data: { items: [] } }),
       insert: async (params: any) => {
         if (fake.insertError) throw fake.insertError;
+        if (fake.refuseLatency && params.requestBody?.contentDetails?.latencyPreference) {
+          throw Object.assign(new Error('Not all settings are supported with the chosen latency preference.'), {
+            response: { status: 400, data: { error: { errors: [{ reason: 'invalidLatencyPreferenceOptions' }] } } },
+          });
+        }
         return { data: { id: 'new-1', ...(params.requestBody ?? {}) } };
       },
       bind: async (params: any) => {
@@ -139,7 +146,7 @@ describe('preparing from a key (issue 063)', () => {
   });
 
   it('creates the broadcast the button asked for and reports it as prepared and bound', async () => {
-    const { status, json } = await pressPrepare({ title: 'Friday night', streamId: 'stream-9', start: '+2h' });
+    const { status, json } = await pressPrepare({ title: 'Friday night', privacyStatus: 'unlisted', streamId: 'stream-9', start: '+2h' });
     expect(status).toBe(200);
     expect(json.prepared.title).toBe('Friday night');
     // The share link — the whole reason preparing early is worth doing — is on the key immediately.
@@ -153,7 +160,7 @@ describe('preparing from a key (issue 063)', () => {
   // failure this feedback exists to prevent.
   it('reports a broadcast whose bind was refused as prepared but not bound', async () => {
     h.fake.bindError = new Error('bind refused');
-    const { status, json } = await pressPrepare({ title: 'Friday night', streamId: 'stream-9', start: '+2h' });
+    const { status, json } = await pressPrepare({ title: 'Friday night', privacyStatus: 'unlisted', streamId: 'stream-9', start: '+2h' });
     expect(status).toBe(200);
     expect(json.warning).toMatch(/could not be bound/i);
     expect(feedbackState()).toBe('unbound');
@@ -176,13 +183,53 @@ describe('preparing from a key (issue 063)', () => {
         },
       },
     });
-    const { status, json } = await pressPrepare({ title: 'Friday night', streamId: 'stream-9', start: '+2h' });
+    const { status, json } = await pressPrepare({ title: 'Friday night', privacyStatus: 'unlisted', streamId: 'stream-9', start: '+2h' });
     expect(status).toBe(409);
     const lastError = formatLastError(json.error);
     expect(lastError).toMatch(/live streaming/i);
     expect(lastError).not.toBe('unknown error');
     // Nothing was created, so the deck must not claim anything is waiting.
     expect(feedbackState()).toBe('none');
+  });
+
+  // Test streams are never public (review of #114). A button with Privacy blank and no preset
+  // falls back to the setting, Public out of the box: refused, nothing made, said on last_error.
+  it('refuses a press that would be public only because of the default privacy, and makes nothing', async () => {
+    const { status, json } = await pressPrepare({ title: 'Friday night', streamId: 'stream-9', start: '+2h' });
+    expect(status).toBe(409);
+    expect(formatLastError(json.error)).toMatch(/would create a public broadcast/);
+    expect(h.store.get().preparedBroadcasts).toEqual([]);
+    expect(feedbackState()).toBe('none');
+  });
+
+  it('makes it public when the button chose public', async () => {
+    const { status, json } = await pressPrepare({ title: 'Friday night', privacyStatus: 'public', streamId: 'stream-9', start: '+2h' });
+    expect(status).toBe(200);
+    expect(json.prepared.privacyStatus).toBe('public');
+  });
+
+  it('goes ahead on a blank privacy when Settings says Unlisted', async () => {
+    await h.store.update((s: any) => {
+      s.defaults.defaultPrivacy = 'unlisted';
+    });
+    const { status, json } = await pressPrepare({ title: 'Friday night', streamId: 'stream-9', start: '+2h' });
+    expect(status).toBe(200);
+    expect(json.prepared.privacyStatus).toBe('unlisted');
+  });
+
+  // A latency YouTube would not take is a whole preparation with a notice: no PREPARE_INCOMPLETE.
+  it('keeps last_error clear when YouTube would not take the latency', async () => {
+    await h.store.update((s: any) => {
+      s.defaults.latencyPreference = 'ultraLow';
+    });
+    h.fake.refuseLatency = true;
+    const { status, json } = await pressPrepare({ title: 'Friday night', privacyStatus: 'unlisted', streamId: 'stream-9', start: '+2h' });
+    expect(status).toBe(200);
+    expect(json.warning).toBeNull();
+    const answer = prepareAnswer(json);
+    expect(answer.lastError).toBe('');
+    expect(answer.logs.map((l) => l.text).join(' ')).toMatch(/Ultra-low/);
+    expect(feedbackState()).toBe('prepared');
   });
 
   // Refused in the module, before the request: creating a broadcast is a write that puts a public

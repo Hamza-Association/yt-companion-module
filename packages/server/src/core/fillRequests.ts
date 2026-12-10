@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { FillRequest } from "@app/shared";
+import { FILL_REQUEST_TTL_MS, type FillRequest } from "@app/shared";
 import type { StateEvents } from "./events.js";
 
 /** Unclaimed requests older than this never pop — a key pressed with no dashboard open must not
  *  surprise the operator an hour later. Dashboards also close a still-open popup at expiry, so
  *  the window has to be short enough that a stale request never outlives its moment. */
-const TTL_MS = 30_000;
+const TTL_MS = FILL_REQUEST_TTL_MS;
 
 /**
  * The single pending "fill this preset" slot behind POST /api/dashboard/fill-request (the

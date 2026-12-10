@@ -10,7 +10,7 @@ import { NO_COMPANION_ADDRESS, noReachableAddress } from "../../lib/settings.js"
 import { CopyField } from "./CopyField.js";
 
 const SOURCE: Record<BaseUrlSource, string> = {
-  "public-base-url": "The Public base URL from Phone push in Settings.",
+  "public-base-url": "The Public base URL from Companion & phones in Settings.",
   "public-origin": "This install's public address.",
   "request-host": "The address this page uses.",
   "lan-address": "This computer's address on the local network.",
@@ -64,7 +64,7 @@ function Unreachable() {
       <AlertTitle>{noReachableAddress(admin)}</AlertTitle>
       <AlertDescription>
         Until then, fill links are hidden.{" "}
-        <Link to="/settings" className="text-foreground underline underline-offset-3">
+        <Link to="/settings#companion" className="text-foreground underline underline-offset-3">
           Open Settings
         </Link>
       </AlertDescription>

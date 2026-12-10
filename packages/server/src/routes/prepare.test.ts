@@ -212,18 +212,56 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     expect(store.get().preparedBroadcasts[0].presetId).toBeNull();
   });
 
-  it("creates a public broadcast when nothing names a privacy (issue 074)", async () => {
-    // The channel exists to broadcast publicly. An unlisted fallback means a show goes out
-    // unlisted every time nobody touched the field, which is the wrong way for this to fail.
-    const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
-    const url = await mount(state);
-    const res = await post(url, {
-      title: "One-off",
-      streamId: "stream-x",
-      scheduledStartTime: "2026-09-04T18:00:00.000Z",
+  // The owner's hard rule: a test stream is never public. Public by default in Settings is a
+  // starting value for the dashboard's Schedule form, which asks first. A press that names no
+  // privacy (a Companion Prepare button left blank, a preset with none) must not make a public
+  // broadcast on the strength of the setting alone (review of #114, mirroring prepare-and-go).
+  describe("public only because of the setting", () => {
+    it("refuses a press that names no privacy while Settings says Public, before any YouTube call", async () => {
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const pushes: any[] = [];
+      const url = await mount(state, { logger: { push: (e: unknown) => pushes.push(e) } } as unknown as Partial<AppContext>);
+      const res = await post(url, { title: "One-off", streamId: "stream-x", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(409);
+      const body = (await res.json()) as any;
+      expect(body.error.code).toBe("INVALID_REQUEST");
+      expect(body.error.message).toMatch(/would create a public broadcast/);
+      expect(body.error.message).toMatch(/Choose a privacy on the button or the preset/);
+      expect(state.inserts).toHaveLength(0);
+      expect(store.get().preparedBroadcasts).toHaveLength(0);
+      // Said on the activity feed too: a Companion press has no other screen.
+      expect(pushes.some((p) => p.level === "warn" && /would create a public broadcast/.test(p.message))).toBe(true);
     });
-    expect(res.status).toBe(200);
-    expect(state.inserts[0].requestBody.status.privacyStatus).toBe("public");
+
+    it("makes it public when the button chose public", async () => {
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      const res = await post(url, { title: "One-off", privacyStatus: "public", streamId: "stream-x", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      expect(state.inserts[0].requestBody.status.privacyStatus).toBe("public");
+    });
+
+    it("makes it public when the preset chose public", async () => {
+      await store.update((s) => {
+        s.presets = [preset({ privacyStatus: "public" })];
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      expect(state.inserts[0].requestBody.status.privacyStatus).toBe("public");
+    });
+
+    it("makes the button's own privacy when it names one, over a public preset", async () => {
+      await store.update((s) => {
+        s.presets = [preset({ privacyStatus: "public" })];
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      const res = await post(url, { presetId: "friday", privacyStatus: "unlisted", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      expect(state.inserts[0].requestBody.status.privacyStatus).toBe("unlisted");
+    });
   });
 
   // The default privacy in Settings is the fallback: the request's privacy, then the preset's, win.
@@ -258,6 +296,52 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
       const url = await mount(state);
       await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
       expect(state.inserts[0].requestBody.status.privacyStatus).toBe("unlisted");
+    });
+  });
+
+  // Settings → New broadcasts → Latency: sent at insert, and only when one is set.
+  describe("with a latency in Settings", () => {
+    it("sends none while Settings leaves it to YouTube", async () => {
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(state.inserts[0].requestBody.contentDetails).not.toHaveProperty("latencyPreference");
+    });
+
+    it.each(["normal", "low", "ultraLow"] as const)("asks for %s when the broadcast is made", async (latency) => {
+      await store.update((s) => {
+        s.defaults.latencyPreference = latency;
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      expect(state.inserts[0].requestBody.contentDetails.latencyPreference).toBe(latency);
+    });
+
+    it("answers a refused latency as a notice beside a whole preparation, not as a warning", async () => {
+      await store.update((s) => {
+        s.defaults.latencyPreference = "ultraLow";
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const yt = fakeYt(state);
+      const insert = yt.liveBroadcasts.insert.bind(yt.liveBroadcasts);
+      (yt.liveBroadcasts as any).insert = async (params: any) => {
+        if (params.requestBody.contentDetails.latencyPreference) {
+          state.inserts.push(params);
+          throw Object.assign(new Error("Bad request"), {
+            response: { status: 400, data: { error: { errors: [{ reason: "invalidLatencyPreferenceOptions" }] } } },
+          });
+        }
+        return insert(params);
+      };
+      const url = await mount(state, { yt } as Partial<AppContext>);
+      const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { warning: string | null; notice: string | null };
+      expect(body.warning).toBeNull();
+      expect(body.notice).toMatch(/Ultra-low/);
+      expect(state.binds).toHaveLength(1);
     });
   });
 

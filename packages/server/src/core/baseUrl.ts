@@ -88,7 +88,7 @@ function splitHostPort(host: string): { hostname: string; port: string } {
  *
  * 1. `PUBLIC_ORIGIN`, on a hosted install: the address everyone outside reaches. Set by whoever
  *    runs the server, so it outranks the setting below, which any operator may write.
- * 2. An explicit `publicBaseUrl` (Settings → Phone push) — for anything the LAN address can't
+ * 2. An explicit `publicBaseUrl` (Settings → Companion & phones) — for anything the LAN address can't
  *    cover (a Tailscale hostname, a reverse proxy, a different subnet).
  * 3. The host Companion reached us on, only when it is an IP literal a phone can open — the
  *    common same-network case where Companion points at the server's LAN IP.

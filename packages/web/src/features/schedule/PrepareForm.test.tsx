@@ -202,7 +202,7 @@ describe("privacy and key follow the operator", () => {
 
   it("does not call a key that is not on the channel the one OBS uses", () => {
     const streams = [{ id: "stream-main", title: "Main", keyHint: null }] as unknown as Dashboard["streams"];
-    show({ settings: { defaultCategory: null, defaultStreamBoundId: "stream-gone", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" }, streams });
+    show({ settings: { defaultCategory: null, defaultStreamBoundId: "stream-gone", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null }, streams });
     const key = screen.getByLabelText("Stream key") as HTMLSelectElement;
     expect(hintOf(key)).not.toContain("The key OBS uses.");
   });
@@ -212,7 +212,7 @@ describe("privacy and key follow the operator", () => {
       { id: "stream-obs", title: "OBS laptop", keyHint: null },
       { id: "stream-main", title: "Main", keyHint: null },
     ] as unknown as Dashboard["streams"];
-    show({ settings: { defaultCategory: null, defaultStreamBoundId: "stream-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" }, streams });
+    show({ settings: { defaultCategory: null, defaultStreamBoundId: "stream-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null }, streams });
     const key = screen.getByLabelText("Stream key") as HTMLSelectElement;
     expect(hintOf(key)).toContain("The key OBS uses.");
     fireEvent.change(key, { target: { value: "stream-main" } });
@@ -267,7 +267,7 @@ describe("creating", () => {
   // and Public still asks first whether it came from Settings or from the operator.
   it("starts on the default privacy in Settings, creates with it, and still asks before Public", async () => {
     const prepare = vi.spyOn(api.broadcasts, "prepare").mockResolvedValue({ prepared: record(), quotaUnits: 2, warning: null });
-    show({ settings: { defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "unlisted", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" } });
+    show({ settings: { defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "unlisted", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null } });
     expect(privacySelect().value).toBe("unlisted");
     expect(reasonOf(privacySelect())).toContain("Unlisted by default (Settings).");
     fireEvent.change(titleInput(), { target: { value: "Friday service" } });
@@ -280,7 +280,7 @@ describe("creating", () => {
 
   it("asks before Public when Settings default to Public", async () => {
     const prepare = vi.spyOn(api.broadcasts, "prepare").mockResolvedValue({ prepared: record(), quotaUnits: 2, warning: null });
-    show({ settings: { defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" } });
+    show({ settings: { defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null } });
     fireEvent.change(titleInput(), { target: { value: "Friday service" } });
     chooseStart();
     fireEvent.click(createButton());
@@ -300,6 +300,7 @@ describe("creating", () => {
       defaultPrivacy,
       tieWindowMinutes: 30 as const,
       sharedKeyPolicy: "soonest" as const,
+      latencyPreference: null,
     });
     const view = render(form(fakeDashboard({ settings: null })));
     expect(privacySelect().value).toBe("public");
@@ -322,7 +323,7 @@ describe("creating", () => {
     chooseStart();
     fireEvent.click(createButton());
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ prepared: made, warning: null }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ prepared: made, warning: null, notice: null }));
     expect(prepare.mock.calls[0]![0]).toEqual({
       presetId: "p1",
       vars: { topic: "الصبر", speaker: "الشيخ" },

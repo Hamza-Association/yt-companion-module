@@ -1332,7 +1332,23 @@ fresh when the server restarts. It is separate from the audit log (4.16.5).
 
 ### 4.16 Settings (`/settings`)
 
-Heading: "Connection & defaults". Sections in this order. Each section notes who sees it.
+Heading: "Connection & defaults". Each part below notes who sees it.
+
+**Layout (settings proposal, built in the Settings page PR).** The parts below are grouped into ten
+sections, in this order, each with its anchor: YouTube (`#youtube-connection`, 4.16.1); Stream key
+(`#stream-key`, the default stream key from 4.16.6); New broadcasts (`#new-broadcasts`: privacy and
+category from 4.16.6, and Latency under "More YouTube options"); Targeting (`#targeting`: the
+same-slot window); Going live (`#going-live`: two or more prepared broadcasts on one key); Companion
+& phones (`#companion`: this app's address, the Public base URL from 4.16.8, the Companion address
+4.16.9, the device token note, fill URLs); Notifications (`#notifications`: phone push 4.16.8, and
+"Fill pop-ups on this device", kept in the browser only); People & access (`#access`: 4.16.2–4.16.4);
+Records (`#records`: the audit log 4.16.5); Advanced (`#advanced`: the state webhook 4.16.7, and the
+server's environment values read-only from `GET /api/dashboard/server-values`). The old anchors
+still land: `#people`, `#machines`, `#cross-site`, `#audit-log`, `#phone-push`, `#state-webhook` and
+`#companion-address` on their part, `#app-defaults` on New broadcasts and `#companion-setup` on
+Companion & phones. The save rule is said once, under the jump list: "Changes save when you leave a
+field. The stream key asks first." Each setting has an (i) button beside its label (a popover, so a
+tap opens it) with what it does and its default; a safety fact stays visible under the field too.
 
 #### 4.16.1 YouTube connection (everyone sees the status; changes are admin only)
 
@@ -1528,10 +1544,11 @@ change the app's settings."); `GET` stays open to any session and to device keys
   (`PATCH`, `defaultPrivacy`). The privacy a new broadcast starts on when no preset gives one: the
   Schedule form's starting value (4.6), and the server's fallback for Prepare and Prepare and go
   (Companion's, with Privacy left blank). It never changes an existing broadcast and never skips
-  the public question; Prepare and go still refuses a public the button did not choose. Described
-  as: "Where a new broadcast starts when no preset sets its privacy: on Schedule, and for
-  Companion's Prepare buttons with Privacy left blank. It never changes a broadcast that already
-  exists, and Public still asks first."
+  the public question; Prepare and Prepare and go both refuse a public that neither the button
+  nor its preset chose (review of #114). Described as: "Where the Schedule form starts, and it asks
+  before Public. A Companion button whose own privacy and preset's are blank uses it too, but is
+  refused rather than made public by this setting alone. It never changes a broadcast that already
+  exists."
 - **Same-slot window.** 15, 30 (default), 45 or 60 minutes. Before the setting the window was a
   fixed 15 minutes; the default widens it to 30. Saves when left (`tieWindowMinutes`).
   The tie window of the target's ranking (`orderForAir`): broadcasts whose start is this much
@@ -2109,16 +2126,17 @@ from a person. Companion cannot show a prompt (issues 002, 003).
   - on Presets, beside the fill links.
 - **Where the address comes from**, in the same priority the server already uses for ntfy links
   (`phoneBaseUrl` in `packages/server/src/core/baseUrl.ts`):
-  1. `PUBLIC_ORIGIN` on a hosted install, then the "Public base URL" set under Phone push (4.16.8);
+  1. `PUBLIC_ORIGIN` on a hosted install, then the "Public base URL" set under Companion & phones
+     (4.16.8);
   2. the host the request reached the server on, when it is an IP literal a phone can open (the
      Companion-facing address keeps a host name; the phone's never does, see 6.1);
   3. otherwise (loopback such as the desktop window, a container-only name, or for the phone any
      name) the machine's LAN IPv4 (`lanIPv4`), keeping the port.
 - **When none is reachable** (loopback only, and no LAN address detected), say so plainly
-  **(exact)**: "Other machines can't reach this app. Set a Public base URL under Phone push." A
-  session that cannot change Phone push (a user, on an install with accounts) is told instead
-  **(exact)**: "Other machines can't reach this app. Ask an admin to set a Public base URL under
-  Phone push." Do not show a `localhost` link as if it would work elsewhere.
+  **(exact)**: "Other machines can't reach this app. Set a Public base URL under Companion &
+  phones." A session that cannot change the Public base URL (a user, on an install with accounts)
+  is told instead **(exact)**: "Other machines can't reach this app. Ask an admin to set a Public
+  base URL under Companion & phones." Do not show a `localhost` link as if it would work elsewhere.
 - **Plain HTTP.** On a LAN install the address is `http://`. The dashboard must not rewrite it to
   `https://`.
 

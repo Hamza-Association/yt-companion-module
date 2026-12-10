@@ -95,7 +95,7 @@ async function newestAuditEntry(count: number): Promise<AuditEntry> {
 
 const SETTINGS = "/api/dashboard/settings";
 /** The two settings added after the first two, at their defaults: what every record carries. */
-const NEW_FIELDS = { defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" };
+const NEW_FIELDS = { defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null };
 const NOTIFY = "/api/dashboard/notify";
 
 describe("PATCH /api/dashboard/settings", () => {
@@ -207,6 +207,7 @@ describe("PATCH /api/dashboard/settings", () => {
       defaultPrivacy: "unlisted",
       tieWindowMinutes: 45,
       sharedKeyPolicy: "refuse",
+      latencyPreference: null,
     };
     expect(policy.body).toEqual(all);
     expect(store.get().defaults).toEqual(all);
@@ -218,6 +219,7 @@ describe("PATCH /api/dashboard/settings", () => {
     [{ tieWindowMinutes: 20 }, "tieWindowMinutes must be one of 15, 30, 45, 60."],
     [{ tieWindowMinutes: "30" }, "tieWindowMinutes must be one of 15, 30, 45, 60."],
     [{ sharedKeyPolicy: "guess" }, "sharedKeyPolicy must be soonest or refuse."],
+    [{ latencyPreference: "fastest" }, "latencyPreference must be one of normal, low, ultraLow, or null."],
   ])("refuses %j with a 400 and keeps what was saved", async (field, message) => {
     await send("PATCH", SETTINGS, { defaultPrivacy: "private", tieWindowMinutes: 60 });
 
@@ -237,8 +239,8 @@ describe("PATCH /api/dashboard/settings", () => {
     const res = await send("PUT", SETTINGS, { defaultCategory: "10" });
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ...saved, defaultCategory: "10", defaultStreamBoundId: null });
-    expect(store.get().defaults).toEqual({ ...saved, defaultCategory: "10", defaultStreamBoundId: null });
+    expect(res.body).toEqual({ ...saved, defaultCategory: "10", defaultStreamBoundId: null, latencyPreference: null });
+    expect(store.get().defaults).toEqual({ ...saved, defaultCategory: "10", defaultStreamBoundId: null, latencyPreference: null });
 
     await send("PUT", SETTINGS, { defaultCategory: "10", defaultPrivacy: "unlisted", tieWindowMinutes: 15, sharedKeyPolicy: "soonest" });
     expect(store.get().defaults).toEqual({
@@ -247,6 +249,7 @@ describe("PATCH /api/dashboard/settings", () => {
       defaultPrivacy: "unlisted",
       tieWindowMinutes: 15,
       sharedKeyPolicy: "soonest",
+      latencyPreference: null,
     });
   });
 
@@ -262,6 +265,27 @@ describe("PATCH /api/dashboard/settings", () => {
     expect(res.status).toBe(400);
     expect(res.body.error.message).toBe(message);
     expect(store.get().defaults).toMatchObject({ defaultCategory: "22", defaultPrivacy: "private" });
+  });
+});
+
+describe("the latency for new broadcasts", () => {
+  it("saves a latency by itself, and null puts YouTube's own back", async () => {
+    const low = await send("PATCH", SETTINGS, { latencyPreference: "ultraLow" });
+    expect(low.status).toBe(200);
+    expect(store.get().defaults.latencyPreference).toBe("ultraLow");
+    expect(store.get().defaults.defaultPrivacy).toBe("public");
+
+    const none = await send("PATCH", SETTINGS, { latencyPreference: null });
+    expect(none.status).toBe(200);
+    expect(none.body.latencyPreference).toBeNull();
+  });
+
+  it("keeps it on a PUT that leaves it out, and clears it on one that sends null", async () => {
+    await send("PATCH", SETTINGS, { latencyPreference: "low" });
+    await send("PUT", SETTINGS, { defaultCategory: "10" });
+    expect(store.get().defaults.latencyPreference).toBe("low");
+    await send("PUT", SETTINGS, { defaultCategory: "10", latencyPreference: null });
+    expect(store.get().defaults.latencyPreference).toBeNull();
   });
 });
 

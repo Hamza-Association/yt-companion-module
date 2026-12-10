@@ -53,6 +53,7 @@ import {
   toPngDataUri,
   wsHandshakeOptions,
   wsUrl,
+  prepareAnswer,
 } from './transform.js';
 
 const rgb = (r, g, b) => (r << 16) | (g << 8) | b;
@@ -289,6 +290,41 @@ describe('healthColor', () => {
     const neutral = rgb(60, 66, 78);
     expect(healthColor(undefined)).toBe(neutral);
     expect(healthColor('bogus')).toBe(neutral);
+  });
+});
+
+// A prepare press that landed (review of #114): `warning` means half made, which is the one an
+// operator must not press through; `notice` is information about a whole broadcast (the latency
+// YouTube would not take) and must never read as an error on a key.
+describe('prepareAnswer', () => {
+  it('clears last_error and logs the link when the preparation landed whole', () => {
+    const out = prepareAnswer({ prepared: { title: 'Friday', watchUrl: 'https://youtu.be/x' }, warning: null });
+    expect(out.lastError).toBe('');
+    expect(out.logs).toEqual([{ level: 'info', text: 'Prepared \u201cFriday\u201d \u2014 https://youtu.be/x' }]);
+  });
+
+  it('reports a half-made preparation as PREPARE_INCOMPLETE', () => {
+    const out = prepareAnswer({ prepared: { title: 'Friday', watchUrl: 'u' }, warning: 'The key could not be bound.' });
+    expect(out.lastError).toBe('PREPARE_INCOMPLETE: The key could not be bound.');
+    expect(out.logs.some((l) => l.level === 'warn' && l.text.includes('could not be bound'))).toBe(true);
+  });
+
+  it('logs a notice as information and leaves last_error clear', () => {
+    const notice = "YouTube would not take the latency set in Settings (Low), so this broadcast uses YouTube's own.";
+    const out = prepareAnswer({ prepared: { title: 'Friday', watchUrl: 'u' }, warning: null, notice });
+    expect(out.lastError).toBe('');
+    expect(out.logs).toContainEqual({ level: 'info', text: notice });
+    expect(out.logs.some((l) => l.level !== 'info')).toBe(false);
+  });
+
+  it('keeps both when a half-made preparation also carries a notice', () => {
+    const out = prepareAnswer({ prepared: { title: 'F', watchUrl: 'u' }, warning: 'Not bound.', notice: 'Latency note.' });
+    expect(out.lastError).toBe('PREPARE_INCOMPLETE: Not bound.');
+    expect(out.logs).toContainEqual({ level: 'info', text: 'Latency note.' });
+  });
+
+  it('tolerates an answer with no fields at all', () => {
+    expect(prepareAnswer(undefined).lastError).toBe('');
   });
 });
 

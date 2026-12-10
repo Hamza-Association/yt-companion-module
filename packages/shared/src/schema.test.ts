@@ -13,7 +13,7 @@ const SEEDED = {
   credentials: { clientId: "", clientSecret: "", refreshToken: "" },
   liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
   presets: [],
-  defaults: { defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" },
+  defaults: { defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null },
   accounts: [],
   sessions: [],
   invites: [],
@@ -82,6 +82,7 @@ describe("the store's defaults", () => {
       defaultPrivacy: "public",
       tieWindowMinutes: 30,
       sharedKeyPolicy: "soonest",
+      latencyPreference: null,
     });
   });
 
@@ -113,6 +114,7 @@ describe("the store's defaults", () => {
       defaultPrivacy: "private",
       tieWindowMinutes: 30,
       sharedKeyPolicy: "refuse",
+      latencyPreference: null,
     });
     expect(repaired).toHaveLength(3);
     // Missing fields are not repairs: they take the owner's defaults.

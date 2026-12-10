@@ -3,16 +3,18 @@ import { toast } from "sonner";
 /**
  * Short outcomes ("Preset saved", a refusal) shown to everyone looking (spec 4.23). Each lasts
  * 3.2 s; a newer one replaces the older and gets its own full 3.2 s. Sonner's region is present
- * from the first render, so each one is announced politely.
+ * from the first render, so each one is announced politely. Only the last flash is replaced: a
+ * toast with its own life, such as a Companion fill request with Open, stays (review of #114).
  */
 export const FLASH_MS = 3200;
 
 export type FlashKind = "ok" | "err";
 
+let lastFlash: string | number | undefined;
+
 export function flash(message: string, kind: FlashKind = "ok"): void {
-  toast.dismiss();
-  if (kind === "err") toast.error(message, { duration: FLASH_MS });
-  else toast.success(message, { duration: FLASH_MS });
+  if (lastFlash !== undefined) toast.dismiss(lastFlash);
+  lastFlash = kind === "err" ? toast.error(message, { duration: FLASH_MS }) : toast.success(message, { duration: FLASH_MS });
 }
 
 /**

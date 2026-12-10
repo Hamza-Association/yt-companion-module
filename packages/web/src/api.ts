@@ -54,6 +54,7 @@ export type {
 
 import type {
   BaseUrlInfo,
+  ServerValues,
   PreparedBroadcast,
   PrepareInput,
   Preset,
@@ -391,7 +392,7 @@ export const api = {
     prepared: () => req<PreparedBroadcast[]>("/api/dashboard/broadcasts/prepared"),
     /** Creates tonight's broadcast and binds it to the existing key — 2 quota units (issue 062, PRD-18). */
     prepare: (input: PrepareInput) =>
-      req<{ prepared: PreparedBroadcast; quotaUnits: number; warning: string | null }>(
+      req<{ prepared: PreparedBroadcast; quotaUnits: number; warning: string | null; notice?: string | null }>(
         "/api/dashboard/broadcasts/prepare",
         { method: "POST", body: JSON.stringify(input) },
       ),
@@ -469,6 +470,8 @@ export const api = {
    * links are built from, never `location.origin`: in the desktop window that is localhost.
    */
   baseUrl: () => req<BaseUrlInfo>("/api/dashboard/base-url"),
+  /** The values set on the server's environment, read-only in Settings → Advanced. */
+  serverValues: () => req<ServerValues>("/api/dashboard/server-values"),
   /** The activity ring buffer (newest-first) for the dashboard Activity panel (PRD-06 §3). */
   logs: () => req<LogEntry[]>("/api/dashboard/logs"),
   /**

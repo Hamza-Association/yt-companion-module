@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { BellRing } from "lucide-react";
-import { isolate, type FillRequest } from "@app/shared";
+import { FILL_REQUEST_TTL_MS, isolate, type FillRequest } from "@app/shared";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { Preset } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { announce } from "../../lib/announcer.js";
 import { decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
-import { flash } from "../../lib/flash.js";
+import { fillPopupsOn } from "../../lib/fillPopups.js";
+import { toast } from "sonner";
+import { FLASH_MS, flash } from "../../lib/flash.js";
 import {
   FillRequestTracker,
   closeFill,
@@ -38,15 +40,35 @@ export const unknownPresetMessage = (id: string) => `Companion asked to fill unk
  * does not know is re-read first, and dropped if a newer press (or expiry) replaced it meanwhile.
  * A step Companion opened closes when its request ends — unless someone has typed in it. One the
  * operator opened, or one being typed in, is never taken away: a newer request waits for it to
- * close, and opens then if it is still pending.
+ * close, and opens then if it is still pending. A dashboard whose "Fill pop-ups on this device" is
+ * off opens none of Companion's requests: it says each one in a toast with Open instead.
  */
+/**
+ * How long the pop-ups-off toast stays: what is left of the request's own life, counted from the
+ * key press, so Open is offered only while the request can be answered. The toast is also taken
+ * away the moment the request ends; this is the fallback. Never shorter than a flash, so a clock
+ * that differs from the server's cannot make it vanish unread.
+ */
+export function fillRequestToastMs(request: FillRequest, now = Date.now()): number {
+  const left = Date.parse(request.requestedAt) + FILL_REQUEST_TTL_MS - now;
+  if (Number.isNaN(left)) return FILL_REQUEST_TTL_MS;
+  return Math.min(FILL_REQUEST_TTL_MS, Math.max(FLASH_MS, left));
+}
+
+const requestToastId = (id: string) => `fill-request-${id}`;
+const waitingSentence = (title: string) =>
+  `Companion asked to fill “${isolate(templateLabel(title))}”. It opens when you close this one.`;
+
 export function PresetFillHost() {
   const d = useDashboard();
   const pending = d.state?.fillRequest ?? null;
   const pendingRef = useRef<FillRequest | null>(pending);
   pendingRef.current = pending;
   const tracker = useRef(new FillRequestTracker());
-  const waiting = useRef<FillRequest | null>(null);
+  // A request held back by a busy step. `asked` marks one the operator chose with Open, which
+  // opens when the step closes even with pop-ups off.
+  const waiting = useRef<{ request: FillRequest; asked: boolean } | null>(null);
+  const shownId = useRef<string | null>(null);
   const session = useFillSession();
 
   // The library is read once when the dashboard opens (spec checklist 17).
@@ -54,6 +76,9 @@ export function PresetFillHost() {
 
   useEffect(() => {
     const take = async (request: FillRequest) => {
+      // "Fill pop-ups on this device" is off here (Settings → Notifications): this dashboard lets
+      // Companion's request pass. Read at the request, so a change applies to the next one. The
+      // step the operator opens from Presets is not a pop-up, and still opens.
       let preset = getPresets().presets?.find((p) => p.id === request.presetId);
       if (!preset) {
         const fresh = await readPresets();
@@ -65,16 +90,48 @@ export function PresetFillHost() {
           return;
         }
       }
+      if (!fillPopupsOn()) {
+        // Off means no pop-up, not that nobody hears it: a toast that takes nothing over says the
+        // request came, and Open opens it here while it lasts (review of #114).
+        // Open answers the request only while it lasts, and waits behind a busy step exactly as
+        // the pop-up does.
+        const found = preset;
+        shownId.current = request.id;
+        toast.info(`Companion asked to fill “${isolate(templateLabel(found.title))}”. Pop-ups are off here.`, {
+          id: requestToastId(request.id),
+          duration: fillRequestToastMs(request),
+          action: {
+            label: "Open",
+            onClick: () => {
+              if (!stillPending(request, pendingRef.current)) {
+                flash("That request has ended");
+                return;
+              }
+              if (isBusyFill(getFillSession())) {
+                waiting.current = { request, asked: true };
+                flash(waitingSentence(found.title));
+                return;
+              }
+              openFill(found, { kind: "request", requestId: request.id });
+            },
+          },
+        });
+        return;
+      }
       if (isBusyFill(getFillSession())) {
-        waiting.current = request;
-        const sentence = `Companion asked to fill “${isolate(templateLabel(preset.title))}”. It opens when you close this one.`;
-        flash(sentence);
+        waiting.current = { request, asked: false };
+        flash(waitingSentence(preset.title));
         return;
       }
       openFill(preset, { kind: "request", requestId: request.id });
       announce(`Companion asked for a fill. ${fillTitleText(preset.title)}`, "polite");
     };
 
+    // The toast for an ended or replaced request goes with it: its Open could no longer answer.
+    if (shownId.current !== null && shownId.current !== pending?.id) {
+      toast.dismiss(requestToastId(shownId.current));
+      shownId.current = null;
+    }
     if (shouldAutoClose(getFillSession(), pending)) closeFill();
     const request = tracker.current.claim(pending);
     if (request) void take(request);
@@ -84,9 +141,9 @@ export function PresetFillHost() {
   // A request that waited for the step to close opens now, if the server still holds it.
   useEffect(() => {
     if (session !== null || !waiting.current) return;
-    const request = waiting.current;
+    const { request, asked } = waiting.current;
     waiting.current = null;
-    if (!stillPending(request, pendingRef.current)) return;
+    if (!stillPending(request, pendingRef.current) || (!fillPopupsOn() && !asked)) return;
     const preset = getPresets().presets?.find((p) => p.id === request.presetId);
     if (preset) openFill(preset, { kind: "request", requestId: request.id });
   }, [session]);

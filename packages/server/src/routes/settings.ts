@@ -2,6 +2,7 @@ import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import type { AppContext } from "./context.js";
 import {
+  LATENCY_PREFERENCES,
   TIE_WINDOW_MINUTES,
   defaultSettingsSchema,
   sharedKeyPolicySchema,
@@ -20,10 +21,14 @@ const fields = {
     error: `tieWindowMinutes must be one of ${TIE_WINDOW_MINUTES.join(", ")}.`,
   }),
   sharedKeyPolicy: z.enum(sharedKeyPolicySchema.options, { error: "sharedKeyPolicy must be soonest or refuse." }),
+  /** Null sends nothing at insert, so YouTube's own default applies. */
+  latencyPreference: z
+    .enum(LATENCY_PREFERENCES, { error: `latencyPreference must be one of ${LATENCY_PREFERENCES.join(", ")}, or null.` })
+    .nullable(),
 };
 
 /**
- * The PUT body. The first two fields replace as they always did (left out is null). The three
+ * The PUT body. The first two fields replace as they always did (left out is null). The ones
  * added later are optional with no default: a caller written before them leaves them out, and
  * that must not quietly put a saved policy or window back to its default.
  */
@@ -33,6 +38,7 @@ const body = z.object({
   defaultPrivacy: fields.defaultPrivacy.optional(),
   tieWindowMinutes: fields.tieWindowMinutes.optional(),
   sharedKeyPolicy: fields.sharedKeyPolicy.optional(),
+  latencyPreference: fields.latencyPreference.optional(),
 });
 
 /**
@@ -86,6 +92,8 @@ export function settingsRouter(ctx: AppContext): Router {
           defaultPrivacy: sent.defaultPrivacy ?? kept.defaultPrivacy,
           tieWindowMinutes: sent.tieWindowMinutes ?? kept.tieWindowMinutes,
           sharedKeyPolicy: sent.sharedKeyPolicy ?? kept.sharedKeyPolicy,
+          // Null is a value here ("YouTube's own"), so only a field left out keeps the saved one.
+          latencyPreference: sent.latencyPreference === undefined ? kept.latencyPreference : sent.latencyPreference,
         });
         s.defaults = defaults;
       });

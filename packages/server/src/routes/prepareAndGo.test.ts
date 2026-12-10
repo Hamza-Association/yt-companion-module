@@ -30,6 +30,8 @@ interface Channel {
   /** Resolves the in-flight insert, so a test can hold it open and press again. */
   holdInsert?: Promise<void>;
   insertError?: unknown;
+  /** Refuse any insert that asks for a latency, as YouTube does for one a channel cannot have. */
+  refuseLatency?: boolean;
   bindError?: unknown;
   updateError?: unknown;
   /** Refuse the update of this one broadcast only. */
@@ -76,6 +78,9 @@ function fakeYt(ch: Channel): youtube_v3.Youtube {
         ch.inserts.push(params);
         if (ch.holdInsert) await ch.holdInsert;
         if (ch.insertError) throw ch.insertError;
+        if (ch.refuseLatency && params.requestBody?.contentDetails?.latencyPreference) {
+          throw { response: { status: 400, data: { error: { errors: [{ reason: "invalidLatencyPreferenceOptions" }] } } } };
+        }
         const made = { id: `new-${ch.inserts.length}`, ...(params.requestBody ?? {}) };
         if (ch.applyUpdates) {
           ch.upcoming.push({ ...made, status: { ...made.status, lifeCycleStatus: "ready" } });
@@ -1020,6 +1025,24 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
     expect(status).toBe(200);
     expect(body.go.state).toBe("ready");
     expect(ch.inserts[0].requestBody.status.privacyStatus).toBe("public");
+  });
+
+  // A latency YouTube would not take is dropped and the broadcast made with YouTube's own: a whole
+  // preparation, so still ready, with the notice in the ready message right after the outcome.
+  it("is ready when YouTube refuses the latency, and says which latency was dropped in the message", async () => {
+    await store.update((s) => {
+      s.defaults.latencyPreference = "ultraLow";
+    });
+    const ch = channel({ refuseLatency: true });
+    const url = await mount(ch);
+
+    const { status, body } = await press(url);
+
+    expect(status).toBe(200);
+    expect(body.go.state).toBe("ready");
+    expect(ch.inserts).toHaveLength(2);
+    expect(ch.inserts[1].requestBody.contentDetails).not.toHaveProperty("latencyPreference");
+    expect(body.go.message).toMatch(/^Prepared “\u2068Friday night\u2069” and attached it to the key\. Starting OBS airs it\. .*Ultra-low/);
   });
 
   it("says do not start OBS when the bind fails, and keeps the record so the broadcast can be cleaned up", async () => {
