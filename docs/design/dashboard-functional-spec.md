@@ -948,8 +948,9 @@ ownership record, not a YouTube read. Newest first.
 different question from health (can the app reach YouTube) and from the audience view (what viewers
 see).
 
-**Source.** Pushed `ingestion`. The server re-reads it once a minute while a broadcast is live, or
-while a title is waiting to land. When idle it spends nothing.
+**Source.** Pushed `ingestion`. The server re-reads it with each refresh, about once a minute, while
+a broadcast is live, and while a title is waiting to land for at most the first 30 minutes (the fast
+window, `isFastWindow`). Otherwise it spends nothing.
 - "Check now" (`GET /api/dashboard/ingestion`) has the hint "Asks YouTube what it is seeing on the
   default ingestion key — 1 quota unit."
 - When a pushed reading and an on-demand reading disagree, the newer one wins.
@@ -980,8 +981,9 @@ while a title is waiting to land. When idle it spends nothing.
   | "Not known" | "YouTube has not said what it is seeing on this key — nothing has been read yet, or it answered with something this app does not recognise." | "Re-check, and if it persists open YouTube Studio for the authoritative answer." |
 
   The first three must be told apart at a glance, not only by reading the sentence.
-- Always stated: "Checking costs 1 quota unit. While a broadcast is live or a title is waiting to
-  land, the app re-reads this once a minute on its own; idle, it spends nothing."
+- Always stated: "Checking costs 1 quota unit. The app re-reads this on its own about once a minute
+  while a broadcast is live, and for the first 30 minutes while a title is waiting to land;
+  otherwise it spends nothing."
 
 ### 4.9 Audience view
 
@@ -1770,8 +1772,8 @@ list is read. No notice escalates.
   - It cannot be dismissed while both hold, because a dismissed warning is how the show starts
     into nothing.
 - **Support needed.**
-  - Trigger 1 uses pushed `ingestion`. The server refreshes it once a minute only while live or
-    armed. Otherwise it is fresh only after "Check now". The urgent warning must use the reading
+  - Trigger 1 uses pushed `ingestion`. The server refreshes it about once a minute only while live
+    or in the first 30 minutes of an armed latch. Otherwise it is fresh only after "Check now". The urgent warning must use the reading
     only when it is recent (under 2 minutes old).
   - Trigger 2 uses `prepared.scheduledStartTime`, which is pushed.
   - Trigger 3 needs a server change: the armed latch is not in pushed state today. Add it (for

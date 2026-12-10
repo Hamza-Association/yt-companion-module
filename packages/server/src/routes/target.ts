@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
+import { pinGoneFor } from "../core/pinGone.js";
 
 const body = z.object({
   /** The broadcast to pin, or null to go back to automatic resolution. */
@@ -46,6 +47,8 @@ export function targetRouter(ctx: AppContext): Router {
         // before a first refresh. The refresh writes the cache, and that write announces.
         announce: false,
       });
+      // The operator has answered for themselves, so "the pinned broadcast was deleted" is done.
+      pinGoneFor(ctx.store).clear();
       ctx.logger.push({
         level: "info",
         category: "action",

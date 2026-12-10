@@ -29,6 +29,7 @@ import { resolvePresetText } from "../core/template.js";
 import { missingTitleVars, type EditRecorder } from "../core/actionRunner.js";
 import { privacyStatusSchema, type PreparedBroadcast } from "../storage/schema.js";
 import { isolate, type BroadcastListing } from "@app/shared";
+import { pinGoneFor } from "../core/pinGone.js";
 import { nonEmptyText, privacy, requiredText, templateVars, text } from "./fields.js";
 
 // BroadcastListing is part of the shared API contract (the dashboard's broadcast list).
@@ -1038,6 +1039,14 @@ async function deleteBroadcast(ctx: AppContext, id: string, confirmed: boolean):
         if (s.cache.pendingMetadata?.targetId === id) s.cache.pendingMetadata = null;
         if (s.cache.undoSnapshot?.targetId === id) s.cache.undoSnapshot = null;
       });
+      // Every open tab says the pin went with the broadcast, not only the one that pressed Delete
+      // (LIV-10). Noted only once the pin is cleared on disk, and pushed on its own: noted before,
+      // a snapshot built while the write persisted read the old pin. The push is not left to the
+      // write's own announcement, which may already have gone out.
+      if (pinCleared) {
+        pinGoneFor(ctx.store).note(id, subject.title);
+        ctx.events.emitChange();
+      }
     } catch (err) {
       // The store keeps memory and disk in step, so nothing was cleared. The runner already
       // refuses both (noteDeleted); the operator is told the rest.
