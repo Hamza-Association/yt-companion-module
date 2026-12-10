@@ -1032,9 +1032,6 @@ async function deleteBroadcast(ctx: AppContext, id: string, confirmed: boolean):
   const undoPoint = ctx.store.get().cache.undoSnapshot?.targetId === id;
   let uncleared: string | null = null;
   if (pinCleared || wasLastTarget || latched || undoPoint) {
-    // Every open tab says the pin went with the broadcast, not only the one that pressed Delete
-    // (LIV-10). Noted before the write, so the push that write announces already carries it.
-    if (pinCleared) pinGoneFor(ctx.store).note(id, subject.title);
     try {
       await ctx.store.update((s) => {
         if (pinCleared) s.targetPin = null;
@@ -1042,11 +1039,18 @@ async function deleteBroadcast(ctx: AppContext, id: string, confirmed: boolean):
         if (s.cache.pendingMetadata?.targetId === id) s.cache.pendingMetadata = null;
         if (s.cache.undoSnapshot?.targetId === id) s.cache.undoSnapshot = null;
       });
+      // Every open tab says the pin went with the broadcast, not only the one that pressed Delete
+      // (LIV-10). Noted only once the pin is cleared on disk, and pushed on its own: noted before,
+      // a snapshot built while the write persisted read the old pin. The push is not left to the
+      // write's own announcement, which may already have gone out.
+      if (pinCleared) {
+        pinGoneFor(ctx.store).note(id, subject.title);
+        ctx.events.emitChange();
+      }
     } catch (err) {
       // The store keeps memory and disk in step, so nothing was cleared. The runner already
       // refuses both (noteDeleted); the operator is told the rest.
       uncleared = (err as Error).message;
-      pinGoneFor(ctx.store).clear();
     }
   }
 

@@ -26,11 +26,17 @@ export class PinGone {
     this.gone = null;
   }
 
-  /** The notice, given where edits go now; null once it no longer holds. */
-  read(target: { targetId: string | null; pinned: boolean }, now = Date.now()): PinGoneReadout | null {
+  /**
+   * The notice, given where edits go now and what is pinned; null once it no longer holds.
+   *
+   * Only a pin on a *different* broadcast ends it. A read can still see the deleted broadcast's own
+   * pin — a snapshot built before the delete's write has cleared it — and that is not an answer
+   * from the operator.
+   */
+  read(target: { targetId: string | null; pinnedId: string | null }, now = Date.now()): PinGoneReadout | null {
     const g = this.gone;
     if (!g) return null;
-    if (target.pinned || now - g.at > PIN_GONE_TTL_MS) {
+    if ((target.pinnedId !== null && target.pinnedId !== g.id) || now - g.at > PIN_GONE_TTL_MS) {
       this.gone = null;
       return null;
     }

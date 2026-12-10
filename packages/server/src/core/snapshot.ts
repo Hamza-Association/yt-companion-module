@@ -66,7 +66,7 @@ export function buildDashboardState(
       now: Date.now(),
     }),
     presetsVersion: presetsVersion(store.get().presets),
-    pinGone: pinGoneFor(store).read({ targetId: c.status.broadcastId, pinned: store.get().targetPin !== null }),
+    pinGone: pinGoneFor(store).read({ targetId: c.status.broadcastId, pinnedId: store.get().targetPin?.id ?? null }),
   };
 }
 
