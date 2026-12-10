@@ -924,12 +924,32 @@ starts" and the made-here record show, and its answers appear in Activity.
          10: the lecture, everywhere), and where the target is a broadcast after a stale one the
          press refuses (a). Under *Refuse* the target keeps plain closeness and the press never
          goes ahead.
-     - **A public broadcast prepared from another preset** (either policy): reusing it for a press
-       that names a different preset and did not ask for public is **refused** **(exact start)**:
-       `Not going live: “{title}” is public and is the broadcast on this key, but it was prepared
-       from the preset “{preset}” (or: without a preset), and this press is for the preset
-       “{preset}”, which did not ask for public.` A press that names no preset, or names the one it
-       was prepared from, reuses it as before.
+       - Under either policy a broadcast set aside (auto-start off) ranks behind its key's
+         broadcasts with auto-start on, whatever its start, in the target, the Prepared readout
+         and the off-air public-press check alike: the readout and the check read the auto-start
+         facts of the last upcoming list (the cache's `autoStartOff`; a press reads its own fresh
+         list). So once the operator unticks the one a refusal named, all of them move to the
+         broadcast the press goes ahead with.
+     - **A broadcast this app did not make starts first on the key** (*Use the soonest* only): one
+       with auto-start on, bound to the key, starting before the broadcast the press would reuse,
+       wake or make (now, or the press's start), and not more than 90 minutes past its start. The
+       target ranks it first, so the press **refuses** rather than air it under our press
+       **(exact)**: `Not going live: “{title}” (starts {start}), not made by this app, starts first
+       on this key and would air when OBS starts. Delete it on the Broadcasts page, or edit it
+       there and untick Start when the encoder starts, then press again.` (riding mode: in YouTube
+       Studio). Under *Refuse* such a broadcast is named in the ready answer, as before.
+     - **A public broadcast this press did not ask for** (either policy), on reuse, a fresh record
+       or a wake:
+       - the press sent a Privacy of its own that is not public, whatever its preset: **refused**
+         **(exact start)**: `Not going live: “{title}” is public and starts on its own when OBS
+         starts on this key, but this press asked for {privacy}.` (on a wake: `… is public and set
+         aside on this key, and this press would turn its auto-start back on, but the press asked
+         for {privacy}.`);
+       - the press names a preset other than the one it was prepared from and did not ask for
+         public: **refused** **(exact start)**: `Not going live: “{title}” is public and is the
+         broadcast on this key, but it was prepared from the preset “{preset}” (or: without a
+         preset), and this press is for the preset “{preset}”, which did not ask for public.` A
+         press that names no preset, or names the one it was prepared from, reuses it as before.
   4. **A recent unbound one** (made in the last 10 minutes, key not attached): **refused** rather
      than making a second link **(exact)**: `Not going live: “{title}”, made a few minutes ago, is
      not attached to the key. Pressing again would make a second one. Delete it on the Broadcasts
@@ -1493,7 +1513,10 @@ Shown only when the server answers the readout, so an older server shows nothing
   the target is that one too. Refuse: stop and ask you to choose. Anything public nobody chose is
   still refused." Under Use the soonest the target ranks the broadcasts on one key by start as well
   (4.6.1).
-- A store saved before these three loads with Public, 30 minutes and Use the soonest.
+- A store saved before these three loads with Public, 30 minutes and Use the soonest. A saved value
+  the store cannot read (a hand edit, a later build's backup) is repaired when it loads, to the
+  safer value, with a warning on the console: privacy Private, window 30 minutes, policy Refuse.
+  Every save is still validated strictly.
 - Note: "The category and the three choices above save when you leave them. The stream key asks
   first."
 - **[PR #70]** If defaults cannot be read at load, they read as "none" rather than failing.
@@ -1760,6 +1783,17 @@ The server detected that where a press would land is ambiguous or has moved.
   | Code | Title | Remedy (in the glossary) |
   |---|---|---|
   | SHARED_STREAM_KEY | "Two broadcasts share your stream key" | "Delete the one you are not starting, then refresh." |
+
+  Under *Use the soonest* the SHARED_STREAM_KEY message names the one that airs first, the
+  earliest with auto-start on not more than 90 minutes past its start, and where edits go
+  **(exact)**: `{n} upcoming broadcasts share one stream key. “{title}” ({hh:mm} UTC, {m} min past
+  its start) airs first when OBS starts; edits go to it. Delete it or untick its auto-start if it
+  is not tonight's.` (not yet started: `… ({hh:mm} UTC) airs first when OBS starts; edits go to it.
+  The others start on their own at later OBS starts: delete any you will not use.`). One more than
+  90 minutes past its start that still has auto-start on stays named after the target moves past
+  it: `“{title}” ({hh:mm} UTC, {m} min past its start) never aired and still starts on its own on
+  this key, so OBS may still air it before “{next}”. Delete it or untick its auto-start.
+  “{next}” (…) is next after it; edits go to it.` Under *Refuse* the plain words stay.
   | MULTIPLE_UPCOMING | "More than one broadcast is waiting" | "Delete the strays in YouTube Studio, then refresh." |
   | TARGET_DRIFT | "The broadcast being edited changed on its own" | "Close Studio's stream page so it stops creating broadcasts, then refresh." |
   | PINNED_TARGET_GONE | "The broadcast you pinned no longer exists" | "Pick the broadcast to edit again, or clear the pin to go back to automatic." |
@@ -2534,8 +2568,11 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
    the soonest: refused when any of them is public and not asked for, when the first by start is
    more than 90 minutes overdue, or when the press names another; the target ranks one key's
    broadcasts by start too, so the two agree. [T]
-160b. Refuses to reuse a public broadcast prepared from another preset for a press that did not ask
-   for public. [T]
+160b. Refuses to reuse or wake a public broadcast for a press that did not ask for public, when
+   it was prepared from another preset or the press set its own Privacy to private or unlisted. [T]
+160c. Under the soonest, refuses when a broadcast this app did not make starts first on the key
+   (auto-start on, not more than 90 minutes overdue), naming it. A set-aside broadcast ranks
+   behind its key's auto-start ones in the target, the readout and the public-press check. [T]
 161. Never starts OBS. Answers `go: {state, message, reused, broadcast, leftovers}` with ready,
    refused or failed, and logs each to Activity. [PR #76]
 

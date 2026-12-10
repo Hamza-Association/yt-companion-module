@@ -314,9 +314,14 @@ hours of its start (a lecture at 9:00 and a prayer at 10:00, say): what happens 
   - the button names another of them, by its *Start time* or by its preset;
   - one of them is more than 3 hours from its start (it may be another day's show).
 
+  - a broadcast this app did not make (a Studio leftover, say), with auto-start on, starts on the
+    key before the one this press would use and is not more than 90 minutes past its start: OBS
+    would air it first. Delete it or untick its auto-start.
+
   The dashboard's target follows the same rule: under Use the soonest, the broadcast a button like
   Set title changes, off air, is the first by start on the key (unless it is more than 90 minutes
-  overdue), the one this press goes ahead with and the one OBS airs.
+  overdue), the one this press goes ahead with and the one OBS airs. A broadcast whose auto-start
+  you turned off never counts as first, under either setting.
 - **Refuse**: the press refuses, naming each with its start time. Choose the one to air, and on
   the Broadcasts page untick *Start when the encoder starts* on the other. Its link stays the same,
   and a press within 3 hours of its start turns auto-start back on.
@@ -324,7 +329,8 @@ hours of its start (a lecture at 9:00 and a prayer at 10:00, say): what happens 
 Either way the public refusals above still apply first, and one far off is still set aside (outside
 riding mode). And under either, a press whose preset is not the one a **public** broadcast on the
 key was prepared from, and which did not choose public, is refused rather than air that broadcast
-for it (a test button finding only tonight's public show). It
+for it (a test button finding only tonight's public show). So is a press whose own **Privacy** is
+private or unlisted, whatever its preset, rather than reuse or wake a public broadcast. It
 **never starts OBS** itself.
 
 ### Going live from one key
@@ -373,7 +379,8 @@ those, one with a stream key bound beats an empty stub, then the default stream 
 closer start. Under **Two or more prepared broadcasts on one key → Use the soonest** (the default),
 the broadcasts attached to one key then go in start order, since OBS starting on the key airs the
 earliest (one more than 90 minutes past its start and never aired is left out of that); between
-keys nothing changes. A pin overrides all of this. An empty stub more than 90 minutes past its start, or a broadcast with no start time, comes
+keys nothing changes. Under either setting, a broadcast whose auto-start is off goes behind the
+ones on its key that start on their own: OBS starting never airs it. A pin overrides all of this. An empty stub more than 90 minutes past its start, or a broadcast with no start time, comes
 last. The press writes to the winner. That may not be the one you start, and from the deck
 the two presses look identical. The **Broadcasts page** on the dashboard shows the same evidence
 and is where the guess is settled: pin the right broadcast and `target_state` reads `pinned`.
