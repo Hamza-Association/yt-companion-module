@@ -128,7 +128,7 @@ beforeEach(async () => {
   store = new JsonStore(path.join(dir, "store.json"));
   await store.init();
   await store.update((s) => {
-    s.defaults = { defaultCategory: null, defaultStreamBoundId: "stream-default" };
+    s.defaults = { ...s.defaults, defaultCategory: null, defaultStreamBoundId: "stream-default" };
   });
 });
 

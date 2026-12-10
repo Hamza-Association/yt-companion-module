@@ -99,8 +99,13 @@ describe("decideGo", () => {
   });
 
   it("goes ahead past a public leftover when the press itself asked for public", () => {
-    const decision = decideGo({ ...base, askedPublic: true, upcoming: [studioPublic], records: [] });
+    // Under Refuse. Under Use the soonest it starts before the new one, so it refuses for that.
+    const decision = decideGo({ ...base, askedPublic: true, upcoming: [studioPublic], records: [], sharedKeyPolicy: "refuse" });
     expect(decision.kind).toBe("insert");
+    expect(decideGo({ ...base, askedPublic: true, upcoming: [studioPublic], records: [] })).toMatchObject({
+      kind: "refuse",
+      reason: "not-ours-first",
+    });
   });
 
   it("refuses to reuse ours when YouTube reports it public and nobody asked for that", () => {
@@ -132,9 +137,14 @@ describe("decideGo", () => {
       ...base,
       upcoming: [r1],
       records: [record(r1.id!, { retiredAt: LONG_RETIRED })],
+      sharedKeyPolicy: "refuse",
     });
-    // Still on the key and not on our books any more: it is a leftover, not ours to reuse.
+    // Still on the key and not on our books any more: it is a leftover, not ours to reuse. Under
+    // Use the soonest it starts before the new one would, so the press refuses, naming it.
     expect(decision).toMatchObject({ kind: "insert", leftovers: [{ id: r1.id }] });
+    expect(
+      decideGo({ ...base, upcoming: [r1], records: [record(r1.id!, { retiredAt: LONG_RETIRED })] }),
+    ).toMatchObject({ kind: "refuse", reason: "not-ours-first" });
   });
 
   it("refuses when a broadcast this app retired is still on the key, public, and nobody asked for public", () => {
@@ -177,7 +187,12 @@ describe("decideGo", () => {
     // Both are near enough to be tonight's, so neither can be set aside as another show's.
     const tonight = broadcast("ours-1", "Tonight");
     const late = { ...broadcast("ours-2", "Late show"), snippet: { title: "Late show", scheduledStartTime: "2026-12-06T21:30:00Z" } };
-    const decision = decideGo({ ...base, upcoming: [tonight, late], records: [record("ours-1"), record("ours-2")] });
+    const decision = decideGo({
+      ...base,
+      sharedKeyPolicy: "refuse",
+      upcoming: [tonight, late],
+      records: [record("ours-1"), record("ours-2")],
+    });
     expect(decision).toMatchObject({ kind: "refuse", reason: "contested" });
     if (decision.kind !== "refuse") throw new Error("unreachable");
     // Both named, each with when it starts, so the operator can tell one from the other.
@@ -194,6 +209,7 @@ describe("decideGo", () => {
     const at = (id: string, title: string, start: string) => ({ ...broadcast(id, title), snippet: { title, scheduledStartTime: start } });
     const decision = decideGo({
       ...base,
+      sharedKeyPolicy: "refuse",
       upcoming: [
         at("ours-1", "Tonight", "2026-12-06T19:05:00Z"),
         at("ours-2", "Late show", "2026-12-06T20:30:00Z"),
@@ -205,6 +221,313 @@ describe("decideGo", () => {
     expect(decision.message).toMatch(/YouTube may air any of them/);
     expect(decision.message).toMatch(/edit the others/);
     expect(decision.message).toContain("2026-12-06 21:45 UTC");
+  });
+
+  // The setting "Two or more prepared broadcasts on one key". The owner prepares a lecture at 9:00
+  // and a prayer at 10:00 on one key; starting OBS airs the 9:00 one (the owner's observation of YouTube).
+  describe("two or more of ours on the key, under Use the soonest (the default)", () => {
+    const at = (id: string, title: string, start: string, over: Parameters<typeof broadcast>[2] = {}) => ({
+      ...broadcast(id, title, over),
+      snippet: { title, scheduledStartTime: start },
+    });
+    const MORNING = Date.parse("2026-12-06T08:50:00Z");
+    const lecture = at("lecture", "Morning lecture", "2026-12-06T09:00:00Z");
+    const prayer = at("prayer", "Prayer", "2026-12-06T10:00:00Z");
+    const morning = { ...base, nowMs: MORNING, upcoming: [prayer, lecture], records: [record("lecture"), record("prayer")] };
+
+    it("goes with the soonest and names the other, with its start, in a warning", () => {
+      for (const decision of [decideGo(morning), decideGo({ ...morning, sharedKeyPolicy: "soonest" })]) {
+        expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "lecture" }, park: [] });
+        if (decision.kind !== "reuse") throw new Error("unreachable");
+        expect(decision.warning).toBe(
+          "It is the soonest of 2 broadcasts this app prepared on this key (Sun 6 Dec 09:00 UTC). “⁨Prayer⁩” (Sun 6 Dec 10:00 UTC) also waits on this key and will start on its own when OBS starts after this one ends.",
+        );
+      }
+    });
+
+    it("names every other one, in order, when there are three", () => {
+      const night = at("night", "Night prayer", "2026-12-06T11:30:00Z");
+      const decision = decideGo({ ...morning, upcoming: [night, prayer, lecture], records: [...morning.records, record("night")] });
+      if (decision.kind !== "reuse") throw new Error("expected a reuse");
+      expect(decision.broadcast.id).toBe("lecture");
+      expect(decision.warning).toContain("Also waiting on this key, in order: “⁨Prayer⁩” (Sun 6 Dec 10:00 UTC), “⁨Night prayer⁩” (Sun 6 Dec 11:30 UTC).");
+    });
+
+    it("refuses under Refuse, as before the setting", () => {
+      expect(decideGo({ ...morning, sharedKeyPolicy: "refuse" })).toMatchObject({ kind: "refuse", reason: "contested" });
+    });
+
+    it("still refuses a public leftover on the key that nothing asked for", () => {
+      const decision = decideGo({ ...morning, upcoming: [...morning.upcoming, studioPublic] });
+      expect(decision).toMatchObject({ kind: "refuse", reason: "public-leftover" });
+    });
+
+    it("still refuses when one of ours turned public without being asked", () => {
+      const flipped = at("prayer", "Prayer", "2026-12-06T10:00:00Z", { privacy: "public" });
+      const decision = decideGo({ ...morning, upcoming: [flipped, lecture] });
+      expect(decision).toMatchObject({ kind: "refuse", reason: "public-unasked" });
+    });
+
+    // Earliest start, whichever is closer: 40 minutes into a late lecture with the prayer 20 minutes
+    // off, the lecture is still the soonest by start, and the target ranks it first too
+    // (orderForAir under `soonest`; sharedKey.test.ts checks the two agree).
+    it("goes with the earliest start, even when a later one is closer to now", () => {
+      const decision = decideGo({ ...morning, nowMs: Date.parse("2026-12-06T09:40:00Z") });
+      expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "lecture" } });
+    });
+
+    // A 9:00 show prepared public and a 9:30 unlisted test on the same key. Going with the soonest
+    // would put the show's public broadcast on air for the test's press.
+    describe("refuses rather than air the wrong broadcast", () => {
+      const show = at("show", "Public show", "2026-12-06T09:00:00Z", { privacy: "public" });
+      const test = at("test", "Unlisted test", "2026-12-06T09:30:00Z");
+      const both = {
+        ...base,
+        nowMs: MORNING,
+        upcoming: [test, show],
+        records: [
+          record("show", { privacyStatus: "public", presetId: "show-preset" }),
+          record("test", { presetId: "test-preset" }),
+        ],
+      };
+
+      it("when the soonest is public and the press did not ask for public, naming both", () => {
+        const decision = decideGo(both);
+        expect(decision).toMatchObject({ kind: "refuse", reason: "contested" });
+        if (decision.kind !== "refuse") throw new Error("unreachable");
+        expect(decision.message).toContain("⁨Public show⁩");
+        expect(decision.message).toContain("⁨Unlisted test⁩");
+        expect(decision.message).toContain("2026-12-06 09:00 UTC");
+        expect(decision.message).toContain("2026-12-06 09:30 UTC");
+        expect(decision.message).toMatch(/is public, and this press did not ask for public/);
+        // Asked for public, the public show is what the press means to air.
+        expect(decideGo({ ...both, askedPublic: true, presetId: "show-preset" })).toMatchObject({
+          kind: "reuse",
+          broadcast: { id: "show" },
+        });
+      });
+
+      const unlistedShow = at("show", "Show", "2026-12-06T09:00:00Z");
+      const named = { ...both, upcoming: [test, unlistedShow], records: [record("show", { presetId: "show-preset" }), both.records[1]] };
+
+      it("when the press names a later one by its start, naming both", () => {
+        const decision = decideGo({ ...named, requestedStart: "2026-12-06T09:30:00.000Z" });
+        expect(decision).toMatchObject({ kind: "refuse", reason: "contested" });
+        if (decision.kind !== "refuse") throw new Error("unreachable");
+        expect(decision.message).toMatch(/^Not going live: this press is for “⁨Unlisted test⁩” \(starts 2026-12-06 09:30 UTC\), but “⁨Show⁩” \(starts 2026-12-06 09:00 UTC\)/);
+      });
+
+      it("when the press names a later one by its preset", () => {
+        expect(decideGo({ ...named, presetId: "test-preset" })).toMatchObject({ kind: "refuse", reason: "contested" });
+      });
+
+      it("but goes ahead when the press names the soonest, or nothing of theirs", () => {
+        expect(decideGo({ ...named, presetId: "show-preset" })).toMatchObject({ kind: "reuse", broadcast: { id: "show" } });
+        expect(decideGo({ ...named, requestedStart: "2026-12-06T09:00:00Z" })).toMatchObject({ kind: "reuse", broadcast: { id: "show" } });
+        expect(decideGo({ ...named, presetId: "another" })).toMatchObject({ kind: "reuse", broadcast: { id: "show" } });
+      });
+    });
+
+    it("refuses when the soonest is more than 3 hours past its start: it may be another day's show", () => {
+      const decision = decideGo({ ...morning, nowMs: Date.parse("2026-12-06T12:30:00Z") });
+      expect(decision).toMatchObject({ kind: "refuse", reason: "contested" });
+    });
+
+    // The reviewer's P1: the soonest unlisted, a later one of ours prepared public, a press that
+    // names nothing and did not ask for public. Going ahead airs the lecture only if YouTube goes by
+    // the start; if it does not, the public prayer airs now. So any public one refuses, not only
+    // the soonest.
+    it("refuses when any of them is public and the press did not ask for public (P1)", () => {
+      const publicPrayer = at("prayer", "Prayer", "2026-12-06T10:00:00Z", { privacy: "public" });
+      const p1 = {
+        ...morning,
+        nowMs: Date.parse("2026-12-06T08:55:00Z"),
+        upcoming: [lecture, publicPrayer],
+        records: [record("lecture"), record("prayer", { privacyStatus: "public" })],
+      };
+      const decision = decideGo(p1);
+      expect(decision).toMatchObject({ kind: "refuse", reason: "contested" });
+      if (decision.kind !== "refuse") throw new Error("unreachable");
+      expect(decision.message).toContain("“⁨Prayer⁩” (starts 2026-12-06 10:00 UTC) is public, and this press did not ask for public");
+      expect(decision.message).toContain("“⁨Morning lecture⁩” (starts 2026-12-06 09:00 UTC)");
+      expect(decideGo({ ...p1, sharedKeyPolicy: "refuse" })).toMatchObject({ kind: "refuse", reason: "contested" });
+      // Asked for public, it goes ahead with the soonest, as the setting says.
+      expect(decideGo({ ...p1, askedPublic: true })).toMatchObject({ kind: "reuse", broadcast: { id: "lecture" } });
+    });
+
+    // The reviewer's P7: an unlisted test at 19:35 named by its preset and the public show at 20:00.
+    // The test is the soonest, but the public show waits on the same key.
+    it("refuses a test press beside a public show on the key, even when the test is the soonest (P7)", () => {
+      const test = at("test", "Test", "2026-12-06T19:35:00Z");
+      const show = at("show", "Show", "2026-12-06T20:00:00Z", { privacy: "public" });
+      const decision = decideGo({
+        ...base,
+        nowMs: Date.parse("2026-12-06T19:30:00Z"),
+        upcoming: [test, show],
+        records: [record("test", { presetId: "test" }), record("show", { privacyStatus: "public", presetId: "show" })],
+        presetId: "test",
+      });
+      expect(decision).toMatchObject({ kind: "refuse", reason: "contested" });
+      if (decision.kind !== "refuse") throw new Error("unreachable");
+      expect(decision.message).toContain("“⁨Show⁩” (starts 2026-12-06 20:00 UTC) is public");
+    });
+
+    // The reviewer's P8: a 07:00 that never aired and the 10:00 prayer on one key, a press at 09:55.
+    // The 07:00 is more than 90 minutes past its start, so the target has dropped it for the prayer
+    // (orderForAir), yet it may still be what YouTube airs. Whatever the press names, it refuses,
+    // naming the stale one.
+    it("refuses while one more than 90 minutes past its start is still on the key, naming it (P8)", () => {
+      const stale = at("morning0700", "Morning 07:00", "2026-12-06T07:00:00Z");
+      const prayer1000 = at("prayer1000", "Prayer 10:00", "2026-12-06T10:00:00Z");
+      const p8 = {
+        ...base,
+        nowMs: Date.parse("2026-12-06T09:55:00Z"),
+        upcoming: [stale, prayer1000],
+        records: [record("morning0700", { presetId: "morning" }), record("prayer1000", { presetId: "prayer" })],
+      };
+      for (const presetId of [null, "generic", "prayer"]) {
+        const decision = decideGo({ ...p8, presetId });
+        expect(decision, String(presetId)).toMatchObject({ kind: "refuse", reason: "contested" });
+        if (decision.kind !== "refuse") throw new Error("unreachable");
+        expect(decision.message).toBe(
+          "Not going live: “⁨Morning 07:00⁩” (starts 2026-12-06 07:00 UTC) is more than 90 minutes past its start and never went live, but it is still attached to the same key and starts on its own when OBS does. It starts sooner than the rest, so starting OBS could air it instead. On the Broadcasts page, delete it, or edit it and untick Start when the encoder starts. Then press again.",
+        );
+      }
+      // Exactly 90 minutes past is not yet stale: it is still the soonest, and the press goes with it.
+      expect(decideGo({ ...p8, nowMs: Date.parse("2026-12-06T08:30:00Z") })).toMatchObject({
+        kind: "reuse",
+        broadcast: { id: "morning0700" },
+      });
+      // Under Refuse it refuses as it always did.
+      expect(decideGo({ ...p8, sharedKeyPolicy: "refuse" })).toMatchObject({ kind: "refuse", reason: "contested" });
+      // Alone on the key it is not contested: a show that late is reused, as before (farOff decides).
+      expect(decideGo({ ...p8, upcoming: [stale], records: [p8.records[0]] })).toMatchObject({
+        kind: "reuse",
+        broadcast: { id: "morning0700" },
+      });
+    });
+
+    // The #110 second review: going ahead on the soonest while it is late says so.
+    it("says the soonest is past its start in the warning when it is", () => {
+      const decision = decideGo({ ...morning, nowMs: Date.parse("2026-12-06T09:40:00Z") });
+      if (decision.kind !== "reuse") throw new Error("expected a reuse");
+      expect(decision.warning).toMatch(/^It is the soonest of 2 broadcasts this app prepared on this key \(Sun 6 Dec 09:00 UTC, 40 min past its start\)\. /);
+    });
+
+    // The reviewer's P4: riding mode keeps everything in play; two near their start go with the
+    // soonest as outside it.
+    it("goes with the soonest of two near their start in riding mode too (P4)", () => {
+      const decision = decideGo({ ...morning, nowMs: Date.parse("2026-12-06T08:55:00Z"), riding: true });
+      expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "lecture" }, park: [] });
+    });
+  });
+
+  // The #110 second review's probe2 D: a press that sets its own Privacy to private or unlisted,
+  // with no preset, reused or woke tonight's public show and would have aired the test publicly.
+  describe("a press that asked for private or unlisted never reuses or wakes a public broadcast", () => {
+    const EVENING = Date.parse("2026-12-06T19:40:00Z");
+    const at = (autoStart: boolean) => ({
+      ...broadcast("showPublic", "Tonight's show", { privacy: "public", autoStart }),
+      snippet: { title: "Tonight's show", scheduledStartTime: "2026-12-06T20:00:00Z" },
+    });
+    const showRecord = record("showPublic", { privacyStatus: "public", presetId: "showPreset", scheduledStartTime: "2026-12-06T20:00:00Z" });
+    const press = { ...base, nowMs: EVENING, records: [showRecord], presetId: null };
+
+    it.each(["private", "unlisted"])("refuses to reuse it when the press asked for %s, naming it", (asked) => {
+      const decision = decideGo({ ...press, upcoming: [at(true)], requestedPrivacy: asked });
+      expect(decision).toEqual({
+        kind: "refuse",
+        reason: "public-asked-otherwise",
+        message: `Not going live: “⁨Tonight's show⁩” is public and starts on its own when OBS starts on this key, but this press asked for ${asked}. Starting OBS would air it publicly. Choose public on the button if it is what should air. If this press is for another show, choose that show's preset on the button, and on the Broadcasts page edit “⁨Tonight's show⁩” and untick Start when the encoder starts (its link stays the same). Then press again.`,
+      });
+    });
+
+    it("refuses to wake it when set aside", () => {
+      const decision = decideGo({ ...press, upcoming: [at(false)], requestedPrivacy: "private" });
+      expect(decision).toMatchObject({ kind: "refuse", reason: "public-asked-otherwise" });
+      if (decision.kind !== "refuse") throw new Error("unreachable");
+      expect(decision.message).toMatch(/^Not going live: “⁨Tonight's show⁩” is public and set aside on this key, and this press would turn its auto-start back on, but the press asked for private\./);
+    });
+
+    it("refuses a fresh record the list does not show yet", () => {
+      const fresh = { ...showRecord, createdAt: "2026-12-06T19:38:00Z" };
+      expect(decideGo({ ...press, upcoming: [], records: [fresh], requestedPrivacy: "unlisted" })).toMatchObject({
+        kind: "refuse",
+        reason: "public-asked-otherwise",
+      });
+    });
+
+    it("refuses whatever the preset, its own included", () => {
+      expect(decideGo({ ...press, upcoming: [at(true)], requestedPrivacy: "private", presetId: "showPreset" })).toMatchObject({
+        kind: "refuse",
+        reason: "public-asked-otherwise",
+      });
+    });
+
+    it("goes ahead when the press asked for public, or left Privacy blank", () => {
+      expect(decideGo({ ...press, upcoming: [at(true)], requestedPrivacy: "public", askedPublic: true })).toMatchObject({ kind: "reuse" });
+      expect(decideGo({ ...press, upcoming: [at(true)], requestedPrivacy: null })).toMatchObject({ kind: "reuse" });
+      expect(decideGo({ ...press, upcoming: [at(false)] })).toMatchObject({ kind: "wake" });
+    });
+  });
+
+  // The reviewer's P6, from before the setting: a press for one preset finding only the public
+  // broadcast another preset prepared on the key reused it, and a test would air publicly under
+  // the show's link.
+  describe("a public broadcast prepared from another preset is not reused for this press (P6)", () => {
+    const EVENING = Date.parse("2026-12-06T19:30:00Z");
+    const show = { ...broadcast("showPublic", "Tonight's show", { privacy: "public" }), snippet: { title: "Tonight's show", scheduledStartTime: "2026-12-06T20:00:00Z" } };
+    const p6 = {
+      ...base,
+      nowMs: EVENING,
+      upcoming: [show],
+      records: [record("showPublic", { privacyStatus: "public", presetId: "show", scheduledStartTime: "2026-12-06T20:00:00Z" })],
+      presets: [
+        { id: "show", title: "Friday show" },
+        { id: "test", title: "Encoder test" },
+      ],
+    };
+
+    it("refuses, naming the broadcast and both presets", () => {
+      const decision = decideGo({ ...p6, presetId: "test" });
+      expect(decision).toEqual({
+        kind: "refuse",
+        reason: "public-other-preset",
+        message:
+          "Not going live: “⁨Tonight's show⁩” is public and is the broadcast on this key, but it was prepared from the preset “⁨Friday show⁩”, and this press is for the preset “⁨Encoder test⁩”, which did not ask for public. Starting OBS would air it publicly. Choose public on the button if that is what should air. If not, on the Broadcasts page edit it and untick Start when the encoder starts (its link stays the same), then press again.",
+      });
+    });
+
+    it("says so when it was prepared without a preset, under either policy", () => {
+      const unnamed = { ...p6, records: [{ ...p6.records[0], presetId: null }], presetId: "test" };
+      for (const sharedKeyPolicy of ["soonest", "refuse"] as const) {
+        const decision = decideGo({ ...unnamed, sharedKeyPolicy });
+        expect(decision).toMatchObject({ kind: "refuse", reason: "public-other-preset" });
+        if (decision.kind !== "refuse") throw new Error("unreachable");
+        expect(decision.message).toContain("it was prepared without a preset");
+      }
+    });
+
+    it("refuses a fresh record the list does not show yet the same way", () => {
+      const fresh = { ...p6.records[0], createdAt: "2026-12-06T19:28:00Z" };
+      expect(decideGo({ ...p6, upcoming: [], records: [fresh], presetId: "test" })).toMatchObject({
+        kind: "refuse",
+        reason: "public-other-preset",
+      });
+    });
+
+    it("still reuses it for its own preset, for a press that names none, or one that asked for public", () => {
+      for (const over of [{ presetId: "show" }, { presetId: null }, { presetId: "test", askedPublic: true }]) {
+        expect(decideGo({ ...p6, ...over }), JSON.stringify(over)).toMatchObject({ kind: "reuse", broadcast: { id: "showPublic" } });
+      }
+    });
+
+    it("still reuses an unlisted one for another preset, as before", () => {
+      const unlisted = { ...show, status: { ...show.status, privacyStatus: "unlisted" } };
+      expect(
+        decideGo({ ...p6, upcoming: [unlisted], records: [{ ...p6.records[0], privacyStatus: "unlisted" }], presetId: "test" }),
+      ).toMatchObject({ kind: "reuse", broadcast: { id: "showPublic" } });
+    });
   });
 
   describe("a broadcast parked with auto-start off, as the contested refusal advises", () => {
@@ -278,8 +601,8 @@ describe("decideGo", () => {
           upcoming,
           records: upcoming.map((b) => record(b.id!)),
         });
-      // 25 minutes overdue against 5 minutes ahead: the closer, 5 minutes ahead (20 minutes apart is
-      // outside the 15-minute cluster, so neither key nor readiness decides).
+      // 25 minutes overdue against 5 minutes ahead: the closer, 5 minutes ahead (both on the one key
+      // and bound, so neither key nor readiness decides, whatever the tie window).
       expect(pick([early, sundayParked])).toMatchObject({ kind: "wake", broadcast: { id: "sun" } });
       // 10 minutes late against 95 minutes ahead: the show running late.
       expect(pick([later, late])).toMatchObject({ kind: "wake", broadcast: { id: "late" } });
@@ -347,10 +670,11 @@ describe("decideGo", () => {
       expect(decision).toMatchObject({ kind: "wake", broadcast: { id: "fri" }, park: parkSunday });
     });
 
-    it("still refuses two of ours inside the window, and sets nothing aside", () => {
+    it("still refuses two of ours inside the window under Refuse, and sets nothing aside", () => {
       const early = at("early", "Early", "2026-12-11T18:30:00Z");
       const decision = decideGo({
         ...friBase,
+        sharedKeyPolicy: "refuse",
         upcoming: [sunday, friday, early],
         records: [record("sun"), record("fri"), record("early")],
       });
@@ -360,6 +684,21 @@ describe("decideGo", () => {
       expect(decision.message).toContain("⁨Friday night⁩");
       expect(decision.message).toContain("⁨Early⁩");
       expect(decision.message).not.toContain("Sunday");
+    });
+
+    it("under Use the soonest, still sets Sunday's aside and goes with the soonest of the two left", () => {
+      const early = at("early", "Early", "2026-12-11T18:30:00Z");
+      const decision = decideGo({
+        ...friBase,
+        sharedKeyPolicy: "soonest",
+        upcoming: [sunday, friday, early],
+        records: [record("sun"), record("fri"), record("early")],
+      });
+      expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "early" }, park: parkSunday });
+      if (decision.kind !== "reuse") throw new Error("unreachable");
+      // Friday's is named as waiting; Sunday's, set aside, is not.
+      expect(decision.warning).toContain("⁨Friday night⁩");
+      expect(decision.warning).not.toContain("Sunday");
     });
 
     it("leaves a Studio-made broadcast alone, however far off: it is a leftover, not ours", () => {
@@ -401,6 +740,11 @@ describe("decideGo", () => {
       });
       expect(
         decideGo({ ...riding, upcoming: [sunday, friday], records: [record("sun"), record("fri")] }),
+      ).toMatchObject({ kind: "refuse", reason: "contested" });
+      // Under Use the soonest too: Sunday's is days off and cannot be set aside here, so going ahead
+      // would leave it to start on its own at the next OBS start, which may not be Sunday.
+      expect(
+        decideGo({ ...riding, sharedKeyPolicy: "soonest", upcoming: [sunday, friday], records: [record("sun"), record("fri")] }),
       ).toMatchObject({ kind: "refuse", reason: "contested" });
     });
 

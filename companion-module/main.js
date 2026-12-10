@@ -1155,7 +1155,7 @@ class YtMiddlewareInstance extends InstanceBase {
 						label: 'Privacy',
 						default: '',
 						choices: [
-							{ id: '', label: '\u2014 inherit preset \u2014' },
+							{ id: '', label: '\u2014 the preset\u2019s, else Settings (Privacy for new broadcasts) \u2014' },
 							{ id: 'public', label: 'public' },
 							{ id: 'unlisted', label: 'unlisted' },
 							{ id: 'private', label: 'private' },
@@ -1198,7 +1198,7 @@ class YtMiddlewareInstance extends InstanceBase {
 					{
 						type: 'dropdown',
 						id: 'presetId',
-						label: 'Preset (used only when nothing is prepared yet)',
+						label: 'Preset (makes one if none is prepared, and tells which prepared broadcast is this show’s)',
 						default: '',
 						choices: [{ id: '', label: '— none (reuse only) —' }, ...presetChoices(this.presets)],
 					},
@@ -1215,7 +1215,7 @@ class YtMiddlewareInstance extends InstanceBase {
 						label: 'Privacy if one is made',
 						default: '',
 						choices: [
-							{ id: '', label: '— inherit preset —' },
+							{ id: '', label: '— the preset’s, else Settings (Privacy for new broadcasts) —' },
 							{ id: 'public', label: 'public' },
 							{ id: 'unlisted', label: 'unlisted' },
 							{ id: 'private', label: 'private' },

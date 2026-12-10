@@ -428,8 +428,29 @@
                     app's own old leftovers), and a press that reuses or wakes one fails. If
                     setting aside fails after tonight's was made, the answer is
                     <code>failed</code>, tonight's is kept with its auto-start off, and
-                    nothing airs until you fix it and press again. It never starts OBS
-                    itself.
+                    nothing airs until you fix it and press again.
+                    <strong>Two or more broadcasts this app prepared on the key</strong>
+                    (a lecture at 9:00 and a prayer at 10:00, say), each within 3 hours
+                    of its start: by default the press goes ahead with the one that
+                    starts first, and <code>$(ytmeta:go_message)</code> names the others,
+                    since each starts on its own at a later OBS start. Set
+                    <em>Two or more prepared broadcasts on one key</em> to
+                    <em>Refuse</em> in the dashboard's Settings to be asked to choose
+                    instead. Even under <em>Use the soonest</em> it refuses, naming them,
+                    when any of them is public and the button did not choose public, when
+                    the first by start is more than 90 minutes past it and never aired
+                    (delete it, or untick its auto-start), or when the button names a later
+                    one by its start time or its preset: going ahead could air the wrong
+                    broadcast. Under <em>Use the soonest</em> the dashboard's target is the
+                    first by start on the key too, so an edit lands on the broadcast that
+                    airs. It also refuses when a broadcast this app did not make starts first
+                    on the key (delete it, or untick its auto-start); one whose auto-start you
+                    turned off never counts as first. A public broadcast nobody chose always
+                    refuses the press, and so does a public one prepared from another preset
+                    than the button's, or any public one when the button's own Privacy is
+                    private or unlisted. <code>Privacy</code> left blank takes the preset's, else
+                    <em>Privacy for new broadcasts</em> in Settings; a public that comes
+                    only from that setting still refuses. It never starts OBS itself.
                   </td>
                 </tr>
                 <tr>
@@ -463,7 +484,13 @@
           <h3 id="public-off-air">Off air, public needs a chosen broadcast</h3>
           <p>
             Off air, a key lands on the app's guess among the upcoming
-            broadcasts. So a key that would make a broadcast public (a public
+            broadcasts: the start closest to now, where broadcasts within the
+            <em>same-slot window</em> of it (30 minutes unless changed in
+            Settings) count as one slot, and in it the one attached to a stream
+            key wins, then the one on the default key. Under <em>Use the soonest</em>
+            (Settings), the broadcasts on one key then go in start order, as OBS
+            starting on it airs the earliest; one with auto-start off goes behind
+            them, since OBS never airs it. A pin overrides this. So a key that would make a broadcast public (a public
             preset, <em>Privacy: set</em> public, the toggle from private, an
             <em>Update</em> that sets public, or an Undo that puts public back)
             only works off air on a broadcast you chose: the one pinned on the

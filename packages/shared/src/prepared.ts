@@ -12,7 +12,7 @@
  * the channel; the sweep (issue 064) is what reconciles the record with reality.
  */
 import type { PreparedBroadcast } from "./schema.js";
-import { isAutoStartMint, orderForAir } from "./airOrder.js";
+import { isAutoStartMint, orderForAir, type SharedKeyPolicy } from "./airOrder.js";
 import { PREPARED_GLOSSARY, type PreparedState, type PreparedTerm } from "./glossary.js";
 
 /**
@@ -53,7 +53,7 @@ export interface PreparedReadout extends PreparedTerm {
  *
  * "Next" is the broadcast going to air, in the target's own order (airOrder.ts), so the readout and
  * the next Companion press name the same one. Being bound decides only between starts about as close
- * to now (within airOrder's 15-minute cluster):
+ * to now (within the tie window in Settings, airOrder's cluster):
  * the unbound broadcast an hour from now is the one that will fail, and reporting the tidy one
  * behind it would hide exactly the fault this readout exists to show.
  */
@@ -65,8 +65,18 @@ export function summarizePrepared(
    * this key is the one the encoder feeds. Null or absent skips that preference.
    */
   defaultStreamId?: string | null,
+  /** The tie window in Settings, in ms (`tieWindowMs`), as the target ranks with it. */
+  tieWindow?: number,
+  /** The shared-key policy in Settings (`sharedKeyPolicyOf`), as the target ranks with it. */
+  policy?: SharedKeyPolicy,
+  /**
+   * The ids YouTube last reported with auto-start off (the cache's `autoStartOff`), as the target
+   * reads them: a set-aside record ranks behind the ones that start with OBS. Absent: none.
+   */
+  autoStartOff?: Iterable<string> | null,
 ): PreparedReadout {
   const standing = (records ?? []).filter((r) => isStanding(r, nowMs));
+  const off = new Set(autoStartOff ?? []);
   const next = orderForAir(
     standing,
     (r) => {
@@ -74,10 +84,19 @@ export function summarizePrepared(
       const createdMs = Date.parse(r.createdAt);
       // The target's own mint test, from the record's creation time: a broadcast prepared moments
       // before its start is the one YouTube is about to air, here as in pickUpcoming.
-      return { startMs, createdMs, key: r.streamId, bound: r.streamId !== null, mint: isAutoStartMint(startMs, createdMs, nowMs) };
+      return {
+        startMs,
+        createdMs,
+        key: r.streamId,
+        bound: r.streamId !== null,
+        mint: isAutoStartMint(startMs, createdMs, nowMs),
+        autoStart: off.has(r.id) ? false : undefined,
+      };
     },
     nowMs,
     defaultStreamId ?? null,
+    tieWindow,
+    policy,
   )[0];
   if (!next) return { state: "none", ...PREPARED_GLOSSARY.none, ...empty() };
   // Against the key the press asked for, not the default key: a broadcast made for the Vertical

@@ -25,6 +25,7 @@ function armed(agoMs: number, isLive = false): CacheState {
     ingestion: null,
     air: null,
     lastTargetId: "old-broadcast",
+    autoStartOff: [],
   };
 }
 

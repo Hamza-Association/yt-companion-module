@@ -10,7 +10,7 @@
  *
  * The dashboard names its broadcast on every press (`expectTargetId`), so this never applies to it.
  */
-import { AUTO_START_MINT_MS, summarizePrepared } from "@app/shared";
+import { AUTO_START_MINT_MS, sharedKeyPolicyOf, summarizePrepared, tieWindowMs } from "@app/shared";
 import type { PreparedBroadcast, TargetPin } from "../storage/schema.js";
 import type { BroadcastResource, MetadataPayload } from "./resolve.js";
 import { AppError } from "./errors.js";
@@ -46,13 +46,29 @@ export function namedBy(
   state: {
     targetPin: TargetPin | null;
     preparedBroadcasts: PreparedBroadcast[];
-    defaults?: { defaultStreamBoundId: string | null } | null;
+    defaults?: { defaultStreamBoundId: string | null; tieWindowMinutes?: number; sharedKeyPolicy?: string } | null;
+    /**
+     * The ids YouTube reports with auto-start off, as the target was ranked with them: the press's
+     * own fresh list, else the cache's `autoStartOff`. Without them a set-aside broadcast could
+     * stay the readout's while the target moved on, and count as "prepared" for a public press.
+     */
+    autoStartOff?: Iterable<string> | null;
   },
   nowMs: number,
 ): TargetNaming {
   if (target.isLive) return "on-air";
   if (state.targetPin?.id === target.id) return "pinned";
-  const readout = summarizePrepared(state.preparedBroadcasts, nowMs, state.defaults?.defaultStreamBoundId ?? null);
+  // Ranked with the default key, the tie window and the shared-key policy as the target and the
+  // Prepared readout rank. Under `soonest` a lecture 20 minutes late is the readout's broadcast
+  // ahead of a prayer due in 10 on its key, and past its start, so it still takes a pin.
+  const readout = summarizePrepared(
+    state.preparedBroadcasts,
+    nowMs,
+    state.defaults?.defaultStreamBoundId ?? null,
+    tieWindowMs(state.defaults),
+    sharedKeyPolicyOf(state.defaults),
+    state.autoStartOff,
+  );
   const start = target.scheduledStartTime !== undefined ? target.scheduledStartTime : readout.scheduledStartTime;
   if (readout.id === target.id && !pastStart(start, nowMs)) return "prepared";
   return "inferred";

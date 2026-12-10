@@ -276,8 +276,9 @@
             <p>
               <strong>Prepare a broadcast</strong> starts from a preset, or from a title you type.
               Set when it starts (on your own clock), its privacy, category and ingestion key.
-              Privacy is public unless you or the preset choose otherwise, and public asks first. A
-              privacy you choose stays when you pick or clear a preset.
+              Privacy starts on <em>Privacy for new broadcasts</em> in Settings (public unless
+              changed) unless you or the preset choose otherwise, and the hint under it says so.
+              Public asks first. A privacy you choose stays when you pick or clear a preset.
               <strong>Create broadcast</strong> makes it on YouTube (2 quota units), bound to the key
               OBS already holds: it starts when OBS starts and ends when OBS stops. Its link works
               the moment it exists.
@@ -348,7 +349,15 @@
               </li>
               <li>
                 <strong>App defaults</strong>: the category and stream binding a preset or ad-hoc
-                update uses when it leaves them blank.
+                update uses when it leaves them blank; <em>Privacy for new broadcasts</em>, where a
+                broadcast made without a preset starts (it never changes one that exists);
+                <em>Same-slot window</em> (15 to 60 minutes, 30 by default): broadcasts this close
+                together count as the same slot, and the one attached to a stream key wins, then
+                the one on the default key (a pin overrides it); and <em>Two or more prepared
+                broadcasts on one key</em>: whether Companion's Prepare and go uses the soonest
+                (default) or refuses. Under the soonest, the target is the first by start among
+                the broadcasts on one key too (one more than 90 minutes overdue aside), since
+                that is the one OBS starting airs.
               </li>
               <li>
                 <strong>State webhook</strong>: an address the app POSTs every state change to.

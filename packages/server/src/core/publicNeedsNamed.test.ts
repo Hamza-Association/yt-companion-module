@@ -9,6 +9,7 @@ import { StateCache } from "./stateCache.js";
 import { Logger } from "./logger.js";
 import type { PreparedBroadcast, Preset } from "../storage/schema.js";
 import { makesPublic, namedBy, PUBLIC_NEEDS_NAMED_TARGET_MESSAGE } from "./publicNeedsNamed.js";
+import { TIE_WINDOW_MINUTES } from "@app/shared";
 
 const HOUR = 3_600_000;
 
@@ -112,6 +113,43 @@ describe("namedBy", () => {
       for (let t = at(18, 5); t <= at(19, 30); t += 5 * 60_000) {
         expect(namedBy({ id: "test", isLive: false }, state, t), new Date(t).toISOString()).toBe("inferred");
       }
+    });
+
+    // The tie window in Settings changes which broadcast the readout names, never this: past its
+    // start, a prepared broadcast is not named, however wide the slot.
+    it.each(TIE_WINDOW_MINUTES.map((m) => [m]))("still needs a pin once overdue with a %i-minute window", (m) => {
+      const withWindow = { ...state, defaults: { defaultStreamBoundId: "stream-main", tieWindowMinutes: m } };
+      for (let t = at(18, 5); t <= at(19, 30); t += 5 * 60_000) {
+        expect(namedBy({ id: "test", isLive: false }, withWindow, t), new Date(t).toISOString()).toBe("inferred");
+      }
+    });
+  });
+
+  // The public-press check reads the readout ranked as the target is: with the default key and the
+  // tie window from Settings. Vertical (19:20, another key) is 40 minutes closer than main (20:00, on
+  // the default key) at 17:00: a separate slot at 30 minutes, the same slot at 45.
+  describe("ranks with the tie window in Settings", () => {
+    const at = (hh: number, mm = 0) => Date.parse("2026-12-09T00:00:00.000Z") + hh * HOUR + mm * 60_000;
+    const preparedBroadcasts = [
+      record({ id: "main", streamId: "stream-main", scheduledStartTime: new Date(at(20)).toISOString() }),
+      record({ id: "vertical", streamId: "stream-vertical", scheduledStartTime: new Date(at(19, 20)).toISOString() }),
+    ];
+    const state = (tieWindowMinutes?: number) => ({
+      ...none,
+      preparedBroadcasts,
+      defaults: { defaultStreamBoundId: "stream-main", tieWindowMinutes },
+    });
+
+    it("names the closer one at 30 minutes, and by default", () => {
+      for (const s of [state(30), state(undefined)]) {
+        expect(namedBy({ id: "vertical", isLive: false }, s, at(17))).toBe("prepared");
+        expect(namedBy({ id: "main", isLive: false }, s, at(17))).toBe("inferred");
+      }
+    });
+
+    it("names the one on the default key at 45 minutes", () => {
+      expect(namedBy({ id: "main", isLive: false }, state(45), at(17))).toBe("prepared");
+      expect(namedBy({ id: "vertical", isLive: false }, state(45), at(17))).toBe("inferred");
     });
   });
 });
