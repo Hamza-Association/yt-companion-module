@@ -28,7 +28,12 @@
  * - **A parked broadcast is woken near its start**: ours, on the key, auto-start off (how the
  *   contested refusal tells the operator to keep the other one's link). A press within
  *   `WAKE_WINDOW_MS` of its start turns auto-start back on and uses it, rather than make a new
- *   one and leave its link dead.
+ *   one and leave its link dead. A press that names one by its start wakes only that one.
+ * - **A press that names one of ours never goes ahead on another**: by its start (to the minute)
+ *   or its preset. When the one it names is set aside (auto-start off, or far off and about to be)
+ *   and another of ours on the key has auto-start on, going ahead would air the other one, so it
+ *   refuses, naming both (`named-set-aside`). With nothing else of ours on, the named one is woken
+ *   as above. Under either policy, in riding mode too, and for a fresh record the list lags on.
  * - **Otherwise insert** one from the preset (the route does that; this only says so).
  * - **Never public by accident.** If what could air is public and nothing asked for public, the
  *   answer is a refusal, and OBS is not started. Test 4's round 2 is the case: opening Studio
@@ -142,6 +147,7 @@ export type GoDecision =
         | "public-asked-otherwise"
         | "not-ours-first"
         | "contested"
+        | "named-set-aside"
         | "unbound-recent";
       message: string;
     };
@@ -251,12 +257,58 @@ export function decideGo(input: GoInput): GoDecision {
     if (verdict.kind === "refuse") return { kind: "refuse", reason: "contested", message: verdict.message };
     warning = verdict.warning;
   }
+  // Every one of ours on the key, auto-start on or off, soonest first: what a press can name.
+  const oursOnKey = input.upcoming
+    .filter((b) => onKey(b) && standing.has(b.id ?? ""))
+    .sort((a, b) => startKey(a).localeCompare(startKey(b)));
+  const fromPreset = (id: string) => input.presetId != null && standing.get(id)?.presetId === input.presetId;
+  // The broadcast of ours on the key this press names, when that is not `target`, the one it would
+  // go ahead on: by its start (to the minute, as the set-aside matches it), else by its preset, the
+  // way `judgeContest` reads what a press names. Null when the press names `target`, or nothing.
+  // Any of them other than `target` is set aside (auto-start off) or about to be (far off): one
+  // with auto-start on near its start would have been `target`, or in a contest that already
+  // refused a press naming it.
+  const namedInstead = (target: { id: string; start: string | null }) => {
+    if (asked !== null && minuteOf(target.start) === asked) return null;
+    const others = oursOnKey.filter((b) => b.id !== target.id);
+    const byStart = others.find(thisShow);
+    if (byStart) return byStart;
+    if (input.presetId == null || fromPreset(target.id)) return null;
+    return others.find((b) => fromPreset(b.id!)) ?? null;
+  };
+  // Going ahead on `target` would air it, not the one the press names, so it refuses, naming both.
+  // Once the operator unticks `target`, the press wakes the one it names (near its start), or,
+  // for a show still far off, makes its own as any early press does.
+  const pressedForOther = (target: { id: string; title: string; start: string | null }) => {
+    const named = namedInstead(target);
+    if (!named) return null;
+    const label = (title: string, start: string | null) => `“${isolate(title)}” (${startsAt({ snippet: { scheduledStartTime: start } })})`;
+    const namedLabel = label(named.snippet?.title ?? named.id!, named.snippet?.scheduledStartTime ?? null);
+    const title = `“${isolate(target.title)}”`;
+    const where = autoStart(named)
+      ? `which starts more than ${WAKE_WINDOW_MS / 3_600_000} hours from now`
+      : "which is set aside on this key with its auto-start off";
+    const untick = input.riding
+      ? `in YouTube Studio under Content (Live tab), untick auto-start on ${title}, then press again`
+      : `on the Broadcasts page, edit ${title} and untick Start when the encoder starts (its link stays the same, and a press within ${WAKE_WINDOW_MS / 3_600_000} hours of its start turns it back on), then press again`;
+    return {
+      kind: "refuse" as const,
+      reason: "named-set-aside" as const,
+      message: `Not going live: this press is for ${namedLabel}, ${where}, but ${label(target.title, target.start)} is attached to the same key with its auto-start on, so starting OBS would air ${title} instead. If this press is for “${isolate(named.snippet?.title ?? named.id!)}”: ${untick}. If ${title} is what should air, press for it instead: its start time or its preset.`,
+    };
+  };
+
   const candidate = listed[0];
   if (candidate) {
     const record = standing.get(candidate.id!)!;
     const other =
       publicNotForThisPress(candidate.status?.privacyStatus ?? null, candidate.snippet?.title ?? candidate.id!, record, input, "reuse") ??
-      notOursFirst(Date.parse(candidate.snippet?.scheduledStartTime ?? ""));
+      notOursFirst(Date.parse(candidate.snippet?.scheduledStartTime ?? "")) ??
+      pressedForOther({
+        id: candidate.id!,
+        title: candidate.snippet?.title ?? candidate.id!,
+        start: candidate.snippet?.scheduledStartTime ?? null,
+      });
     if (other) return other;
     return { kind: "reuse", broadcast: { ...fromResource(candidate), watchUrl: record.watchUrl }, leftovers, park, warning };
   }
@@ -276,7 +328,8 @@ export function decideGo(input: GoInput): GoDecision {
   if (fresh) {
     const other =
       publicNotForThisPress(fresh.privacyStatus, fresh.title, fresh, input, "reuse") ??
-      notOursFirst(Date.parse(fresh.scheduledStartTime ?? ""));
+      notOursFirst(Date.parse(fresh.scheduledStartTime ?? "")) ??
+      pressedForOther({ id: fresh.id, title: fresh.title, start: fresh.scheduledStartTime });
     if (other) return other;
     return {
       kind: "reuse",
@@ -317,9 +370,14 @@ export function decideGo(input: GoInput): GoDecision {
     input.tieWindow,
     input.sharedKeyPolicy,
   );
-  const toWake =
-    input.presetId != null
-      ? parked.find((b) => standing.get(b.id!)!.presetId === input.presetId)
+  // A press that names one by its start wakes that one or none: the target's pick, or another of
+  // its preset, would air this show on a broadcast it did not name. Named but too far from its
+  // start to wake, it makes its own, as a press for a far-off show with nothing near does.
+  const namedByStart = oursOnKey.find(thisShow);
+  const toWake = namedByStart
+    ? parked.find((b) => b.id === namedByStart.id)
+    : input.presetId != null
+      ? parked.find((b) => fromPreset(b.id!))
       : parked[0];
   if (toWake) {
     const record = standing.get(toWake.id!)!;

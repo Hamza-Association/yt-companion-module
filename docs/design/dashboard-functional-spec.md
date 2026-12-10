@@ -938,6 +938,27 @@ starts" and the made-here record show, and its answers appear in Activity.
        on this key and would air when OBS starts. Delete it on the Broadcasts page, or edit it
        there and untick Start when the encoder starts, then press again.` (riding mode: in YouTube
        Studio). Under *Refuse* such a broadcast is named in the ready answer, as before.
+     - **The press names another of ours, set aside** (either policy, riding mode too, on reuse
+       or a fresh record): the press names one of ours on the key by its start (to the minute) or
+       else its preset, it is not the one the press would go ahead on, and it is set aside
+       (auto-start off) or far off (about to be set aside), while the one the press would go ahead
+       on has auto-start on. Going ahead would air the other, so it is **refused**
+       (`named-set-aside`) **(exact, outside riding mode)**: `Not going live: this press is for
+       “{named}” (starts {start}), which is set aside on this key with its auto-start off (or:
+       which starts more than 3 hours from now), but “{other}” (starts {start}) is attached to the
+       same key with its auto-start on, so starting OBS would air “{other}” instead. If this press
+       is for “{named}”: on the Broadcasts page, edit “{other}” and untick Start when the encoder
+       starts (its link stays the same, and a press within 3 hours of its start turns it back on),
+       then press again. If “{other}” is what should air, press for it instead: its start time or
+       its preset.` (riding mode: `in YouTube Studio under Content (Live tab), untick auto-start on
+       “{other}”, then press again`). The public, stale and not-ours-first refusals come first. A
+       press that names nothing, or names the one it would go ahead on, goes ahead as before. With
+       nothing else of ours on the key with auto-start on, the named one is woken (below).
+     - **Wake.** One of ours on the key with auto-start off, within 3 hours of its start, is woken
+       (auto-start turned back on) when nothing of ours there has auto-start on: the one the press
+       names by its start, else one from its preset, else (naming neither) the target's pick. A
+       press that names one by its start that is too far off to wake makes its own rather than wake
+       another.
      - **A public broadcast this press did not ask for** (either policy), on reuse, a fresh record
        or a wake:
        - the press sent a Privacy of its own that is not public, whatever its preset: **refused**
@@ -2573,6 +2594,10 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 160c. Under the soonest, refuses when a broadcast this app did not make starts first on the key
    (auto-start on, not more than 90 minutes overdue), naming it. A set-aside broadcast ranks
    behind its key's auto-start ones in the target, the readout and the public-press check. [T]
+160d. A press that names one of ours by its start or preset never goes ahead on another: refused,
+   naming both, when the named one is set aside (or far off) and another of ours on the key has
+   auto-start on, under either policy and in riding mode; woken when nothing else is on; a wake
+   takes the one named by its start. [T]
 161. Never starts OBS. Answers `go: {state, message, reused, broadcast, leftovers}` with ready,
    refused or failed, and logs each to Activity. [PR #76]
 
