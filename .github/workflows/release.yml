@@ -68,6 +68,27 @@ jobs:
         shell: bash
         run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
 
+      # A manual run (not a tag push) has no tag to stamp from, and left alone its installer calls
+      # itself the root package.json's 2.0.0, which the updater then offers v2.4.1 over (tester
+      # report 4). Stamp a beta pre-release over the next patch, the way nightly.yml does:
+      #   - `beta`, never `dev`/`manual`/`nightly`: electron-updater lets only `alpha` and `beta`
+      #     reach a stable release, and any other identifier freezes an install on its own channel
+      #     forever (RELEASING.md, Beta channel). An install of this build follows newer betas and
+      #     the next stable.
+      #   - `.0.` before the run number ranks it below the same day's nightly
+      #     (`-beta.<date>.<nightly run>`), so an install moves on to the published build, and the
+      #     two workflows' run counters can never collide.
+      # Not committed, and nothing is published from a manual run.
+      - name: Set a beta version (manual run, not a tag)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        shell: bash
+        run: |
+          stable=$(git describe --tags --abbrev=0 --match "v[0-9]*" --exclude "*-*")
+          IFS=. read -r major minor patch <<< "${stable#v}"
+          version="$major.$minor.$((patch + 1))-beta.$(date -u +%Y%m%d).0.${{ github.run_number }}"
+          echo "Manual build version: $version (base $stable)"
+          npm version "$version" --no-git-tag-version --allow-same-version
+
       # Type-checks the Electron entry, generates icons, builds shared+web+server, then packs the
       # NSIS installer and portable .exe from packages/desktop/electron-builder.yml. --publish never:
       # electron-builder's default (onTagOrDraft) would otherwise try to upload on tag builds and

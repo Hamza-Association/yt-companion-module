@@ -114,3 +114,34 @@ describe("the update feed", () => {
     expect(beta.publish.repo).toBeUndefined();
   });
 });
+
+// Tester report 4: a manual (workflow_dispatch) Release run stamped no version, so its installer
+// called itself 2.0.0 (the root package.json) and the updater offered v2.4.1 as newer. A run that
+// is not a tag push now stamps a beta pre-release over the next patch, the identifier stable can
+// still reach (an install of it follows newer betas and the next stable, never freezes).
+describe("release.yml on a manual run", () => {
+  /** @type {any} */
+  const release = yaml.load(fs.readFileSync(path.join(root, ".github/workflows/release.yml"), "utf8"));
+  const steps = /** @type {any[]} */ (release.jobs.desktop.steps);
+  const dev = steps.find((s) => /not a tag|manual/i.test(String(s.name ?? "")) && String(s.run ?? "").includes("npm version"));
+
+  it("stamps a version on a run that is not a tag push", () => {
+    expect(dev, "a version step for manual runs").toBeTruthy();
+    expect(String(dev.if)).toMatch(/!\s*startsWith\(github\.ref, 'refs\/tags\/'\)/);
+  });
+
+  it("stamps a beta pre-release over the next patch of the latest stable tag", () => {
+    const run = String(dev.run);
+    expect(run).toMatch(/--exclude "\*-\*"/);
+    expect(run).toMatch(/patch \+ 1/);
+    expect(run).toMatch(/-beta\./);
+    expect(run).not.toMatch(/-(nightly|dev|manual)\./);
+  });
+
+  it("runs before the build, and the tag step still owns tag pushes", () => {
+    const at = (/** @type {RegExp} */ re) => steps.findIndex((s) => re.test(String(s.run ?? "")));
+    expect(steps.indexOf(dev)).toBeLessThan(at(/desktop:build/));
+    const tag = steps.find((s) => String(s.name ?? "") === "Set version from tag");
+    expect(String(tag.if)).toBe("startsWith(github.ref, 'refs/tags/')");
+  });
+});

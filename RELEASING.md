@@ -180,7 +180,11 @@ than `latest.yml` — that is the channel file a beta install requests. Stable r
 - **The exe is unsigned** — Windows SmartScreen shows a "run anyway" prompt on first launch until a
   signing cert is added.
 - **`workflow_dispatch`** (manual run from the Actions tab) builds both artifacts but does **not**
-  publish a Release — use it to test the build without cutting a release.
+  publish a Release — use it to test the build without cutting a release. With no tag to stamp
+  from, it stamps the app `<next-patch>-beta.<date>.0.<run>` (for example `2.4.2-beta.20261210.0.17`),
+  so the installer never calls itself the root `package.json`'s `2.0.0` and the updater does not
+  offer an older release over it. `beta` for the reason in Beta channel above; the `.0.` ranks it
+  below the same day's nightly, so an install of it moves on to the published beta or stable.
 - **Re-releasing a version**: delete the tag and Release first (`git push origin :refs/tags/v2.1.0`
   and delete the GitHub Release), then re-tag. `npm version --allow-same-version` in CI tolerates a
   re-run of the same tag.
