@@ -17,9 +17,11 @@ middleware's Arabic-rendered PNGs via `png64`, so an Arabic title/slug shows cor
 The module keeps a persistent WebSocket to `/api/feedback/ws`. The server pushes a `state` frame
 on connect and on every change — **instant, no polling** — and the module auto-reconnects if the
 link drops. The server also sends a frame at least every 25 s, so a socket that stays open with
-nothing on it for 60 s counts as down too (a frozen or left-behind app process): the module cuts it,
-shows the link down and reconnects. When the app shuts down or restarts it closes the socket
-itself, so the link shows down at once. Actions are HTTP `POST`s to `/api/action/*`; after each one the server pushes a fresh
+nothing on it for 60 s counts as down too (a frozen app process): the module cuts it, shows the
+link down and reconnects. When the app shuts down or restarts it closes the socket
+itself, so the link shows down at once — in app releases with this fix, so update the app as well as
+the module. An older app can leave its old process running after a quit, still sending frames, and
+the module cannot tell that from a live app. Actions are HTTP `POST`s to `/api/action/*`; after each one the server pushes a fresh
 state, so there is nothing to poll.
 
 ## Quick setup

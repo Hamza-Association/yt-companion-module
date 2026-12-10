@@ -735,8 +735,9 @@ export function wsHandshakeOptions(token) {
 /**
  * How long the state socket may stay silent before the link counts as down. The server sends a
  * state frame at least every 25 s (a forced resend with its ping), so this is two missed frames
- * and then some. An open socket with nothing on it is a server that stopped: frozen, or an old
- * process left behind after a restart, still holding the socket (tester report 4).
+ * and then some. An open socket with nothing on it is a frozen app process (tester report 4). An
+ * old process left behind after a restart is not caught here — it keeps sending its frames — and
+ * is fixed in the app, which now closes the socket when it shuts down.
  */
 export const WATCHDOG_TIMEOUT_MS = 60_000;
 
@@ -744,8 +745,9 @@ export const WATCHDOG_TIMEOUT_MS = 60_000;
 export const WATCHDOG_CHECK_MS = 5_000;
 
 /**
- * Whether the state socket has been silent too long: nothing heard since `lastFrameAt` (epoch ms)
- * for `timeoutMs`. False when no frame time is known — there is no silence to measure yet.
+ * Whether the state socket has been silent too long: nothing heard since `lastFrameAt` for
+ * `timeoutMs`. Both times come from the same monotonic clock (performance.now in main.js), so a
+ * wall-clock step cannot read as silence. False when no frame time is known — there is no silence to measure yet.
  * @param {number | undefined} lastFrameAt
  * @param {number} nowMs
  * @param {number} [timeoutMs]

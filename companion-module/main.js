@@ -117,8 +117,8 @@ class PrepareRefused extends Error {}
 /**
  * Companion module for the YouTube Live Metadata Control middleware.
  *
- * Its reason to exist: Companion's Generic HTTP module can bind the Latin-safe `displayLabel`
- * text, but it has no way to put the middleware's Arabic title/slug PNGs onto a key. This module
+ * Its reason to exist: Companion's Generic HTTP module can bind the `displayLabel` text (fine for
+ * a Latin slug or title, boxes for an Arabic one), but it has no way to put the middleware's Arabic title/slug PNGs onto a key. This module
  * adds two advanced feedbacks that return those PNGs via `png64`, plus variables, boolean
  * feedbacks and the action bus — so an Arabic title shows correctly as an image, not tofu boxes.
  *
@@ -745,9 +745,10 @@ class YtMiddlewareInstance extends InstanceBase {
 
 	/**
 	 * Starts the no-frame watchdog for the socket that just opened. The server sends a frame at
-	 * least every 25 s, so a socket silent for `WATCHDOG_TIMEOUT_MS` is a server that stopped —
-	 * frozen, or an old process that kept the socket after a restart (tester report 4). Its close
-	 * never comes, so without this the link read "connected" over variables that never moved.
+	 * least every 25 s, so a socket silent for `WATCHDOG_TIMEOUT_MS` is a frozen app process
+	 * (tester report 4). Its close never comes, so without this the link read "connected" over
+	 * variables that never moved. (An old process left behind after a restart keeps sending frames,
+	 * so this does not catch it; the app now closes the socket when it shuts down.)
 	 */
 	watchLink() {
 		this.stopWatchdog()
@@ -835,7 +836,7 @@ class YtMiddlewareInstance extends InstanceBase {
 
 	defineVariables() {
 		this.setVariableDefinitions([
-			{ variableId: 'display_label', name: 'Button label (slug / id / Custom)' },
+			{ variableId: 'display_label', name: 'Button label (slug / title / id / Custom)' },
 			{ variableId: 'live_title', name: 'Live broadcast title (may be Arabic)' },
 			{ variableId: 'active_preset_id', name: 'Active preset id' },
 			{ variableId: 'active_preset_title', name: 'Active preset title' },
@@ -1010,7 +1011,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'advanced',
 				name: 'Health color (auto)',
 				description:
-					'Recolors the key to match the current middleware health: green ok, amber degraded, slate offline, red auth_error.',
+					'Recolors the key to match the current middleware health: green ok, amber degraded, slate offline, red auth_error. While the link to the app is down the health is not known, so the key keeps its own colour.',
 				options: [],
 				callback: () => {
 					const health = this.healthReading()

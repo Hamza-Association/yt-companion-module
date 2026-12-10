@@ -142,7 +142,7 @@ usual cause.
 | `is_live` | `true` while on air. |
 | `no_target` | `true` when there is no broadcast target. |
 | `privacy` | `public` / `unlisted` / `private`. |
-| `health` | `ok` / `degraded` / `auth_error`. |
+| `health` | `ok` / `degraded` / `offline` / `auth_error` / `unknown` (`unknown` while the link to the app is down). |
 | `health_message` | Human-readable health detail, if any. |
 | `busy` | `true` while an action is being applied. |
 | `api_enabled` | `false` when the middleware master switch (kill switch) is off. |

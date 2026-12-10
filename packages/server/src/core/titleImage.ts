@@ -9,7 +9,7 @@ import path from "node:path";
  * HarfBuzz, so a registered Arabic font shapes and joins correctly.
  *
  * Two variants are produced from the live state (see buildDashboardState):
- *   - `slug`  — the short label (preset slug, preset id, or "Custom"), up to 2 lines.
+ *   - `slug`  — the short label (preset slug, else its title, else its id, or "Custom"), up to 2 lines.
  *   - `title` — the full broadcast title, up to 4 lines.
  * Both are drawn at a fixed size per script and never shrink: what doesn't fit ends in "…" after
  * the last whole word that fits (see layoutText).
