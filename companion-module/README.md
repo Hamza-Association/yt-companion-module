@@ -122,10 +122,10 @@ usual cause.
 4. Confirm variables populate: on any button set the text to `$(ytmeta:link)` and it should
    read `connected` within a second.
 
-> **Editing presets later?** The preset / category / stream **dropdowns are snapshotted** when the
-> connection starts (and on config save). After you add or rename presets in the dashboard, run
-> the **Refresh preset/category/stream lists** action once (bind it to a spare key or press it
-> from the button editor) so the dropdowns pick up the change.
+> **Editing presets later?** Presets added, renamed or deleted in the dashboard reach the preset
+> dropdowns and the Presets tab on their own, with the next state push. The **Refresh
+> preset/category/stream lists** action is for the category and stream dropdowns (a stream key or
+> category that changed on YouTube).
 
 ---
 
@@ -176,8 +176,9 @@ is fully editable afterwards.
 > wins — keep it last if you re-order them on your own keys.
 
 > Presets are authored by the module — you can't create new ones from the Companion UI, but you
-> can export your edited buttons as a custom library. Added presets in the dashboard? Run
-> **Refresh preset/category/stream lists** and the new **Apply preset** buttons appear.
+> can export your edited buttons as a custom library. Presets added in the dashboard appear as
+> new **Apply preset** buttons on their own; a deleted preset's key shows **NO PRESET** (drag keys
+> placed before 2.12.0 again to get this).
 
 ### Feedbacks
 
@@ -210,7 +211,7 @@ so you never need to add a manual refresh after an action.
 | **Privacy: set** | `Status` dropdown | Sets `public` / `unlisted` / `private`. A newly added action starts on `private`; keys already on the deck keep the status they were saved with. |
 | **Undo last change** | — | Reverts the last change (`$(ytmeta:undo_label)` shows what). |
 | **Refresh from YouTube** | — | Forces the middleware to refresh its cached state. |
-| **Refresh preset/category/stream lists** | — | Re-fetches the dropdown choices after you edit presets in the dashboard. |
+| **Refresh preset/category/stream lists** | — | Re-fetches the category and stream dropdowns (a stream key or category that changed on YouTube). Presets need no press: they follow the app on their own. |
 | **Prepare tonight's broadcast** | `Preset`, `Start time` (`19:30` / `+45m` / `+2h` / `now` / full date-time; supports `$(...)`), `Template vars` (JSON), `Title`, `Privacy`, `Category`, `Ingestion key to bind` | Creates the broadcast on YouTube from the preset with its metadata set at insert, binds it to the **existing** key OBS already holds, and puts its share link on `$(ytmeta:prepared_url)` (`POST /api/dashboard/broadcasts/prepare`). ~100 quota units, ~150 with a category. A clock time means tonight in this machine's time zone — past by under an hour it stays today, past by more it rolls to tomorrow. A deliberate press that puts a public link into the world; applying a preset never creates anything. A refusal from YouTube (including *riding along*, when it will not let the channel create broadcasts) lands on `$(ytmeta:last_error)`. |
 | **API master switch (kill switch): set** | `API` (enabled / disabled) | Turns the middleware's master switch on/off (`PUT /api/dashboard/service`). While off, the middleware makes no YouTube calls and rejects actions — stops quota burn on an idle service. |
 | **API master switch (kill switch): toggle** | — | Flips the switch based on current state. Pair with the **API disabled** feedback so the key shows on/off. |
@@ -285,7 +286,7 @@ plain http on the LAN (`$(ytmeta:dashboard_url)`).
 | Keys turn **magenta** | The **Server unreachable** feedback: the state socket is down. The stream itself is unaffected — the *control link* is gone, readings are stale and presses land nowhere. Check the network to the middleware host. |
 | Connection worked, now **401 / refused** after an upgrade | The server started enforcing device tokens. Paste this machine's token into the **Device token** field (dashboard → **Settings → Machines** → create one). |
 | Variables blank | Connection not **OK** yet, or the middleware hasn't pushed a state frame — check the status pill and the Log tab. |
-| Dropdowns missing new presets | Snapshot is stale — run **Refresh preset/category/stream lists**. |
+| Dropdowns missing new presets | They follow the app with each state push; check `$(ytmeta:link)` reads `connected`. Against an app older than PR #101, run **Refresh preset/category/stream lists**. |
 | Arabic still shows as boxes | You bound the *text* variable, not an *image feedback*. Use **Image: full live title** / **Image: button label**. |
 | Action seems ignored | Check the Log tab for a `rejected`/`failed` line (e.g. `update` with an empty title, or a deleted preset) — the latest one is also on the `last_error` variable. A press the app refused is logged by Companion as a failed action. |
 

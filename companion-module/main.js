@@ -158,6 +158,8 @@ class YtMiddlewareInstance extends InstanceBase {
 	 * @type {Promise<unknown>}
 	 */
 	goQueue = Promise.resolve()
+	/** Prepare-and-go presses running or queued: what `onLinkUp` asks before it resets the GO key. */
+	goPresses = 0
 
 	/**
 	 * Every variable this module sets passes through here, so the server's bidi isolates come out
@@ -464,7 +466,10 @@ class YtMiddlewareInstance extends InstanceBase {
 	 * @param {Record<string, any>} options
 	 */
 	pressGo(options) {
-		const run = this.goQueue.then(() => this.runGo(options))
+		this.goPresses++
+		const run = this.goQueue.then(() => this.runGo(options)).finally(() => {
+			this.goPresses--
+		})
 		this.goQueue = run.catch(() => {})
 		return run
 	}
@@ -677,7 +682,7 @@ class YtMiddlewareInstance extends InstanceBase {
 	 * behind.
 	 */
 	onLinkUp() {
-		const go = goAfterReconnect(this.goState)
+		const go = goAfterReconnect(this.goPresses > 0)
 		if (go) this.setGo({ ...go })
 	}
 

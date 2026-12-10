@@ -363,8 +363,13 @@ describe('presetLabelStyle', () => {
   });
 
   it('shows the preset label as text when an older server sent no image, never the raw id', () => {
-    expect(presetLabelStyle({}, 'p1', presets)).toEqual({ text: 'خطبة' });
     expect(presetLabelStyle(undefined, 'p1', [{ id: 'p1', title: 'Friday Khutbah', slug: '' }])).toEqual({ text: 'Friday Khutbah' });
+    expect(presetLabelStyle({}, 'p1', [{ id: 'p1', title: 'x', slug: 'JUM' }])).toEqual({ text: 'JUM' });
+  });
+
+  it('leaves the key alone rather than draw an Arabic label as boxes (review of #109)', () => {
+    expect(presetLabelStyle({}, 'p1', presets)).toEqual({});
+    expect(presetLabelStyle({}, 'p1', [{ id: 'p1', title: 'درس الفقه', slug: '' }])).toEqual({});
   });
 
   it('says the preset is gone once the list no longer has it (QA PRE-04), never the raw id', () => {
@@ -393,17 +398,22 @@ describe('presetMissingStyle (QA PRE-04: a deleted preset kept its label on the 
   it('is re-checked with the preset list', () => {
     expect(LIST_FEEDBACK_IDS).toContain('preset_missing');
   });
+
+  it('leaves a key alone until a preset is chosen in it (review of #109)', () => {
+    expect(presetMissingStyle(presets, '')).toEqual({});
+    expect(presetMissingStyle(presets, /** @type {any} */ (undefined))).toEqual({});
+    expect(presetLabelStyle({}, '', presets)).toEqual({});
+  });
 });
 
 describe('goAfterReconnect (QA CMP-11: the GO key stayed ready through app restarts)', () => {
-  it('puts go_state back to idle when the link to the app comes up', () => {
-    expect(goAfterReconnect('ready')).toEqual(GO_IDLE);
-    expect(goAfterReconnect('refused')).toEqual(GO_IDLE);
+  it('puts go_state back to idle when the link to the app comes up and no press is running', () => {
+    expect(goAfterReconnect(false)).toEqual(GO_IDLE);
     expect(GO_IDLE).toEqual({ go_state: '', go_message: '' });
   });
 
   it('leaves a press that is still running alone', () => {
-    expect(goAfterReconnect('working')).toBeNull();
+    expect(goAfterReconnect(true)).toBeNull();
   });
 });
 

@@ -143,12 +143,13 @@ export const GO_IDLE = Object.freeze({ go_state: '', go_message: '' });
 /**
  * What `go_state` becomes when the link to the app comes up (QA 2026-12-10, CMP-11): idle. A
  * `ready` from before says nothing about an app that has restarted since, possibly on a fresh data
- * dir, so the GO key must not keep claiming it. A press still running is left to finish: it
- * writes its own answer. null means leave it.
- * @param {string} goState
+ * dir, so the GO key must not keep claiming it. A press still running (or queued) is left to
+ * finish: it writes its own answer. Asked of the presses, not of `go_state`, so a `working` no
+ * press is behind any more is cleared too (review of #109). null means leave it.
+ * @param {boolean} pressInFlight
  */
-export function goAfterReconnect(goState) {
-  return goState === 'working' ? null : GO_IDLE;
+export function goAfterReconnect(pressInFlight) {
+  return pressInFlight ? null : GO_IDLE;
 }
 
 /** Set before every prepare-and-go press, so a `ready` from an earlier press can never carry over. */
@@ -536,25 +537,31 @@ export const NO_PRESET_STYLE = Object.freeze({ text: 'NO PRESET', color: 0xfffff
  * @param {string} presetId
  */
 export function presetMissingStyle(presets, presetId) {
-  if (!presets) return {};
+  // No preset chosen yet (a feedback just added by hand): nothing is missing (review of #109).
+  if (!presets || !presetId) return {};
   return presets.some((p) => p.id === presetId) ? {} : NO_PRESET_STYLE;
 }
 
 /**
  * What the `preset_label_image` feedback puts on an apply key: the preset's label PNG, read from
  * /api/feedback/preset-labels with the preset list. A server too old to send one gets the label as
- * text. A preset no longer in the list gets NO_PRESET_STYLE. Never the raw id.
+ * text when Companion can draw it (never an Arabic one). A preset no longer in the list gets
+ * NO_PRESET_STYLE. Never the raw id.
  * @param {Record<string, unknown> | undefined} labels preset id → base64 PNG
  * @param {string} presetId
  * @param {Array<{ id: string, slug?: string, title?: string }> | null} presets null while unread
  * @returns {Record<string, any>}
  */
 export function presetLabelStyle(labels, presetId, presets) {
-  if (!presets) return {};
+  if (!presets || !presetId) return {};
   const preset = presets.find((p) => p.id === presetId);
   if (!preset) return NO_PRESET_STYLE;
   const png64 = toPng64(labels?.[presetId]);
-  return png64 ? { png64 } : { text: preset.slug?.trim() || preset.title || '' };
+  if (png64) return { png64 };
+  // No image (an older server): the label as text, only when Companion can draw it. An Arabic
+  // label would be a row of boxes, worse than the key's own text (review of #109).
+  const text = preset.slug?.trim() || preset.title || '';
+  return text && companionCanDraw(text) ? { text } : {};
 }
 
 /**

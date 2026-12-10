@@ -389,6 +389,28 @@ describe('Prepare and go: last_error and the GO key after it (QA CMP-09, CMP-11)
     expect(m.variables.go_state).toBe('');
     expect(m.goState).toBe('');
   });
+
+  it('clears a working left by no running press, and leaves one that is still running (review of #109)', async () => {
+    const m = await moduleWith();
+    // Stuck: nothing is running, yet the key reads working.
+    m.setGo({ go_state: 'working', go_message: 'Preparing the broadcast…' });
+    m.onLinkUp();
+    expect(m.variables.go_state).toBe('');
+
+    /** @type {(v?: unknown) => void} */
+    let finish = () => {};
+    vi.stubGlobal('fetch', async () => {
+      await new Promise((resolve) => (finish = resolve));
+      return { ok: true, status: 200, json: async () => ({ go: { state: 'ready', message: 'Going live.' } }) };
+    });
+    const running = press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    await vi.waitFor(() => expect(m.variables.go_state).toBe('working'));
+    m.onLinkUp();
+    expect(m.variables.go_state).toBe('working');
+    finish();
+    await running;
+    expect(m.variables.go_state).toBe('ready');
+  });
 });
 
 describe('a deleted preset’s key (QA PRE-04)', () => {
