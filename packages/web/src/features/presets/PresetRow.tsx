@@ -29,7 +29,8 @@ const PRIVACY: Record<PrivacyStatus, { label: string; Icon: typeof Globe }> = {
  * One preset (spec 4.10): its title and description as written, privacy, and where its category
  * and key come from; then Apply now and Edit, with Duplicate and Delete under "More". What a
  * Companion key needs — the button label, fill link and API body — is folded under "Companion
- * setup" until someone sets up a key.
+ * setup" until someone sets up a key. Without `canChange` (not an admin) the row offers Apply now
+ * and Companion setup only.
  */
 export function PresetRow({
   preset,
@@ -41,6 +42,7 @@ export function PresetRow({
   applyBlocked,
   applyBlockedId,
   busy,
+  canChange,
   onApply,
   onEdit,
   onDuplicate,
@@ -57,6 +59,8 @@ export function PresetRow({
   applyBlockedId: string;
   /** Duplicating is in flight. */
   busy: boolean;
+  /** May edit, duplicate and delete: an admin, or anyone on an install without accounts. */
+  canChange: boolean;
   onApply: () => void;
   onEdit: () => void;
   onDuplicate: () => void;
@@ -118,28 +122,32 @@ export function PresetRow({
             {applying ? <Spinner data-icon="inline-start" /> : <Play data-icon="inline-start" aria-hidden />}
             {applying ? "Applying…" : "Apply now"}
           </Button>
-          <Button size="sm" variant="outline" aria-label={`Edit: ${name}`} onClick={onEdit}>
-            <Pencil data-icon="inline-start" aria-hidden />
-            Edit
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="icon-sm" variant="ghost" aria-label={`More for ${name}`}>
-                {busy ? <Spinner /> : <MoreHorizontal aria-hidden />}
+          {canChange && (
+            <>
+              <Button size="sm" variant="outline" aria-label={`Edit: ${name}`} onClick={onEdit}>
+                <Pencil data-icon="inline-start" aria-hidden />
+                Edit
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem disabled={busy} onSelect={onDuplicate}>
-                <Copy aria-hidden />
-                Duplicate
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-                <Trash2 aria-hidden />
-                Delete…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="icon-sm" variant="ghost" aria-label={`More for ${name}`}>
+                    {busy ? <Spinner /> : <MoreHorizontal aria-hidden />}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem disabled={busy} onSelect={onDuplicate}>
+                    <Copy aria-hidden />
+                    Duplicate
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+                    <Trash2 aria-hidden />
+                    Delete…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
         </div>
       </div>
 

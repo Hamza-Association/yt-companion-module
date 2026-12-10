@@ -576,7 +576,7 @@ export const SETTING_HELP = {
   },
   inviteRole: {
     title: "Invite role",
-    body: "Admins can also manage people, the YouTube connection and the app's settings. Users run the show.",
+    body: "Admins can also manage people, the YouTube connection, the app's settings and the presets. Users run the show and apply presets.",
     byDefault: "User.",
   },
   webhook: {
