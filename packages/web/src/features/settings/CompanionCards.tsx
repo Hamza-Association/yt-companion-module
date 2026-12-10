@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 import type { BaseUrlInfo, BaseUrlSource, Preset } from "@app/shared";
 import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Bidi } from "@/components/bidi";
 import { api } from "../../api.js";
@@ -12,34 +13,48 @@ import { buildFillUrl } from "../../lib/fillRoute.js";
 import {
   NO_COMPANION_ADDRESS,
   NO_REACHABLE_ADDRESS,
+  SETTING_HELP,
   baseUrlSourceLine,
   companionAddressCommit,
   presetApiBody,
 } from "../../lib/settings.js";
-import { CopyValue, Disclosure, InlineError, SectionCard, SubHeading } from "./parts.js";
+import { PublicBaseUrlField, type NotifySettings } from "./NotifyCards.js";
+import { CopyValue, Disclosure, InlineError, SectionCard, SettingBlock, SubHeading } from "./parts.js";
+import { SettingHelp } from "./SettingHelp.js";
 import { SaveOnLeaveField, type CommitResult } from "./SaveOnLeaveField.js";
 import { SectionLink } from "./SectionNav.js";
 
 const linkClass = "text-primary underline-offset-4 hover:underline";
 
 /**
- * What Companion and phones are told (spec 7), for everyone: this app's own address, whether the
- * module needs a key, and each preset's fill URL and API body. The address comes from the server
- * (7.1), never from the address this page happens to be open at — in the desktop window that is
- * localhost, which no other machine can open.
+ * Companion & phones (spec 7), for everyone: the three addresses in one place, one sentence each
+ * (settings proposal 4.3): this app's own address, the Public base URL that decides the phones'
+ * one, and Companion's (admin only). Then whether the module needs a key, and each preset's fill
+ * URL and API body. This app's address comes from the server (7.1), never from the address this
+ * page happens to be open at: in the desktop window that is localhost, which no other machine can
+ * open.
  */
-export function CompanionSetupCard({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
+export function CompanionCard({ baseUrl, notify }: { baseUrl: BaseUrlInfo | null; notify: NotifySettings }) {
   const d = useDashboard();
   const accounts = d.session.authRequired;
   return (
-    <SectionCard id="companion-setup" description="What Companion and phones need to reach this app.">
-      <section aria-labelledby="companion-setup-address" className="grid gap-2">
-        <SubHeading id="companion-setup-address">This app's address</SubHeading>
+    <SectionCard id="companion" description="What Companion and phones need to reach this app.">
+      <section aria-labelledby="companion-app-address" className="grid gap-2">
+        <div className="-my-1.5 flex items-center gap-0.5">
+          <SubHeading id="companion-app-address">This app's address</SubHeading>
+          <SettingHelp help={SETTING_HELP.appAddress} />
+        </div>
         <ReachableAddress baseUrl={baseUrl} />
       </section>
 
-      <section aria-labelledby="companion-setup-key" className="grid gap-1">
-        <SubHeading id="companion-setup-key">Device token</SubHeading>
+      <PublicBaseUrlField notify={notify} />
+
+      {d.admin && <CompanionAddressBlock baseUrl={baseUrl} />}
+
+      <Separator />
+
+      <section aria-labelledby="companion-device-token" className="grid gap-1">
+        <SubHeading id="companion-device-token">Device token</SubHeading>
         <p className="text-muted-foreground">
           {!accounts ? (
             "Leave the module's “Device token” blank. This install has no accounts."
@@ -140,14 +155,12 @@ function AddressValue({ url, source, what }: { url: string; source: BaseUrlSourc
   );
 }
 
+/** No address a phone can open. The Public base URL that fixes it is the next field down. */
 function NoPhoneAddress() {
   return (
     <p className="flex gap-1.5 text-warning">
       <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-      <span>
-        {NO_REACHABLE_ADDRESS}{" "}
-        <SectionLink to="phone-push">Go to Phone push</SectionLink>
-      </span>
+      <span>{NO_REACHABLE_ADDRESS}</span>
     </p>
   );
 }
@@ -234,13 +247,13 @@ function PresetLinkList({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
 
 /**
  * The Companion address (spec 4.16.9): where the fill page may send the operator back to after
- * applying, and where every fill-page refusal points (`COMPANION_ADDRESS_HELP`). Admin only. Saves
- * when left, like the other Settings fields; empty clears. Only an http(s) origin is saved;
- * anything else is refused with the reason, checked here first with the server's own rule, and the
- * saved address is kept. This app's own address is named beside it, and refused as an answer: it
- * is the commonest mix-up.
+ * applying, and where every fill-page refusal points (`COMPANION_ADDRESS_HELP`, which links to
+ * `#companion-address`). Admin only. Saves when left, like the other Settings fields; empty
+ * clears. Only an http(s) origin is saved; anything else is refused with the reason, checked here
+ * first with the server's own rule, and the saved address is kept. This app's own address is named
+ * beside it, and refused as an answer: it is the commonest mix-up.
  */
-export function CompanionAddressCard({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
+export function CompanionAddressBlock({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
   const [saved, setSaved] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
@@ -274,8 +287,10 @@ export function CompanionAddressCard({ baseUrl }: { baseUrl: BaseUrlInfo | null 
   const ownAddress = baseUrl?.companion.url ?? baseUrl?.url ?? null;
 
   return (
-    <SectionCard
+    <SettingBlock
       id="companion-address"
+      help={SETTING_HELP.companionAddress}
+      className="gap-3"
       description={
         <>
           <p>
@@ -306,20 +321,27 @@ export function CompanionAddressCard({ baseUrl }: { baseUrl: BaseUrlInfo | null 
       ) : (
         <SaveOnLeaveField
           label="Companion address"
+          hideLabel
           type="url"
           inputMode="url"
           saved={saved ?? ""}
           disabled={!loaded}
           placeholder="http://companion.local:8000"
-          description="Saves when you leave the field. Clear it to remove the address."
+          description={
+            loaded && saved ? (
+              <>
+                Saved: <span className="font-mono text-xs text-foreground" dir="ltr">{saved}</span>. Clear the field to
+                remove it.
+              </>
+            ) : loaded ? (
+              "Not set."
+            ) : (
+              "Clear the field to remove it."
+            )
+          }
           onCommit={commit}
         />
       )}
-      {loaded && (
-        <p className="text-xs text-muted-foreground">
-          Saved: {saved ? <span className="font-mono text-xs text-foreground" dir="ltr">{saved}</span> : "Not set"}
-        </p>
-      )}
-    </SectionCard>
+    </SettingBlock>
   );
 }

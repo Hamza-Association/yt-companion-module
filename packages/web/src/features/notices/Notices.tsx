@@ -422,12 +422,12 @@ function TargetConflictNotice({ conflict }: { conflict: NonNullable<DashboardSta
         <p className="font-medium text-foreground">{deletesRefused ? STRAYS_IN_STUDIO : term.remedy}</p>
         {involved.length > 0 && (
           <div className="grid gap-1">
-            <p className="text-muted-foreground">Broadcasts:</p>
+            <p>Broadcasts:</p>
             <ul className="grid gap-0.5">
               {involved.map((b) => (
                 <li key={b.id} className="flex flex-wrap items-baseline gap-x-2">
                   {b.title ? <Quoted className="text-foreground">{b.title}</Quoted> : null}
-                  <span className="font-mono text-xs text-muted-foreground">{b.id}</span>
+                  <span className="font-mono text-xs">{b.id}</span>
                 </li>
               ))}
             </ul>

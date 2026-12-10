@@ -11,7 +11,7 @@ import { useNow } from "../../hooks/use-now.js";
 import { useAnnouncement } from "../../lib/announcer.js";
 import { messageOf } from "../../lib/flash.js";
 import { dayAt } from "../../lib/settings.js";
-import { InlineError, SectionCard } from "./parts.js";
+import { InlineError, SettingBlock } from "./parts.js";
 
 type Filter = "notable" | "all";
 
@@ -55,7 +55,7 @@ export function AuditCard() {
   useAnnouncement(firstRead ? "Reading the audit log…" : null);
 
   return (
-    <SectionCard
+    <SettingBlock
       id="audit-log"
       description="Who did what, kept for 90 days. Activity, unlike this, clears when the server restarts."
       action={
@@ -108,7 +108,7 @@ export function AuditCard() {
           </ol>
         </div>
       )}
-    </SectionCard>
+    </SettingBlock>
   );
 }
 

@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StreamInfo } from "../../api.js";
+import { SETTING_HELP } from "../../lib/settings.js";
 import { DefaultBindingField, STALE_BINDING } from "./DefaultBindingField.js";
 
 const streams: StreamInfo[] = [
@@ -18,7 +19,7 @@ afterEach(() => {
   onSave.mockReset();
 });
 
-const show = (saved: string | null) => render(<DefaultBindingField saved={saved} streams={streams} onSave={onSave} />);
+const show = (saved: string | null) => render(<DefaultBindingField saved={saved} streams={streams} help={SETTING_HELP.defaultStreamKey} onSave={onSave} />);
 const field = () => screen.getByLabelText("Default stream key") as HTMLInputElement;
 const typeAndLeave = (next: string) => {
   fireEvent.change(field(), { target: { value: next } });
@@ -86,7 +87,7 @@ describe("the default binding (ported)", () => {
 
   it("follows the saved value when it changes underneath (another tab, another operator)", () => {
     const { rerender } = show("a");
-    rerender(<DefaultBindingField saved="b" streams={streams} onSave={onSave} />);
+    rerender(<DefaultBindingField saved="b" streams={streams} help={SETTING_HELP.defaultStreamKey} onSave={onSave} />);
     expect(field().value).toBe("b");
   });
 

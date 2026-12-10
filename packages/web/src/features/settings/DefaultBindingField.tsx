@@ -10,12 +10,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import type { StreamInfo } from "../../api.js";
+import type { SettingHelpText } from "../../lib/settings.js";
 import { describeBindingChange, isStaleBinding, streamOptionLabel, type BindingChange } from "../../lib/streamBinding.js";
+import { SettingLabel } from "./SettingHelp.js";
 
 /** Spec 4.16.6, exact. */
 export const BINDING_REASON =
@@ -37,11 +39,16 @@ export const STALE_BINDING =
 export function DefaultBindingField({
   saved,
   streams,
+  help,
   onSave,
+  disabled = false,
 }: {
   saved: string | null;
   streams: StreamInfo[];
+  help: SettingHelpText;
   onSave: (next: string | null) => Promise<boolean>;
+  /** Read-only: the saved key shows, and nothing can ask or save (a non-admin's view). */
+  disabled?: boolean;
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -93,7 +100,9 @@ export function DefaultBindingField({
 
   return (
     <Field>
-      <FieldLabel htmlFor={`${id}-input`}>Default stream key</FieldLabel>
+      <SettingLabel htmlFor={`${id}-input`} help={help}>
+        Default stream key
+      </SettingLabel>
       <div className="flex flex-col gap-2 sm:flex-row">
         <Input
           ref={input}
@@ -104,6 +113,7 @@ export function DefaultBindingField({
           spellCheck={false}
           dir="ltr"
           className="font-mono text-sm sm:max-w-sm"
+          disabled={disabled}
           aria-describedby={`${id}-desc${stale ? ` ${id}-stale` : ""}`}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => ask(draft)}
@@ -114,7 +124,7 @@ export function DefaultBindingField({
             }
           }}
         />
-        {streams.length > 0 && (
+        {streams.length > 0 && !disabled && (
           <>
             <label htmlFor={`${id}-pick`} className="sr-only">
               Choose from this channel's stream keys
@@ -141,7 +151,7 @@ export function DefaultBindingField({
         )}
       </div>
       <FieldDescription id={`${id}-desc`}>
-        {saving ? "Saving…" : "Set this to the key OBS uses."}
+        {saving ? "Saving…" : disabled ? "The key OBS sends video to." : "The key OBS sends video to. Changing it asks first."}
       </FieldDescription>
       {stale && (
         <p id={`${id}-stale`} className="flex gap-1.5 text-sm text-warning">

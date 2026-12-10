@@ -4,7 +4,7 @@ import { isolate, type BaseUrlInfo } from "@app/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field } from "@/components/ui/field";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -16,8 +16,9 @@ import { useDashboard } from "../../app/dashboard.js";
 import { useNow } from "../../hooks/use-now.js";
 import { useAnnouncement } from "../../lib/announcer.js";
 import { flash, messageOf } from "../../lib/flash.js";
-import { deviceSessionLine, inviteIsOpen, inviteLink, inviteStatus } from "../../lib/settings.js";
-import { ConfirmDialog, CopyValue, InlineError, SectionCard, SubHeading } from "./parts.js";
+import { SETTING_HELP, deviceSessionLine, inviteIsOpen, inviteLink, inviteStatus } from "../../lib/settings.js";
+import { ConfirmDialog, CopyValue, InlineError, SettingBlock, SubHeading } from "./parts.js";
+import { SettingLabel } from "./SettingHelp.js";
 
 const ROLE_WORD: Record<Person["role"], string> = { admin: "Admin", user: "User" };
 
@@ -65,7 +66,7 @@ export function PeopleCard({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
   };
 
   return (
-    <SectionCard
+    <SettingBlock
       id="people"
       description="Everyone here can run the show. An admin also manages people and the YouTube connection."
     >
@@ -110,7 +111,7 @@ export function PeopleCard({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
         busy={busyRemove}
         onConfirm={() => void remove()}
       />
-    </SectionCard>
+    </SettingBlock>
   );
 }
 
@@ -323,14 +324,16 @@ function Invites({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
   return (
     <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-4">
       <div className="grid gap-1">
-        <SubHeading id={`${id}-heading`}>Invites</SubHeading>
+        <SubHeading level={4} id={`${id}-heading`}>Invites</SubHeading>
         <p className="text-muted-foreground">
           Nothing is emailed. Create a link and send it yourself. It works once and expires within a day.
         </p>
       </div>
       <div className="flex flex-wrap items-end gap-2">
         <Field className="w-auto">
-          <FieldLabel htmlFor={`${id}-role`}>Role</FieldLabel>
+          <SettingLabel htmlFor={`${id}-role`} help={SETTING_HELP.inviteRole}>
+            Invite role
+          </SettingLabel>
           <NativeSelect id={`${id}-role`} value={role} onChange={(e) => setRole(e.target.value as Person["role"])}>
             <NativeSelectOption value="user">{ROLE_WORD.user}</NativeSelectOption>
             <NativeSelectOption value="admin">{ROLE_WORD.admin}</NativeSelectOption>

@@ -1,29 +1,33 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import {
   DEFAULT_TIE_WINDOW_MINUTES,
   TIE_WINDOW_MINUTES,
   type DefaultSettings,
+  type LatencyPreference,
   type PrivacyStatus,
   type SharedKeyPolicy,
   type TieWindowMinutes,
 } from "@app/shared";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription } from "@/components/ui/field";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { api } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { useFreshReadout } from "../../hooks/use-fresh-readout.js";
 import { flash, messageOf } from "../../lib/flash.js";
-import { newerReading } from "../../lib/settings.js";
+import { SETTING_HELP, newerReading, type SettingHelpText } from "../../lib/settings.js";
 import { DefaultBindingField } from "./DefaultBindingField.js";
-import { SectionCard } from "./parts.js";
+import { AdminOnlyNote, Disclosure, SectionCard, useCanChange } from "./parts.js";
+import { SettingLabel } from "./SettingHelp.js";
 
-/** Nothing saved: no category or key, public, the default tie window, and use the soonest. */
+/** Nothing saved: no category or key, public, the default tie window, use the soonest, YouTube's latency. */
 const NONE: DefaultSettings = {
   defaultCategory: null,
   defaultStreamBoundId: null,
   defaultPrivacy: "public",
   tieWindowMinutes: DEFAULT_TIE_WINDOW_MINUTES,
   sharedKeyPolicy: "soonest",
+  latencyPreference: null,
 };
 
 /** True when two readings hold the same settings, field by field. */
@@ -34,7 +38,8 @@ function sameSettings(a: DefaultSettings | null | undefined, b: DefaultSettings)
     a.defaultStreamBoundId === b.defaultStreamBoundId &&
     a.defaultPrivacy === b.defaultPrivacy &&
     a.tieWindowMinutes === b.tieWindowMinutes &&
-    a.sharedKeyPolicy === b.sharedKeyPolicy
+    a.sharedKeyPolicy === b.sharedKeyPolicy &&
+    (a.latencyPreference ?? null) === (b.latencyPreference ?? null)
   );
 }
 
@@ -43,20 +48,32 @@ function windowLabel(minutes: TieWindowMinutes): string {
   return `${minutes} minutes${minutes === DEFAULT_TIE_WINDOW_MINUTES ? " (default)" : ""}`;
 }
 
+/** The latency choices, in words. The empty value sends none, so YouTube's own applies. */
+const LATENCY_CHOICES: Array<{ value: LatencyPreference | ""; label: string }> = [
+  { value: "", label: "YouTube's default" },
+  { value: "normal", label: "Normal" },
+  { value: "low", label: "Low" },
+  { value: "ultraLow", label: "Ultra-low" },
+];
+
+export interface Defaults {
+  /** What is saved, or "nothing saved" when it cannot be read (PR #70). */
+  saved: DefaultSettings;
+  /** Sends only the fields given; true once the server took them. */
+  save: (fields: Partial<DefaultSettings>) => Promise<boolean>;
+}
+
 /**
- * App defaults (spec 4.16.6), for everyone: the category and stream binding a preset or ad-hoc
- * update falls back to. Re-read while the page is open, so a change made in another tab or by
- * another operator shows here; if they cannot be read at all they read as "none" (PR #70).
- * A save sends only the field edited, and what is saved or read reaches every other page.
+ * The defaults every press falls back to (spec 4.16.6), read once for the four sections that show
+ * them (Stream key, New broadcasts, Targeting, Going live). Re-read while the page is open, so a
+ * change made in another tab or by another operator shows here; if they cannot be read at all they
+ * read as "none" (PR #70). A save sends only the field edited, and what is saved or read reaches
+ * every other page.
  */
-export function DefaultsCard() {
+export function useDefaults(): Defaults {
   const d = useDashboard();
-  const id = useId();
   const fresh = useFreshReadout(() => api.settings.get(), { intervalMs: 30_000 });
   const [answer, setAnswer] = useState<{ value: DefaultSettings; at: number } | null>(null);
-  const [savingCategory, setSavingCategory] = useState(false);
-  // The category picked but not saved yet: it saves when the field is left, not on each pick.
-  const [categoryDraft, setCategoryDraft] = useState<string | null>(null);
   const latest = newerReading({ value: fresh.data, at: fresh.readAt }, answer);
   const saved = latest ?? d.settings ?? NONE;
 
@@ -83,20 +100,74 @@ export function DefaultsCard() {
     }
   };
 
+  return { saved, save };
+}
+
+/**
+ * Stream key (spec 4.16.6), for everyone: the key OBS sends video to, and the one every preset,
+ * press and Prepare and go falls back to. Its own section, near the top, because it is the most
+ * consequential value on the page (settings proposal 4.1). Changing it asks first.
+ */
+export function StreamKeyCard({ defaults }: { defaults: Defaults }) {
+  const d = useDashboard();
+  const readOnly = !useCanChange("stream-key");
+  return (
+    <SectionCard id="stream-key">
+      {readOnly && <AdminOnlyNote />}
+      <DefaultBindingField
+        saved={defaults.saved.defaultStreamBoundId}
+        streams={d.streams}
+        help={SETTING_HELP.defaultStreamKey}
+        disabled={readOnly}
+        onSave={(next) => defaults.save({ defaultStreamBoundId: next })}
+      />
+    </SectionCard>
+  );
+}
+
+/**
+ * New broadcasts, for everyone: what a broadcast this app makes starts with when a preset or
+ * button leaves it blank. Privacy and category are open; latency sits in "More YouTube options",
+ * since most installs never change it.
+ */
+export function NewBroadcastsCard({ defaults }: { defaults: Defaults }) {
+  const { saved, save } = defaults;
+  const d = useDashboard();
+  const id = useId();
+  const [savingCategory, setSavingCategory] = useState(false);
+  // The category picked but not saved yet: it saves when the field is left, not on each pick.
+  const [categoryDraft, setCategoryDraft] = useState<string | null>(null);
   const categoryKnown = saved.defaultCategory === null || d.categories.some((c) => c.id === saved.defaultCategory);
+  const readOnly = !useCanChange("new-broadcasts");
 
   return (
     <SectionCard
-      id="app-defaults"
-      description="Used when a preset, an ad-hoc update or a new broadcast leaves these blank, and to pick the broadcast a press lands on."
+      id="new-broadcasts"
+      description="What a broadcast this app makes starts with, when its preset or button leaves it blank."
     >
+      {readOnly && <AdminOnlyNote />}
+      <SelectSetting
+        disabled={readOnly}
+        label="Privacy for new broadcasts"
+        help={SETTING_HELP.defaultPrivacy}
+        value={saved.defaultPrivacy ?? "public"}
+        note="Only when no preset chooses one. It never changes a broadcast that already exists, and Public still asks first."
+        onSave={(next) => save({ defaultPrivacy: next as PrivacyStatus })}
+      >
+        <NativeSelectOption value="public">Public</NativeSelectOption>
+        <NativeSelectOption value="unlisted">Unlisted</NativeSelectOption>
+        <NativeSelectOption value="private">Private</NativeSelectOption>
+      </SelectSetting>
+
       <Field>
-        <FieldLabel htmlFor={`${id}-category`}>Default category</FieldLabel>
+        <SettingLabel htmlFor={`${id}-category`} help={SETTING_HELP.defaultCategory}>
+          Default category
+        </SettingLabel>
         <NativeSelect
           id={`${id}-category`}
           className="w-full sm:max-w-sm"
           value={categoryDraft ?? saved.defaultCategory ?? ""}
-          disabled={savingCategory}
+          disabled={savingCategory || readOnly}
           onChange={(e) => setCategoryDraft(e.target.value)}
           onBlur={async () => {
             if (categoryDraft === null) return;
@@ -123,27 +194,50 @@ export function DefaultsCard() {
         {savingCategory && <FieldDescription>Saving…</FieldDescription>}
       </Field>
 
-      <DefaultBindingField
-        saved={saved.defaultStreamBoundId}
-        streams={d.streams}
-        onSave={(next) => save({ defaultStreamBoundId: next })}
-      />
+      <Disclosure label="More YouTube options" defaultOpen={saved.latencyPreference !== null}>
+        <SelectSetting
+          disabled={readOnly}
+          label="Latency"
+          help={SETTING_HELP.latency}
+          value={saved.latencyPreference ?? ""}
+          note="Only for broadcasts made from now on. Ultra-low has no captions and nothing above 1080p."
+          onSave={(next) => save({ latencyPreference: (next || null) as LatencyPreference | null })}
+        >
+          {LATENCY_CHOICES.map((c) => (
+            <NativeSelectOption key={c.value} value={c.value}>
+              {c.label}
+              {c.value === "" ? " (default)" : ""}
+            </NativeSelectOption>
+          ))}
+        </SelectSetting>
+      </Disclosure>
+    </SectionCard>
+  );
+}
 
+/**
+ * Targeting, for everyone: how the app picks the broadcast a press changes when several are
+ * scheduled close together. A pin on Broadcasts outranks it, and the section says where that is.
+ */
+export function TargetingCard({ defaults }: { defaults: Defaults }) {
+  const { saved, save } = defaults;
+  const readOnly = !useCanChange("targeting");
+  return (
+    <SectionCard id="targeting" description="Which broadcast a button changes when several are scheduled close together.">
+      {readOnly && <AdminOnlyNote />}
       <SelectSetting
-        label="Privacy for new broadcasts"
-        value={saved.defaultPrivacy ?? "public"}
-        description="Where a new broadcast starts when no preset sets its privacy: on Schedule, and for Companion's Prepare buttons with Privacy left blank. It never changes a broadcast that already exists, and Public still asks first."
-        onSave={(next) => save({ defaultPrivacy: next as PrivacyStatus })}
-      >
-        <NativeSelectOption value="public">Public</NativeSelectOption>
-        <NativeSelectOption value="unlisted">Unlisted</NativeSelectOption>
-        <NativeSelectOption value="private">Private</NativeSelectOption>
-      </SelectSetting>
-
-      <SelectSetting
+        disabled={readOnly}
         label="Same-slot window"
+        help={SETTING_HELP.tieWindow}
         value={String(saved.tieWindowMinutes ?? DEFAULT_TIE_WINDOW_MINUTES)}
-        description="Broadcasts this close together count as the same slot. The one attached to a stream key wins, then the one on the default key. Pinning a broadcast on the Broadcasts page overrides all of this."
+        note={
+          <>
+            A broadcast pinned on the Broadcasts page always wins.{" "}
+            <Link to="/broadcasts" className="text-primary underline-offset-4 hover:underline">
+              Go to Broadcasts
+            </Link>
+          </>
+        }
         onSave={(next) => save({ tieWindowMinutes: Number(next) as TieWindowMinutes })}
       >
         {TIE_WINDOW_MINUTES.map((m) => (
@@ -152,20 +246,28 @@ export function DefaultsCard() {
           </NativeSelectOption>
         ))}
       </SelectSetting>
+    </SectionCard>
+  );
+}
 
+/** Going live, for everyone: what Companion's Prepare and go does when a key is shared. */
+export function GoingLiveCard({ defaults }: { defaults: Defaults }) {
+  const { saved, save } = defaults;
+  const readOnly = !useCanChange("going-live");
+  return (
+    <SectionCard id="going-live" description="What Companion's Prepare and go does before OBS starts.">
+      {readOnly && <AdminOnlyNote />}
       <SelectSetting
+        disabled={readOnly}
         label="Two or more prepared broadcasts on one key"
+        help={SETTING_HELP.sharedKey}
         value={saved.sharedKeyPolicy ?? "soonest"}
-        description="What Companion's Prepare and go does when two or more broadcasts this app prepared wait on the key OBS uses. Use the soonest: go live on the one that starts first, and name the others in its answer; the target is that one too. Refuse: stop and ask you to choose. Anything public nobody chose is still refused."
+        note="Anything public nobody chose is still refused."
         onSave={(next) => save({ sharedKeyPolicy: next as SharedKeyPolicy })}
       >
         <NativeSelectOption value="soonest">Use the soonest (default)</NativeSelectOption>
         <NativeSelectOption value="refuse">Refuse</NativeSelectOption>
       </SelectSetting>
-
-      <p className="text-xs text-muted-foreground">
-        The category and the three choices above save when you leave them. The stream key asks first.
-      </p>
     </SectionCard>
   );
 }
@@ -173,33 +275,42 @@ export function DefaultsCard() {
 /**
  * A choice that saves when the operator leaves it, as the category does: not on each pick, so
  * stepping through the choices with the arrow keys saves once. Follows the saved value while it is
- * not being changed here.
+ * not being changed here. Its (i) explains; the one line under it stays visible, since a safety
+ * fact is never only inside the (i).
  */
 function SelectSetting({
   label,
+  help,
   value,
-  description,
+  note,
   onSave,
+  disabled = false,
   children,
 }: {
   label: string;
+  help: SettingHelpText;
   value: string;
-  description: string;
+  note?: ReactNode;
+  /** Read-only: a non-admin's view. */
+  disabled?: boolean;
   onSave: (next: string) => Promise<boolean>;
   children: ReactNode;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const described = note || saving;
   return (
     <Field>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <SettingLabel htmlFor={id} help={help}>
+        {label}
+      </SettingLabel>
       <NativeSelect
         id={id}
         className="w-full sm:max-w-sm"
         value={draft ?? value}
-        disabled={saving}
-        aria-describedby={`${id}-desc`}
+        disabled={saving || disabled}
+        aria-describedby={described ? `${id}-desc` : undefined}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={async () => {
           if (draft === null) return;
@@ -213,7 +324,7 @@ function SelectSetting({
       >
         {children}
       </NativeSelect>
-      <FieldDescription id={`${id}-desc`}>{saving ? "Saving…" : description}</FieldDescription>
+      {described && <FieldDescription id={`${id}-desc`}>{saving ? "Saving…" : note}</FieldDescription>}
     </Field>
   );
 }

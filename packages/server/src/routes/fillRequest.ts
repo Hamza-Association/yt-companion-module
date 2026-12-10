@@ -56,7 +56,7 @@ export function fillRequestRouter(ctx: AppContext): Router {
             message:
               "Phone push skipped: Companion called this app over localhost or a container-only name, " +
               "and no other address of this machine was found, so a phone could not open the link. " +
-              "Set a Public base URL under Settings → Phone push.",
+              "Set a Public base URL under Settings → Companion & phones.",
           });
         } else {
           const delivered = await pushFillNotification(notify, preset, base);

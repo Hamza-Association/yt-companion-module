@@ -9,8 +9,8 @@ import { useFreshReadout, type FreshReadout } from "../../hooks/use-fresh-readou
 import { useNow } from "../../hooks/use-now.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { clockTime } from "../../lib/liveness.js";
-import { crossSiteEvidence, crossSiteFlipError, crossSiteStateLine, newerReading } from "../../lib/settings.js";
-import { ConfirmDialog, SectionCard } from "./parts.js";
+import { SETTING_HELP, crossSiteEvidence, crossSiteFlipError, crossSiteStateLine, newerReading } from "../../lib/settings.js";
+import { ConfirmDialog, SettingBlock } from "./parts.js";
 
 /** How often the evidence is read again while the page is open and visible. Free: no quota. */
 export const CROSS_SITE_READ_MS = 15_000;
@@ -59,8 +59,9 @@ export function CrossSiteCard({ fresh }: { fresh: FreshReadout<CrossSiteReadout>
   const StateIcon = overridden ? ShieldAlert : on ? ShieldCheck : ShieldOff;
 
   return (
-    <SectionCard
+    <SettingBlock
       id="cross-site"
+      help={SETTING_HELP.crossSite}
       description="Blocks changes from other websites open in a browser on this network. Companion and this dashboard are not affected."
     >
       <div className="grid gap-1.5">
@@ -120,7 +121,7 @@ export function CrossSiteCard({ fresh }: { fresh: FreshReadout<CrossSiteReadout>
         busy={flipping}
         onConfirm={() => void flip(false)}
       />
-    </SectionCard>
+    </SettingBlock>
   );
 }
 

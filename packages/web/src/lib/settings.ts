@@ -266,9 +266,13 @@ function originOf(address: string | null | undefined): string | null {
 // What Companion is told (spec 7)
 // ---------------------------------------------------------------------------------------------
 
-/** Spec 7.1, exact. */
+/**
+ * Spec 7.1, exact. The one copy: Settings and the Presets page's Companion details both say it.
+ * The Public base URL lives in Companion & phones, beside this app's address, since that is what
+ * it decides.
+ */
 export const NO_REACHABLE_ADDRESS =
-  "Other machines can't reach this app. Set a Public base URL under Phone push.";
+  "Other machines can't reach this app. Set a Public base URL under Companion & phones.";
 
 /**
  * Companion's address is never the Public base URL (that is a phone's way in), so with no network
@@ -278,7 +282,7 @@ export const NO_COMPANION_ADDRESS =
   "No network address for Companion. If Companion runs on this computer, use this page's address.";
 
 const SOURCE_LINE: Record<BaseUrlSource, string> = {
-  "public-base-url": "Set as the Public base URL under Phone push.",
+  "public-base-url": "Set as the Public base URL below.",
   "public-origin": "Set by PUBLIC_ORIGIN on the server.",
   "request-host": "The address this page uses.",
   "lan-address": "This computer's address on the local network.",
@@ -294,52 +298,145 @@ export function presetApiBody(presetId: string): string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Sections
+// Sections, and the blocks inside them that other screens link to
 // ---------------------------------------------------------------------------------------------
+
+/**
+ * Who may change a section or block: anyone, an admin (or anyone on an install without accounts),
+ * or an admin on an install with accounts. Without `othersRead`, nobody else sees it at all.
+ */
+type Who = "everyone" | "admin" | "admin-accounts";
+
+/**
+ * `othersRead` keeps an admin's section or block on the page for everyone else, read-only with
+ * {@link ADMIN_ONLY_CHANGE}: the app's settings, which every operator runs the show on but only an
+ * admin changes (owner's decision, 2026-12-10, PR #113). The server refuses anyone else's save too.
+ */
+interface Access {
+  who: Who;
+  othersRead?: true;
+}
 
 export type SettingsSectionId =
   | "youtube-connection"
-  | "people"
-  | "machines"
-  | "cross-site"
-  | "audit-log"
-  | "app-defaults"
-  | "state-webhook"
-  | "phone-push"
-  | "companion-setup"
-  | "companion-address";
+  | "stream-key"
+  | "new-broadcasts"
+  | "targeting"
+  | "going-live"
+  | "companion"
+  | "notifications"
+  | "access"
+  | "records"
+  | "advanced";
+
+/**
+ * The parts of a section that keep the anchor they had as cards of their own, so every link into
+ * Settings written before the reorganisation still lands (`/settings#companion-address` from the
+ * fill page, `#machines` in the guides, `#cross-site`, …).
+ */
+export type SettingsBlockId = "people" | "machines" | "cross-site" | "audit-log" | "state-webhook" | "phone-push" | "companion-address";
 
 export interface SettingsSection {
   id: SettingsSectionId;
-  /** The card's heading. */
+  /** The section's heading. */
   title: string;
   /** Its name in the jump list: short, so the list fits a phone. */
   label: string;
 }
 
-const SECTIONS: Array<SettingsSection & { who: "everyone" | "admin" | "admin-accounts" }> = [
-  { id: "youtube-connection", title: "YouTube connection", label: "YouTube", who: "everyone" },
-  { id: "people", title: "People", label: "People", who: "admin-accounts" },
-  { id: "machines", title: "Machines and the key requirement", label: "Machines", who: "admin-accounts" },
-  { id: "cross-site", title: "Cross-site protection", label: "Cross-site", who: "admin" },
-  { id: "audit-log", title: "Audit log", label: "Audit log", who: "admin-accounts" },
-  { id: "app-defaults", title: "App defaults", label: "Defaults", who: "everyone" },
-  { id: "state-webhook", title: "State webhook", label: "Webhook", who: "everyone" },
-  { id: "phone-push", title: "Phone push (ntfy)", label: "Phone push", who: "everyone" },
-  { id: "companion-setup", title: "Companion setup", label: "Companion setup", who: "everyone" },
-  { id: "companion-address", title: "Companion address", label: "Companion address", who: "admin" },
+// The YouTube connection says for itself who may change it. Companion & phones and Notifications
+// are for everyone: the addresses to copy and this device's own pop-ups. The settings inside them
+// that are the app's (the Public base URL, phone push) are admin's to change, and read-only to
+// everyone else (`canChange`).
+const SECTIONS: Array<SettingsSection & Access> = [
+  { id: "youtube-connection", title: "YouTube", label: "YouTube", who: "everyone" },
+  { id: "stream-key", title: "Stream key", label: "Stream key", who: "admin", othersRead: true },
+  { id: "new-broadcasts", title: "New broadcasts", label: "New broadcasts", who: "admin", othersRead: true },
+  { id: "targeting", title: "Targeting", label: "Targeting", who: "admin", othersRead: true },
+  { id: "going-live", title: "Going live", label: "Going live", who: "admin", othersRead: true },
+  { id: "companion", title: "Companion & phones", label: "Companion & phones", who: "everyone" },
+  { id: "notifications", title: "Notifications", label: "Notifications", who: "everyone" },
+  { id: "access", title: "People & access", label: "People & access", who: "admin" },
+  { id: "records", title: "Records", label: "Records", who: "admin-accounts" },
+  { id: "advanced", title: "Advanced", label: "Advanced", who: "everyone" },
+];
+
+/** Settings that are not a block of their own but follow the same rule. */
+export type SettingsFieldId = "public-base-url";
+
+const FIELDS: Array<{ id: SettingsFieldId } & Access> = [{ id: "public-base-url", who: "admin", othersRead: true }];
+
+const BLOCKS: Array<{ id: SettingsBlockId; title: string; section: SettingsSectionId } & Access> = [
+  { id: "companion-address", title: "Companion address", section: "companion", who: "admin" },
+  { id: "phone-push", title: "Phone push", section: "notifications", who: "admin", othersRead: true },
+  { id: "people", title: "People", section: "access", who: "admin-accounts" },
+  { id: "machines", title: "Machines and the key requirement", section: "access", who: "admin-accounts" },
+  { id: "cross-site", title: "Cross-site protection", section: "access", who: "admin" },
+  { id: "audit-log", title: "Audit log", section: "records", who: "admin-accounts" },
+  { id: "state-webhook", title: "State webhook", section: "advanced", who: "admin", othersRead: true },
 ];
 
 /**
- * The sections this session sees, in the spec's order (4.16, 1.3). `admin` is an admin, or anyone
- * on an install without accounts; `accounts` is whether the install has them. Cross-site
- * protection shows only once the server has answered its readout, so an older server shows none.
+ * Old anchors whose card became a whole section under a new name. `#app-defaults` was the card
+ * the defaults lived in; they are now spread over four sections, and New broadcasts is the one
+ * that keeps its name's meaning.
  */
-export function settingsSections(o: { admin: boolean; accounts: boolean; crossSite: boolean }): SettingsSection[] {
+const ALIASES: Record<string, SettingsSectionId> = {
+  "app-defaults": "new-broadcasts",
+  "companion-setup": "companion",
+};
+
+/** The element a `/settings#…` anchor lands on: itself, or the section an old name became. */
+export function anchorTarget(hash: string): string {
+  return ALIASES[hash] ?? hash;
+}
+
+export interface SettingsSessionView {
+  /** An admin, or anyone on an install without accounts. */
+  admin: boolean;
+  /** Whether the install has accounts. */
+  accounts: boolean;
+  /** Whether the server answered the cross-site readout (an older server has none). */
+  crossSite: boolean;
+}
+
+function mayChange(who: Who, o: SettingsSessionView): boolean {
+  if (who === "admin") return o.admin;
+  if (who === "admin-accounts") return o.admin && o.accounts;
+  return true;
+}
+
+function shown(a: Access, o: SettingsSessionView): boolean {
+  return mayChange(a.who, o) || a.othersRead === true;
+}
+
+/** Said on a part a non-admin sees but cannot change. The server refuses the save as well. */
+export const ADMIN_ONLY_CHANGE = "Only an admin can change this.";
+
+/**
+ * Whether this session may change a section, block or setting it sees. False means it is shown
+ * read-only, with {@link ADMIN_ONLY_CHANGE}.
+ */
+export function canChange(id: SettingsSectionId | SettingsBlockId | SettingsFieldId, o: Pick<SettingsSessionView, "admin" | "accounts">): boolean {
+  const entry = [...SECTIONS, ...BLOCKS, ...FIELDS].find((e) => e.id === id);
+  return entry ? mayChange(entry.who, { ...o, crossSite: true }) : false;
+}
+
+/** The blocks this session sees, in page order. Cross-site waits for the server's readout. */
+export function settingsBlocks(o: SettingsSessionView): SettingsBlockId[] {
+  return BLOCKS.filter((b) => (b.id === "cross-site" ? o.crossSite && shown(b, o) : shown(b, o))).map((b) => b.id);
+}
+
+/**
+ * The sections this session sees, in the order an operator needs them (settings proposal 5.1).
+ * A section made only of blocks (People & access) shows when at least one of them does, so a user,
+ * or an admin on an older server with no accounts, gets no empty card.
+ */
+export function settingsSections(o: SettingsSessionView): SettingsSection[] {
+  const blocks = settingsBlocks(o);
   return SECTIONS.filter((s) => {
-    if (s.id === "cross-site" && !o.crossSite) return false;
-    if (s.who === "admin") return o.admin;
-    if (s.who === "admin-accounts") return o.admin && o.accounts;
+    if (!shown(s, o)) return false;
+    if (s.id === "access") return BLOCKS.some((b) => b.section === "access" && blocks.includes(b.id));
     return true;
   }).map(({ id, title, label }) => ({ id, title, label }));
 }
@@ -347,3 +444,125 @@ export function settingsSections(o: { admin: boolean; accounts: boolean; crossSi
 export function sectionTitle(id: SettingsSectionId): string {
   return SECTIONS.find((s) => s.id === id)!.title;
 }
+
+export function blockTitle(id: SettingsBlockId): string {
+  return BLOCKS.find((b) => b.id === id)!.title;
+}
+
+/** Said once, under the jump list, instead of on every card (settings proposal 4.5). */
+export const SAVE_RULE = "Changes save when you leave a field. The stream key asks first.";
+
+// ---------------------------------------------------------------------------------------------
+// The (i) help for each setting (settings proposal 6)
+// ---------------------------------------------------------------------------------------------
+
+export interface SettingHelpText {
+  /** The setting's name: the popover's title, and "About {title}" on its button. */
+  title: string;
+  /** What it does, in plain words: one to three sentences. */
+  body: string;
+  /** What it is when nobody changed it, after "Default:". */
+  byDefault: string;
+}
+
+/**
+ * Every (i) on the page, in one place so a test holds the wording. Checked against the code each
+ * describes; a safety fact is also said under its field, never only here.
+ */
+export const SETTING_HELP = {
+  youtubeConnection: {
+    title: "YouTube connection",
+    body: "Links this app to your channel, so it can set titles and privacy and prepare broadcasts. Only an admin can connect or disconnect, and disconnecting stops every Companion button until you connect again.",
+    byDefault: "not connected until setup.",
+  },
+  ownClient: {
+    title: "Use my own Google client",
+    body: "Signs in through your own Google Cloud project instead of the one built into the app. You only need this if the built-in sign-in is blocked for your channel.",
+    byDefault: "the client built into the app.",
+  },
+  defaultStreamKey: {
+    title: "Default stream key",
+    body: "The stream key OBS sends video to. Buttons and presets that don't name a key use this one, Prepare and go falls back to it, and it helps decide which broadcast a button changes. Change it only when you change the key in OBS: the wrong key sends the show where nobody is watching.",
+    byDefault: "none. Set it once during setup.",
+  },
+  defaultPrivacy: {
+    title: "Privacy for new broadcasts",
+    body: "The privacy a new broadcast starts with when no preset or button chooses one: on Schedule, and for Companion's Prepare buttons. It never changes a broadcast that already exists, and Prepare and go won't create a public broadcast unless its button or preset chose public. New presets still start Private.",
+    byDefault: "Public.",
+  },
+  defaultCategory: {
+    title: "Default category",
+    body: "The YouTube category, such as Education or Nonprofits, given to a broadcast when a preset or update doesn't choose one. Leave it on none to keep whatever YouTube already has.",
+    byDefault: "none.",
+  },
+  latency: {
+    title: "Latency",
+    body: "How far behind real time viewers see the stream. Low or Ultra-low helps when viewers ask questions in the chat; Normal gives the best picture and the smoothest playback on slow connections. Ultra-low has no captions and nothing above 1080p, so no 1440p or 4K. It is sent only when a broadcast is made, never to one that exists, and if YouTube refuses it the broadcast is made with YouTube's own and the app says so.",
+    byDefault: "YouTube's own setting (the app sends none).",
+  },
+  tieWindow: {
+    title: "Same-slot window",
+    body: "Broadcasts that start within this many minutes of the closest one count as the same slot. Inside a slot, the one attached to a stream key wins, then the one on the default key. Make it longer if your shows often start late. A broadcast pinned on the Broadcasts page always wins.",
+    byDefault: "30 minutes.",
+  },
+  sharedKey: {
+    title: "Two or more prepared broadcasts on one key",
+    body: "When two or more broadcasts this app prepared wait on the key OBS uses, YouTube decides which one goes live when OBS starts. Use the soonest lets Prepare and go go ahead with the one that starts first and names the others. Refuse stops and names them, so you choose. Either way it refuses if a public broadcast nobody chose could go on air, or if the press is for one that wouldn't air.",
+    byDefault: "Use the soonest.",
+  },
+  appAddress: {
+    title: "This app's address",
+    body: "Paste it into the Companion module's “Middleware base URL”. Phones use it for fill links too, unless a Public base URL is set: then phones get that one and Companion keeps this computer's own address.",
+    byDefault: "worked out automatically: PUBLIC_ORIGIN on the server if set, otherwise this computer's address on the network.",
+  },
+  publicBaseUrl: {
+    title: "Public base URL",
+    body: "The address phones use to open fill links, such as a Tailscale address or a web name. Set it when the address above doesn't open on your phone, or when Companion reaches this app by a name like companion.example.org: a name is never used for a phone's link. PUBLIC_ORIGIN on the server, when set, is used instead.",
+    byDefault: "blank (this computer's network address is used).",
+  },
+  companionAddress: {
+    title: "Companion address",
+    body: "The address you type to open Companion, if it is a name like companion.example.org. After you fill in a preset from a link, the app can send you back there, but only to addresses it trusts. Leave it blank if you open Companion by a local address.",
+    byDefault: "blank.",
+  },
+  ntfyTopic: {
+    title: "Phone push topic",
+    body: "A private name your phone listens to in the ntfy app. When someone presses a “Request fill” button, your phone gets a notification, and tapping it opens the fill page. Treat it like a password.",
+    byDefault: "blank (phone notifications off).",
+  },
+  ntfyServer: {
+    title: "ntfy server",
+    body: "The service that delivers the phone notification. Change it only if you run your own ntfy server.",
+    byDefault: "https://ntfy.sh.",
+  },
+  fillPopups: {
+    title: "Fill pop-ups on this device",
+    body: "When a “Request fill” button is pressed, every open dashboard shows the fill form for about 30 seconds. Turn it off on screens where nobody should answer it, like the stream computer. It only changes this browser; phone push is not affected.",
+    byDefault: "On.",
+  },
+  machines: {
+    title: "Machines and the key requirement",
+    body: "When the requirement is on, every Companion machine must connect with its own key, and anything without one stops working at once. Turn it on only when both checks say it is safe, on a night with no show. Turning it off is always one press.",
+    byDefault: "Off.",
+  },
+  crossSite: {
+    title: "Cross-site protection",
+    body: "Stops other websites open in a browser on your network from changing the stream. Companion and this dashboard are not affected. Turn it off only if it blocked something that should have worked.",
+    byDefault: "On.",
+  },
+  inviteRole: {
+    title: "Invite role",
+    body: "Admins can also manage people and the YouTube connection. Users can run the show.",
+    byDefault: "User.",
+  },
+  webhook: {
+    title: "State webhook",
+    body: "A web address the app tells about every change: on air or not, privacy, connection health. Only for other tools you've set up to listen. Companion doesn't need it: it gets changes straight from the app.",
+    byDefault: "blank (off).",
+  },
+  serverValues: {
+    title: "Set on the server",
+    body: "These are set on the server by whoever installed the app, and can't be changed here. Ask them if one needs to change.",
+    byDefault: "a check every 60 s, 10,000 units a day, region US, a warning after 3 failed checks.",
+  },
+} as const satisfies Record<string, SettingHelpText>;

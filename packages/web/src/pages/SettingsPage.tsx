@@ -1,51 +1,94 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import type { BaseUrlInfo } from "@app/shared";
+import { Separator } from "@/components/ui/separator";
 import { api } from "../api.js";
 import { useDashboard } from "../app/dashboard.js";
 import { AuditCard } from "../features/settings/AuditCard.js";
-import { CompanionAddressCard, CompanionSetupCard } from "../features/settings/CompanionCards.js";
+import { CompanionCard } from "../features/settings/CompanionCards.js";
 import { ConnectionCard } from "../features/settings/ConnectionCard.js";
 import { CrossSiteCard, useCrossSiteReadout } from "../features/settings/CrossSiteCard.js";
-import { DefaultsCard } from "../features/settings/DefaultsCard.js";
+import { GoingLiveCard, NewBroadcastsCard, StreamKeyCard, TargetingCard, useDefaults } from "../features/settings/DefaultsCard.js";
 import { MachinesCard } from "../features/settings/MachinesCard.js";
+import { AdvancedCard, NotificationsCard, useNotify } from "../features/settings/NotifyCards.js";
+import { SectionCard } from "../features/settings/parts.js";
 import { PeopleCard } from "../features/settings/PeopleCard.js";
-import { PhonePushCard, WebhookCard } from "../features/settings/NotifyCards.js";
 import { SectionNav, useHashFocus } from "../features/settings/SectionNav.js";
 import { clearConnectReturn, readConnectReturn } from "../lib/connectReturn.js";
 import { flash } from "../lib/flash.js";
-import { settingsSections } from "../lib/settings.js";
+import { settingsBlocks, settingsSections, type SettingsSectionId } from "../lib/settings.js";
 
 /**
- * Settings (spec 4.16, 7): the connection, the people and machines that may use the app, its
- * protections and records, the defaults every action falls back to, and what Companion and phones
- * are told. A long page, so it opens with a jump list; each card has an anchor other screens link
- * to (`/settings#companion-address`). Cards this session may not use are not rendered at all.
+ * Settings (spec 4.16, 7; settings proposal 5.1): ten sections in the order an operator needs
+ * them. YouTube, then the stream key every press falls back to, what new broadcasts start with,
+ * how a press picks its broadcast and what Prepare and go does, how Companion and phones reach the
+ * app and how a fill request reaches a person, then who may use it, its records, and the rest.
+ *
+ * Opens with a jump list and the one save rule. Each section has an anchor, and the parts that
+ * were cards of their own keep theirs (`/settings#companion-address`, `#machines`, …), so every
+ * older link still lands. Who sees what is `settingsSections` and `settingsBlocks`: a section or
+ * block this session may not use is not rendered at all.
  */
 export function SettingsPage() {
   const d = useDashboard();
   const accounts = d.session.authRequired;
   const crossSite = useCrossSiteReadout(d.admin);
   const [baseUrl, rereadBaseUrl] = useReachableAddress(d.baseUrl);
+  const defaults = useDefaults();
+  const notify = useNotify(rereadBaseUrl);
   useHashFocus();
   useConnectReturn();
 
-  const sections = settingsSections({ admin: d.admin, accounts, crossSite: crossSite.data !== null });
-  const adminWithAccounts = d.admin && accounts;
+  const view = { admin: d.admin, accounts, crossSite: crossSite.data !== null };
+  const sections = settingsSections(view);
+  const blocks = settingsBlocks(view);
+
+  const render: Record<SettingsSectionId, () => ReactNode> = {
+    "youtube-connection": () => <ConnectionCard />,
+    "stream-key": () => <StreamKeyCard defaults={defaults} />,
+    "new-broadcasts": () => <NewBroadcastsCard defaults={defaults} />,
+    targeting: () => <TargetingCard defaults={defaults} />,
+    "going-live": () => <GoingLiveCard defaults={defaults} />,
+    companion: () => <CompanionCard baseUrl={baseUrl} notify={notify} />,
+    notifications: () => <NotificationsCard notify={notify} />,
+    access: () => (
+      <SectionCard id="access" description="Who may use this app, and what it lets through.">
+        <Separated>
+          {blocks.includes("people") && <PeopleCard baseUrl={baseUrl} />}
+          {blocks.includes("machines") && <MachinesCard />}
+          {blocks.includes("cross-site") && <CrossSiteCard fresh={crossSite} />}
+        </Separated>
+      </SectionCard>
+    ),
+    records: () => (
+      <SectionCard id="records">
+        <AuditCard />
+      </SectionCard>
+    ),
+    advanced: () => <AdvancedCard />,
+  };
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionNav sections={sections} />
-      <ConnectionCard />
-      {adminWithAccounts && <PeopleCard baseUrl={baseUrl} />}
-      {adminWithAccounts && <MachinesCard />}
-      {d.admin && crossSite.data && <CrossSiteCard fresh={crossSite} />}
-      {adminWithAccounts && <AuditCard />}
-      <DefaultsCard />
-      <WebhookCard />
-      <PhonePushCard onSaved={rereadBaseUrl} />
-      <CompanionSetupCard baseUrl={baseUrl} />
-      {d.admin && <CompanionAddressCard baseUrl={baseUrl} />}
+      <SectionNav sections={sections} saveRule={d.admin} />
+      {sections.map((s) => (
+        <Fragment key={s.id}>{render[s.id]()}</Fragment>
+      ))}
     </div>
+  );
+}
+
+/** The parts of a section, a rule between each two that are shown. */
+function Separated({ children }: { children: ReactNode[] }) {
+  const shown = children.filter(Boolean);
+  return (
+    <>
+      {shown.map((child, i) => (
+        <Fragment key={i}>
+          {i > 0 && <Separator />}
+          {child}
+        </Fragment>
+      ))}
+    </>
   );
 }
 

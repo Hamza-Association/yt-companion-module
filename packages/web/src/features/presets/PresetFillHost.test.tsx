@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { api, type FillRequest, type Preset } from "../../api.js";
 import { fakeDashboard, fakeState, WithDashboard } from "../../app/dashboard-fixture.js";
+import { setFillPopups } from "../../lib/fillPopups.js";
 import { openFill, resetFill } from "../../lib/presetFill.js";
 import { resetPresets, setPresets } from "../../lib/presetStore.js";
 import { PresetFillHost } from "./PresetFillHost.js";
@@ -164,6 +165,35 @@ describe("closing a step Companion opened", () => {
     await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(await screen.findByLabelText("topic")).toBeTruthy();
+  });
+});
+
+describe("with fill pop-ups off on this device", () => {
+  it("lets Companion's request pass without opening the step", async () => {
+    setFillPopups(false);
+    library([lesson]);
+    host(request("r1"));
+    await act(async () => {});
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("still opens the step the operator opens", async () => {
+    setFillPopups(false);
+    library([lesson]);
+    host(null);
+    act(() => openFill(lesson));
+    expect(await screen.findByLabelText("lesson")).toBeTruthy();
+  });
+
+  it("opens the next request once they are turned back on", async () => {
+    setFillPopups(false);
+    library([lesson]);
+    const { push } = host(request("r1"));
+    await act(async () => {});
+    expect(screen.queryByRole("dialog")).toBeNull();
+    setFillPopups(true);
+    push(request("r2"));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
   });
 });
 

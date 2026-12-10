@@ -6,6 +6,7 @@ import type { Preset } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { announce } from "../../lib/announcer.js";
 import { decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
+import { fillPopupsOn } from "../../lib/fillPopups.js";
 import { flash } from "../../lib/flash.js";
 import {
   FillRequestTracker,
@@ -38,7 +39,8 @@ export const unknownPresetMessage = (id: string) => `Companion asked to fill unk
  * does not know is re-read first, and dropped if a newer press (or expiry) replaced it meanwhile.
  * A step Companion opened closes when its request ends — unless someone has typed in it. One the
  * operator opened, or one being typed in, is never taken away: a newer request waits for it to
- * close, and opens then if it is still pending.
+ * close, and opens then if it is still pending. A dashboard whose "Fill pop-ups on this device" is
+ * off opens none of Companion's requests.
  */
 export function PresetFillHost() {
   const d = useDashboard();
@@ -54,6 +56,10 @@ export function PresetFillHost() {
 
   useEffect(() => {
     const take = async (request: FillRequest) => {
+      // "Fill pop-ups on this device" is off here (Settings → Notifications): this dashboard lets
+      // Companion's request pass. Read at the request, so a change applies to the next one. The
+      // step the operator opens from Presets is not a pop-up, and still opens.
+      if (!fillPopupsOn()) return;
       let preset = getPresets().presets?.find((p) => p.id === request.presetId);
       if (!preset) {
         const fresh = await readPresets();
@@ -86,7 +92,7 @@ export function PresetFillHost() {
     if (session !== null || !waiting.current) return;
     const request = waiting.current;
     waiting.current = null;
-    if (!stillPending(request, pendingRef.current)) return;
+    if (!stillPending(request, pendingRef.current) || !fillPopupsOn()) return;
     const preset = getPresets().presets?.find((p) => p.id === request.presetId);
     if (preset) openFill(preset, { kind: "request", requestId: request.id });
   }, [session]);
