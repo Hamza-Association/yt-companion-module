@@ -453,6 +453,9 @@ async function syncPreparedAfterEdit(ctx: AppContext, id: string, edit: Broadcas
     privacyStatus: edit.privacyStatus ?? record.privacyStatus,
     scheduledStartTime: edit.scheduledStartTime ?? record.scheduledStartTime,
     streamId: edit.streamId ?? record.streamId,
+    // A key chosen in Edit is a deliberate choice, so it becomes the key this broadcast is meant
+    // for; otherwise the Prepared readout would call the operator's own move "on another key".
+    intendedStreamId: edit.streamId ?? record.intendedStreamId,
   });
 }
 
