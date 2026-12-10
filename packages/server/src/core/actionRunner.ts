@@ -404,6 +404,8 @@ export class ActionRunner {
       // Left out, the write keeps the description the broadcast has (resolve.ts).
       payload.description = resolved.descriptionMissing.length > 0 ? undefined : resolved.description;
       const result = await this.applyPayload(payload, {
+        // "Keep the broadcast's key": the default key is not bound in, as runUpdate's keepStream.
+        skipDefaults: preset.keepStream ? "stream" : false,
         onlyOnto: this.expected(opts),
         unnamed: unnamed(opts),
       });

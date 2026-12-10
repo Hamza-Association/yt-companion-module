@@ -230,6 +230,7 @@ describe("ActionRunner: a Companion press makes public only a named broadcast or
     privacyStatus,
     category: null,
     streamBoundId: null,
+    keepStream: false,
     titleFallback: null,
     descriptionFallback: null,
   });

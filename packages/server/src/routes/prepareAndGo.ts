@@ -8,7 +8,7 @@ import { mapYouTubeError } from "../youtube/client.js";
 import { getBroadcast, listBroadcasts } from "../youtube/broadcasts.js";
 import { applyBroadcastEdit, lockOf, withoutPrivacy } from "../youtube/broadcastEdit.js";
 import { writeBroadcastWithCategory } from "../youtube/category.js";
-import type { BroadcastResource } from "../core/resolve.js";
+import { presetKeyForNew, type BroadcastResource } from "../core/resolve.js";
 import { prepareBroadcast, watchUrlFor, type PrepareInput } from "../youtube/prepare.js";
 import { decideGo, publicUnasked, shortStart, WAKE_WINDOW_MS, type GoBroadcast, type GoParked } from "../youtube/goLive.js";
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
@@ -160,7 +160,9 @@ async function goLive(ctx: AppContext, rawBody: GoBody): Promise<Outcome> {
   if (body.presetId && !preset) {
     return refused(400, new AppError("INVALID_PRESET", `Preset '${body.presetId}' not found`));
   }
-  const streamId = body.streamId ?? preset?.streamBoundId ?? state.defaults.defaultStreamBoundId;
+  // A preset that keeps the broadcast's key has none to give a new broadcast, which has no key to
+  // keep: it takes the default key, as a preset with no key of its own always has (presetKeyForNew).
+  const streamId = body.streamId ?? presetKeyForNew(preset) ?? state.defaults.defaultStreamBoundId;
   if (!streamId) {
     return refused(
       400,

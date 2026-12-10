@@ -47,7 +47,7 @@ window.BUSES = [
         resp:'{ busy }' },
       { m:"GET", path:"/api/feedback/active-preset", cost:"cached", auth:false,
         desc:"Superset endpoint: the active preset's id <em>and its saved definition</em>, plus the core status/health/busy signals — so one poll can drive a whole button (text, on-air color, health lamp, highlight) and read the applied preset's own title/privacy/category. <code>activePreset</code> is null when none is active or it was deleted. <code>displayLabel</code> is a Latin-safe label (slug → id → <code>\"Custom\"</code>); <code>slugPng</code> / <code>titlePng</code> are that label and the live title as base64 PNGs (no <code>data:</code> prefix), drawn with an Arabic-capable font. <code>titlePng</code> is null when there is no title.",
-        resp:'{ activePresetId, activePreset: { id, title, slug, description, privacyStatus, category, streamBoundId, titleFallback, descriptionFallback } | null, title, displayLabel, slugPng, titlePng, privacyStatus, isLive, noTarget, busy, health, apiEnabled, quotaRemaining }' },
+        resp:'{ activePresetId, activePreset: { id, title, slug, description, privacyStatus, category, streamBoundId, keepStream, titleFallback, descriptionFallback } | null, title, displayLabel, slugPng, titlePng, privacyStatus, isLive, noTarget, busy, health, apiEnabled, quotaRemaining }' },
       { m:"GET", path:"/api/feedback/slug.png", cost:"cached", auth:false,
         desc:"The active preset's button label (its slug, else its id, else \"Custom\") drawn as a PNG with an Arabic-capable font, for a button that loads an image by URL. Always draws. The same image is <code>slugPng</code> (base64) on the state push. Answers an image, so open it in a browser: the console shows it as raw bytes." },
       { m:"GET", path:"/api/feedback/preset-labels", cost:"cached", auth:false,
@@ -66,7 +66,7 @@ window.BUSES = [
     desc: "One-shot control actions. Each performs YouTube's read-modify-write dance internally. Always HTTP 200: success or failure is in the body, <code>{ success:false, error:{ code, message } }</code>. One handler on two bases, split by caller: /api/action/* is the Companion base, /api/dashboard/action/* is the dashboard base. The Companion base takes a device token the same way the feedback bus does (tokenless callers let in until <em>Require a key</em> is on); the dashboard base sits behind the session guard wherever an admin is seeded. Both intentional and supported. Without <code>expectTargetId</code>, while nothing is on air, a press that would make the target public is refused with <code>PUBLIC_NEEDS_NAMED_TARGET</code> (nothing written) unless the target is pinned on Broadcasts or the one this app prepared. A broadcast already public is not affected.",
     endpoints: [
       { m:"POST", path:"/api/action/preset", changes:"it applies this preset to the broadcast on YouTube", cost:"live", auth:false,
-        desc:"Apply a saved preset to the active broadcast. Get an id from <code>GET /api/dashboard/presets</code>. Template variables go in an optional <code>vars</code> object (<code>{ \"lesson\": \"41\" }</code>). Applied while nothing is live, it is re-applied to a broadcast YouTube starts by itself on the same stream key — never as public (see the guide's <em>Changes made before going live</em>). Title and description resolve separately. Refuses with <code>MISSING_TEMPLATE_VARS</code> (nothing written, the missing values named, also on the activity feed) when the title has an unresolved variable and no fallback title. A description that cannot be built is left as the broadcast has it; the answer then carries a plain-English <code>warning</code>, and the activity feed says the same. A public preset off air needs a chosen broadcast (<code>PUBLIC_NEEDS_NAMED_TARGET</code>, see the bus).",
+        desc:"Apply a saved preset to the active broadcast. Get an id from <code>GET /api/dashboard/presets</code>. Template variables go in an optional <code>vars</code> object (<code>{ \"lesson\": \"41\" }</code>). The key follows the preset: its own <code>streamBoundId</code> is bound; with <code>keepStream: true</code> the broadcast stays on the key it has; with neither, the default key from Settings is bound. Applied while nothing is live, it is re-applied to a broadcast YouTube starts by itself on the same stream key — never as public (see the guide's <em>Changes made before going live</em>). Title and description resolve separately. Refuses with <code>MISSING_TEMPLATE_VARS</code> (nothing written, the missing values named, also on the activity feed) when the title has an unresolved variable and no fallback title. A description that cannot be built is left as the broadcast has it; the answer then carries a plain-English <code>warning</code>, and the activity feed says the same. A public preset off air needs a chosen broadcast (<code>PUBLIC_NEEDS_NAMED_TARGET</code>, see the bus).",
         body:[
           {k:"presetId", t:"text", req:true, hint:"preset id"},
           {k:"vars", t:"json", hint:"JSON object, e.g. {\"lesson\": \"41\"} — blank uses defaults and fallbacks"},
@@ -107,7 +107,7 @@ window.BUSES = [
   },
   {
     id: "presets", name: "Preset store", auth: "session",
-    desc: "Preset CRUD plus bulk import/export, used by the dashboard. Behind the session guard: on a deployment with a seeded admin these answer only to a signed-in browser or a device token (401 otherwise). A desktop/LAN install seeds no admin, so authentication is dormant there and they answer as they always did. Where an admin is seeded, creating, editing, deleting and importing presets is <strong>admin only</strong>: a user account or a device token gets 403 <code>FORBIDDEN</code> (\"Only an admin can change presets.\"). Listing and exporting stay open to any session and device token, and applying a preset is <code>POST /api/action/preset</code>, open to both roles. With no accounts, whoever runs the app is the admin. Errors here carry an HTTP status (400 for a bad body, 404 for an unknown id) as well as the usual <code>{ success:false, error }</code> body.",
+    desc: "Preset CRUD plus bulk import/export, used by the dashboard. Behind the session guard: on a deployment with a seeded admin these answer only to a signed-in browser or a device token (401 otherwise). A desktop/LAN install seeds no admin, so authentication is dormant there and they answer as they always did. Where an admin is seeded, creating, editing, deleting and importing presets is <strong>admin only</strong>: a user account or a device token gets 403 <code>FORBIDDEN</code> (\"Only an admin can change presets.\"). Listing and exporting stay open to any session and device token, and applying a preset is <code>POST /api/action/preset</code>, open to both roles. With no accounts, whoever runs the app is the admin. Errors here carry an HTTP status (400 for a bad body, 404 for an unknown id) as well as the usual <code>{ success:false, error }</code> body. A preset's key is one of three: <code>keepStream: true</code> (<em>Keep the broadcast's key</em>, what the editor opens a new preset on: applying leaves the broadcast on its key, and a prepare from it uses the default key, since a new broadcast has none to keep), a <code>streamBoundId</code> of its own, or neither (the default key from Settings). Sending <code>keepStream: true</code> with a <code>streamBoundId</code> is refused (400 <code>INVALID_REQUEST</code>). <code>keepStream</code> left out is false, so a preset created here without it, or imported from a backup written before it, binds the default key as it always did.",
     endpoints: [
       { m:"GET", path:"/api/dashboard/presets", cost:"local", auth:true,
         desc:"List every saved preset. Open to any session and device token." },
@@ -119,7 +119,10 @@ window.BUSES = [
           {k:"description", t:"textarea"},
           {k:"privacyStatus", t:"select", opts:["public","unlisted","private"], req:true},
           {k:"category", t:"text", hint:"category id — blank = default"},
-          {k:"streamBoundId", t:"text", hint:"stream id — blank = default"},
+          {k:"keepStream", t:"select", json:true, opts:["","true"], dropIf:"streamBoundId",
+            labels:{"true":"Keep the broadcast's key (keepStream: true)", "":"Default key from Settings (omit)"},
+            hint:"true leaves the broadcast on its key when applied — left out when streamBoundId is filled in"},
+          {k:"streamBoundId", t:"text", hint:"stream id — blank: keepStream decides"},
           {k:"titleFallback", t:"text", hint:"whole title used when a variable is missing"},
           {k:"descriptionFallback", t:"textarea", hint:"whole description used when a variable is missing"},
         ] },
@@ -132,6 +135,9 @@ window.BUSES = [
           {k:"description", t:"textarea"},
           {k:"privacyStatus", t:"select", opts:["public","unlisted","private"], req:true},
           {k:"category", t:"text"},
+          {k:"keepStream", t:"select", json:true, opts:["","true"], dropIf:"streamBoundId",
+            labels:{"true":"Keep the broadcast's key (keepStream: true)", "":"Default key from Settings (omit)"},
+            hint:"left out: false, so a blank streamBoundId binds the default key"},
           {k:"streamBoundId", t:"text"},
           {k:"titleFallback", t:"text"},
           {k:"descriptionFallback", t:"textarea"},
@@ -146,7 +152,7 @@ window.BUSES = [
       { m:"POST", path:"/api/dashboard/presets/import", changes:"it imports presets into the preset store", cost:"local", auth:true,
         desc:"<strong>Admin only</strong> (403 otherwise). Restore or clone presets. <code>replace</code> swaps the whole set and keeps ids; <code>merge</code> (the default) appends copies with fresh ids. Invalid items are rejected without touching the existing set.",
         raw:{ hint:"Paste an exported backup's presets array, or hand-write one.",
-          shape:'{\n  "mode": "merge",\n  "presets": [\n    { "title": "Sunday Service", "slug": "", "description": "", "privacyStatus": "public", "category": null, "streamBoundId": null }\n  ]\n}' },
+          shape:'{\n  "mode": "merge",\n  "presets": [\n    { "title": "Sunday Service", "slug": "", "description": "", "privacyStatus": "public", "category": null, "streamBoundId": null, "keepStream": true }\n  ]\n}' },
         resp:'{ success, count, presets }' },
     ]
   },

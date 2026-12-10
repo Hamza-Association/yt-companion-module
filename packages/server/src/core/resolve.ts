@@ -54,15 +54,28 @@ export interface ResolvedPlan {
   streamBoundId: string | null;
 }
 
-/** Turn a preset into a metadata payload. */
+/**
+ * Turn a preset into a metadata payload. A preset that keeps the broadcast's key names none, even
+ * if a key is stored beside it; the caller also skips the default key (runPreset).
+ */
 export function presetToPayload(preset: Preset): MetadataPayload {
   return {
     title: preset.title,
     description: preset.description,
     privacyStatus: preset.privacyStatus,
     category: preset.category,
-    streamBoundId: preset.streamBoundId,
+    streamBoundId: preset.keepStream ? undefined : preset.streamBoundId,
   };
+}
+
+/**
+ * The key a preset gives a broadcast it is about to create (prepare, prepare-and-go, Schedule), or
+ * null to fall back to the default key. A new broadcast has no key to keep, so a preset that keeps
+ * the broadcast's key gives none and the default key is used, as for a preset with no key.
+ */
+export function presetKeyForNew(preset: Pick<Preset, "keepStream" | "streamBoundId"> | null | undefined): string | null {
+  if (!preset || preset.keepStream) return null;
+  return preset.streamBoundId;
 }
 
 /**

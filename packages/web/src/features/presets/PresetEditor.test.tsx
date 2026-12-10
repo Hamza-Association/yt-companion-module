@@ -6,7 +6,7 @@ import { api, type Preset } from "../../api.js";
 import { fakeDashboard, WithDashboard } from "../../app/dashboard-fixture.js";
 import type { Dashboard } from "../../app/dashboard.js";
 import { getPresets, resetPresets } from "../../lib/presetStore.js";
-import { PresetEditor, STALE_KEY_WARNING } from "./PresetEditor.js";
+import { KEY_HINTS, PresetEditor, STALE_KEY_WARNING } from "./PresetEditor.js";
 
 /** The preset editor (spec 4.11): a named dialog, title first, every field saved as the server takes it. */
 
@@ -18,6 +18,7 @@ const existing: Preset = {
   privacyStatus: "unlisted",
   category: null,
   streamBoundId: "stream-gone",
+  keepStream: false,
   titleFallback: null,
   descriptionFallback: null,
 };
@@ -58,7 +59,18 @@ describe("a new preset", () => {
     expect(list.textContent).toContain("lesson (no default)");
   });
 
-  it("opens on private, follows the defaults, and sends a blank fallback as none", async () => {
+  it("opens on Keep the broadcast's key, first in the list, and says what that does", () => {
+    show(null);
+    const key = screen.getByLabelText("Stream key") as HTMLSelectElement;
+    expect(key.selectedOptions[0]?.textContent).toBe("Keep the broadcast's key");
+    expect(key.options[0]?.textContent).toBe("Keep the broadcast's key");
+    expect(key.options[1]?.textContent).toMatch(/^Default/);
+    expect(screen.getByText(KEY_HINTS.keep)).toBeTruthy();
+    fireEvent.change(key, { target: { value: key.options[1]!.value } });
+    expect(screen.getByText(KEY_HINTS.inherit)).toBeTruthy();
+  });
+
+  it("opens on private, keeps the broadcast's key, and sends a blank fallback as none", async () => {
     const create = vi.spyOn(api.presets, "create").mockImplementation(async (input) => ({ ...input, id: "new1" }));
     const ok = vi.spyOn(toast, "success");
     const onOpenChange = show(null);
@@ -74,6 +86,7 @@ describe("a new preset", () => {
         privacyStatus: "private",
         category: null,
         streamBoundId: null,
+        keepStream: true,
         titleFallback: null,
         descriptionFallback: null,
       }),
@@ -94,6 +107,16 @@ describe("editing a preset", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save preset" }));
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith("taraweeh", expect.objectContaining({ streamBoundId: "stream-gone" })),
+    );
+  });
+
+  it("opens a preset saved on Default on Default, and saves it unchanged", async () => {
+    const update = vi.spyOn(api.presets, "update").mockImplementation(async (id, input) => ({ ...input, id }));
+    show({ ...existing, streamBoundId: null });
+    expect((screen.getByLabelText("Stream key") as HTMLSelectElement).selectedOptions[0]?.textContent).toMatch(/^Default/);
+    fireEvent.click(screen.getByRole("button", { name: "Save preset" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith("taraweeh", expect.objectContaining({ streamBoundId: null, keepStream: false })),
     );
   });
 

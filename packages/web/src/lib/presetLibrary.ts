@@ -109,11 +109,15 @@ export function categoryLine(
     : { value: UNTOUCHED, own: false, note: NO_DEFAULT };
 }
 
+/** What a preset that keeps the broadcast's key says, in the editor and on its card. */
+export const KEEP_LABEL = "Keep the broadcast's key";
+
 export function streamLine(
-  preset: Pick<Preset, "streamBoundId">,
+  preset: Pick<Preset, "streamBoundId" | "keepStream">,
   settings: DefaultSettings | null,
   streams: StreamInfo[],
 ): SourceLine & { stale: boolean } {
+  if (preset.keepStream) return { value: KEEP_LABEL, own: true, note: OWN, stale: false };
   if (preset.streamBoundId) {
     return {
       value: bindingLabel(preset.streamBoundId, streams),
@@ -130,6 +134,8 @@ export function streamLine(
 
 /** The select value that means "follow the default in Settings". */
 export const INHERIT = "__inherit__";
+/** The key select's value that means "keep the key the broadcast has" (`keepStream`). */
+export const KEEP = "__keep__";
 
 /** The editor's fields as typed: every one a string, so inputs stay controlled. */
 export interface EditorForm {
@@ -140,13 +146,16 @@ export interface EditorForm {
   descriptionFallback: string;
   privacyStatus: PrivacyStatus;
   category: string;
+  /** A key id, {@link INHERIT} (the default key) or {@link KEEP} (the broadcast's own). */
   streamBoundId: string;
 }
 
 /**
- * A new preset opens on private (spec 4.11), inheriting category and key. The operator starts a
- * stream private or unlisted and presses the public key once it is live, so a preset made without
- * a second look must not put a broadcast out public.
+ * A new preset opens on private (spec 4.11), inheriting the category and keeping the broadcast's
+ * key. The operator starts a stream private or unlisted and presses the public key once it is live,
+ * so a preset made without a second look must not put a broadcast out public. Nor move it off its
+ * key: applied to a broadcast on another key (Vertical), the default key took it onto the
+ * encoder's (owner's decision, 2026-12-11). A preset saved before the choice opens on Default.
  */
 export function editorFormOf(preset: Preset | null): EditorForm {
   return {
@@ -157,7 +166,7 @@ export function editorFormOf(preset: Preset | null): EditorForm {
     descriptionFallback: preset?.descriptionFallback ?? "",
     privacyStatus: preset?.privacyStatus ?? "private",
     category: preset?.category ?? INHERIT,
-    streamBoundId: preset?.streamBoundId ?? INHERIT,
+    streamBoundId: preset === null || preset.keepStream ? KEEP : (preset.streamBoundId ?? INHERIT),
   };
 }
 
@@ -173,7 +182,8 @@ export function presetInputOf(form: EditorForm): PresetInput {
     description: form.description,
     privacyStatus: form.privacyStatus,
     category: form.category === INHERIT ? null : form.category,
-    streamBoundId: form.streamBoundId === INHERIT ? null : form.streamBoundId,
+    streamBoundId: form.streamBoundId === INHERIT || form.streamBoundId === KEEP ? null : form.streamBoundId,
+    keepStream: form.streamBoundId === KEEP,
     titleFallback: orNull(form.titleFallback),
     descriptionFallback: orNull(form.descriptionFallback),
   };

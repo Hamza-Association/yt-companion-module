@@ -129,3 +129,22 @@ describe("the store's defaults", () => {
     expect(first.filter((o) => second.has(o))).toEqual([]);
   });
 });
+
+describe("a preset's keepStream", () => {
+  const saved = { id: "p1", title: "Friday", privacyStatus: "private" };
+
+  it("is false on a preset saved before the field, so it keeps binding the default key", () => {
+    // store.json and backups written before "Keep the broadcast's key" carry no keepStream.
+    const old = storeSchema.parse({ presets: [{ ...saved, streamBoundId: null }] });
+    expect(old.presets[0]).toMatchObject({ keepStream: false, streamBoundId: null });
+  });
+
+  it("keeps a saved keepStream", () => {
+    const kept = storeSchema.parse({ presets: [{ ...saved, streamBoundId: null, keepStream: true }] });
+    expect(kept.presets[0]?.keepStream).toBe(true);
+  });
+
+  it("refuses a keepStream that is not true or false", () => {
+    expect(storeSchema.safeParse({ presets: [{ ...saved, keepStream: "yes" }] }).success).toBe(false);
+  });
+});

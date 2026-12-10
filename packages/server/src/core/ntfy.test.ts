@@ -10,6 +10,7 @@ const preset: Preset = {
   privacyStatus: "public",
   category: null,
   streamBoundId: null,
+  keepStream: false,
   titleFallback: null,
   descriptionFallback: null,
 };

@@ -26,6 +26,7 @@ const lesson: Preset = {
   privacyStatus: "unlisted",
   category: null,
   streamBoundId: null,
+  keepStream: false,
   titleFallback: null,
   descriptionFallback: null,
 };

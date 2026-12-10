@@ -12,6 +12,7 @@ function preset(over: Partial<Preset>): Preset {
     privacyStatus: "public",
     category: null,
     streamBoundId: null,
+    keepStream: false,
     titleFallback: null,
     descriptionFallback: null,
     ...over,

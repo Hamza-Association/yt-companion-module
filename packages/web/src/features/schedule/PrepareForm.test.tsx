@@ -42,6 +42,7 @@ const KHUTBAH: Preset = {
   privacyStatus: "unlisted",
   category: "29",
   streamBoundId: "stream-main",
+  keepStream: false,
   titleFallback: null,
   descriptionFallback: null,
 };

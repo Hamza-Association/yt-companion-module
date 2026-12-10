@@ -158,6 +158,7 @@ describe("ActionRunner.runPreset template handling", () => {
     privacyStatus: "public",
     category: null,
     streamBoundId: null,
+    keepStream: false,
     titleFallback: null,
     descriptionFallback: null,
   };
@@ -311,6 +312,7 @@ describe("ActionRunner target precondition (expectTargetId)", () => {
     privacyStatus: "unlisted",
     category: null,
     streamBoundId: null,
+    keepStream: false,
     titleFallback: null,
     descriptionFallback: null,
   };
@@ -1049,6 +1051,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
       privacyStatus: "unlisted",
       category: null,
       streamBoundId: null,
+      keepStream: false,
       titleFallback: null,
       descriptionFallback: null,
       ...over,

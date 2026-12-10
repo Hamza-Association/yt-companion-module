@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolve, presetToPayload, type BroadcastResource } from "./resolve.js";
+import { resolve, presetToPayload, presetKeyForNew, type BroadcastResource } from "./resolve.js";
 import type { DefaultSettings, Preset } from "../storage/schema.js";
 
 const defaults: Pick<DefaultSettings, "defaultCategory" | "defaultStreamBoundId"> = {
@@ -71,6 +71,19 @@ describe("resolve (PRD §3.3)", () => {
   });
 });
 
+const base: Preset = {
+  id: "p1",
+  title: "Gaming",
+  slug: "",
+  description: "d",
+  privacyStatus: "public",
+  category: null,
+  streamBoundId: null,
+  keepStream: false,
+  titleFallback: null,
+  descriptionFallback: null,
+};
+
 describe("presetToPayload", () => {
   it("maps a preset into a metadata payload", () => {
     const preset: Preset = {
@@ -81,6 +94,7 @@ describe("presetToPayload", () => {
       privacyStatus: "public",
       category: null,
       streamBoundId: "s1",
+      keepStream: false,
       titleFallback: null,
       descriptionFallback: null,
     };
@@ -91,5 +105,22 @@ describe("presetToPayload", () => {
       category: null,
       streamBoundId: "s1",
     });
+  });
+
+  it("names no key for a preset that keeps the broadcast's key, even with one stored beside it", () => {
+    const keep = presetToPayload({ ...base, streamBoundId: "s1", keepStream: true });
+    expect(keep.streamBoundId).toBeUndefined();
+  });
+});
+
+describe("presetKeyForNew", () => {
+  it("gives a new broadcast the preset's own key", () => {
+    expect(presetKeyForNew({ ...base, streamBoundId: "s1" })).toBe("s1");
+  });
+
+  it("gives none for a preset that keeps the key, or has none, so the default key is used", () => {
+    expect(presetKeyForNew({ ...base, keepStream: true })).toBeNull();
+    expect(presetKeyForNew({ ...base, streamBoundId: null })).toBeNull();
+    expect(presetKeyForNew(null)).toBeNull();
   });
 });
