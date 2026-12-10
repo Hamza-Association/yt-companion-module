@@ -89,7 +89,7 @@ standing dashboard warning, and that window closes on evidence.
 
 ## Variables
 
-`display_label` (slug → preset id → "Custom"; an Arabic slug draws as boxes as key text, so use
+`display_label` (slug → preset title → "Custom"; an Arabic slug or title draws as boxes as key text, so use
 the label picture for it), `live_title`, `active_preset_id`,
 `active_preset_title`, `is_live`, `no_target`, `privacy`, `health` (`ok`/`degraded`/`offline`/`auth_error`, and `unknown` while the link is down), `health_message`, `busy`,
 `api_enabled`, `quota_used`, `quota_limit`, `quota_remaining`, `undo_label`, `undo_state` (`nothing`,

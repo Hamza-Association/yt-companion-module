@@ -135,7 +135,7 @@ usual cause.
 
 | Variable | Meaning |
 |---|---|
-| `display_label` | Button label: slug → preset id → `Custom`. An Arabic slug draws as boxes as key text: use the label image for it. |
+| `display_label` | Button label: slug → preset title → `Custom`. An Arabic slug or title draws as boxes as key text: use the label image for it. |
 | `live_title` | The live broadcast title (may be Arabic — use the image feedback to render it). |
 | `active_preset_id` | Id of the currently applied preset. |
 | `active_preset_title` | Title of that preset (looked up in the fetched preset list). |
