@@ -1,0 +1,894 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>How YouTube live works · Operator Manual</title>
+    <script src="../theme/shell.js"></script>
+    <link rel="stylesheet" href="../theme/tokens.css" />
+    <link rel="stylesheet" href="../theme/shell.css" />
+    <link rel="stylesheet" href="./assets/guide.css" />
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to content</a>
+    <div class="shell">
+      <aside class="sidebar" id="sidebar" aria-label="Operator manual">
+        <div class="sidebar__head">
+          <a class="brand" href="./index.html">
+            <span class="brand__mark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg></span>
+            <span class="brand__text">
+              <span class="brand__name">Broadcast Control</span>
+              <span class="brand__sub">Operator manual</span>
+            </span>
+          </a>
+        </div>
+        <!-- Rendered by assets/nav.js from the shared page manifest. -->
+        <nav class="toc" aria-label="Contents"></nav>
+        <div class="side-group side-group--end">
+          <p class="side-label">This app</p>
+          <ul class="side-list">
+            <li><a class="side-link side-link--sm" href="/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg><span>Dashboard</span></a></li>
+            <li><a class="side-link side-link--sm" href="/docs/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg><span>API console</span></a></li>
+          </ul>
+        </div>
+      </aside>
+      <div class="sidebar-scrim" aria-hidden="true"></div>
+      <div class="inset">
+        <header class="bar">
+          <button type="button" class="btn btn--ghost btn--icon btn--sm" data-sidebar-toggle aria-controls="sidebar" aria-label="Contents"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+          <span class="bar__sep" aria-hidden="true"></span>
+          <h1 class="bar__title">How YouTube live works</h1>
+          <div class="bar__end menu-anchor">
+            <button type="button" class="btn btn--ghost btn--icon" data-theme-toggle aria-label="Appearance"><span class="only-light"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span><span class="only-dark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span></button>
+          </div>
+        </header>
+
+        <main class="page" id="content">
+          <p class="intro">How YouTube Live decides what goes on air, how it behaves in the cases that matter on a show night, and why this app works the way it does. Each claim is labelled with where it comes from: <span class="pill">Google</span> documented by Google (linked), <span class="pill">Measured</span> measured on the channel in a recorded test (the repo note is named), <span class="pill">Observed</span> seen by the channel owner but not tested, and <span class="pill">App</span> a decision this app makes (the code file is named).</p>
+<section id="yt-keys">
+          <h2>Stream keys and broadcasts</h2>
+          <p class="lede">
+            YouTube Live has two separate things. OBS knows only one of them.
+          </p>
+
+          <ul>
+            <li>
+              <strong>A stream</strong> is where video goes in. It has a stream key (this app also
+              calls it an ingestion key), and OBS holds that key. Here it is the key called
+              <em>OBS Laptop</em>. It is the pipe, not the show.
+            </li>
+            <li>
+              <strong>A broadcast</strong> is the show the audience sees: a title, a description,
+              a privacy, a start time and a watch link. Each broadcast is its own YouTube video.
+            </li>
+          </ul>
+          <p>
+            A broadcast airs only when it is attached ("bound") to a stream. OBS sends video to the
+            key; YouTube puts that video on whichever broadcast is bound to the key.
+          </p>
+
+          <div class="flow" role="img" aria-label="OBS sends video to the OBS Laptop stream key. Two broadcasts are bound to that key: a lecture at 9:00 and a prayer at 10:00.">
+            <div class="node">
+              <span class="tag">Encoder</span>
+              <b>OBS</b>
+              <span class="d">Holds the stream key. Knows nothing about titles or broadcasts.</span>
+            </div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="node">
+              <span class="tag">Stream</span>
+              <b>OBS Laptop key</b>
+              <span class="d">Reusable. Video arrives here.</span>
+            </div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="node ok">
+              <span class="tag">Broadcast</span>
+              <b>Lecture, 9:00</b>
+              <span class="d">Bound to the key, auto-start on.</span>
+            </div>
+            <div class="arrow" aria-hidden="true">+</div>
+            <div class="node">
+              <span class="tag">Broadcast</span>
+              <b>Prayer, 10:00</b>
+              <span class="d">Bound to the same key, waiting its turn.</span>
+            </div>
+          </div>
+
+          <h3>What YouTube allows</h3>
+          <ul>
+            <li>
+              A broadcast is bound to exactly one stream. A stream can be bound to up to three
+              broadcasts. <span class="pill">Google</span>
+              <a href="https://developers.google.com/youtube/v3/live/broadcasts-and-streams" target="_blank" rel="noopener">Broadcasts and streams</a>,
+              <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts/bind" target="_blank" rel="noopener">liveBroadcasts.bind</a>
+            </li>
+            <li>
+              Reusing one stream for many broadcasts at different times is normal. A stream is
+              reusable by default. <span class="pill">Google</span>
+              <a href="https://developers.google.com/youtube/v3/live/broadcasts-and-streams" target="_blank" rel="noopener">Broadcasts and streams</a>,
+              <a href="https://developers.google.com/youtube/v3/live/docs/liveStreams" target="_blank" rel="noopener">liveStreams</a>
+            </li>
+            <li>
+              A broadcast must be bound to a stream before it can start. Since 1 September 2020
+              YouTube no longer creates default broadcasts or streams for a channel.
+              <span class="pill">Google</span>
+              <a href="https://developers.google.com/youtube/v3/live/guides/migration-guide-default-broadcasts" target="_blank" rel="noopener">Migration guide: default broadcasts</a>
+            </li>
+            <li>
+              This app does not create stream keys. It binds the broadcasts it makes to the key
+              OBS already holds, so nothing changes in OBS from one show to the next.
+              <span class="pill">App</span> <code>packages/server/src/youtube/prepare.ts</code>
+            </li>
+          </ul>
+        </section>
+
+<section id="yt-life">
+          <h2>A broadcast's life</h2>
+          <p class="lede">
+            Made, waiting, live, finished. A finished broadcast does not come back.
+          </p>
+
+          <div class="flow" role="img" aria-label="Lifecycle: ready, then optionally testing, then live, then complete.">
+            <div class="node">
+              <span class="tag">ready</span>
+              <b>Waiting</b>
+              <span class="d">Made and ready to start.</span>
+            </div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="node back">
+              <span class="tag">testing</span>
+              <b>Preview (optional)</b>
+              <span class="d">Visible only to you. Needs the monitor stream.</span>
+            </div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="node ok">
+              <span class="tag">live</span>
+              <b>On air</b>
+              <span class="d">Visible to its audience.</span>
+            </div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="node">
+              <span class="tag">complete</span>
+              <b>Finished</b>
+              <span class="d">Over. Stays as a video.</span>
+            </div>
+          </div>
+          <p>
+            Before <code>ready</code>, a broadcast whose settings are incomplete is
+            <code>created</code>. YouTube's states are <code>created</code>, <code>ready</code>,
+            <code>testStarting</code>, <code>testing</code>, <code>liveStarting</code>,
+            <code>live</code>, <code>complete</code> and <code>revoked</code> (removed by an admin).
+            <span class="pill">Google</span>
+            <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts" target="_blank" rel="noopener">liveBroadcasts resource</a>
+          </p>
+
+          <h3>Auto-start and auto-stop</h3>
+          <ul>
+            <li>
+              <strong>Auto-start</strong>: the broadcast starts by itself when video begins
+              arriving on its bound stream, going straight to <code>live</code>. It is off by
+              default, and can only be changed before the broadcast goes to testing or live, while
+              nothing is arriving on its key. <span class="pill">Google</span>
+              <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts" target="_blank" rel="noopener">liveBroadcasts resource</a>
+            </li>
+            <li>
+              Without auto-start, someone has to press Go live in Studio, or a program has to call
+              <code>transition</code>. <span class="pill">Google</span>
+              <a href="https://developers.google.com/youtube/v3/live/guides/migration-guide-default-broadcasts" target="_blank" rel="noopener">Migration guide</a>,
+              <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts/transition" target="_blank" rel="noopener">liveBroadcasts.transition</a>
+            </li>
+            <li>
+              Going live usually takes 5 to 10 seconds after video starts, and can take up to a
+              minute. <strong>Auto-stop</strong> ends the broadcast about one minute after video
+              stops. <span class="pill">Google</span>
+              <a href="https://developers.google.com/youtube/v3/live/life-of-a-broadcast" target="_blank" rel="noopener">Life of a broadcast</a>
+            </li>
+            <li>
+              On the channel, a broadcast this app made went live 12 seconds after OBS started.
+              Auto-stop completed it 86 to 87 seconds after OBS stopped.
+              <span class="pill">Measured</span> Test 4, 2026-12-06,
+              <code>issues/prd-16-broadcast-list-and-scheduling.md</code>
+            </li>
+            <li>
+              Every broadcast this app makes has auto-start and auto-stop on, so starting OBS is
+              the only thing the operator does to go live. <span class="pill">App</span>
+              <code>packages/server/src/youtube/prepare.ts</code>
+            </li>
+          </ul>
+
+          <h3>Each broadcast is used once</h3>
+          <p>
+            Google lists <code>complete</code> as "the broadcast is finished" and describes no way
+            back from it. <span class="pill">Google</span>
+            <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts/transition" target="_blank" rel="noopener">liveBroadcasts.transition</a>.
+            On the channel, auto-stop completed each broadcast after the stream, and the next time
+            OBS started there was nothing bound to the key. Every show needs its own broadcast.
+            <span class="pill">Measured</span> Test 4, <code>issues/prd-18-go-live-without-studio.md</code>
+          </p>
+
+          <h3>The monitor stream</h3>
+          <ul>
+            <li>
+              The monitor stream is a private preview for the broadcaster. When it is on (the
+              default), the broadcast has to go through <code>testing</code> before
+              <code>live</code>. When it is off, the broadcast can go straight to live.
+              <span class="pill">Google</span>
+              <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts" target="_blank" rel="noopener">liveBroadcasts resource</a>
+            </li>
+            <li>
+              Auto-start worked with the monitor stream on (Test 3) and off (Test 4).
+              <span class="pill">Measured</span> <code>issues/prd-16-broadcast-list-and-scheduling.md</code>
+            </li>
+            <li>
+              This app creates broadcasts with the monitor stream off, as OBS's own YouTube
+              integration does. <span class="pill">App</span>
+              <code>packages/server/src/youtube/prepare.ts</code>
+            </li>
+          </ul>
+        </section>
+
+<section id="yt-obs-start">
+          <h2>What happens when you press Start in OBS</h2>
+          <p class="lede">
+            It depends entirely on what is bound to the key, and whether auto-start is on.
+          </p>
+
+          <div class="tw" tabindex="0" role="region" aria-label="What happens when OBS starts, by what is on the key">
+            <table>
+              <thead>
+                <tr>
+                  <th>On the OBS key</th>
+                  <th>What happens</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Nothing bound</td>
+                  <td>
+                    <strong>Nothing airs.</strong> YouTube receives the video (the key reads
+                    active within seconds) but puts it on no broadcast, and does not make one.
+                    OBS shows no error, because from its side nothing is wrong.
+                  </td>
+                  <td><span class="pill">Measured</span> Test 4, round 0</td>
+                </tr>
+                <tr>
+                  <td>One broadcast, auto-start on</td>
+                  <td>It goes live by itself, with its own title from the first frame.</td>
+                  <td><span class="pill">Google</span> <span class="pill">Measured</span> Test 4, round 1</td>
+                </tr>
+                <tr>
+                  <td>One broadcast, auto-start off</td>
+                  <td>It waits for someone to press Go live in Studio (or for a <code>transition</code> call).</td>
+                  <td><span class="pill">Google</span></td>
+                </tr>
+                <tr>
+                  <td>Two or more, auto-start on</td>
+                  <td>One of them airs. Google does not say which. See below.</td>
+                  <td><span class="pill">Observed</span> <span class="pill">Measured</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            The Live page's <em>If OBS starts</em> line and Companion's <em>Will anything air?</em>
+            key answer this question before the show: <em>Will air</em>, <em>Nothing will
+            air</em>, or <em>Two could air</em>. <span class="pill">App</span>
+            <code>packages/server/src/youtube/willAir.ts</code>
+          </p>
+
+          <h3>Several broadcasts on one key</h3>
+          <p>
+            The owner routinely prepares several broadcasts on one key, for example a lecture at
+            9:00 and a prayer at 10:00. When OBS starts, YouTube airs the soonest. YouTube Studio
+            shows a warning that the broadcast shares the same stream key on the others, but not
+            on the one that will go live next. <span class="pill">Observed</span> by the channel
+            owner, December 2026. This is not a guarantee.
+          </p>
+          <ul>
+            <li>
+              Google does not document which broadcast airs when two or more are bound to one key
+              with auto-start on. <span class="pill">Google</span> (absent from
+              <a href="https://developers.google.com/youtube/v3/live/broadcasts-and-streams" target="_blank" rel="noopener">Broadcasts and streams</a>
+              and the
+              <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts" target="_blank" rel="noopener">liveBroadcasts resource</a>)
+            </li>
+            <li>
+              In two tests, a broadcast this app made aired while a broadcast made by Studio sat on
+              the same key: in Test 3 ours was made after Studio's, in Test 4 before it.
+              <span class="pill">Measured</span>
+              <code>issues/prd-16-broadcast-list-and-scheduling.md</code>
+            </li>
+            <li>
+              Community reports call it unreliable. TheLoops' guide says YouTube does not document
+              what happens when two broadcasts wait on one key, and recommends giving each session
+              that runs at the same time its own key:
+              <a href="https://theloops.live/guides/youtube-duplicate-stream-key" target="_blank" rel="noopener">YouTube: multiple streams using the same stream key</a>.
+            </li>
+          </ul>
+          <div class="callout">
+            <p>
+              <strong>Why the app is careful here.</strong> Whichever broadcast YouTube picks gets
+              the video, under its own title and its own privacy. If a public broadcast is one of
+              the candidates, it may be the one that airs. So the app warns with <em>Two could
+              air</em>, refuses to go ahead when anything public that nobody chose could air, and
+              lets you pin the broadcast your presses change. <span class="pill">App</span>
+              <code>willAir.ts</code>, <code>goLive.ts</code>
+            </p>
+          </div>
+        </section>
+
+<section id="yt-studio">
+          <h2>YouTube Studio's Stream page</h2>
+          <p class="lede">
+            Opening it makes a broadcast. That is why "open Studio once" used to make the stream
+            start, and why last week's title used to go on air.
+          </p>
+          <ul>
+            <li>
+              Google's instructions for going live now: open Create → Go live → the
+              <strong>Stream</strong> tab. "Your previous stream settings will load, including your
+              stream key." Starting the encoder then creates the watch page.
+              <span class="pill">Google</span>
+              <a href="https://support.google.com/youtube/answer/2907883" target="_blank" rel="noopener">YouTube Help: Create a YouTube live stream with an encoder</a>
+            </li>
+            <li>
+              Google does not say that opening the tab creates a broadcast. On the channel it did:
+              the moment the tab loaded, it made a broadcast bound to the OBS Laptop key, with
+              auto-start on, the <strong>previous show's title</strong> and visibility
+              <strong>public</strong>. Its page meanwhile said the stream key "is currently
+              assigned". <span class="pill">Measured</span> Test 4,
+              <code>issues/prd-16-broadcast-list-and-scheduling.md</code>
+            </li>
+            <li>
+              Each visit to the tab can do the same again, with whatever visibility the last show
+              had. <span class="pill">Measured</span> Test 4
+            </li>
+            <li>
+              With Studio open and this app's broadcast already bound, ours aired and Studio's
+              stayed waiting. <span class="pill">Measured</span> Test 4, round 2
+            </li>
+          </ul>
+
+          <h3>What the app does about it</h3>
+          <ul>
+            <li>
+              It never sends you to the Stream tab. It prepares the broadcast itself, so you do not
+              need Studio to go live. <span class="pill">App</span>
+              <code>packages/server/src/youtube/prepare.ts</code>
+            </li>
+            <li>
+              A broadcast on the OBS key that this app did not make is flagged as a
+              <strong>Studio leftover</strong>, on the Broadcasts page and on Companion's
+              <code>studio_leftovers</code> variable. The app never deletes it for you: the
+              Broadcasts page has the delete. <span class="pill">App</span>
+              <code>packages/server/src/youtube/willAir.ts</code>
+            </li>
+            <li>
+              Prepare and go refuses to go ahead while a public leftover is on the key and the
+              press did not ask for public. <span class="pill">App</span>
+              <code>packages/server/src/youtube/goLive.ts</code>
+            </li>
+          </ul>
+          <div class="callout">
+            <p>
+              <strong>If you opened the Stream tab by mistake:</strong> close it, then delete the
+              broadcast it made (Broadcasts page, or Studio → Content → Live), or make it private.
+              Check the dashboard says <em>Will air</em> with your show's title before you start
+              OBS.
+            </p>
+          </div>
+        </section>
+
+<section id="yt-several">
+          <h2>Several shows at once</h2>
+          <p class="lede">
+            Two shows at the same time, with different video, need two stream keys.
+          </p>
+          <ul>
+            <li>
+              Google describes three set-ups: one stream for all your broadcasts at different
+              times; one stream per broadcast (or per recurring show) when broadcasts may overlap;
+              and one stream feeding two or more broadcasts live at the same time with the same
+              video, such as an interview cut from a 24/7 feed. Separate channels need separate
+              streams. <span class="pill">Google</span>
+              <a href="https://developers.google.com/youtube/v3/live/broadcasts-and-streams" target="_blank" rel="noopener">Broadcasts and streams</a>
+            </li>
+            <li>
+              YouTube limits how many broadcasts a channel can have live at once, and how many can
+              share one ingestion key. It also refuses new broadcasts once a channel holds too many
+              live or scheduled ones. Google names these errors but gives no numbers.
+              <span class="pill">Google</span>
+              <a href="https://developers.google.com/youtube/v3/live/docs/errors" target="_blank" rel="noopener">Live Streaming API errors</a>
+            </li>
+          </ul>
+
+          <h3>In this app</h3>
+          <ul>
+            <li>
+              <strong>Settings → App defaults → default stream key</strong> is the key OBS pushes
+              to. The <em>Will anything air?</em> answer is read against it.
+            </li>
+            <li>
+              A preset or a Prepare can name another key (a Vertical key for a phone stream, say).
+              That broadcast airs only when an encoder pushes to that key.
+            </li>
+            <li>
+              When two broadcasts are about as close in time, the one on the default key wins the
+              target (see the next section). <span class="pill">App</span>
+              <code>packages/shared/src/airOrder.ts</code>
+            </li>
+            <li>
+              A change waiting to land is re-applied only to a broadcast on the same key, so a test
+              on a spare key going live does not take the show's title.
+              <span class="pill">App</span> <code>packages/server/src/core/stateCache.ts</code>
+            </li>
+          </ul>
+        </section>
+
+<section id="yt-target">
+          <h2>How the app picks the broadcast your presses change</h2>
+          <p class="lede">
+            A Companion press names no broadcast, so the app has to choose one. This is the
+            <strong>target</strong>.
+          </p>
+
+          <h3>The order</h3>
+          <ol>
+            <li>
+              <strong>On air first.</strong> If a broadcast is live, that is the target. The
+              encoder feeds one broadcast, so there is nothing to guess.
+            </li>
+            <li>
+              <strong>Then the pin.</strong> If you chose a broadcast on the Broadcasts page (the
+              <em>Broadcast to target</em> list), presses go there while it is upcoming.
+              <em>Choose automatically</em> clears the pin.
+            </li>
+            <li>
+              <strong>Then YouTube's last-minute broadcast.</strong> One made in the last 5 minutes
+              and due to start within 5 minutes of now is taken to be the one going on air.
+            </li>
+            <li>
+              <strong>Then the closest start time</strong>, early or late counted the same: a show
+              20 minutes late is as close as one 20 minutes ahead.
+            </li>
+            <li>
+              <strong>The tie window.</strong> Broadcasts starting within the tie window of the
+              closest one count as the same slot. Inside it, one bound to a key beats one with no
+              key, then the one on the default key wins, then the closer start.
+            </li>
+            <li>
+              <strong>Leftovers last:</strong> a broadcast with no key more than 90 minutes past
+              its start, and one with no start time at all. Broadcasts more than 12 hours past
+              their start are ignored unless there is nothing else.
+            </li>
+          </ol>
+          <p>
+            <span class="pill">App</span> <code>packages/server/src/youtube/broadcasts.ts</code>
+            (<code>resolveTarget</code>, <code>pickUpcoming</code>),
+            <code>packages/shared/src/airOrder.ts</code>
+          </p>
+          <p>
+            The tie window is a setting in <strong>Settings → App defaults</strong>: 15, 30, 45 or
+            60 minutes, 30 by default. Versions before that setting use a fixed 15 minutes. Studio
+            gives a broadcast made without a start time the date 1 January 1970, which is why
+            "no start time" is treated as a leftover. <span class="pill">Google</span>
+            <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts" target="_blank" rel="noopener">liveBroadcasts resource</a>
+          </p>
+          <p>
+            The dashboard always says which broadcast it is changing. On Companion,
+            <code>target_state</code> says how the target was chosen: <code>live</code>, <code>pinned</code> or
+            <code>guessed</code>. See <a href="./companion.html#companion-feedback">State on the keys</a>.
+          </p>
+
+          <h4>Example: a lecture at 9:00 and a prayer at 10:00</h4>
+          <p>
+            Both prepared on the OBS Laptop key, both with auto-start on.
+          </p>
+          <ul>
+            <li>
+              <strong>8:30.</strong> The lecture is 30 minutes away, the prayer 90. The prayer is
+              outside the tie window, so presses change the lecture.
+            </li>
+            <li>
+              <strong>9:20, lecture running late, OBS not started yet.</strong> The lecture is 20
+              minutes late and the prayer 40 minutes ahead. Both are in the same slot and on the
+              same key, so the closer start wins: still the lecture.
+            </li>
+            <li>
+              <strong>9:25 to 9:55, lecture on air.</strong> Presses change the live lecture.
+            </li>
+            <li>
+              <strong>9:57.</strong> OBS stopped at 9:55; auto-stop completes the lecture about a
+              minute later. The prayer is now the only one waiting, and presses change it.
+            </li>
+          </ul>
+
+          <h4>Example: a show running 20 minutes late</h4>
+          <p>
+            "Tonight" is bound to the key for 19:00. Someone also made an empty broadcast in Studio
+            for 19:30, with no key. Tomorrow's show is bound for 19:00 tomorrow.
+          </p>
+          <ul>
+            <li>
+              <strong>19:20.</strong> The empty one is closest (10 minutes ahead), "Tonight" is 20
+              minutes late, tomorrow's is nearly a day away. "Tonight" is inside the tie window and
+              has a key, so it beats the empty one. Presses change "Tonight".
+            </li>
+          </ul>
+
+          <h4>Example: a stray test 16 minutes before the show</h4>
+          <p>
+            "TEST delete me" is bound to the Vertical key for 18:44. The show is bound to the
+            default key, OBS Laptop, for 19:00.
+          </p>
+          <ul>
+            <li>
+              <strong>18:30, 30-minute window.</strong> The test is 14 minutes away, the show 30.
+              Both are in the same slot and both have a key, so the default key wins: the show.
+            </li>
+            <li>
+              <strong>18:30, 15-minute window</strong> (older versions). The show is 16 minutes
+              further away than the test, outside the window, so the test is the target. A title
+              pressed now lands on the test.
+            </li>
+            <li>
+              If the test were on the same key as the show, the window could not separate them and
+              the closer one (the test) would win. Pin the show, or delete the test.
+            </li>
+          </ul>
+
+          <h3 id="yt-latch">A title set before the show</h3>
+          <p>
+            A preset or update pressed while nothing is on air is remembered for 6 hours. If a
+            different broadcast then goes live, on the same key as the broadcast you changed, the
+            app re-applies the title, description, privacy and category to it, and the activity
+            log says so. While a change is waiting, the app checks for the go-live every 10 seconds
+            for 30 minutes. <span class="pill">App</span>
+            <code>packages/server/src/core/stateCache.ts</code>,
+            <code>packages/server/src/core/pollCadence.ts</code>
+          </p>
+          <ul>
+            <li>
+              <strong>Never public.</strong> Public is never re-applied. Private and unlisted are.
+              The broadcast keeps the privacy it had, and the log tells you to make it public
+              yourself if you meant to. The reason: it is a write nobody pressed, onto a broadcast
+              nobody picked. In review, a public preset meant for the show was replayed onto a
+              private test on another key and made it public under the show's title.
+              <span class="pill">App</span> <code>issues/prd-12-go-live-targeting.md</code>
+            </li>
+            <li>
+              <strong>Same key only.</strong> A broadcast on another key going live gets nothing,
+              and the waiting change is dropped.
+            </li>
+          </ul>
+          <p>
+            Why it exists: on 2026-08-05 a broadcast appeared about 70 seconds before air and was
+            the one that went live, while the title had been written to another one. That night the
+            scheduled broadcast was bound to a different key from the one OBS pushed to.
+            <span class="pill">Measured</span> <code>issues/prd-12-go-live-targeting.md</code>,
+            <code>issues/prd-13-own-the-broadcast.md</code>.
+            Full rules: <a href="./api.html#before-live">Changes made before going live</a>.
+          </p>
+        </section>
+
+<section id="yt-prepare-go">
+          <h2>Prepare and go</h2>
+          <p class="lede">
+            One Companion press that makes sure a broadcast of this app's is bound to the OBS key,
+            then says whether OBS may start.
+          </p>
+          <p>
+            <strong>Prepare</strong> (on Schedule, or Companion's <em>Prepare tonight's
+            broadcast</em>) creates a broadcast with your title, privacy and category, binds it to
+            the key, and turns on auto-start and auto-stop. It aired 12 seconds after OBS started,
+            with no Studio involved. <span class="pill">Measured</span> Test 4.
+            <strong>Prepare and go</strong> does the same, but reuses before it creates.
+            <span class="pill">App</span> <code>packages/server/src/youtube/goLive.ts</code>
+          </p>
+
+          <h3>What one press does, in order</h3>
+          <ol>
+            <li>Something is already live on the key: <strong>ready</strong>, nothing changed.</li>
+            <li>
+              A <strong>public</strong> broadcast this app did not make is on the key with
+              auto-start on, and the press did not ask for public: <strong>refused</strong>.
+            </li>
+            <li>
+              <strong>Set aside (park).</strong> A broadcast of this app's on the key that starts
+              more than 3 hours from now, or started more than 12 hours ago, belongs to another
+              show. Its auto-start is turned off so tonight's show cannot air on it. Nothing else
+              about it changes: title, time, privacy and link stay. The exception is the broadcast
+              made for exactly the start time the button names: that one is this show's.
+            </li>
+            <li>
+              <strong>Reuse.</strong> One of this app's broadcasts is on the key with auto-start on
+              and near its start: use it. If YouTube now says it is public when it was prepared as
+              something else, and the press did not ask for public: refused.
+            </li>
+            <li>
+              <strong>Wake.</strong> One of this app's broadcasts is on the key with auto-start off,
+              within 3 hours of its start: turn auto-start back on and use it, link unchanged. If
+              the button names a preset, only a broadcast made from that preset is woken.
+            </li>
+            <li>
+              One was made in the last 10 minutes and is not bound to a key: refused, because
+              pressing again would put a second link out.
+            </li>
+            <li>
+              Otherwise <strong>create</strong> one from the preset. Refused first if it would be
+              created public and neither the button nor its preset chose public.
+            </li>
+          </ol>
+          <p>
+            A double press makes one broadcast. The press never starts OBS itself: Companion's
+            Action Group starts OBS only when <code>go_state</code> reads <code>ready</code>. See
+            <a href="./companion.html#companion-actions">Every action</a>.
+          </p>
+
+          <h4>Example: Sunday's link shared on Wednesday</h4>
+          <ul>
+            <li>
+              Wednesday, you prepare Sunday 17:00 to share its link. Wednesday 20:00, you press
+              Prepare and go for tonight: Sunday's is more than 3 hours away, so it is set aside and
+              tonight gets a new broadcast.
+            </li>
+            <li>
+              Sunday 16:30, the Sunday button is pressed: Sunday's is within 3 hours, so it is
+              woken, and the link you shared is the one that goes live.
+            </li>
+            <li>
+              Sunday 12:00, five hours early: Sunday's is set aside and a new one is made, so the
+              shared link will not go live. Press within 3 hours of the start.
+            </li>
+          </ul>
+
+          <h3>Two or more prepared broadcasts on one key</h3>
+          <p>
+            Both start when OBS does, and YouTube picks which (see
+            <a href="#yt-obs-start">above</a>). What a press does here is a setting,
+            <strong>Two or more prepared broadcasts on one key</strong>, in Settings → App defaults:
+          </p>
+          <ul>
+            <li>
+              <strong>Use the soonest</strong> (the default): go live on the one with the earliest
+              start, and name the others in the answer as a warning. This follows the owner's
+              observation that YouTube airs the soonest. It still refuses when the soonest is
+              public and the press did not ask for public, and when the press names a different
+              one of them (by its start time or its preset).
+            </li>
+            <li>
+              <strong>Refuse</strong>: stop and name each one with its start. Untick
+              <em>Start when the encoder starts</em> on the ones not airing now (Broadcasts page,
+              Edit). Their links stay the same, and a press within 3 hours of their start turns it
+              back on.
+            </li>
+          </ul>
+          <p>
+            Versions before this setting always refuse. Defaults may differ on older versions.
+          </p>
+        </section>
+
+<section id="yt-safety">
+          <h2>Privacy and safety rules, and why</h2>
+          <p class="lede">
+            Public is the one change you cannot take back once someone has seen it.
+          </p>
+          <ul>
+            <li>
+              <strong>Start unlisted or private, press public once live.</strong> This is how the
+              operators check the right broadcast is on air before viewers see it. On air the
+              target is exact, so a public press while live always works.
+              <span class="pill">App</span> <code>packages/server/src/core/publicNeedsNamed.ts</code>
+            </li>
+            <li>
+              <strong>Off air, public needs a chosen broadcast.</strong> A Companion press that
+              would make something public while nothing is live goes ahead only on the pinned
+              broadcast, or on the one this app prepared that is not yet 5 minutes past its start.
+              On a guess the whole press is refused and nothing is written. Why: off air the target
+              may be a guess, and a guess can be a stray test. The dashboard names its broadcast on
+              every press, so this does not apply to it. <span class="pill">App</span>
+              <code>publicNeedsNamed.ts</code>; see
+              <a href="./companion.html#public-off-air">Off air, public needs a chosen broadcast</a>
+            </li>
+            <li>
+              <strong>A replay never makes anything public</strong> (<a href="#yt-latch">above</a>).
+              <span class="pill">App</span> <code>stateCache.ts</code>
+            </li>
+            <li>
+              <strong>Prepare and go refuses anything public nobody chose</strong>: a public
+              leftover on the key, a broadcast that turned public after it was prepared, or a new
+              one that would be created public by default. Why: Studio's Stream tab made a public
+              broadcast on the key in Test 4. <span class="pill">App</span> <code>goLive.ts</code>
+            </li>
+            <li>
+              <strong>Privacy for new broadcasts</strong> is a setting in Settings → App defaults:
+              the privacy a new broadcast gets when no preset sets one. Public by default. It never
+              changes a broadcast that already exists, and Prepare and go does not count it as
+              asking for public.
+            </li>
+            <li>
+              <strong>Undo is one-shot.</strong> It takes back the last change once. A second press
+              answers "Nothing to undo" rather than putting the change back. If it only partly
+              landed, pressing again retries the same restore. <span class="pill">App</span>
+              <code>packages/server/src/core/actionRunner.ts</code>
+            </li>
+            <li>
+              <strong>The app deletes only what it made.</strong> Broadcasts it made that never
+              aired are retired once they are 12 hours past their start. Anything else is deleted
+              only when you press Delete and confirm. Why the clean-up matters: YouTube refuses to
+              create new broadcasts once a channel holds too many live or scheduled ones.
+              <span class="pill">App</span> <code>packages/server/src/youtube/retire.ts</code>;
+              <span class="pill">Google</span>
+              <a href="https://developers.google.com/youtube/v3/live/docs/errors" target="_blank" rel="noopener">userBroadcastsExceedLimit</a>
+            </li>
+            <li>
+              <strong>Tests on the channel are unlisted or private, never public.</strong> Every
+              recorded test above followed this rule.
+            </li>
+          </ul>
+        </section>
+
+<section id="yt-quota">
+          <h2>Quota</h2>
+          <p class="lede">
+            YouTube gives the app a daily budget of units. Most calls cost one.
+          </p>
+          <ul>
+            <li>
+              The default budget is 10,000 units a day, reset at midnight Pacific Time. Every
+              request costs at least one unit, even an invalid one. <span class="pill">Google</span>
+              <a href="https://developers.google.com/youtube/v3/determine_quota_cost" target="_blank" rel="noopener">Quota calculator</a>
+            </li>
+          </ul>
+          <div class="tw" tabindex="0" role="region" aria-label="Quota cost of each call">
+            <table>
+              <thead>
+                <tr>
+                  <th>Call</th>
+                  <th>Units</th>
+                  <th>Used for</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>liveBroadcasts.list</code></td>
+                  <td>1</td>
+                  <td>Reading what is live and upcoming</td>
+                </tr>
+                <tr>
+                  <td><code>liveBroadcasts.insert</code>, <code>.bind</code>, <code>.update</code>, <code>.delete</code></td>
+                  <td>1 each</td>
+                  <td>Prepare, edits, presses, deletes</td>
+                </tr>
+                <tr>
+                  <td><code>liveStreams.list</code></td>
+                  <td>1</td>
+                  <td>Keys, and the <em>Signal in</em> readout</td>
+                </tr>
+                <tr>
+                  <td><code>videos.list</code></td>
+                  <td>1</td>
+                  <td>Reading a category</td>
+                </tr>
+                <tr>
+                  <td><code>videos.update</code></td>
+                  <td>50</td>
+                  <td>Category, only when YouTube does not take it on the broadcast</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            <span class="pill">Google</span> costs from the
+            <a href="https://developers.google.com/youtube/v3/determine_quota_cost" target="_blank" rel="noopener">quota table</a>;
+            <span class="pill">App</span> the calls it makes, <code>packages/server/src/core/quota.ts</code>.
+          </p>
+
+          <h3>What the app spends, roughly</h3>
+          <ul>
+            <li><strong>Prepare:</strong> 2 units (insert and bind), 51 more if the category needs the video write.</li>
+            <li><strong>A preset or update press:</strong> a few units (find the target, read it, write it).</li>
+            <li>
+              <strong>The background refresh:</strong> 3 to 4 units, every 60 seconds by default
+              (<code>REFRESH_INTERVAL_SECONDS</code>). Left running all day, that is about 1,440
+              refreshes, several thousand units: the biggest cost by far. The API switch on the
+              dashboard stops it.
+            </li>
+            <li><strong>Waiting for a go-live:</strong> 1 unit every 10 seconds, for at most 30 minutes after an off-air change (about 180 units).</li>
+            <li><strong>The broadcast list on the dashboard:</strong> about 3 units, read once and never on a timer.</li>
+            <li><strong>Companion's keys:</strong> 0. The module reads the app's own copy of the state over a WebSocket and never calls YouTube.</li>
+          </ul>
+          <p>
+            That is why the app reads YouTube on a slow timer and serves everything else from its
+            cache, and why it speeds up only while a change is waiting to land.
+            <span class="pill">App</span> <code>stateCache.ts</code>, <code>pollCadence.ts</code>
+          </p>
+        </section>
+
+<section id="yt-glossary">
+          <h2>Glossary</h2>
+          <div class="tw">
+            <table>
+              <thead>
+                <tr>
+                  <th>Word</th>
+                  <th>Meaning</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td>Broadcast</td><td>One show: title, privacy, start time, watch link. Used once.</td></tr>
+                <tr><td>Stream, stream key, ingestion key</td><td>Where OBS sends video. Reusable for many broadcasts.</td></tr>
+                <tr><td>Bound</td><td>A broadcast attached to a stream key. Only a bound broadcast can air.</td></tr>
+                <tr><td>Auto-start</td><td>The broadcast goes live by itself when video arrives on its key. Shown in Edit as <em>Start when the encoder starts</em>.</td></tr>
+                <tr><td>Auto-stop</td><td>The broadcast ends about a minute after video stops.</td></tr>
+                <tr><td>Monitor stream</td><td>A private preview before going live. Off on broadcasts this app makes.</td></tr>
+                <tr><td>Target</td><td>The broadcast a press changes.</td></tr>
+                <tr><td>Pin</td><td>Your choice of target on the Broadcasts page.</td></tr>
+                <tr><td>Tie window</td><td>How close two start times must be to count as the same slot.</td></tr>
+                <tr><td>Studio leftover</td><td>A broadcast on the OBS key that this app did not make, usually from Studio's Stream tab.</td></tr>
+                <tr><td>Set aside (park)</td><td>Auto-start turned off on another show's broadcast so tonight's cannot air on it.</td></tr>
+                <tr><td>Wake</td><td>Auto-start turned back on, near the broadcast's start.</td></tr>
+                <tr><td>Riding along</td><td>YouTube will not let this channel create broadcasts, so the app only edits ones made in Studio.</td></tr>
+                <tr><td>Quota unit</td><td>YouTube's charge per call, from a daily budget.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+<section id="yt-sources">
+          <h2>Sources</h2>
+          <h3>Google</h3>
+          <ul>
+            <li><a href="https://developers.google.com/youtube/v3/live/broadcasts-and-streams" target="_blank" rel="noopener">Broadcasts and streams</a></li>
+            <li><a href="https://developers.google.com/youtube/v3/live/life-of-a-broadcast" target="_blank" rel="noopener">Life of a broadcast</a></li>
+            <li><a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts" target="_blank" rel="noopener">liveBroadcasts resource</a>, <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts/bind" target="_blank" rel="noopener">bind</a>, <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts/transition" target="_blank" rel="noopener">transition</a></li>
+            <li><a href="https://developers.google.com/youtube/v3/live/docs/liveStreams" target="_blank" rel="noopener">liveStreams resource</a></li>
+            <li><a href="https://developers.google.com/youtube/v3/live/docs/errors" target="_blank" rel="noopener">Live Streaming API errors</a></li>
+            <li><a href="https://developers.google.com/youtube/v3/live/guides/migration-guide-default-broadcasts" target="_blank" rel="noopener">Migration guide: default broadcasts</a></li>
+            <li><a href="https://developers.google.com/youtube/v3/determine_quota_cost" target="_blank" rel="noopener">Quota calculator</a></li>
+            <li><a href="https://support.google.com/youtube/answer/2907883" target="_blank" rel="noopener">YouTube Help: Create a YouTube live stream with an encoder</a></li>
+          </ul>
+          <p>Read 2026-12-10.</p>
+
+          <h3>Measured on the channel</h3>
+          <ul>
+            <li><a href="https://github.com/Hamza-Association/yt-companion-module/blob/main/issues/prd-16-broadcast-list-and-scheduling.md" target="_blank" rel="noopener">PRD-16</a>: Test 3 (2026-09-03) and Test 4 (2026-12-06)</li>
+            <li><a href="https://github.com/Hamza-Association/yt-companion-module/blob/main/issues/prd-18-go-live-without-studio.md" target="_blank" rel="noopener">PRD-18</a>, and the <a href="https://github.com/Hamza-Association/yt-companion-module/blob/main/docs/research/2026-12-06-youtube-live-go-live.md" target="_blank" rel="noopener">research note of 2026-12-06</a></li>
+            <li><a href="https://github.com/Hamza-Association/yt-companion-module/blob/main/issues/prd-12-go-live-targeting.md" target="_blank" rel="noopener">PRD-12</a> (2026-08-05) and <a href="https://github.com/Hamza-Association/yt-companion-module/blob/main/issues/prd-13-own-the-broadcast.md" target="_blank" rel="noopener">PRD-13</a></li>
+          </ul>
+
+          <h3>Observed</h3>
+          <ul>
+            <li>The channel owner, December 2026: several broadcasts on one key, the soonest airs, and Studio's shared-key warning is missing on that one.</li>
+            <li>Community: <a href="https://theloops.live/guides/youtube-duplicate-stream-key" target="_blank" rel="noopener">TheLoops: multiple streams using the same stream key</a>.</li>
+          </ul>
+
+          <h3>The app's code</h3>
+          <ul>
+            <li><code>packages/shared/src/airOrder.ts</code>: the order for the target</li>
+            <li><code>packages/server/src/youtube/broadcasts.ts</code>: live, pin, then the order</li>
+            <li><code>packages/server/src/youtube/goLive.ts</code>: Prepare and go</li>
+            <li><code>packages/server/src/youtube/prepare.ts</code>: Prepare</li>
+            <li><code>packages/server/src/youtube/willAir.ts</code>: what airs if OBS starts</li>
+            <li><code>packages/server/src/youtube/retire.ts</code>: the clean-up</li>
+            <li><code>packages/server/src/core/publicNeedsNamed.ts</code>: off-air public</li>
+            <li><code>packages/server/src/core/stateCache.ts</code>, <code>pollCadence.ts</code>: the replay and polling</li>
+            <li><code>packages/server/src/core/actionRunner.ts</code>: Undo</li>
+            <li><code>packages/server/src/core/quota.ts</code>: quota costs</li>
+          </ul>
+        </section>
+
+        <footer>
+          On an install without accounts, anyone who can reach this app's port can change the
+          broadcast: keep it on your own network.<br />
+          Interactive API console at <code>/docs</code> · dashboard at
+          <code>/</code>.
+        </footer>
+      </main>
+      </div>
+    </div>
+
+    <script src="./assets/nav.js"></script>
+  </body>
+</html>
