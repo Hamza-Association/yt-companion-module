@@ -10,6 +10,7 @@ import { isFastWindow, pollIntervalMs, type CadenceInput } from "./pollCadence.j
 import { readIngestion } from "../youtube/ingestion.js";
 import { eligibilityRefusal, isEligibilityError, noteRidingMode } from "../youtube/eligibility.js";
 import { listWhatWillAir } from "../youtube/willAir.js";
+import { airedAtOf } from "../youtube/retire.js";
 import { isolate, sharedKeyPolicyOf, tieWindowMs, type AirSnapshot, type SignalKey } from "@app/shared";
 
 /** The status lists one refresh read, as resolution hands them over. Null means "not read". */
@@ -393,6 +394,7 @@ export class StateCache {
           : this.reconcileActivePreset(status.title ?? null, presetEpoch, target.id)),
       });
       await this.forgetGone(lists);
+      await this.noteAired([...(lists.active ?? []), broadcast]);
       await this.followLatchedKey(onAir);
       // Ordered after the cache write so the dashboard reflects the live broadcast even if the
       // replay itself fails; the replay writes the cache again on success.
@@ -767,6 +769,27 @@ export class StateCache {
       category: "system",
       code: null,
       message: `Cleared ${what}: the broadcast they were for is no longer on YouTube.`,
+    });
+  }
+
+  /**
+   * Stamps `airedAt` on this app's records for broadcasts this refresh saw on air or finished (the
+   * active list and the target it read by id), so "the next broadcast prepared" moves on as the
+   * show starts rather than when the sweep next runs, which is only on a retire or a prepare
+   * (review 2 of #118, item 1). The stamp persists, and is the sweep's own reading (`airedAtOf`),
+   * so the next sweep agrees with it. Costs no call: these are reads the refresh already made.
+   */
+  private async noteAired(seen: youtube_v3.Schema$LiveBroadcast[]): Promise<void> {
+    const aired = new Map<string, string>();
+    for (const b of seen) {
+      const at = b.id ? airedAtOf(b) : null;
+      if (b.id && at) aired.set(b.id, at);
+    }
+    if (aired.size === 0) return;
+    const fresh = (r: { id: string; airedAt: string | null }) => r.airedAt === null && aired.has(r.id);
+    if (!this.store.get().preparedBroadcasts.some(fresh)) return;
+    await this.store.update((s) => {
+      s.preparedBroadcasts = s.preparedBroadcasts.map((r) => (fresh(r) ? { ...r, airedAt: aired.get(r.id)! } : r));
     });
   }
 

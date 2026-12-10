@@ -133,10 +133,42 @@ describe("Ad-hoc opens fresh every time", () => {
     );
     expect(optionText(select("Privacy"))).toBe("Keep as it is (Private)");
     expect(optionText(select("Stream key"))).toBe("Keep current key");
-    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("");
+    // Opens on the broadcast's current title (tester report 4, item 19), not on what was typed last.
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Friday khutbah");
     await pushTitle();
     const [payload] = (d.pushAdHoc as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(payload).toEqual({ title: "Tonight", keepStream: true });
+  });
+});
+
+// Review of #118, item 10: the title prefilled for A must not go to B when the target moves while
+// the dialog is open. Untouched, the field follows the target; typed, it keeps what was typed.
+describe("Ad-hoc prefill follows the target until it is edited", () => {
+  const dash = (id: string, title: string) =>
+    fakeDashboard({
+      state: fakeState({ status: { broadcastId: id, title, privacyStatus: "private" }, target: { state: "pinned", label: "Pinned", title } }),
+      settings: { defaultCategory: null, defaultStreamBoundId: "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null },
+      streams,
+    });
+  const at = (d: Dashboard) => (
+    <WithDashboard value={d}>
+      <AdHocDialog open onOpenChange={vi.fn()} />
+    </WithDashboard>
+  );
+  const field = () => screen.getByLabelText("Title") as HTMLInputElement;
+
+  it("re-prefills with the new target's title while untouched", () => {
+    const view = render(at(dash("a", "Friday khutbah")));
+    expect(field().value).toBe("Friday khutbah");
+    view.rerender(at(dash("b", "Quran class")));
+    expect(field().value).toBe("Quran class");
+  });
+
+  it("keeps what was typed when the target moves", () => {
+    const view = render(at(dash("a", "Friday khutbah")));
+    fireEvent.change(field(), { target: { value: "Friday khutbah, part 2" } });
+    view.rerender(at(dash("b", "Quran class")));
+    expect(field().value).toBe("Friday khutbah, part 2");
   });
 });
 

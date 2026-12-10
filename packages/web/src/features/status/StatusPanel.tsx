@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { ChevronDown, CircleDot, ExternalLink, Info, RefreshCw } from "lucide-react";
+import { ChevronDown, CircleDot, CirclePause, ExternalLink, Info, RefreshCw } from "lucide-react";
 import { ACTION_GLOSSARY, type DashboardState } from "@app/shared";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -7,7 +7,9 @@ import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Bidi } from "@/components/bidi";
+import { Bidi, Quoted } from "@/components/bidi";
+import { api } from "../../api.js";
+import { flash, messageOf } from "../../lib/flash.js";
 import { cn } from "@/lib/utils";
 import { useDashboard } from "../../app/dashboard.js";
 import { useNow } from "../../hooks/use-now.js";
@@ -16,6 +18,8 @@ import { clockTime, isOutOfDate } from "../../lib/liveness.js";
 import { airAsOf, asOfLabel, stateAsOf } from "../../lib/lastKnown.js";
 import { QUOTA_LEVEL_WORD, airSuffix, nothingWillAirUrgent, quotaReadout } from "../../lib/statusSummary.js";
 import { stamp } from "../../lib/broadcastList.js";
+import { bindingLabel } from "../../lib/streamBinding.js";
+import { ConfirmDialog } from "../settings/parts.js";
 import { AIR_LOOK, HEALTH_LOOK, LastKnownIcon, TARGET_LOOK, TONE_TEXT, ToneIcon } from "./tone.js";
 import { OnAirTally } from "./readouts.js";
 
@@ -52,6 +56,7 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
   // No alarm raised on a reading the dashboard cannot vouch for.
   const urgent = airAt == null && nothingWillAirUrgent(state, now) !== null;
   const health = explainHealth(state.health);
+  const paused = state.apiEnabled === false;
   const quota = quotaReadout(state.quota.used, state.quota.limit);
   const suffix = airSuffix(state);
 
@@ -79,11 +84,24 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
 
       {!air && (
         <Readout label="If OBS starts" asOf={airAt} bannerAt={asOf}>
-          <p className="flex items-center gap-1.5 font-medium">
-            <ToneIcon {...AIR_LOOK.unknown} />
-            Not known
-          </p>
-          <p className="mt-1 text-muted-foreground">Not worked out yet.</p>
+          {/* Paused, the app stops reading the channel, so there is no answer to wait for. */}
+          {state.apiEnabled !== false ? (
+            <>
+              <p className="flex items-center gap-1.5 font-medium">
+                <ToneIcon {...AIR_LOOK.unknown} />
+                Not known
+              </p>
+              <p className="mt-1 text-muted-foreground">Not worked out yet.</p>
+            </>
+          ) : (
+            <>
+              <p className="flex items-center gap-1.5 font-medium">
+                <ToneIcon icon={CirclePause} tone="muted" />
+                Paused
+              </p>
+              <p className="mt-1 text-muted-foreground">{PAUSED_AIR}</p>
+            </>
+          )}
         </Readout>
       )}
       {air && (
@@ -122,10 +140,19 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
       </Readout>
 
       <Readout label="Prepared" asOf={asOf} explain={`${state.prepared.meaning} ${state.prepared.remedy}`}>
-        <p className="font-medium">{state.prepared.label}</p>
+        <p className={cn("font-medium", state.prepared.keyColor === "Yellow" && asOf == null && "text-warning")}>
+          {state.prepared.label}
+        </p>
         {state.prepared.title && (
           <p className="mt-1">
             <Bidi className="block">{state.prepared.title}</Bidi>
+          </p>
+        )}
+        {/* Which broadcast the encoder airs first, when it is not this one (tester report 4, item 3). */}
+        {state.prepared.airsFirst && (
+          <p className="mt-1 text-muted-foreground">
+            {state.prepared.airsFirst.onAir ? "On air now:" : "Airs first when the encoder starts:"}{" "}
+            <Bidi className="text-foreground">{state.prepared.airsFirst.title ?? state.prepared.airsFirst.id}</Bidi>
           </p>
         )}
         {state.prepared.scheduledStartTime && (
@@ -143,13 +170,16 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
         )}
       </Readout>
 
-      <Readout label="Health" asOf={asOf} explain={health.meaning} explainLabel="What this means">
+      {state.latch && <LatchLine latch={state.latch} />}
+
+      {/* Paused, the app makes no YouTube calls, so "Healthy" would vouch for a link nobody is using. */}
+      <Readout label="Health" asOf={asOf} explain={paused ? PAUSED_HEALTH : health.meaning} explainLabel="What this means">
         <p className="flex items-center gap-1.5 font-medium">
-          {asOf != null ? <LastKnownIcon /> : <ToneIcon {...HEALTH_LOOK[state.health]} />}
-          {health.label}
+          {asOf != null ? <LastKnownIcon /> : paused ? <ToneIcon icon={CirclePause} tone="muted" /> : <ToneIcon {...HEALTH_LOOK[state.health]} />}
+          {paused ? "Paused" : health.label}
         </p>
-        {state.healthMessage && <p className="mt-1 text-muted-foreground">{state.healthMessage}</p>}
-        {health.link && (
+        {!paused && state.healthMessage && <p className="mt-1 text-muted-foreground">{state.healthMessage}</p>}
+        {!paused && health.link && (
           <a href={health.link.href} className="mt-1 inline-block text-primary underline-offset-4 hover:underline">
             {health.link.label}
           </a>
@@ -183,6 +213,82 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
     </>
   );
 }
+
+/**
+ * The armed go-live latch, with a way to drop it (tester report 4, item 2). It used to live only
+ * inside the server, and the only way to clear it was editing store.json.
+ */
+function LatchLine({ latch }: { latch: NonNullable<DashboardState["latch"]> }) {
+  const { streams } = useDashboard();
+  const key = latch.streamId ? bindingLabel(latch.streamId, streams) : null;
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const what = latch.title ? <Quoted>{latch.title}</Quoted> : "The last change";
+  const disarm = async () => {
+    setBusy(true);
+    try {
+      const { disarmed } = await api.latch.disarm();
+      flash(disarmed ? "Disarmed. Nothing will be applied when a broadcast goes live." : "Nothing was waiting.");
+      setAsking(false);
+    } catch (err) {
+      flash(messageOf(err), "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Readout label="Waiting for go-live" asOf={null} explain={LATCH_MEANING}>
+      {key ? (
+        <p>
+          Waiting to apply {latch.title ? <Quoted>{latch.title}</Quoted> : "the last change"}
+          {latch.privacyStatus ? ` (${privacyLabel(latch.privacyStatus)})` : ""} when another broadcast goes live on{" "}
+          <Quoted>{key}</Quoted>.
+        </p>
+      ) : (
+        // No key known: the replay matches nothing (stateCache replaysOnto), so promise none.
+        <p>
+          {what} was applied while nothing was on air. It will not be re-applied to another broadcast: the stream key it
+          was on is not known.
+        </p>
+      )}
+      {/* Which broadcast already has it. Once applied, that one usually carries this very title. */}
+      {latch.targetTitle && (
+        <p className="mt-1 text-muted-foreground">
+          {latch.targetTitle === latch.title ? (
+            "Already on the target broadcast."
+          ) : (
+            <>
+              Already on <Quoted>{latch.targetTitle}</Quoted>.
+            </>
+          )}
+        </p>
+      )}
+      <Button size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => setAsking(true)}>
+        Disarm…
+      </Button>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title="Disarm the waiting title?"
+        consequence={
+          <>
+            {what} will not be applied when another broadcast goes live. Nothing is sent to YouTube, and the broadcast it
+            is already on keeps it.
+          </>
+        }
+        cancelLabel="Keep it"
+        actionLabel="Disarm"
+        busyLabel="Disarming…"
+        busy={busy}
+        destructive={false}
+        onConfirm={() => void disarm()}
+      />
+    </Readout>
+  );
+}
+
+const LATCH_MEANING =
+  "A preset or update was applied while nothing was on air. For six hours, if YouTube starts a different broadcast on the same stream key, the app applies it to that broadcast too (never making it public). Disarm drops it; nothing is sent to YouTube.";
 
 function Controls() {
   const d = useDashboard();
@@ -233,6 +339,11 @@ function Controls() {
     </div>
   );
 }
+
+/** The two readouts that turn on reading YouTube, while the switch is off (tester report 4, item 24). */
+const PAUSED_AIR = "Not worked out while the YouTube API is paused.";
+const PAUSED_HEALTH =
+  "The YouTube API is paused, so the app is not calling YouTube and cannot say whether it can reach it. Turn the API on below to check.";
 
 function privacyLabel(p: string | null): string {
   if (!p) return "—";

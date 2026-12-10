@@ -37,7 +37,7 @@ import {
 import { Quoted } from "@/components/bidi";
 import { api } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
-import { conflictBroadcasts } from "../../lib/broadcastList.js";
+import { conflictBroadcasts, knownTitles } from "../../lib/broadcastList.js";
 import { useBroadcasts } from "../../lib/broadcastStore.js";
 import { useNow } from "../../hooks/use-now.js";
 import { useAnnouncement } from "../../lib/announcer.js";
@@ -400,12 +400,12 @@ function TargetConflictNotice({ conflict }: { conflict: NonNullable<DashboardSta
   const { refreshFromYouTube, refreshing, state } = useDashboard();
   const { listing } = useBroadcasts();
   const term = TARGET_CONFLICT_GLOSSARY[conflict.code];
-  useAnnouncement(`${term.label}. ${conflict.message}`, "polite");
-  // Titles, not raw ids: from the list when it has been read, else the broadcast the app holds.
-  const known = [
-    ...(listing?.entries ?? []),
-    ...(state?.status.broadcastId && state.status.title ? [{ id: state.status.broadcastId, title: state.status.title }] : []),
-  ];
+  // The server words the heading from the facts (how many share the key, and whose key it is).
+  const heading = conflict.heading ?? term.label;
+  useAnnouncement(`${heading}. ${conflict.message}`, "polite");
+  // Titles, not raw ids, freshest first: the pushed state (re-read after every write), the list
+  // when it has been read, then the titles the conflict carries (tester report 4, item 6).
+  const known = knownTitles(state, listing?.entries ?? [], conflict.titles);
   const involved = conflictBroadcasts(conflict.ids, known);
   // The remedy is a delete: point at this app's own Delete, never at YouTube Studio (PRD-18) —
   // unless YouTube refuses this channel's deletes, when Studio's Content page is the way.
@@ -414,7 +414,7 @@ function TargetConflictNotice({ conflict }: { conflict: NonNullable<DashboardSta
   return (
     <Alert variant="warning" role={undefined}>
       <TriangleAlert aria-hidden />
-      <AlertTitle>{term.label}</AlertTitle>
+      <AlertTitle>{heading}</AlertTitle>
       <AlertDescription className="grid gap-2 text-foreground/80">
         <p dir="auto" className="bidi-lines">
           {conflict.message}

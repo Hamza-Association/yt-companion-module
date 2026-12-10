@@ -102,10 +102,13 @@ export function RowActions({
   };
 
   const lockId = `locked-${entry.id}`;
+  // Named per broadcast, as Presets names its rows: a list of "Edit, Edit, Edit" tells a screen
+  // reader nothing (tester report 4, item 23).
+  const named = (action: string) => `${action}: ${entry.title}`;
 
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => void copy()}>
+      <Button size="sm" variant="outline" aria-label={named(copied === url ? "Copied" : "Copy link")} onClick={() => void copy()}>
         {copied === url ? <Check data-icon="inline-start" aria-hidden /> : <Copy data-icon="inline-start" aria-hidden />}
         {copied === url ? "Copied" : "Copy link"}
       </Button>
@@ -116,13 +119,13 @@ export function RowActions({
       )}
       {locked ? (
         <Locked>
-          <Button size="sm" variant="outline" disabled aria-describedby={lockId}>
+          <Button size="sm" variant="outline" disabled aria-label={named("Edit")} aria-describedby={lockId}>
             <Pencil data-icon="inline-start" aria-hidden />
             Edit
           </Button>
         </Locked>
       ) : (
-        <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+        <Button size="sm" variant="outline" aria-label={named("Edit")} onClick={() => setEditing(true)}>
           <Pencil data-icon="inline-start" aria-hidden />
           Edit
         </Button>
@@ -130,13 +133,19 @@ export function RowActions({
       {canDelete(entry) &&
         (locked ? (
           <Locked className="sm:ml-auto">
-            <Button size="sm" variant="ghost" disabled aria-describedby={lockId}>
+            <Button size="sm" variant="ghost" disabled aria-label={named("Delete")} aria-describedby={lockId}>
               <Trash2 data-icon="inline-start" aria-hidden />
               Delete
             </Button>
           </Locked>
         ) : (
-          <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive sm:ml-auto" onClick={() => setAsking(true)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-destructive hover:text-destructive sm:ml-auto"
+            aria-label={named("Delete")}
+            onClick={() => setAsking(true)}
+          >
             <Trash2 data-icon="inline-start" aria-hidden />
             Delete
           </Button>

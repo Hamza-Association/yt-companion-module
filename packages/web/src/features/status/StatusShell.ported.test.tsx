@@ -67,6 +67,82 @@ describe("Status panel (ported from StatusRail and HealthExplainer)", () => {
     expect(screen.getByText("Two could air")).toBeTruthy();
   });
 
+  // Tester report 4, item 24: with the API paused, Health read "Healthy" and "If OBS starts" read
+  // "Not worked out yet", as if the app were still reading YouTube.
+  it("says Paused for health and for “If OBS starts” while the YouTube API is paused", () => {
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ apiEnabled: false, air: null }) }));
+    expect(screen.queryByText("Healthy")).toBeNull();
+    expect(screen.queryByText("Not worked out yet.")).toBeNull();
+    expect(screen.getAllByText("Paused").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Not worked out while the YouTube API is paused.")).toBeTruthy();
+  });
+
+  // Review of #118, item 4: once the other broadcast is live, "airs first when the encoder starts"
+  // describes a moment that has passed.
+  it("names the broadcast that airs first, and says on air now once it is live", () => {
+    const prepared = (onAir: boolean) => ({
+      state: "prepared",
+      label: "Prepared and bound",
+      meaning: "m",
+      remedy: "r",
+      keyColor: "Green",
+      title: "Prayer",
+      scheduledStartTime: null,
+      watchUrl: null,
+      airsFirst: { id: "lecture", title: "Lecture", onAir },
+    });
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ prepared: prepared(false) }) }));
+    expect(screen.getByText(/Airs first when the encoder starts/).closest("p")!.textContent).toBe("Airs first when the encoder starts: Lecture");
+    cleanup();
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ prepared: prepared(true) }) }));
+    expect(screen.queryByText(/Airs first when/)).toBeNull();
+    expect(screen.getByText(/On air now/).closest("p")!.textContent).toBe("On air now: Lecture");
+  });
+
+  // Tester report 4, item 2: the go-live latch was invisible, and only an edit of store.json
+  // could drop it.
+  it("names the title waiting for the next live broadcast, and disarms it on request", async () => {
+    const disarm = vi.spyOn(api.latch, "disarm").mockResolvedValue({ disarmed: true });
+    const latch = { title: "Tonight's lesson", privacyStatus: "unlisted", targetId: "b1", targetTitle: "Friday khutbah", streamId: "s1", capturedAt: "2026-12-10T10:00:00Z" };
+    const streams = [{ id: "s1", title: "Main hall", keyHint: null }];
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: true, latch }), streams } as never));
+    // The replay lands on a different broadcast going live on the key; the one written to has it.
+    const line = screen.getByText(/Waiting to apply/).closest("p")!;
+    expect(line.textContent).toBe("Waiting to apply “Tonight's lesson” (Unlisted) when another broadcast goes live on “Main hall”.");
+    expect(screen.getByText(/Already on/).closest("p")!.textContent).toBe("Already on “Friday khutbah”.");
+    // Review of #118, item 7: asks first, and Keep it changes nothing.
+    fireEvent.click(screen.getByRole("button", { name: "Disarm…" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toMatch(/will not be applied when another broadcast goes live/);
+    fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+    expect(disarm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Disarm…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Disarm" }));
+    await waitFor(() => expect(disarm).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not repeat the title when the broadcast it was written to already carries it", () => {
+    const latch = { title: "Tonight's lesson", privacyStatus: null, targetId: "b1", targetTitle: "Tonight's lesson", streamId: "s1", capturedAt: "2026-12-10T10:00:00Z" };
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: true, latch }) }));
+    expect(screen.getByText("Already on the target broadcast.")).toBeTruthy();
+  });
+
+  // Review of #118, item 6: with no key known the replay never lands, so promising one is wrong.
+  it("says it will not be re-applied when the key it was on is not known", () => {
+    const latch = { title: "Tonight's lesson", privacyStatus: null, targetId: "b1", targetTitle: null, streamId: null, capturedAt: "2026-12-10T10:00:00Z" };
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: true, latch }) }));
+    expect(screen.queryByText(/Waiting to apply/)).toBeNull();
+    expect(screen.getByText(/will not be re-applied/).closest("p")!.textContent).toBe(
+      "“Tonight's lesson” was applied while nothing was on air. It will not be re-applied to another broadcast: the stream key it was on is not known.",
+    );
+  });
+
+  it("shows no waiting line when nothing is armed", () => {
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: false, latch: null }) }));
+    expect(screen.queryByText(/Waiting to apply/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Disarm" })).toBeNull();
+  });
+
   it("shows the health label and keeps its meaning folded away until asked, wired to what it opens", () => {
     show(<StatusPanel />, fakeDashboard({ state: panelState() }));
     expect(screen.getByText("Healthy")).toBeTruthy();
@@ -205,6 +281,12 @@ describe("Ad-hoc update (ported from AdHocModal)", () => {
     expect(adHocLanding(status({ noTarget: true }))).toBe(TARGET_GLOSSARY.none.meaning);
     show(<AdHocDialog open onOpenChange={() => {}} />, fakeDashboard({ state: status({ noTarget: true }) }));
     expect(screen.queryByText(/^Will update/)).toBeNull();
+  });
+
+  // Tester report 4, item 19: the Title box opened empty, so fixing one word meant retyping it all.
+  it("opens with the target's current title in the Title box", () => {
+    show(<AdHocDialog open onOpenChange={() => {}} />, fakeDashboard({ state: panelState() }));
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Friday khutbah");
   });
 
   it("is unavailable while paused and with no target, and says why", () => {

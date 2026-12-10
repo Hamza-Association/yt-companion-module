@@ -948,7 +948,8 @@ async function editBroadcast(
     code: null,
     message: `Edited “${isolate(edit.title ?? current.snippet?.title ?? id)}” — changed ${Object.keys(edit).join(", ")}.`,
   });
-  return { status: 200, body: { id, quotaUnits: units }, refresh: true };
+  // The title it now has, so the audit entry can name it (tester report 4, item 5).
+  return { status: 200, body: { id, title: edit.title ?? current.snippet?.title ?? null, quotaUnits: units }, refresh: true };
 }
 
 /** A route's answer, built inside the queue and sent once out of it. */
@@ -1115,6 +1116,8 @@ async function deleteBroadcast(ctx: AppContext, id: string, confirmed: boolean):
     // Null as well when the retired stamp could not be saved: the store does not say it is retired.
     retired: record && unrecorded === null ? (ctx.store.get().preparedBroadcasts.find((p) => p.id === id) ?? null) : null,
     appCreated: subject.appCreated,
+    // What went, made here or not, so the audit entry can name it (tester report 4, item 5).
+    deleted: { id, title: subject.title },
     pinCleared: pinCleared && uncleared === null,
     quotaUnits: readUnits + QUOTA_COST["liveBroadcasts.delete"],
   });

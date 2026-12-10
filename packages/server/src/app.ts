@@ -33,6 +33,7 @@ import { authRouter } from "./routes/auth.js";
 import { peopleRouter } from "./routes/people.js";
 import { devicesRouter } from "./routes/devices.js";
 import { auditRouter } from "./routes/audit.js";
+import { latchRouter } from "./routes/latch.js";
 import { crossSiteRouter } from "./routes/crossSite.js";
 import type { Auth } from "./auth/actor.js";
 import { auditTrail, type AuditTrailDeps } from "./audit/middleware.js";
@@ -397,6 +398,9 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
   app.use("/api/dashboard/categories", categoriesRouter(ctx));
   app.use("/api/dashboard/streams", streamsRouter(ctx));
   app.use("/api/dashboard/target", targetRouter(ctx));
+  // Disarm the go-live latch (tester report 4, item 2). Behind the session guard above, as the
+  // actions are: anyone who may run a preset may drop the one waiting.
+  app.use("/api/dashboard/latch", latchRouter(ctx));
   // Ahead of the broadcasts router, so its `/:id` routes can never read "prepare-and-go" as an id.
   app.use("/api/dashboard/broadcasts/prepare-and-go", prepareAndGoRouter(ctx));
   app.use("/api/dashboard/broadcasts", broadcastsRouter(ctx));

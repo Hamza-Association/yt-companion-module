@@ -191,7 +191,13 @@ function airOf(v: {
     ? v.entries
         .filter((e) => e.leftover)
         .sort((a, b) => Number(b.autoStart) - Number(a.autoStart))
-        .map((e) => ({ id: e.id, title: e.title, privacyStatus: e.privacyStatus, autoStart: e.autoStart }))
+        .map((e) => ({
+          id: e.id,
+          title: e.title,
+          privacyStatus: e.privacyStatus,
+          autoStart: e.autoStart,
+          scheduledStartTime: e.scheduledStartTime ?? null,
+        }))
     : null;
   if (v.blocking.length > 0) return { state: "on-air", ...named(v.blocking[0]), leftovers };
   // With the encoder's key unknown, a live broadcast elsewhere proves nothing about what OBS

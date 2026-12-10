@@ -513,6 +513,39 @@ describe("pickUpcoming: which broadcast goes to air", () => {
       );
     });
 
+    // Tester report 4, item 3: the heading said "Two" whatever the count, the words said "airs
+    // first when OBS starts" for a key OBS does not use, and a set-aside broadcast was counted
+    // among those that start on their own.
+    it("heads the banner with the real count, in words", () => {
+      const third = bound("third", at(20));
+      third.snippet!.title = "Third";
+      const c = pickUpcoming([test, tonight, third], at(17, 30), "s1")?.conflict;
+      expect(c?.heading).toBe("Three broadcasts share your stream key");
+      expect(c?.message).toMatch(/^3 upcoming broadcasts share one stream key\./);
+      expect(banner(at(17, 30))?.heading).toBe("Two broadcasts share your stream key");
+    });
+
+    // Tester report 4, item 6: on Presets and Schedule, with no list read, the banner named bare ids.
+    it("carries the title of each broadcast it names", () => {
+      expect(banner(at(17, 30))?.titles).toEqual({ test: "TEST", tonight: "Tonight" });
+    });
+
+    it("does not say OBS for a key that is not the encoder's", () => {
+      const c = pickUpcoming([test, tonight], at(17, 30), "s-main")?.conflict;
+      expect(c?.heading).toBe("Two broadcasts share a stream key other than the encoder's");
+      expect(c?.message).not.toMatch(/OBS/);
+      expect(c?.message).toContain("airs first when an encoder starts on that key");
+    });
+
+    it("does not count a set-aside broadcast among the ones that start on their own", () => {
+      const parked = bound("parked", at(20));
+      parked.snippet!.title = "Parked";
+      parked.contentDetails!.enableAutoStart = false;
+      const c = pickUpcoming([test, parked], at(17, 30), "s1")?.conflict;
+      expect(c?.message).not.toMatch(/The others start on their own/);
+      expect(c?.message).toContain("“⁨Parked⁩” has auto-start off: it does not air when OBS starts.");
+    });
+
     it("keeps the plain words under refuse", () => {
       expect(banner(at(18, 55), "refuse")?.message).toBe(
         "2 upcoming broadcasts share one stream key. Only one will air, and edits may go to the other. Delete the extra ones.",

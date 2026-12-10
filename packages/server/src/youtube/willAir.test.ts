@@ -530,7 +530,8 @@ describe("listWhatWillAir — the air readout and Studio leftovers (Test 4 shape
     });
     expect(listing.air.state).toBe("contested");
     expect(listing.air.leftovers).toEqual([
-      { id: "aEFaAs2qXvM", title: "صلاة العشاء - الشيخ سعد الشهوبي", privacyStatus: "public", autoStart: true },
+      // Its start rides along (null here: the fixture has none), for the prepared readout's ranking.
+      { id: "aEFaAs2qXvM", title: "صلاة العشاء - الشيخ سعد الشهوبي", privacyStatus: "public", autoStart: true, scheduledStartTime: null },
     ]);
     // The row says so too, so the list can mark it next to its delete button.
     expect(listing.entries.find((e) => e.id === "aEFaAs2qXvM")?.leftover).toBe(true);

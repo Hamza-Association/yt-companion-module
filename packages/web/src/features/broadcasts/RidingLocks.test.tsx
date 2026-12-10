@@ -63,7 +63,7 @@ async function showList(value: ReturnType<typeof fakeDashboard>) {
       <BroadcastList />
     </WithDashboard>,
   );
-  return screen.findByRole("button", { name: "Edit" });
+  return screen.findByRole("button", { name: /^Edit:/ });
 }
 
 beforeEach(() => resetBroadcasts());
@@ -75,7 +75,7 @@ afterEach(() => {
 describe.each(["insufficientLivePermissions", "liveStreamingNotEnabled", null])("riding for %s", (reason) => {
   it("shows Edit and Delete off, each read with why and where to go instead", async () => {
     const edit = await showList(riding(reason));
-    const del = screen.getByRole("button", { name: "Delete" });
+    const del = screen.getByRole("button", { name: /^Delete:/ });
     for (const button of [edit, del]) {
       expect((button as HTMLButtonElement).disabled).toBe(true);
       expect(reasonOf(button)).toContain(CHANGES_REFUSED_REASON);
@@ -97,7 +97,7 @@ describe("riding for livePermissionBlocked", () => {
   it("keeps Edit and Delete, and says only creating is refused", async () => {
     const edit = await showList(riding("livePermissionBlocked"));
     expect((edit as HTMLButtonElement).disabled).toBe(false);
-    const del = screen.getByRole("button", { name: "Delete" });
+    const del = screen.getByRole("button", { name: /^Delete:/ });
     expect((del as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByText(RIDING_CAN_CHANGE)).toBeTruthy();
     fireEvent.click(del);
@@ -109,7 +109,7 @@ describe("driving", () => {
   it("locks nothing and shows no riding note", async () => {
     const edit = await showList(fakeDashboard());
     expect((edit as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /^Delete:/ }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByText(CHANGES_REFUSED_NOTE)).toBeNull();
     expect(screen.queryByText(RIDING_CAN_CHANGE)).toBeNull();
   });
@@ -144,6 +144,52 @@ describe("a target conflict whose remedy is a delete", () => {
     );
     expect(onScreen(TARGET_CONFLICT_GLOSSARY.MULTIPLE_UPCOMING.remedy)).toHaveLength(1);
     expect(onScreen(STRAYS_IN_STUDIO)).toHaveLength(0);
+  });
+
+  // Tester report 4, item 3: the heading said "Two" whatever the count.
+  it("heads the banner with the server's words when it sends them", () => {
+    render(
+      <WithDashboard
+        value={fakeDashboard({
+          state: fakeState({
+            targetConflict: {
+              code: "SHARED_STREAM_KEY",
+              heading: "Three broadcasts share your stream key",
+              message: "3 upcoming broadcasts share one stream key.",
+              ids: ["a", "b", "c"],
+            },
+          }),
+        })}
+      >
+        <Notices />
+      </WithDashboard>,
+    );
+    expect(onScreen("Three broadcasts share your stream key")).toHaveLength(1);
+  });
+
+  // Tester report 4, item 6: with no list read (Presets, Schedule) the banner named bare ids, and a
+  // Companion retitle did not reach it.
+  it("names its broadcasts from the conflict's titles, the pushed target's title first", () => {
+    render(
+      <WithDashboard
+        value={fakeDashboard({
+          state: fakeState({
+            status: { broadcastId: "a", title: "Retitled from Companion" },
+            targetConflict: {
+              code: "SHARED_STREAM_KEY",
+              message: "2 upcoming broadcasts share one stream key.",
+              ids: ["a", "b"],
+              titles: { a: "Old title", b: "Tonight" },
+            },
+          }),
+        })}
+      >
+        <Notices />
+      </WithDashboard>,
+    );
+    expect(onScreen("Retitled from Companion").length).toBeGreaterThan(0);
+    expect(onScreen("Tonight")).toHaveLength(1);
+    expect(onScreen("Old title")).toHaveLength(0);
   });
 });
 

@@ -148,7 +148,7 @@ export function pickUpcoming(
   // delete the real show. Same suppression as driftConflict in stateCache.
   const conflict = isAutoStartMint(chosen, now)
     ? null
-    : conflictAmong(candidates, chosen, now, policy);
+    : conflictAmong(candidates, chosen, now, policy, defaultKey);
   return { chosen, conflict };
 }
 
@@ -162,6 +162,7 @@ function conflictAmong(
   chosen: youtube_v3.Schema$LiveBroadcast,
   now: number,
   policy: SharedKeyPolicy,
+  defaultKey: string | null,
 ): TargetConflict | null {
   if (candidates.length < 2) return null;
 
@@ -171,12 +172,16 @@ function conflictAmong(
       (b) => b.contentDetails?.boundStreamId === boundId,
     );
     if (sharing.length > 1) {
+      // With no default key the app cannot tell, and the one key a channel mostly has is OBS's.
+      const encoderKey = defaultKey === null || defaultKey === boundId;
       return {
         code: "SHARED_STREAM_KEY",
+        heading: `${countWord(sharing.length)} broadcasts share ${encoderKey ? "your stream key" : "a stream key other than the encoder's"}`,
         message:
-          (policy === "soonest" ? sharedKeyWords(sharing, chosen, now) : null) ??
+          (policy === "soonest" ? sharedKeyWords(sharing, chosen, now, encoderKey) : null) ??
           `${sharing.length} upcoming broadcasts share one stream key. Only one will air, and edits may go to the other. Delete the extra ones.`,
         ids: sharing.map((b) => b.id!).filter(Boolean),
+        titles: titlesOf(sharing),
       };
     }
   }
@@ -185,7 +190,21 @@ function conflictAmong(
     code: "MULTIPLE_UPCOMING",
     message: `${candidates.length} upcoming broadcasts. Edits go to “${isolate(chosen.snippet?.title ?? chosen.id)}”, which may not be the one you start. Delete the extra ones.`,
     ids: candidates.map((b) => b.id!).filter(Boolean),
+    titles: titlesOf(candidates),
   };
+}
+
+/** Each broadcast's title by id, for the banner to name them on a page with no list read. */
+function titlesOf(items: youtube_v3.Schema$LiveBroadcast[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const b of items) if (b.id && b.snippet?.title) out[b.id] = b.snippet.title;
+  return out;
+}
+
+/** "Two", "Three" … up to ten, then the figure: the banner heading reads as a sentence. */
+function countWord(n: number): string {
+  const words = ["Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+  return n >= 2 && n <= 10 ? words[n - 2] : String(n);
 }
 
 /**
@@ -200,7 +219,11 @@ function sharedKeyWords(
   sharing: youtube_v3.Schema$LiveBroadcast[],
   chosen: youtube_v3.Schema$LiveBroadcast,
   now: number,
+  /** The key is the encoder's (the default key, or none is set): the words may say OBS. */
+  encoderKey: boolean,
 ): string | null {
+  const starts = encoderKey ? "when OBS starts" : "when an encoder starts on that key";
+  const who = encoderKey ? "OBS" : "an encoder on that key";
   const startOf = (b: youtube_v3.Schema$LiveBroadcast) => Date.parse(b.snippet?.scheduledStartTime ?? "");
   const starting = sharing
     .filter((b) => b.contentDetails?.enableAutoStart !== false && !Number.isNaN(startOf(b)))
@@ -218,24 +241,31 @@ function sharedKeyWords(
   const parts = [`${sharing.length} upcoming broadcasts share one stream key.`];
   for (const b of stale) {
     parts.push(
-      `${name(b)} (${when(b)}) never aired and still starts on its own on this key, so OBS may still air it${first ? ` before ${name(first)}` : ""}. Delete it or untick its auto-start.`,
+      `${name(b)} (${when(b)}) never aired and still starts on its own on this key, so ${who} may still air it${first ? ` before ${name(first)}` : ""}. Delete it or untick its auto-start.`,
     );
   }
+  // Set aside: they wait for Go live, so they are not among the ones that start on their own.
+  const setAside = sharing.filter((b) => b.contentDetails?.enableAutoStart === false);
+  const laterOn = starting.filter((b) => b !== first && !stale.includes(b));
   if (first) {
     // With a stale one still on the key, this is the target but not surely what airs first.
     parts.push(
       stale.length > 0
         ? `${name(first)} (${when(first)}) is next after ${stale.length === 1 ? "it" : "them"}; ${edits}.`
-        : `${name(first)} (${when(first)}) airs first when OBS starts; ${edits}.`,
+        : `${name(first)} (${when(first)}) airs first ${starts}; ${edits}.`,
     );
-    // Companion's target_conflict_message shows this alone, so it always ends on a remedy.
-    if (stale.length === 0) {
+  }
+  for (const b of setAside) parts.push(`${name(b)} has auto-start off: it does not air ${starts}.`);
+  // Companion's target_conflict_message shows this alone, so it always ends on a remedy.
+  if (first && stale.length === 0) {
+    if (startOf(first) < now) parts.push(`Delete it or untick its auto-start if it is not tonight's.`);
+    else if (laterOn.length > 0)
       parts.push(
-        startOf(first) < now
-          ? `Delete it or untick its auto-start if it is not tonight's.`
-          : `The others start on their own at later OBS starts: delete any you will not use.`,
+        encoderKey
+          ? `The others start on their own at later OBS starts: delete any you will not use.`
+          : `The others start on their own at later starts on that key: delete any you will not use.`,
       );
-    }
+    else parts.push(`Delete any you will not use.`);
   }
   return parts.join(" ");
 }
@@ -316,7 +346,7 @@ export async function resolveTarget(
       // the broadcasts sharing that key, and the operator can pin the other one by mistake —
       // every edit then lands on a broadcast that never airs, silently. That is exactly the
       // failure the pin was meant to end, so it still has to be said out loud.
-      const shared = conflictAmong(upcoming, pinned, now, policy);
+      const shared = conflictAmong(upcoming, pinned, now, policy, defaultKey);
       return {
         id: pinnedId,
         isLive: false,
@@ -336,6 +366,7 @@ export async function resolveTarget(
         ? `The broadcast you chose is gone. Edits now go to “${isolate(fallback.chosen.snippet?.title ?? fallback.chosen.id)}”, picked automatically. Choose another on the Broadcasts page if that's wrong.`
         : "The broadcast you chose is gone, and no other broadcast is upcoming.",
       ids: [pinnedId, ...(fallback?.chosen.id ? [fallback.chosen.id] : [])],
+      ...(fallback ? { titles: titlesOf([fallback.chosen]) } : {}),
     };
     if (fallback) {
       warnOnce(

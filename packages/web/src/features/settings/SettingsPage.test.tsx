@@ -562,6 +562,36 @@ describe("phone push", () => {
   });
 });
 
+// Tester report 4: a guessable topic on public ntfy.sh, accepted silently.
+describe("phone push: a guessable topic", () => {
+  it("warns under the topic, and does not refuse it", async () => {
+    api.notify.mockResolvedValue({ ntfyServer: "https://ntfy.sh", ntfyTopic: "companion", publicBaseUrl: "" });
+    pageOf("no-accounts");
+    expect(await screen.findByText(/easy to guess/)).toBeTruthy();
+  });
+
+  it("generates and saves a random topic on request", async () => {
+    pageOf("no-accounts");
+    fireEvent.click(await screen.findByRole("button", { name: "Generate a random topic" }));
+    await waitFor(() => expect(api.patchNotify).toHaveBeenCalledWith({ ntfyTopic: expect.stringMatching(/^yt-fill-[a-z0-9]{16}$/) }));
+  });
+
+  // Review of #118: replacing a topic cuts off every phone subscribed to the old one.
+  it("asks before replacing a topic that is set, and Keep it changes nothing", async () => {
+    api.notify.mockResolvedValue({ ntfyServer: "https://ntfy.sh", ntfyTopic: "masjid-fill-8k2j7q4m", publicBaseUrl: "" });
+    pageOf("no-accounts");
+    await waitFor(() => expect((screen.getByLabelText("Topic") as HTMLInputElement).value).toBe("masjid-fill-8k2j7q4m"));
+    fireEvent.click(screen.getByRole("button", { name: "Generate a random topic" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toMatch(/stop getting fill links/);
+    fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+    expect(api.patchNotify).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Generate a random topic" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Replace the topic" }));
+    await waitFor(() => expect(api.patchNotify).toHaveBeenCalledWith({ ntfyTopic: expect.stringMatching(/^yt-fill-/) }));
+  });
+});
+
 describe("the Companion address", () => {
   const field = async () => {
     const input = (await screen.findByRole("textbox", { name: "Companion address" })) as HTMLInputElement;

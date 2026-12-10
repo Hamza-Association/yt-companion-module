@@ -13,7 +13,7 @@ import { resolve, presetToPayload, type BroadcastResource, type MetadataPayload 
 import { resolvePresetText, type ResolvedVar } from "./template.js";
 import { hasReplayableField, ReplayRefused, replayablePayload, type StateCache } from "./stateCache.js";
 import type { StateEvents } from "./events.js";
-import { categoryForCode, isRefusal, levelForCode, type Logger } from "./logger.js";
+import { categoryForCode, isRefusal, levelForCode, noteLogged, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
 import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
 import { isolate, sharedKeyPolicyOf, tieWindowMs } from "@app/shared";
@@ -1140,7 +1140,7 @@ export class ActionRunner {
         code: mapped.code,
         message: isRefusal(mapped.code) ? mapped.message : `Action failed: ${mapped.message}`,
       });
-      throw err;
+      throw noteLogged(err);
     }
   }
 
@@ -1155,7 +1155,7 @@ export class ActionRunner {
       code: err.code,
       message: err.message,
     });
-    return err;
+    return noteLogged(err);
   }
 
   /**

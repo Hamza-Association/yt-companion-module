@@ -464,6 +464,11 @@ export const api = {
         body: JSON.stringify({ id, label }),
       }),
   },
+  /** The go-live latch: a title applied while idle, waiting for the broadcast that goes live. */
+  latch: {
+    /** Drops it. `disarmed: false` when nothing was waiting. Nothing is sent to YouTube. */
+    disarm: () => req<{ disarmed: boolean }>("/api/dashboard/latch", { method: "DELETE" }),
+  },
   state: () => req<DashboardState>("/api/dashboard/state"),
   /**
    * The address other machines reach this app on, and where it came from (spec 7.1). What fill

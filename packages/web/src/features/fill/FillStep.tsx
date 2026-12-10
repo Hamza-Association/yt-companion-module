@@ -13,7 +13,7 @@ import { NO_BROADCAST } from "../../lib/decidedTarget.js";
 import { announce } from "../../lib/announcer.js";
 import { messageOf } from "../../lib/flash.js";
 import { readLastFill, rememberFill, typedValues } from "../../lib/fillMemory.js";
-import { FILL_NOTE, fillStepView, plainTemplate, templateParts } from "../../lib/fillStep.js";
+import { fillStepView, plainTemplate, templateParts } from "../../lib/fillStep.js";
 
 /**
  * What an apply came to:
@@ -204,7 +204,7 @@ export function FillStep({
       <div className="grid gap-1.5">
         {landing && <p className="text-sm font-medium">{landing}</p>}
         <p id={note} className="text-sm text-muted-foreground">
-          {FILL_NOTE}
+          {view.note}
         </p>
       </div>
 

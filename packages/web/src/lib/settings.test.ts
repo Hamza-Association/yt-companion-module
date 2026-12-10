@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { isolate, type CrossSiteReadout, type DeviceTokenSummary, type GraceReadout, type InviteSummary } from "@app/shared";
 import { ApiError } from "../api.js";
 import {
+  randomTopic,
+  weakTopicWarning,
   CROSS_SITE_OVERRIDDEN,
   NO_REACHABLE_ADDRESS,
   noReachableAddress,
@@ -454,5 +456,48 @@ describe("the (i) help", () => {
 
   it("says once, at the top, how changes save", () => {
     expect(SAVE_RULE).toBe("Changes save when you leave a field. The stream key asks first.");
+  });
+});
+
+// Tester report 4: the topic "companion" on public ntfy.sh was accepted without a word. Anyone who
+// guesses a public topic reads every fill link pushed to it. Warned, never refused: the owner may
+// choose a topic on purpose.
+describe("the ntfy topic", () => {
+  it("warns on public ntfy.sh for a short or letters-only topic", () => {
+    // Review of #118: words joined by hyphens are as guessable as one word.
+    // Review 2: a word with digits joined on is a word and a number, guessed the same way.
+    for (const topic of [
+      "companion",
+      "masjid",
+      "abcdefghijklmnop",
+      "fill-12",
+      "my-mosque-fill",
+      "masjid-fill-8k2j7q",
+      "hamza-camii-2026",
+      "companion12345",
+      "hamzacamii2024",
+      "masjidfill2025",
+      "mosque123456789",
+    ]) {
+      expect(weakTopicWarning(topic, "https://ntfy.sh"), topic).toMatch(/guess/);
+    }
+  });
+
+  it("says nothing for a long mixed topic, an empty one, or a server of the owner's own", () => {
+    expect(weakTopicWarning("masjid-fill-8k2j7q4m", "https://ntfy.sh")).toBeNull();
+    expect(weakTopicWarning("k3j9x2m7q8w4", "https://ntfy.sh")).toBeNull();
+    expect(weakTopicWarning("", "https://ntfy.sh")).toBeNull();
+    expect(weakTopicWarning("companion", "https://ntfy.example.org")).toBeNull();
+  });
+
+  it("counts an empty server as ntfy.sh, which is what it uses", () => {
+    expect(weakTopicWarning("companion", "")).toMatch(/guess/);
+  });
+
+  it("generates topics that pass its own check and differ each time", () => {
+    const a = randomTopic();
+    expect(a).not.toBe(randomTopic());
+    expect(a).toMatch(/^yt-fill-[a-z0-9]{16}$/);
+    for (let i = 0; i < 500; i++) expect(weakTopicWarning(randomTopic(), "https://ntfy.sh")).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { JsonStore } from "../storage/jsonStore.js";
-import { latchArmed, type StateCache } from "./stateCache.js";
+import { latchArmed, replayablePayload, type StateCache } from "./stateCache.js";
 import type { ActionRunner } from "./actionRunner.js";
 import type { QuotaTracker } from "./quota.js";
 import type { FillRequests } from "./fillRequests.js";
@@ -24,6 +24,7 @@ export function buildDashboardState(
   const c = cache.snapshot();
   const activePresetId = cache.activePresetId();
   const displayLabel = resolveDisplayLabel(store, activePresetId);
+  const air = airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt);
   return {
     status: c.status,
     activePresetId,
@@ -48,8 +49,12 @@ export function buildDashboardState(
     liveEligibility: store.get().liveEligibility,
     // Read from the ownership record, not from YouTube: it is free, so the answer to "is tonight
     // ready?" can ride every push instead of being a button somebody has to remember to press.
-    // Checked against the default stream key, the operator's statement of the key OBS pushes to:
-    // a broadcast bound to some other key is prepared, but not "on the key the encoder uses".
+    // Checked in order against the key the press asked for (a bind that landed elsewhere is
+    // `otherKey`), the default stream key, the operator's statement of the key OBS pushes to (a
+    // broadcast on another key is `notEncoderKey`, not green), and the air readout below: when it
+    // names another broadcast as the one the encoder airs first, the readout says so: yellow
+    // `airsFirst` when ours is off the key, set aside or behind an earlier leftover; still green
+    // `prepared`, with the other named, for the soonest-first evening on one key.
     prepared: summarizePrepared(
       store.get().preparedBroadcasts,
       Date.now(),
@@ -58,8 +63,9 @@ export function buildDashboardState(
       sharedKeyPolicyOf(store.get().defaults),
       // Ranked with the auto-start facts the target was ranked with (the last upcoming list).
       c.autoStartOff,
+      air,
     ),
-    air: airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt),
+    air,
     // The latch, read with the replay's own lifetime, so "a title is waiting to land" means
     // exactly what would land it: applied while idle, still fresh enough to replay (six hours),
     // with the switch on and nothing yet on air (spec 5.6, trigger 3). Not the 30-minute fast-probe
@@ -69,8 +75,36 @@ export function buildDashboardState(
       apiEnabled: store.get().service.apiEnabled,
       now: Date.now(),
     }),
+    latch: latchReadout(c, store.get().service.apiEnabled, store.get().preparedBroadcasts),
     presetsVersion: presetsVersion(store.get().presets),
     pinGone: pinGoneFor(store).read({ targetId: c.status.broadcastId, pinnedId: store.get().targetPin?.id ?? null }),
+  };
+}
+
+/**
+ * What the armed latch will apply, for the dashboard's "Waiting to apply" line and its Disarm
+ * (tester report 4, item 2). Null exactly when `armed` is false: the same lifetime, the same
+ * switch, nothing on air.
+ */
+export function latchReadout(
+  c: CacheState,
+  apiEnabled: boolean,
+  prepared: ReadonlyArray<{ id: string; title: string }>,
+): DashboardState["latch"] {
+  const pending = c.pendingMetadata;
+  if (!pending || !latchArmed({ cache: c, apiEnabled, now: Date.now() })) return null;
+  const targetTitle =
+    c.status.broadcastId === pending.targetId && c.status.title
+      ? c.status.title
+      : (prepared.find((p) => p.id === pending.targetId)?.title ?? null);
+  return {
+    title: pending.payload.title ?? null,
+    // What the replay will send: it never makes a broadcast public, so a public privacy is dropped.
+    privacyStatus: replayablePayload(pending.payload).payload.privacyStatus ?? null,
+    targetId: pending.targetId,
+    targetTitle,
+    streamId: pending.boundStreamId ?? null,
+    capturedAt: pending.capturedAt,
   };
 }
 
@@ -213,7 +247,8 @@ export function changeSignature(s: DashboardState): string {
     // operator is about to send the audience — is a different one.
     // The meaning too: with no default key set, "prepared" says the key could not be checked, and
     // setting the default changes those words without moving the state.
-    [s.prepared.state, s.prepared.id, s.prepared.meaning],
+    // And the broadcast it airs after, which can change under an unchanged state.
+    [s.prepared.state, s.prepared.id, s.prepared.meaning, s.prepared.airsFirst?.id ?? null],
     // Which key "Signal in" names. The target moving to a broadcast on another key changes the key
     // the panel and Check now are about before any reading of it arrives.
     s.signalKey ? [s.signalKey.streamId, s.signalKey.source] : null,
@@ -226,6 +261,8 @@ export function changeSignature(s: DashboardState): string {
     // Arming and disarming change whether "Nothing will air" is urgent on the dashboard, so they
     // push on their own rather than waiting for something else to move.
     s.armed,
+    // What is waiting, so a second apply while armed (a new title) reaches the Disarm line.
+    s.latch ? [s.latch.capturedAt, s.latch.title, s.latch.privacyStatus] : null,
     // A preset saved, renamed or deleted has to reach Companion's dropdowns without a keypress.
     s.presetsVersion,
     // Every tab says the pinned broadcast was deleted, and stops saying it, together.

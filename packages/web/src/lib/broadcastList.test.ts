@@ -3,6 +3,8 @@ import { isolate, type BroadcastListEntry, type BroadcastListing, type TargetPin
 import {
   canDelete,
   conflictBroadcasts,
+  freshTitles,
+  knownTitles,
   liveRowReason,
   privacyChangedMessage,
   onlyKeyNote,
@@ -195,6 +197,52 @@ describe("conflictBroadcasts", () => {
       { id: "a", title: ARABIC },
       { id: "b", title: null },
     ]);
+  });
+});
+
+// Tester report 4, item 6: after a Companion update retitled the target, the banner's list and the
+// "What will air" rows kept the title the list was read with; on Presets and Schedule the banner,
+// with no list read, named bare ids.
+describe("fresher titles", () => {
+  const state = {
+    status: { broadcastId: "a", title: "Retitled" },
+    prepared: { id: "p", title: "Prepared show" },
+    air: { id: "w", title: "Will air show" },
+  };
+
+  it("knows the pushed titles first, then the list's, then the conflict's own", () => {
+    const known = knownTitles(state, [{ id: "a", title: "Old" }, { id: "x", title: "Listed" }], { a: "Older", y: "From conflict" });
+    expect(conflictBroadcasts(["a", "p", "w", "x", "y", "z"], known)).toEqual([
+      { id: "a", title: "Retitled" },
+      { id: "p", title: "Prepared show" },
+      { id: "w", title: "Will air show" },
+      { id: "x", title: "Listed" },
+      { id: "y", title: "From conflict" },
+      { id: "z", title: null },
+    ]);
+  });
+
+  // Review of #118: the Made-here record keeps the title it was prepared with and is not synced
+  // from YouTube reads, so a Studio rename must win over it.
+  it("ranks the prepared record's title below the list, which YouTube re-reads", () => {
+    const known = knownTitles(state, [{ id: "p", title: "Renamed in Studio" }]);
+    expect(conflictBroadcasts(["p"], known)).toEqual([{ id: "p", title: "Renamed in Studio" }]);
+    expect(conflictBroadcasts(["p"], knownTitles(state, []))).toEqual([{ id: "p", title: "Prepared show" }]);
+    const rows = [entry({ id: "p", title: "Renamed in Studio" })];
+    expect(freshTitles(rows, { prepared: { id: "p", title: "Old record title" } })).toBe(rows);
+  });
+
+  it("names the conflict's broadcasts on a page with no list read", () => {
+    expect(conflictBroadcasts(["y"], knownTitles(null, [], { y: "From conflict" }))).toEqual([{ id: "y", title: "From conflict" }]);
+  });
+
+  it("puts the pushed title on a listed row, and leaves the rest alone", () => {
+    const rows = [entry({ id: "a", title: "Old" }), entry({ id: "b", title: "Other" })];
+    const fresh = freshTitles(rows, state);
+    expect(fresh.map((e) => e.title)).toEqual(["Retitled", "Other"]);
+    // Unchanged rows keep their identity, so a memoised row does not redraw.
+    expect(fresh[1]).toBe(rows[1]);
+    expect(freshTitles(rows, null)).toBe(rows);
   });
 });
 

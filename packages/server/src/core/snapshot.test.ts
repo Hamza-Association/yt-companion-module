@@ -60,6 +60,7 @@ function state(over: Partial<DashboardState> = {}): DashboardState {
     targetConflict: null,
     air: null,
     armed: false,
+    latch: null,
     presetsVersion: "v1",
     pinGone: null,
     ...over,
@@ -596,14 +597,24 @@ describe("buildDashboardState: the prepared key and the signal key", () => {
     retiredReason: null,
     intendedStreamId,
   });
-  const build = (opts: { defaultKey: string | null; record: PreparedBroadcast; signal?: unknown }) => {
-    const cache = cacheSchema.parse({ status: { title: null, privacyStatus: null, isLive: false } });
+  const build = (opts: {
+    defaultKey: string | null;
+    record: PreparedBroadcast;
+    signal?: unknown;
+    air?: unknown;
+    status?: { broadcastId: string; title: string };
+    apiEnabled?: boolean;
+  }) => {
+    const cache = cacheSchema.parse({
+      status: { title: null, privacyStatus: null, isLive: false, ...opts.status },
+      air: opts.air ?? null,
+    });
     return buildDashboardState(
       {
         get: () =>
           ({
             presets: [],
-            service: { apiEnabled: true },
+            service: { apiEnabled: opts.apiEnabled ?? true },
             targetPin: null,
             defaults: { defaultStreamBoundId: opts.defaultKey },
             liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
@@ -622,9 +633,38 @@ describe("buildDashboardState: the prepared key and the signal key", () => {
     );
   };
 
-  it("calls a broadcast prepared on purpose for another key prepared, not yellow", () => {
-    expect(build({ defaultKey: "stream-main", record: record("stream-vertical") }).prepared.state).toBe("prepared");
+  // Tester report 4, item 3: green said "start the encoder" over a broadcast the encoder does not
+  // reach. A Vertical broadcast made on purpose now reads yellow, with a remedy that allows for it.
+  it("calls a broadcast on a key other than the default not on the encoder's key", () => {
+    const s = build({ defaultKey: "stream-main", record: record("stream-vertical") });
+    expect(s.prepared.state).toBe("notEncoderKey");
+    expect(s.prepared.keyColor).toBe("Yellow");
   });
+
+  it("names the broadcast the air readout says airs first", () => {
+    const s = build({
+      defaultKey: "stream-main",
+      record: record("stream-backup"),
+      air: { state: "will-air", id: "pub", title: "Public show", leftovers: [] },
+    });
+    expect(s.prepared.state).toBe("airsFirst");
+    expect(s.prepared.airsFirst).toEqual({ id: "pub", title: "Public show", onAir: false });
+  });
+
+  it("reads the pushed air readout, and not the cached one while the API is paused", () => {
+    const air = { state: "will-air", id: "pub", title: "Public show", leftovers: [] };
+    const on = build({ defaultKey: "stream-main", record: record("stream-main"), air });
+    expect(on.air?.id).toBe("pub");
+    // Same key, and YouTube's list names another to air and not ours: our record is stale
+    // (review 2 of #118, item 3), so yellow, with the other named.
+    expect(on.prepared.state).toBe("airsFirst");
+    expect(on.prepared.airsFirst?.id).toBe("pub");
+    const paused = build({ defaultKey: "stream-main", record: record("stream-main"), air, apiEnabled: false });
+    expect(paused.air).toBeNull();
+    expect(paused.prepared.state).toBe("prepared");
+    expect(paused.prepared.airsFirst).toBeNull();
+  });
+
 
   it("calls it another key when the bind landed somewhere other than the key asked for", () => {
     const s = build({ defaultKey: "stream-main", record: record("stream-vertical", "stream-main") });
@@ -645,5 +685,79 @@ describe("buildDashboardState: the prepared key and the signal key", () => {
     expect(changeSignature(state({ signalKey: { streamId: "a", source: "target" } }))).not.toBe(
       changeSignature(state({ signalKey: { streamId: "a", source: "default" } })),
     );
+  });
+});
+
+// Tester report 4, item 2: the go-live latch was invisible and could only be cleared by editing
+// store.json. The state now names what is waiting, so the dashboard can show it with a Disarm.
+describe("buildDashboardState: the waiting latch", () => {
+  const build = (pending: unknown, opts: { isLive?: boolean; apiEnabled?: boolean } = {}) => {
+    const cache = cacheSchema.parse({
+      status: { broadcastId: "bc-9", title: "Friday khutbah", privacyStatus: "unlisted", isLive: opts.isLive ?? false },
+      pendingMetadata: pending,
+    });
+    return buildDashboardState(
+      {
+        get: () =>
+          ({
+            presets: [],
+            service: { apiEnabled: opts.apiEnabled ?? true },
+            targetPin: null,
+            defaults: { defaultStreamBoundId: null },
+            liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
+            preparedBroadcasts: [],
+          }) as unknown as Store,
+      } as JsonStore,
+      {
+        snapshot: () => cache,
+        activePresetId: () => null,
+        failurePersists: () => false,
+        signalKey: () => null,
+      } as unknown as StateCache,
+      { isBusy: () => false } as unknown as ActionRunner,
+      { snapshot: () => ({ date: "2026-12-10", used: 0, limit: 10000, remaining: 10000 }) } as unknown as QuotaTracker,
+      { pending: () => null } as unknown as FillRequests,
+    );
+  };
+  const pending = (over: Record<string, unknown> = {}) => ({
+    payload: { title: "Tonight's lesson", privacyStatus: "unlisted" },
+    targetId: "bc-9",
+    capturedAt: new Date().toISOString(),
+    boundStreamId: "s1",
+    ...over,
+  });
+
+  it("names the title, the privacy and the broadcast it waits for", () => {
+    const s = build(pending());
+    expect(s.armed).toBe(true);
+    expect(s.latch).toEqual({
+      title: "Tonight's lesson",
+      privacyStatus: "unlisted",
+      targetId: "bc-9",
+      targetTitle: "Friday khutbah",
+      streamId: "s1",
+      capturedAt: expect.any(String),
+    });
+  });
+
+  it("is null when nothing waits, when it is stale, on air, or paused", () => {
+    expect(build(null).latch).toBeNull();
+    expect(build(pending({ capturedAt: new Date(Date.now() - 7 * 3_600_000).toISOString() })).latch).toBeNull();
+    expect(build(pending(), { isLive: true }).latch).toBeNull();
+    expect(build(pending(), { apiEnabled: false }).latch).toBeNull();
+  });
+
+  // A replay never makes a broadcast public (replayablePayload), so "(Public)" would promise
+  // something that does not happen.
+  it("leaves out a public privacy, which the replay drops", () => {
+    expect(build(pending({ payload: { title: "T", privacyStatus: "public" } })).latch?.privacyStatus).toBeNull();
+  });
+
+  it("leaves the title of a broadcast it cannot name out", () => {
+    expect(build(pending({ targetId: "other" })).latch?.targetTitle).toBeNull();
+  });
+
+  it("pushes when the latch is disarmed or replaced", () => {
+    expect(changeSignature(build(pending()))).not.toBe(changeSignature(build(pending({ payload: { title: "Other" } }))));
   });
 });

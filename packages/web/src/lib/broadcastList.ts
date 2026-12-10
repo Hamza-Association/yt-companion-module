@@ -75,6 +75,66 @@ export function liveRowReason(entry: BroadcastListEntry, liveCount: number): str
   return liveCount > 1 ? `${lead} ${entry.reason}` : lead;
 }
 
+/** The parts of the pushed state that carry a broadcast's title, refreshed after every write. */
+export interface PushedTitles {
+  status?: { broadcastId: string | null; title: string | null } | null;
+  prepared?: { id: string | null; title: string | null } | null;
+  air?: { id: string | null; title: string | null } | null;
+}
+
+type Titled = { id: string; title: string };
+
+function titled(id: string | null | undefined, title: string | null | undefined): Titled[] {
+  return id && title?.trim() ? [{ id, title }] : [];
+}
+
+/**
+ * The pushed titles fresher than any list: the target's (re-read after every write) and the air
+ * readout's (read from YouTube with every refresh). Not the prepared one: the Made-here record
+ * keeps the title it was prepared with and no YouTube read updates it, so a Studio rename would
+ * lose to it (review of #118).
+ */
+function pushedTitles(state: PushedTitles | null | undefined): Titled[] {
+  return [...titled(state?.status?.broadcastId, state?.status?.title), ...titled(state?.air?.id, state?.air?.title)];
+}
+
+/**
+ * Every title the dashboard knows for a broadcast id, freshest first (tester report 4, item 6):
+ * the target's and the air readout's (re-read with each write and refresh, so a Companion retitle
+ * shows at once), then the list as last read, then the prepared record's (as prepared, never
+ * re-read), then the titles the conflict itself carries, which is what names its broadcasts on a
+ * page where the list has not been read (Presets, Schedule).
+ */
+export function knownTitles(
+  state: PushedTitles | null | undefined,
+  listed: readonly { id: string; title: string }[],
+  conflictTitles?: Record<string, string> | null,
+): { id: string; title: string }[] {
+  return [
+    ...pushedTitles(state),
+    ...listed,
+    ...titled(state?.prepared?.id, state?.prepared?.title),
+    ...Object.entries(conflictTitles ?? {}).map(([id, title]) => ({ id, title })),
+  ];
+}
+
+/**
+ * The list's rows with the pushed state's newer titles on them: the list is read on demand, the
+ * state after every write. Rows it does not change are returned as they were.
+ */
+export function freshTitles<T extends { id: string; title: string }>(rows: T[], state: PushedTitles | null | undefined): T[] {
+  const pushed = pushedTitles(state);
+  if (pushed.length === 0) return rows;
+  let changed = false;
+  const out = rows.map((row) => {
+    const title = pushed.find((p) => p.id === row.id)?.title;
+    if (!title || title === row.title) return row;
+    changed = true;
+    return { ...row, title };
+  });
+  return changed ? out : rows;
+}
+
 /** The titles a conflict names, quoted and isolated, with the id when the title is not known. */
 export function conflictBroadcasts(
   ids: string[],
