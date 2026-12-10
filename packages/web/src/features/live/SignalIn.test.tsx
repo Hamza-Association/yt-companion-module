@@ -91,6 +91,7 @@ describe("Signal in (ported)", () => {
   });
 
   // LIV-08 (QA 2026-12-10): spec 4.8 states the cost in these words, always, whatever the card shows.
+  // Review of #107: a waiting title is re-read only in the latch's first 30 minutes (isFastWindow).
   it.each([
     ["with no reading", () => withPush(null)],
     ["with a reading", () => withPush(readout())],
@@ -99,7 +100,7 @@ describe("Signal in (ported)", () => {
     show(value());
     expect(
       screen.getByText(
-        "Checking costs 1 quota unit. While a broadcast is live or a title is waiting to land, the app re-reads this once a minute on its own; idle, it spends nothing.",
+        "Checking costs 1 quota unit. The app re-reads this on its own about once a minute while a broadcast is live, and for the first 30 minutes while a title is waiting to land; otherwise it spends nothing.",
       ),
     ).toBeTruthy();
   });
