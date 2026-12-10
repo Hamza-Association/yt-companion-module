@@ -67,20 +67,29 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const [category, setCategory] = useState(INHERIT);
   const [stream, setStream] = useState(KEEP);
   const [pushing, setPushing] = useState(false);
-  // The target's title as it is when the dialog opens: a one-word fix should not mean retyping the
-  // whole title (tester report 4, item 19). Read through a ref so a push while open keeps what is typed.
-  const currentTitle = useRef<string>("");
-  currentTitle.current = d.state?.status.noTarget ? "" : (d.state?.target?.title ?? d.state?.status.title ?? "");
+  // The target's title, prefilled: a one-word fix should not mean retyping the whole title (tester
+  // report 4, item 19). Until the operator edits the field it follows the target, so a target that
+  // moves while the dialog is open never receives the title prefilled for the one before (review
+  // of #118); once edited, what was typed stays.
+  const prefill = d.state?.status.noTarget ? "" : (d.state?.target?.title ?? d.state?.status.title ?? "");
+  const prefillRef = useRef(prefill);
+  prefillRef.current = prefill;
+  const titleTouched = useRef(false);
 
   useEffect(() => {
     if (open) {
-      setTitle(currentTitle.current);
+      titleTouched.current = false;
+      setTitle(prefillRef.current);
       setDescription("");
       setPrivacy(KEEP);
       setCategory(INHERIT);
       setStream(KEEP);
     }
   }, [open]);
+
+  useEffect(() => {
+    if (open && !titleTouched.current) setTitle(prefill);
+  }, [open, prefill]);
 
   const defaultCategory = d.categories.find((c) => c.id === d.settings?.defaultCategory)?.title ?? null;
   const defaultStreamId = d.settings?.defaultStreamBoundId ?? null;
@@ -148,7 +157,10 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                 required
                 autoFocus
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => {
+                  titleTouched.current = true;
+                  setTitle(e.target.value);
+                }}
               />
             </Field>
             <Field>

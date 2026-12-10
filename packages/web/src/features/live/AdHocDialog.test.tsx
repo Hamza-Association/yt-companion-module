@@ -141,6 +141,37 @@ describe("Ad-hoc opens fresh every time", () => {
   });
 });
 
+// Review of #118, item 10: the title prefilled for A must not go to B when the target moves while
+// the dialog is open. Untouched, the field follows the target; typed, it keeps what was typed.
+describe("Ad-hoc prefill follows the target until it is edited", () => {
+  const dash = (id: string, title: string) =>
+    fakeDashboard({
+      state: fakeState({ status: { broadcastId: id, title, privacyStatus: "private" }, target: { state: "pinned", label: "Pinned", title } }),
+      settings: { defaultCategory: null, defaultStreamBoundId: "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null },
+      streams,
+    });
+  const at = (d: Dashboard) => (
+    <WithDashboard value={d}>
+      <AdHocDialog open onOpenChange={vi.fn()} />
+    </WithDashboard>
+  );
+  const field = () => screen.getByLabelText("Title") as HTMLInputElement;
+
+  it("re-prefills with the new target's title while untouched", () => {
+    const view = render(at(dash("a", "Friday khutbah")));
+    expect(field().value).toBe("Friday khutbah");
+    view.rerender(at(dash("b", "Quran class")));
+    expect(field().value).toBe("Quran class");
+  });
+
+  it("keeps what was typed when the target moves", () => {
+    const view = render(at(dash("a", "Friday khutbah")));
+    fireEvent.change(field(), { target: { value: "Friday khutbah, part 2" } });
+    view.rerender(at(dash("b", "Quran class")));
+    expect(field().value).toBe("Friday khutbah, part 2");
+  });
+});
+
 describe("Ad-hoc key starts on the broadcast's own", () => {
   it("opens on “Keep current key” and sends keepStream, never the default key", async () => {
     const d = show();
