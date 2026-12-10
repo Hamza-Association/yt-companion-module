@@ -796,6 +796,27 @@ export function formatLastError(error) {
 }
 
 /**
+ * What a prepare press that the server answered 200 means for the deck: the `last_error` value and
+ * the log lines. `warning` is a preparation that only half landed (the broadcast exists with a
+ * public link, but, say, its key is not bound), which an operator must not press through, so it
+ * goes on `last_error` as PREPARE_INCOMPLETE. `notice` is information about a broadcast that landed
+ * whole (the latency YouTube would not take): logged, never an error on a key.
+ * @param {{ prepared?: { title?: unknown, watchUrl?: unknown } | null, warning?: unknown, notice?: unknown } | undefined | null} json
+ * @returns {{ lastError: string, logs: Array<{ level: 'info' | 'warn', text: string }> }}
+ */
+export function prepareAnswer(json) {
+  const title = typeof json?.prepared?.title === 'string' ? json.prepared.title : 'broadcast';
+  const url = typeof json?.prepared?.watchUrl === 'string' ? json.prepared.watchUrl : 'no link returned';
+  /** @type {Array<{ level: 'info' | 'warn', text: string }>} */
+  const logs = [{ level: 'info', text: `Prepared \u201c${title}\u201d \u2014 ${url}` }];
+  const warning = typeof json?.warning === 'string' ? json.warning.trim() : '';
+  const notice = typeof json?.notice === 'string' ? json.notice.trim() : '';
+  if (notice) logs.push({ level: 'info', text: notice });
+  if (warning) logs.push({ level: 'warn', text: warning });
+  return { lastError: warning ? formatLastError({ code: 'PREPARE_INCOMPLETE', message: warning }) : '', logs };
+}
+
+/**
  * Given the latest DashboardState, returns what the API master switch (kill switch) should become
  * on a toggle: enable when it is currently off, otherwise disable. An unknown/missing state is
  * treated as "on", so a first toggle turns it off.

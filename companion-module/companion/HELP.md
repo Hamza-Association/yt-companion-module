@@ -269,11 +269,15 @@ a full date and time; YouTube requires a start on every broadcast it creates. Co
 (51 more if YouTube needs the category set on the video instead). It is a deliberate press that puts a public link into the world, and
 never a side effect of applying a preset. *Privacy* left on its blank choice takes the preset's
 privacy, else the dashboard's **Settings → New broadcasts → Privacy for new broadcasts** (Public
-unless changed). That setting only picks the privacy of the broadcast about to be made: it never
-changes one that exists. The latency in **Settings → New broadcasts → More YouTube options** (YouTube's default
-unless changed) is asked for the same way, only for a broadcast being made; if YouTube refuses it,
-the broadcast is made with YouTube's own latency and `last_error` stays clear, with the reason in the
-answer. If YouTube refuses the channel — *riding along*, when it
+unless changed). A press that would be public only because of that setting is refused, with
+nothing made (`last_error` says so): choose Public on the button or the preset to make one public.
+That setting only picks the privacy of the broadcast about to be made: it never changes one that
+exists. The latency in **Settings → New broadcasts → More YouTube options** (YouTube's default
+unless changed) is asked for the same way, only for a broadcast being made. If YouTube refuses it
+(a 400 naming the latency), the broadcast is made again with YouTube's own latency: that is a whole
+preparation, so `last_error` stays clear and the module's log says which latency was dropped.
+*Prepare and go* says the same at the end of `$(ytmeta:go_message)`. `PREPARE_INCOMPLETE` on
+`last_error` is kept for a preparation that only half landed, such as a key that would not bind. If YouTube refuses the channel — *riding along*, when it
 will not let this channel create broadcasts — the refusal lands on `last_error` in YouTube's own
 words rather than the press quietly doing nothing.
 
