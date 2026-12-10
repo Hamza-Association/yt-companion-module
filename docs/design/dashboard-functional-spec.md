@@ -1544,10 +1544,11 @@ change the app's settings."); `GET` stays open to any session and to device keys
   (`PATCH`, `defaultPrivacy`). The privacy a new broadcast starts on when no preset gives one: the
   Schedule form's starting value (4.6), and the server's fallback for Prepare and Prepare and go
   (Companion's, with Privacy left blank). It never changes an existing broadcast and never skips
-  the public question; Prepare and go still refuses a public the button did not choose. Described
-  as: "Where a new broadcast starts when no preset sets its privacy: on Schedule, and for
-  Companion's Prepare buttons with Privacy left blank. It never changes a broadcast that already
-  exists, and Public still asks first."
+  the public question; Prepare and Prepare and go both refuse a public that neither the button
+  nor its preset chose (review of #114). Described as: "Where the Schedule form starts, and it asks
+  before Public. A Companion button whose own privacy and preset's are blank uses it too, but is
+  refused rather than made public by this setting alone. It never changes a broadcast that already
+  exists."
 - **Same-slot window.** 15, 30 (default), 45 or 60 minutes. Before the setting the window was a
   fixed 15 minutes; the default widens it to 30. Saves when left (`tieWindowMinutes`).
   The tie window of the target's ranking (`orderForAir`): broadcasts whose start is this much

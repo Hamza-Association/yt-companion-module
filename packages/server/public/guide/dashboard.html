@@ -354,8 +354,10 @@
                 a press changes. Changing it asks first.
               </li>
               <li>
-                <strong>New broadcasts</strong>: <em>Privacy for new broadcasts</em>, where a
-                broadcast made without a preset starts (it never changes one that exists), and the
+                <strong>New broadcasts</strong>: <em>Privacy for new broadcasts</em>, where the
+                Schedule form starts (it asks before Public). A Companion button whose own privacy
+                and preset's are blank uses it too, but is refused rather than made public by this
+                setting alone. It never changes a broadcast that exists. Then the
                 <em>Default category</em>. Under <em>More YouTube options</em>,
                 <em>Latency</em>: YouTube's default unless you choose Normal, Low or Ultra-low.
                 It is sent only when this app makes a broadcast. Ultra-low has no captions and
@@ -363,9 +365,10 @@
               </li>
               <li>
                 <strong>Targeting</strong>: the <em>Same-slot window</em> (15 to 60 minutes, 30 by
-                default): broadcasts this close together count as the same slot, and the one
-                attached to a stream key wins, then the one on the default key. A pin on Broadcasts
-                overrides it.
+                default). A broadcast counts as the same slot as the closest one when its start is
+                no more than this many minutes further from now, early or late counted alike.
+                Inside a slot, one attached to a stream key wins, then one on the default key. A
+                broadcast pinned on the Broadcasts page wins unless something is already live.
               </li>
               <li>
                 <strong>Going live</strong>: <em>Two or more prepared broadcasts on one key</em>:

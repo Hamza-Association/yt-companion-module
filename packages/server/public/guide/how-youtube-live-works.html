@@ -837,8 +837,8 @@
             <li>
               <strong>Privacy for new broadcasts</strong> is a setting in Settings → New broadcasts:
               the privacy a new broadcast gets when no preset sets one. Public by default. It never
-              changes a broadcast that already exists, and Prepare and go does not count it as
-              asking for public. <span class="pill">App</span>
+              changes a broadcast that already exists, and neither Prepare nor Prepare and go counts
+              it as asking for public: a press that would be public only because of it is refused. <span class="pill">App</span>
               <code>packages/server/src/routes/broadcasts.ts</code> (<code>resolvePrepareInput</code>),
               <code>goLive.ts</code>
             </li>
