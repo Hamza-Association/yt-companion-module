@@ -511,7 +511,7 @@ export const SETTING_HELP = {
   },
   defaultPrivacy: {
     title: "Privacy for new broadcasts",
-    body: "The privacy a new broadcast starts with when nothing else chooses one; on Schedule the form starts there and asks before Public. A Companion Prepare or Prepare and go button with Privacy blank, whose preset doesn't choose one either, uses it too, but is refused rather than made public by this setting alone: choose Public on the button or the preset instead. It never changes a broadcast that already exists. New presets still start Private.",
+    body: "The privacy a new broadcast starts with when nothing else chooses one; on Schedule the form starts there and asks before Public. A Companion Prepare or Prepare and go button with Privacy blank and with no preset, or whose preset doesn't choose one either, uses it too, but is refused rather than made public by this setting alone: choose Public on the button or the preset instead. It never changes a broadcast that already exists. New presets still start Private.",
     byDefault: "Public.",
   },
   defaultCategory: {

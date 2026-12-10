@@ -1,8 +1,8 @@
 /**
  * The single path every broadcast write goes through.
  *
- * `liveBroadcasts.update` is a PUT, not a PATCH: any property omitted from the request body is
- * **deleted** from the resource. One sloppy write wipes a description, or turns auto-start off on
+ * `liveBroadcasts.update` is a PUT, not a PATCH: a property omitted from the request body is
+ * **deleted** from the resource unless YouTube documents it as preserved. One sloppy write wipes a description, or turns auto-start off on
  * tonight's show, and nothing looks broken until air. So every write here is read-modify-write —
  * `current` is what the GET returned, `next` is that same object with the edit applied — and this
  * module refuses the write if `next` has lost anything `current` had.
@@ -85,10 +85,13 @@ function withMonitorStream(next: BroadcastResource): BroadcastResource {
  * there. YouTube's liveBroadcasts reference: if both are set they must match (false = normal,
  * true = low), and ultraLow requires omitting `enableLowLatency`. A GET can carry both, and this
  * write resends the GET's contentDetails whole, so an ultraLow broadcast would have every later
- * update refused. Leaving it out is safe: properties omitted on update keep their existing values
- * (liveBroadcasts.update), and `latencyPreference`, which supersedes it, still goes back as read.
- * The one omission made after the dropped-field guard, on purpose; a broadcast with no
- * `latencyPreference` keeps the flag, since it is then the only record of the setting.
+ * update refused. liveBroadcasts.update says omitted properties "generally keep their existing
+ * values" and names `latencyPreference` among those kept; it does not name `enableLowLatency`.
+ * That does not matter here: `latencyPreference` still goes back as read, and it decides the mode
+ * on its own either way (the flag can only agree with it, and must be absent for ultraLow), so
+ * whatever becomes of the dropped flag, the latency stays as it was. The one omission made after
+ * the dropped-field guard, on purpose; a broadcast with no `latencyPreference` keeps the flag,
+ * since it is then the only record of the setting.
  */
 function withoutSupersededLowLatency(next: BroadcastResource): BroadcastResource {
   const contentDetails = next.contentDetails as (Record<string, unknown> | null | undefined);

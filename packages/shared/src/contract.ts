@@ -136,6 +136,10 @@ export interface FillRequest {
   requestedAt: string;
 }
 
+/** How long a fill request lasts from its key press. The server expires it then; a dashboard
+ *  with pop-ups off keeps its notice up no longer than that. */
+export const FILL_REQUEST_TTL_MS = 30_000;
+
 /** The full operational state pushed to the dashboard, the SSE stream, and outbound webhooks. */
 export interface DashboardState {
   status: FeedbackStatus;

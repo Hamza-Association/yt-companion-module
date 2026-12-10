@@ -276,7 +276,7 @@ exists. The latency in **Settings → New broadcasts → More YouTube options** 
 unless changed) is asked for the same way, only for a broadcast being made. If YouTube refuses it
 (a 400 naming the latency), the broadcast is made again with YouTube's own latency: that is a whole
 preparation, so `last_error` stays clear and the module's log says which latency was dropped.
-*Prepare and go* says the same at the end of `$(ytmeta:go_message)`. `PREPARE_INCOMPLETE` on
+*Prepare and go* says the same in `$(ytmeta:go_message)` when it makes the broadcast: after "Prepared “…” and attached it to the key. Starting OBS airs it." and any warning, and before any note about the broadcasts it set aside. `PREPARE_INCOMPLETE` on
 `last_error` is kept for a preparation that only half landed, such as a key that would not bind. If YouTube refuses the channel — *riding along*, when it
 will not let this channel create broadcasts — the refusal lands on `last_error` in YouTube's own
 words rather than the press quietly doing nothing.

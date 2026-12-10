@@ -113,8 +113,9 @@ describe("the frame's Appearance menu", () => {
 
 describe("what the doc sites say about fill requests", () => {
   it("gives the expiry the server uses", () => {
-    const src = read(path.resolve(publicDir, "../src/core/fillRequests.ts"));
-    const ms = Number(String(src.match(/const TTL_MS = ([\d_]+);/)?.[1]).replace(/_/g, ""));
+    // One constant in the shared contract, used by the server and by the dashboard's notice.
+    const src = read(path.resolve(publicDir, "../../shared/src/contract.ts"));
+    const ms = Number(String(src.match(/export const FILL_REQUEST_TTL_MS = ([\d_]+);/)?.[1]).replace(/_/g, ""));
     const s = ms / 1000;
     expect(s).toBeGreaterThan(0);
     const buses = read(path.join(publicDir, "docs/assets/buses.js"));
