@@ -28,6 +28,7 @@ const preset = (over: Partial<Preset> = {}): Preset => ({
   privacyStatus: "unlisted",
   category: null,
   streamBoundId: null,
+  keepStream: false,
   titleFallback: null,
   descriptionFallback: null,
   ...over,

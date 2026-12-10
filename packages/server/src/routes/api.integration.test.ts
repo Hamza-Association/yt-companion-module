@@ -2115,6 +2115,7 @@ describe("who may change presets", () => {
     privacyStatus: "unlisted" as const,
     category: null,
     streamBoundId: null,
+    keepStream: false,
     titleFallback: null,
     descriptionFallback: null,
   };
@@ -2913,5 +2914,176 @@ describe("the state push says when the preset list changed", () => {
 
     await call("DELETE", `/api/dashboard/presets/${id}`);
     expect((await call("GET", "/api/dashboard/state")).body.presetsVersion).toBe(first);
+  });
+});
+
+/**
+ * "Keep the broadcast's key" on a preset (owner's decision, 2026-12-11). A preset with no key of
+ * its own used to bind the default key from Settings, so applying it to a broadcast on another key
+ * (Vertical) moved that broadcast onto the encoder's. `keepStream` leaves the key alone on every
+ * path that edits a broadcast; a prepare makes a new one, which has no key to keep, so it takes the
+ * default key as a preset with no key always has.
+ */
+describe("a preset that keeps the broadcast's key (keepStream)", () => {
+  const vertical = () => ({
+    id: "bc-v",
+    snippet: { title: "Vertical test", description: "", scheduledStartTime: new Date(Date.now() + 3600_000).toISOString() },
+    status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+    contentDetails: { boundStreamId: "s-vertical" },
+  });
+  const keyOf = () => h.state.upcoming?.find((b) => b.id === "bc-v")?.contentDetails?.boundStreamId;
+
+  beforeEach(async () => {
+    h.state.binds = [];
+    h.state.broadcast = null;
+    h.state.upcoming = [vertical()];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-laptop" });
+  });
+
+  it("is false on a preset created through the API without it, which still binds the default key", async () => {
+    const id = await createPreset({ title: "Old way", privacyStatus: "private" });
+    expect(h.store.get().presets.find((p) => p.id === id)?.keepStream).toBe(false);
+
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.success).toBe(true);
+    expect(h.state.binds).toEqual(["s-laptop"]);
+    expect(keyOf()).toBe("s-laptop");
+  });
+
+  it("leaves the key alone on the action bus, the dashboard and the fill step", async () => {
+    const id = await createPreset({ title: "Lesson {n|1}", privacyStatus: "private", keepStream: true });
+
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body).toMatchObject({ success: true, status: { title: "Lesson 1" } });
+    expect((await call("POST", "/api/dashboard/action/preset", { presetId: id })).body.success).toBe(true);
+    // The fill step and the phone's fill page send the values they asked for to the same route.
+    const filled = await call("POST", "/api/dashboard/action/preset", { presetId: id, vars: { n: "4" }, expectTargetId: "bc-v" });
+    expect(filled.body).toMatchObject({ success: true, status: { title: "Lesson 4" } });
+
+    expect(h.state.binds).toEqual([]);
+    expect(keyOf()).toBe("s-vertical");
+  });
+
+  it("still binds the default key with a Default preset, on the same broadcast", async () => {
+    const id = await createPreset({ title: "Default key", privacyStatus: "private", keepStream: false });
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.success).toBe(true);
+    expect(h.state.binds).toEqual(["s-laptop"]);
+  });
+
+  it("still applies the default category", async () => {
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: "20", defaultStreamBoundId: "s-laptop" });
+    const id = await createPreset({ title: "Kept", privacyStatus: "private", keepStream: true });
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.success).toBe(true);
+    expect(h.state.binds).toEqual([]);
+    expect((h.state.upcoming?.[0]?.snippet as { categoryId?: string } | undefined)?.categoryId).toBe("20");
+  });
+
+  it("Undo puts the title back and leaves the key where it was", async () => {
+    const id = await createPreset({ title: "Kept", privacyStatus: "private", keepStream: true });
+    await call("POST", "/api/action/preset", { presetId: id });
+
+    const res = await call("POST", "/api/action/undo", {});
+
+    expect(res.body).toMatchObject({ success: true, status: { title: "Vertical test" } });
+    expect(h.state.binds).toEqual([]);
+    expect(keyOf()).toBe("s-vertical");
+  });
+
+  it("latches no key, and keeps the latch on the broadcast's own key", async () => {
+    const id = await createPreset({ title: "Kept", privacyStatus: "private", keepStream: true });
+    await call("POST", "/api/action/preset", { presetId: id });
+
+    const latch = h.store.get().cache.pendingMetadata;
+    expect(latch).toMatchObject({ targetId: "bc-v", boundStreamId: "s-vertical", payload: { title: "Kept" } });
+    expect(latch?.payload).not.toHaveProperty("streamBoundId");
+  });
+
+  it("refuses keepStream with a key of its own, on create, edit and import", async () => {
+    const both = { title: "Both", privacyStatus: "private", keepStream: true, streamBoundId: "s2" };
+    const created = await call("POST", "/api/dashboard/presets", both);
+    expect(created.status).toBe(400);
+    expect(created.body.error.message).toMatch(/keep/i);
+
+    const id = await createPreset({ title: "One", privacyStatus: "private" });
+    expect((await call("PUT", `/api/dashboard/presets/${id}`, both)).status).toBe(400);
+    expect((await call("POST", "/api/dashboard/presets/import", { presets: [both], mode: "merge" })).status).toBe(400);
+    expect(h.store.get().presets.map((p) => p.title)).toEqual(["One"]);
+  });
+
+  it("survives an export and a restore, and an old backup imports as Default", async () => {
+    await createPreset({ title: "Kept", privacyStatus: "private", keepStream: true });
+    await createPreset({ title: "Default", privacyStatus: "private" });
+    const exported = (await call("GET", "/api/dashboard/presets/export")).body;
+
+    const restored = await call("POST", "/api/dashboard/presets/import", { presets: exported.presets, mode: "replace" });
+    expect(restored.status).toBe(200);
+    expect(h.store.get().presets.map((p) => [p.title, p.keepStream])).toEqual([
+      ["Kept", true],
+      ["Default", false],
+    ]);
+
+    // A backup written before the field: no keepStream, so it keeps binding the default key.
+    const old = await call("POST", "/api/dashboard/presets/import", {
+      presets: [{ title: "Old backup", slug: "", description: "", privacyStatus: "private", category: null, streamBoundId: null }],
+      mode: "replace",
+    });
+    expect(old.status).toBe(200);
+    expect(h.store.get().presets[0]).toMatchObject({ title: "Old backup", keepStream: false });
+  });
+
+  // Review of #119: "keep" keeps the key a broadcast has. One with none has nothing to keep, so it
+  // gets the default key, as before; left unbound, its latch could never replay.
+  describe("on a broadcast with no key", () => {
+    const unbound = () => ({ ...vertical(), id: "bc-u", contentDetails: {} });
+    const unboundKey = () => h.state.upcoming?.find((b) => b.id === "bc-u")?.contentDetails?.boundStreamId;
+
+    beforeEach(() => {
+      h.state.upcoming = [unbound()];
+    });
+
+    it("a Keep preset binds the default key, and the latch holds that key", async () => {
+      const id = await createPreset({ title: "Kept", privacyStatus: "private", keepStream: true });
+      expect((await call("POST", "/api/action/preset", { presetId: id })).body.success).toBe(true);
+      expect(h.state.binds).toEqual(["s-laptop"]);
+      expect(unboundKey()).toBe("s-laptop");
+      expect(h.store.get().cache.pendingMetadata).toMatchObject({ targetId: "bc-u", boundStreamId: "s-laptop" });
+    });
+
+    it("Update with keepStream does the same", async () => {
+      expect((await call("POST", "/api/action/update", { title: "Kept", keepStream: true })).body.success).toBe(true);
+      expect(h.state.binds).toEqual(["s-laptop"]);
+      expect(h.store.get().cache.pendingMetadata).toMatchObject({ targetId: "bc-u", boundStreamId: "s-laptop" });
+    });
+
+    it("a Keep preset on a broadcast with a key still leaves it alone", async () => {
+      h.state.upcoming = [vertical()];
+      const id = await createPreset({ title: "Kept", privacyStatus: "private", keepStream: true });
+      expect((await call("POST", "/api/action/preset", { presetId: id })).body.success).toBe(true);
+      expect(h.state.binds).toEqual([]);
+      expect(keyOf()).toBe("s-vertical");
+    });
+  });
+
+  it("prepares a new broadcast on the default key: a new one has no key to keep", async () => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "unlisted", keepStream: true });
+
+    const res = await call("POST", "/api/dashboard/broadcasts/prepare", {
+      presetId: id,
+      scheduledStartTime: new Date(Date.now() + 7200_000).toISOString(),
+    });
+
+    expect(res.status).toBe(200);
+    expect(h.state.inserts).toHaveLength(1);
+    expect(h.state.binds).toEqual(["s-laptop"]);
+    expect(keyOf()).toBe("s-vertical");
+  });
+
+  it("prepare and go makes tonight's on the default key, leaving the broadcast on another key alone", async () => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "unlisted", keepStream: true });
+
+    const res = await call("POST", "/api/dashboard/broadcasts/prepare-and-go", { presetId: id });
+
+    expect(res.status).toBe(200);
+    expect(res.body.go).toMatchObject({ state: "ready", reused: false });
+    expect(h.state.binds).toEqual(["s-laptop"]);
+    expect(keyOf()).toBe("s-vertical");
   });
 });

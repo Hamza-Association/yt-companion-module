@@ -13,13 +13,23 @@ const upsertBody = z.object({
   privacyStatus: privacyStatusSchema,
   category: z.string().min(1).nullable().default(null),
   streamBoundId: z.string().min(1).nullable().default(null),
+  // "Keep the broadcast's key". False when absent, so an API caller and a backup written before
+  // the field keep binding the default key, as they always did; the editor sends it.
+  keepStream: z.boolean({ error: "keepStream must be true or false." }).default(false),
   // Whole-sentence fallbacks for templated fields (PRD §3); optional for backward compat.
   titleFallback: z.string().nullable().default(null),
   descriptionFallback: z.string().nullable().default(null),
 });
 
+/** A preset keeps the broadcast's key or names one, never both: the two say opposite things. */
+const oneKeyChoice = <T extends { keepStream: boolean; streamBoundId: string | null }>(schema: z.ZodType<T>) =>
+  schema.refine((b) => !(b.keepStream && b.streamBoundId !== null), {
+    error: "Choose either keepStream or a streamBoundId, not both: keepStream keeps the key the broadcast has.",
+  });
+
+const presetBody = oneKeyChoice(upsertBody);
 // An imported preset: the same fields plus an optional id (present in exported backups).
-const importItem = upsertBody.extend({ id: z.string().min(1).optional() });
+const importItem = oneKeyChoice(upsertBody.extend({ id: z.string().min(1).optional() }));
 const importBody = z.object({
   presets: z.array(importItem),
   // replace: swap the whole set (restore a backup, ids preserved).
@@ -91,7 +101,7 @@ export function presetsRouter(ctx: AppContext): Router {
 
   router.post("/", async (req, res) => {
     try {
-      const body = upsertBody.parse(req.body);
+      const body = presetBody.parse(req.body);
       const preset = presetSchema.parse({ id: nanoid(10), ...body });
       await ctx.store.update((s) => {
         s.presets.push(preset);
@@ -104,7 +114,7 @@ export function presetsRouter(ctx: AppContext): Router {
 
   router.put("/:id", async (req, res) => {
     try {
-      const body = upsertBody.parse(req.body);
+      const body = presetBody.parse(req.body);
       const id = req.params.id;
       let found = false;
       await ctx.store.update((s) => {

@@ -18,7 +18,7 @@ import { api, type Preset, type PrivacyStatus } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { announce } from "../../lib/announcer.js";
 import { flash, messageOf } from "../../lib/flash.js";
-import { INHERIT, editorFormOf, presetInputOf, type EditorForm } from "../../lib/presetLibrary.js";
+import { INHERIT, KEEP, KEEP_LABEL, editorFormOf, presetInputOf, type EditorForm } from "../../lib/presetLibrary.js";
 import { upsertPreset } from "../../lib/presetStore.js";
 import { bindingLabel, isStaleBinding, streamOptionLabel } from "../../lib/streamBinding.js";
 import { detectVars } from "../../lib/template.js";
@@ -27,10 +27,18 @@ import { detectVars } from "../../lib/template.js";
 export const STALE_KEY_WARNING =
   "This key isn't on the channel, so applying will fail. Pick one from the list or clear it.";
 
+/** Under the key choice: what applying the preset does to the broadcast's key. */
+export const KEY_HINTS = {
+  keep: "Applying leaves the broadcast on the key it has. A broadcast prepared from this preset uses the default key.",
+  inherit: "Applying moves the broadcast onto the default key from Settings.",
+  own: "Applying moves the broadcast onto this key.",
+} as const;
+
 /**
  * "New preset" and "Edit preset" (spec 4.11). Title first and focused; the button label, the
- * fallbacks, then privacy (private for a new one), category and key, each of which can follow the
- * default in Settings. A key no live stream carries is warned about and still saved.
+ * fallbacks, then privacy (private for a new one), category and key. The category can follow the
+ * default in Settings; the key can too, or stay as the broadcast has it (a new preset's choice), or
+ * be one of the channel's. A key no live stream carries is warned about and still saved.
  */
 export function PresetEditor({
   open,
@@ -65,7 +73,9 @@ export function PresetEditor({
     ? (d.categories.find((c) => c.id === defaultCategory)?.title ?? `Category ${defaultCategory}`)
     : null;
   const defaultStream = d.settings?.defaultStreamBoundId ?? null;
-  const ownStream = form.streamBoundId === INHERIT ? null : form.streamBoundId;
+  const ownStream = form.streamBoundId === INHERIT || form.streamBoundId === KEEP ? null : form.streamBoundId;
+  const keyHint =
+    form.streamBoundId === KEEP ? KEY_HINTS.keep : form.streamBoundId === INHERIT ? KEY_HINTS.inherit : KEY_HINTS.own;
   const stale = isStaleBinding(ownStream, d.streams);
   // A saved value the lists do not carry is still offered, by id, so opening the editor never
   // silently changes it.
@@ -200,6 +210,7 @@ export function PresetEditor({
                     aria-invalid={stale || undefined}
                     aria-describedby={stale ? `${id}-stale` : `${id}-stream-d`}
                   >
+                    <NativeSelectOption value={KEEP}>{KEEP_LABEL}</NativeSelectOption>
                     <NativeSelectOption value={INHERIT}>
                       Default ({defaultStream ? bindingLabel(defaultStream, d.streams) : "none set"})
                     </NativeSelectOption>
@@ -218,7 +229,7 @@ export function PresetEditor({
                     </FieldDescription>
                   ) : (
                     <FieldDescription id={`${id}-stream-d`} className="text-xs">
-                      The key the broadcast uses when this preset is applied.
+                      {keyHint}
                     </FieldDescription>
                   )}
                 </Field>

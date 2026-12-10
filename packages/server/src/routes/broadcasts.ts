@@ -7,7 +7,7 @@ import { QUOTA_COST, type QuotaMethod } from "../core/quota.js";
 import { mapYouTubeError } from "../youtube/client.js";
 import { getBroadcast, listBroadcasts } from "../youtube/broadcasts.js";
 import { categoryOf, writeBroadcastWithCategory } from "../youtube/category.js";
-import type { BroadcastResource } from "../core/resolve.js";
+import { presetKeyForNew, type BroadcastResource } from "../core/resolve.js";
 import {
   applyBroadcastEdit,
   lockOf,
@@ -690,7 +690,9 @@ export function resolvePrepareInput(
     throw new AppError("INVALID_REQUEST", "A broadcast needs a title before it is created.");
   }
 
-  const streamId = body.streamId ?? preset?.streamBoundId ?? state.defaults.defaultStreamBoundId;
+  // A preset that keeps the broadcast's key has none to give a new broadcast, which has no key to
+  // keep: it takes the default key, as a preset with no key of its own always has (presetKeyForNew).
+  const streamId = body.streamId ?? presetKeyForNew(preset) ?? state.defaults.defaultStreamBoundId;
   if (!streamId) {
     // Never resolved by creating one: a new key would have to be pasted into OBS before the show,
     // which is the errand this whole feature exists to remove.

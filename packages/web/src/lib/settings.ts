@@ -506,7 +506,7 @@ export const SETTING_HELP = {
   },
   defaultStreamKey: {
     title: "Default stream key",
-    body: "The stream key OBS sends video to. Buttons and presets that don't name a key use this one, Prepare and go falls back to it, and it helps decide which broadcast a button changes. Change it only when you change the key in OBS: the wrong key sends the show where nobody is watching.",
+    body: "The stream key OBS sends video to. Presets on Default, updates that choose the default key and every prepare (Schedule, Prepare, Prepare and go) use it, and it helps decide which broadcast a button changes. A preset or update that keeps the broadcast's key doesn't move a broadcast onto it, but a broadcast with no key gets it. Change it only when you change the key in OBS: the wrong key sends the show where nobody is watching.",
     byDefault: "none. Set it once during setup.",
   },
   defaultPrivacy: {

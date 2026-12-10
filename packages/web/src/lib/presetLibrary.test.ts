@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Category, DashboardState, DefaultSettings, Preset, StreamInfo } from "../api.js";
 import {
   INHERIT,
+  KEEP,
   NO_PRESETS_ARRAY,
   applyBlockedReason,
   buttonLabel,
@@ -28,6 +29,7 @@ const preset = (over: Partial<Preset> = {}): Preset => ({
   privacyStatus: "public",
   category: null,
   streamBoundId: null,
+  keepStream: false,
   titleFallback: null,
   descriptionFallback: null,
   ...over,
@@ -100,6 +102,7 @@ describe("duplicateOf", () => {
       privacyStatus: "public",
       category: "27",
       streamBoundId: "stream-main",
+      keepStream: false,
       titleFallback: "خطبة",
       descriptionFallback: null,
     });
@@ -185,6 +188,15 @@ describe("streamLine", () => {
     expect(streamLine(preset({ streamBoundId: "gone" }), settings(), []).stale).toBe(false);
   });
 
+  it("says when it keeps the broadcast's key, whatever the default", () => {
+    expect(streamLine(preset({ keepStream: true }), settings({ defaultStreamBoundId: "stream-women" }), streams)).toEqual({
+      value: "Keep the broadcast's key",
+      own: true,
+      note: "this preset's",
+      stale: false,
+    });
+  });
+
   it("says when it follows the default", () => {
     expect(streamLine(preset(), settings({ defaultStreamBoundId: "stream-women" }), streams)).toEqual({
       value: "مصلى النساء",
@@ -204,9 +216,23 @@ describe("streamLine", () => {
 describe("the editor form", () => {
   // The operator starts a stream private and presses the public key once live, so a new preset
   // never puts a broadcast out public unless someone chose that.
-  it("opens a new preset on private, inheriting category and key", () => {
+  // Owner's decision, 2026-12-11: applied to a broadcast on another key (Vertical), a new preset
+  // must not move it onto the encoder's key.
+  it("opens a new preset on private, inheriting the category and keeping the broadcast's key", () => {
     const form = editorFormOf(null);
-    expect(form).toMatchObject({ title: "", privacyStatus: "private", category: INHERIT, streamBoundId: INHERIT });
+    expect(form).toMatchObject({ title: "", privacyStatus: "private", category: INHERIT, streamBoundId: KEEP });
+    expect(presetInputOf({ ...form, title: "T" })).toMatchObject({ keepStream: true, streamBoundId: null });
+  });
+
+  it("opens a preset saved before the choice on Default, as it was", () => {
+    expect(editorFormOf(preset()).streamBoundId).toBe(INHERIT);
+    expect(presetInputOf(editorFormOf(preset()))).toMatchObject({ keepStream: false, streamBoundId: null });
+  });
+
+  it("opens a preset that keeps the key on Keep, and sends it back as it was", () => {
+    const form = editorFormOf(preset({ keepStream: true }));
+    expect(form.streamBoundId).toBe(KEEP);
+    expect(presetInputOf(form)).toMatchObject({ keepStream: true, streamBoundId: null });
   });
 
   it("round-trips an existing preset", () => {
@@ -218,13 +244,14 @@ describe("the editor form", () => {
       privacyStatus: "public",
       category: "27",
       streamBoundId: "stream-main",
+      keepStream: false,
       titleFallback: "خطبة",
       descriptionFallback: null,
     });
   });
 
   it("sends a blank fallback as none, so the variable stays required rather than blanking the field", () => {
-    const input = presetInputOf({ ...editorFormOf(null), title: "  T {x}  ", titleFallback: "   ", slug: " S " });
+    const input = presetInputOf({ ...editorFormOf(null), streamBoundId: INHERIT, title: "  T {x}  ", titleFallback: "   ", slug: " S " });
     expect(input.title).toBe("T {x}");
     expect(input.titleFallback).toBeNull();
     expect(input.slug).toBe("S");

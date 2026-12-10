@@ -9,6 +9,14 @@ export type PrivacyStatus = z.infer<typeof privacyStatusSchema>;
  * A preset. `title`, `description`, `privacyStatus` are always defined.
  * `category` and `streamBoundId` are optional overrides — null means "inherit
  * the app-level default" (PRD §3.2).
+ *
+ * `keepStream` is the preset's third key choice, "Keep the broadcast's key" (owner's decision,
+ * 2026-12-11): applying it leaves the broadcast on the key it is bound to, where a preset with no
+ * key of its own binds the default key from Settings. A broadcast with no key has none to keep, so
+ * it gets the default key. It goes with `streamBoundId: null` (the
+ * routes refuse both). A prepare makes a new broadcast, which has no key to keep, so it takes the
+ * default key, as a preset with no key always has. False when absent, so presets saved and backups
+ * written before the field keep their meaning; the editor opens a new preset on it.
  */
 export const presetSchema = z.object({
   id: z.string().min(1),
@@ -21,6 +29,7 @@ export const presetSchema = z.object({
   privacyStatus: privacyStatusSchema,
   category: z.string().min(1).nullable().default(null),
   streamBoundId: z.string().min(1).nullable().default(null),
+  keepStream: z.boolean().default(false),
   // Whole-sentence fallbacks (PRD §1) used when a field has any unresolved variable.
   // Optional + nullable so presets and backups saved before templating still parse.
   titleFallback: z.string().nullable().default(null),
