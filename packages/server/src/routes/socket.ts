@@ -198,3 +198,60 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
 
   return wss;
 }
+
+/** "Service restart" (RFC 6455 §7.4.1, IANA registry): the server is going away and coming back. */
+export const RESTART_CLOSE_CODE = 1012;
+
+/** How long a client gets to answer the close before it is cut. */
+const CLOSE_GRACE_MS = 1000;
+
+/**
+ * Closes every push socket, then the push server.
+ *
+ * `WebSocketServer.close()` alone leaves the clients connected (ws 8: "Existing connections are not
+ * closed automatically"), and an HTTP server's closeAllConnections() does not reach a socket that
+ * was upgraded. So a shutdown that relied on those two never finished while Companion was
+ * connected: the desktop app never exited, and the old process kept the socket and its 25 s
+ * frames, which Companion read as a healthy link (tester report 4). Each client is told the server
+ * is restarting, so the module shows the link down and reconnects; one that does not answer
+ * within `graceMs` is terminated.
+ */
+export async function closeStateSocket(wss: WebSocketServer, graceMs = CLOSE_GRACE_MS): Promise<void> {
+  const clients = [...wss.clients];
+  const answered = Promise.all(
+    clients.map(
+      (client) =>
+        new Promise<void>((resolve) => {
+          if (client.readyState === client.CLOSED) return resolve();
+          client.once("close", () => resolve());
+        }),
+    ),
+  );
+  for (const client of clients) client.close(RESTART_CLOSE_CODE, "server restarting");
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, graceMs);
+  });
+  await Promise.race([answered, deadline]);
+  clearTimeout(timer);
+  for (const client of wss.clients) client.terminate();
+  // Resolves either way: the callback gets an error only when the server was already closed.
+  await new Promise<void>((resolve) => wss.close(() => resolve()));
+}
+
+/**
+ * Shuts an HTTP server and its push socket down, and resolves once both are closed. Safe to run on
+ * a server that is already closed.
+ */
+export async function closeServer(
+  server: Server,
+  wss: WebSocketServer | null,
+  { graceMs = CLOSE_GRACE_MS }: { graceMs?: number } = {},
+): Promise<void> {
+  // Stop accepting connections first; the callback runs once every connection has gone.
+  const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+  // Idle keep-alives and open requests (an SSE stream) — every HTTP connection, but no upgraded one.
+  server.closeAllConnections();
+  if (wss) await closeStateSocket(wss, graceMs);
+  await closed;
+}
