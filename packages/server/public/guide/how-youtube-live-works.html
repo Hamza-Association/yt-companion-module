@@ -45,7 +45,7 @@
         </header>
 
         <main class="page" id="content">
-          <p class="intro">How YouTube Live decides what goes on air, how it behaves in the cases that matter on a show night, and why this app works the way it does. Each claim is labelled with where it comes from: <span class="pill">Google</span> documented by Google (linked), <span class="pill">Measured</span> measured on the channel in a recorded test (the repo note is named), <span class="pill">Observed</span> seen by the channel owner but not tested, and <span class="pill">App</span> a decision this app makes (the code file is named).</p>
+          <p class="intro">How YouTube Live decides what goes on air, how it behaves in the cases that matter on a show night, and why this app works the way it does. Each claim is labelled with where it comes from: <span class="pill">Google</span> documented by Google (linked), <span class="pill">Measured</span> measured on the channel in a recorded test (the repo note is named), <span class="pill">Observed</span> seen by the channel owner, or reported by others, but not tested, and <span class="pill">App</span> a decision this app makes (the code file is named).</p>
 <section id="yt-keys">
           <h2>Stream keys and broadcasts</h2>
           <p class="lede">
@@ -109,8 +109,8 @@
               <a href="https://developers.google.com/youtube/v3/live/docs/liveStreams" target="_blank" rel="noopener">liveStreams</a>
             </li>
             <li>
-              A broadcast must be bound to a stream before it can start. Since 1 September 2020
-              YouTube no longer creates default broadcasts or streams for a channel.
+              A broadcast must be bound to a stream before it can start. On or after 1 September
+              2020, YouTube stopped creating default broadcasts and streams for a channel.
               <span class="pill">Google</span>
               <a href="https://developers.google.com/youtube/v3/live/guides/migration-guide-default-broadcasts" target="_blank" rel="noopener">Migration guide: default broadcasts</a>
             </li>
@@ -172,8 +172,8 @@
               <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts" target="_blank" rel="noopener">liveBroadcasts resource</a>
             </li>
             <li>
-              Without auto-start, someone has to press Go live in Studio, or a program has to call
-              <code>transition</code>. <span class="pill">Google</span>
+              Without auto-start, the broadcast waits until something calls
+              <code>transition</code> to move it to live. <span class="pill">Google</span>
               <a href="https://developers.google.com/youtube/v3/live/guides/migration-guide-default-broadcasts" target="_blank" rel="noopener">Migration guide</a>,
               <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts/transition" target="_blank" rel="noopener">liveBroadcasts.transition</a>
             </li>
@@ -184,7 +184,8 @@
               <a href="https://developers.google.com/youtube/v3/live/life-of-a-broadcast" target="_blank" rel="noopener">Life of a broadcast</a>
             </li>
             <li>
-              On the channel, a broadcast this app made went live 12 seconds after OBS started.
+              On the channel, an app-style broadcast (made by a test script the way this app makes
+              them) went live 12 seconds after OBS started.
               Auto-stop completed it 86 to 87 seconds after OBS stopped.
               <span class="pill">Measured</span> Test 4, 2026-12-06,
               <code>issues/prd-16-broadcast-list-and-scheduling.md</code>
@@ -200,7 +201,7 @@
           <p>
             Google lists <code>complete</code> as "the broadcast is finished" and describes no way
             back from it. <span class="pill">Google</span>
-            <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts/transition" target="_blank" rel="noopener">liveBroadcasts.transition</a>.
+            <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts" target="_blank" rel="noopener">liveBroadcasts resource</a>.
             On the channel, auto-stop completed each broadcast after the stream, and the next time
             OBS started there was nothing bound to the key. Every show needs its own broadcast.
             <span class="pill">Measured</span> Test 4, <code>issues/prd-18-go-live-without-studio.md</code>
@@ -259,7 +260,7 @@
                 </tr>
                 <tr>
                   <td>One broadcast, auto-start off</td>
-                  <td>It waits for someone to press Go live in Studio (or for a <code>transition</code> call).</td>
+                  <td>It waits for a <code>transition</code> call to move it to live.</td>
                   <td><span class="pill">Google</span></td>
                 </tr>
                 <tr>
@@ -300,9 +301,10 @@
               <code>issues/prd-16-broadcast-list-and-scheduling.md</code>
             </li>
             <li>
-              Community reports call it unreliable. TheLoops' guide says YouTube does not document
-              what happens when two broadcasts wait on one key, and recommends giving each session
-              that runs at the same time its own key:
+              TheLoops' guide says YouTube does not document what happens when two broadcasts wait
+              on one key, assumes that only one of them can take the stream, and recommends giving
+              each session that runs at the same time its own key. <span class="pill">Observed</span>
+              (a community guide)
               <a href="https://theloops.live/guides/youtube-duplicate-stream-key" target="_blank" rel="noopener">YouTube: multiple streams using the same stream key</a>.
             </li>
           </ul>
@@ -342,8 +344,9 @@
               <code>issues/prd-16-broadcast-list-and-scheduling.md</code>
             </li>
             <li>
-              Each visit to the tab can do the same again, with whatever visibility the last show
-              had. <span class="pill">Measured</span> Test 4
+              One visit was measured. That each visit can do the same again, with whatever
+              visibility the last show had, is inferred from it, not measured.
+              <span class="pill">Measured</span> Test 4 (one visit)
             </li>
             <li>
               With Studio open and this app's broadcast already bound, ours aired and Studio's
@@ -396,9 +399,11 @@
               <a href="https://developers.google.com/youtube/v3/live/broadcasts-and-streams" target="_blank" rel="noopener">Broadcasts and streams</a>
             </li>
             <li>
-              YouTube limits how many broadcasts a channel can have live at once, and how many can
-              share one ingestion key. It also refuses new broadcasts once a channel holds too many
-              live or scheduled ones. Google names these errors but gives no numbers.
+              YouTube limits how many broadcasts a channel can have live at once, and how many
+              <em>live</em> broadcasts can share one ingestion source. It also refuses new
+              broadcasts once a channel holds too many live or scheduled ones. Google names these
+              errors but gives no numbers for them. For bound broadcasts it does: up to three per
+              stream (above).
               <span class="pill">Google</span>
               <a href="https://developers.google.com/youtube/v3/live/docs/errors" target="_blank" rel="noopener">Live Streaming API errors</a>
             </li>
@@ -409,10 +414,14 @@
             <li>
               <strong>Settings → App defaults → default stream key</strong> is the key OBS pushes
               to. The <em>Will anything air?</em> answer is read against it.
+              <span class="pill">App</span> <code>packages/server/src/youtube/willAir.ts</code>
             </li>
             <li>
               A preset or a Prepare can name another key (a Vertical key for a phone stream, say).
-              That broadcast airs only when an encoder pushes to that key.
+              <span class="pill">App</span> <code>packages/server/src/routes/broadcasts.ts</code>.
+              That broadcast airs only when an encoder pushes to that key, since a broadcast airs
+              from its bound stream. <span class="pill">Google</span>
+              <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts" target="_blank" rel="noopener">liveBroadcasts resource</a>
             </li>
             <li>
               When two broadcasts are about as close in time, the one on the default key wins the
@@ -446,7 +455,7 @@
               <em>Choose automatically</em> clears the pin.
             </li>
             <li>
-              <strong>Then YouTube's last-minute broadcast.</strong> One made in the last 5 minutes
+              <strong>Then a last-minute broadcast.</strong> A broadcast made in the last 5 minutes
               and due to start within 5 minutes of now is taken to be the one going on air.
             </li>
             <li>
@@ -454,8 +463,9 @@
               20 minutes late is as close as one 20 minutes ahead.
             </li>
             <li>
-              <strong>The same-slot window.</strong> Broadcasts starting within the window of the
-              closest one count as the same slot. Inside it, one bound to a key beats one with no
+              <strong>The same-slot window.</strong> Take the closest broadcast's distance from
+              now. Every broadcast whose distance from now is within that distance plus the window
+              counts as the same slot. Inside it, one bound to a key beats one with no
               key, then the one on the default key wins, then the closer start. Between different
               keys, this step decides.
             </li>
@@ -463,7 +473,7 @@
               <strong>On one key, the earliest start first</strong> (under <em>Use the soonest</em>,
               the default). The broadcasts bound to one key with auto-start on keep the places the
               steps above gave that key, but are put in start order, because OBS starting on the
-              key airs the earliest (the owner's observation, below). One more than 90 minutes past
+              key airs the earliest (the owner's observation, above). One more than 90 minutes past
               its start keeps its place by closeness: a broadcast that late and never aired is not
               tonight's show. Under <em>Refuse</em>, closeness alone decides.
             </li>
@@ -481,8 +491,10 @@
             <span class="pill">App</span> <code>packages/shared/src/airOrder.ts</code>
             (<code>orderForAir</code>), <code>packages/server/src/youtube/broadcasts.ts</code>
             (<code>resolveTarget</code>, <code>pickUpcoming</code>). The same order picks the
-            Prepared readout, the broadcast an off-air public press may reach, and the broadcast
-            Prepare and go uses, so they never name different broadcasts.
+            Prepared readout and the broadcast an off-air public press may reach. Prepare and go
+            looks only at this app's broadcasts on its own key, in start order, so it names the same
+            broadcast as the target only on one key, under <em>Use the soonest</em>. Across keys
+            they can differ (see the last example).
           </p>
           <p>
             Two settings in <strong>Settings → App defaults</strong> shape it. The
@@ -511,8 +523,10 @@
 
           <h4>Example: a lecture at 9:00 and a prayer at 10:00</h4>
           <p>
-            Both prepared on the OBS Laptop key, both with auto-start on, settings at their
-            defaults.
+            Both prepared <strong>unlisted</strong> on the OBS Laptop key, both with auto-start
+            on, settings otherwise at their defaults. With <em>Privacy for new broadcasts</em> left
+            at Public and no privacy on the button or preset, both would be public, and every press
+            that did not choose public would be refused.
           </p>
           <ul>
             <li>
@@ -522,7 +536,8 @@
             <li>
               <strong>9:40, lecture running late, OBS not started yet.</strong> The lecture is 40
               minutes late, the prayer 20 minutes ahead. The prayer is closer, but both are on one
-              key and the lecture starts first, so starting OBS airs the lecture. Presses change the
+              key and the lecture starts first, so, going by the owner's observation, starting OBS
+              airs the lecture. Presses change the
               lecture. A Prepare and go press for the lecture, or one that names no show, goes ahead
               with it and names the prayer as next. Under
               <em>Refuse</em>, presses would change the prayer (the closer one) and Prepare and go
@@ -545,14 +560,16 @@
           <h4>Example: a stray TEST at 18:00 and Tonight at 19:00, on one key</h4>
           <p>
             Someone prepared "TEST" for 18:00 on the OBS key and forgot it. "Tonight" is prepared
-            for 19:00 on the same key. Both have auto-start on.
+            for 19:00 on the same key. Both are unlisted, and both have auto-start on.
           </p>
           <ul>
             <li>
               <strong>18:55.</strong> TEST is 55 minutes late and Tonight 5 minutes ahead. TEST
-              starts first, so starting OBS now would air TEST. The target is TEST, and the banner
+              starts first, so, going by the owner's observation, starting OBS now would air TEST. The target is TEST, and the banner
               says so: <em>“TEST” (18:00 UTC, 55 min past its start) airs first when OBS starts; edits go to it.</em> A Prepare and go button for Tonight's 19:00 start is refused, because the
-              press names a later broadcast.
+              press names a later broadcast. But a Prepare and go key that names no show (a
+              generic GO key) goes ahead on TEST, with only a warning ("55 min past its start").
+              Prepare and go does not protect you from a forgotten TEST: delete it or untick it.
             </li>
             <li>
               <strong>19:35.</strong> TEST is more than 90 minutes late. The target moves to
@@ -570,17 +587,18 @@
           <h4>Example: a Studio leftover before the show</h4>
           <p>
             A broadcast made in Studio, not by this app, sits on the OBS key with auto-start on,
-            due at 18:30. Tonight is prepared here for 19:00.
+            due at 18:30. Tonight is prepared here for 19:00. Both are unlisted.
           </p>
           <ul>
             <li>
-              <strong>18:50.</strong> The leftover starts first on the key, so it is the target and
-              OBS would air it. Prepare and go refuses, naming it as "not made by this app" that
+              <strong>18:50.</strong> The leftover starts first on the key, so it is the target and,
+              going by the owner's observation, OBS would air it. Prepare and go refuses, naming it as "not made by this app" that
               "starts first on this key", and asks you to delete it or untick its auto-start.
             </li>
             <li>
               If the leftover is <strong>public</strong>, Prepare and go refuses whatever its start
-              time, unless the press asked for public.
+              time, unless the press asked for public. Under <em>Use the soonest</em>, a leftover
+              that starts first refuses even a press that asked for public.
             </li>
             <li>
               Under <em>Refuse</em>, a leftover that is not public is only named in the answer.
@@ -599,7 +617,9 @@
             </li>
             <li>
               <strong>18:30, 15-minute window.</strong> The show is 16 minutes further away than the
-              test, outside the window, so the test is the target. Pin the show, or delete the test.
+              test, outside the window, so the test is the target. Prepare and go on the OBS Laptop
+              key still uses the show, because it only looks at its own key: your edits and the
+              broadcast that airs differ. Pin the show, or delete the test.
             </li>
           </ul>
 
@@ -646,8 +666,9 @@
           <p>
             <strong>Prepare</strong> (on Schedule, or Companion's <em>Prepare tonight's
             broadcast</em>) creates a broadcast with your title, privacy and category, binds it to
-            the key, and turns on auto-start and auto-stop. It aired 12 seconds after OBS started,
-            with no Studio involved. <span class="pill">Measured</span> Test 4.
+            the key, and turns on auto-start and auto-stop. An app-style broadcast, made the same
+            way by a test script, aired 12 seconds after OBS started, with no Studio involved.
+            <span class="pill">Measured</span> Test 4.
             <strong>Prepare and go</strong> does the same, but reuses before it creates.
             <span class="pill">App</span> <code>packages/server/src/youtube/goLive.ts</code>
           </p>
@@ -668,7 +689,8 @@
               more than 3 hours from now, or started more than 12 hours ago, belongs to another
               show. Its auto-start is turned off so tonight's show cannot air on it. Nothing else
               about it changes: title, time, privacy and link stay. The exception is the broadcast
-              made for exactly the start time the button names: that one is this show's.
+              made for exactly the start time the button names: that one is this show's. In riding
+              mode nothing is set aside.
             </li>
             <li>
               <strong>Two or more of this app's broadcasts</strong> left on the key with auto-start
@@ -676,13 +698,14 @@
             </li>
             <li>
               <strong>Reuse.</strong> One of this app's broadcasts is on the key with auto-start on
-              and near its start: use it.
+              and was not set aside (from 3 hours ahead to 12 hours late): use it.
             </li>
             <li>
               <strong>Wake.</strong> Otherwise, one of this app's broadcasts on the key with
               auto-start off, within 3 hours of its start: turn auto-start back on and use it, link
               unchanged. If the button names a preset, only a broadcast made from that preset is
-              woken.
+              woken. If the press is for an unticked one while another broadcast of this app's on
+              the key still starts on its own, this app refuses and names both.
             </li>
             <li>
               One was made in the last 10 minutes and is not bound to a key: refused, because
@@ -749,8 +772,8 @@
             <li>
               <strong>Use the soonest</strong> (the default): go live on the one with the earliest
               start, and name the others in the answer as next. This follows the owner's
-              observation that YouTube airs the soonest, and the target follows the same order, so
-              the press and your edits name the same broadcast. It refuses instead, naming them,
+              observation that YouTube airs the soonest. On that key the target follows the same
+              order, so the press and your edits name the same broadcast. It refuses instead, naming them,
               when:
               <ul>
                 <li>any of them is public and the press did not ask for public, the soonest or a later one;</li>
@@ -765,8 +788,9 @@
           </ul>
           <p>
             To choose which one airs, untick <em>Start when the encoder starts</em> on the others
-            (Broadcasts page, Edit). Their links stay the same, and a press within 3 hours of their
-            start turns it back on. <span class="pill">App</span> <code>goLive.ts</code>
+            (Broadcasts page, Edit). Their links stay the same. Within 3 hours of its start, a press
+            for an unticked one turns it back on once no other broadcast of this app's on that key
+            still starts on its own; otherwise this app refuses and names both. <span class="pill">App</span> <code>goLive.ts</code>
             (<code>judgeContest</code>)
           </p>
           <p>
@@ -814,7 +838,9 @@
               <strong>Privacy for new broadcasts</strong> is a setting in Settings → App defaults:
               the privacy a new broadcast gets when no preset sets one. Public by default. It never
               changes a broadcast that already exists, and Prepare and go does not count it as
-              asking for public.
+              asking for public. <span class="pill">App</span>
+              <code>packages/server/src/routes/broadcasts.ts</code> (<code>resolvePrepareInput</code>),
+              <code>goLive.ts</code>
             </li>
             <li>
               <strong>An unreadable setting falls back to the safe value.</strong> If a saved
@@ -840,8 +866,10 @@
               <a href="https://developers.google.com/youtube/v3/live/docs/errors" target="_blank" rel="noopener">userBroadcastsExceedLimit</a>
             </li>
             <li>
-              <strong>Tests on the channel are unlisted or private, never public.</strong> Every
-              recorded test above followed this rule.
+              <strong>Tests on the channel are unlisted or private, never public.</strong> This is
+              the owner's rule. Test 4 records that every test broadcast was unlisted.
+              <span class="pill">Measured</span> Test 4,
+              <code>issues/prd-16-broadcast-list-and-scheduling.md</code>
             </li>
           </ul>
         </section>
