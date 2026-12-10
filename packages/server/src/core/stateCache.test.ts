@@ -1124,8 +1124,8 @@ describe("StateCache broadcast identity (issue 065)", () => {
 });
 
 /**
- * Two shows running late, main due 20:00 and vertical 21:00, at 21:05: the target is the one on the
- * default stream key (airOrder.ts). The refresh and a press both have to hand that key to the
+ * Main 20 minutes late and vertical due in 10, both bound: about as close (within 15 minutes of
+ * each other), so the target is the one on the default stream key (airOrder.ts). The refresh and a press both have to hand that key to the
  * ranking, or the dashboard shows one broadcast and the next press edits the other.
  */
 describe("the default stream key reaches the ranking", () => {
@@ -1141,7 +1141,11 @@ describe("the default stream key reaches the ranking", () => {
     status: { lifeCycleStatus: "ready", privacyStatus: "unlisted" },
     contentDetails: { boundStreamId: key, enableAutoStart: true },
   });
-  const channel = { upcoming: [lateShow("main", 65, "stream-main"), lateShow("vertical", 5, "stream-vertical")] };
+  // Built once, when this file is collected, from the clock at that moment: every test here reads
+  // the same channel, so "20 late and 10 ahead" drift by however long the file takes to run.
+  // Seconds against minutes of margin, so the picks below do not move; a test that needs an exact
+  // boundary must build its own broadcasts against its own clock.
+  const channel = { upcoming: [lateShow("main", 20, "stream-main"), lateShow("vertical", -10, "stream-vertical")] };
 
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), "cache-default-key-"));
@@ -1176,7 +1180,7 @@ describe("the default stream key reaches the ranking", () => {
     expect(read[0]).toBe("main");
   });
 
-  it("targets the more recently due one when no default key is set", async () => {
+  it("targets the closer one when no default key is set", async () => {
     const cache = new StateCache(clientWith(channel), store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
     await cache.refresh();
     expect(cache.snapshot().status.broadcastId).toBe("vertical");

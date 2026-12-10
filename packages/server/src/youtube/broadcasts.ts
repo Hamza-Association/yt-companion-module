@@ -19,14 +19,6 @@ export interface TargetInfo {
 }
 
 /**
- * How close to air a freshly-created upcoming broadcast has to be before we read it as one
- * YouTube minted for an auto-start encoder session rather than one a human made in Studio.
- * PRD-12 documents the mint as landing about a minute before air; five minutes covers clock
- * skew and a slow refresh without swallowing a broadcast scheduled for later tonight.
- */
-const AUTO_START_MINT_MS = 5 * 60 * 1000;
-
-/**
  * An upcoming broadcast whose scheduled start is older than this is a leftover, not the next
  * show. YouTube never garbage-collects an event you created and abandoned, so a channel
  * accumulates them — and a stale one used to win target selection outright, because the old
@@ -48,7 +40,7 @@ const STALE_UPCOMING_MS = 12 * 60 * 60 * 1000;
  */
 export type { TargetConflict } from "../storage/schema.js";
 import type { TargetConflict } from "../storage/schema.js";
-import { isolate, orderForAir } from "@app/shared";
+import { isAutoStartMint as isMintAt, isolate, orderForAir } from "@app/shared";
 
 export interface TargetResolution extends TargetInfo {
   /** Non-null when the pick is ambiguous — surfaced to the operator, never thrown. */
@@ -61,18 +53,19 @@ export interface TargetResolution extends TargetInfo {
   autoStartMint: boolean;
 }
 
-/** True when `b` looks like the broadcast YouTube mints as an auto-start session begins. */
+/**
+ * True when `b` looks like the broadcast YouTube mints as an auto-start session begins. The test
+ * itself is shared (airOrder.ts), so the prepared readout calls the same broadcast the mint.
+ */
 export function isAutoStartMint(
   b: youtube_v3.Schema$LiveBroadcast,
   now: number,
 ): boolean {
-  const scheduled = Date.parse(b.snippet?.scheduledStartTime ?? "");
-  if (Number.isNaN(scheduled) || Math.abs(scheduled - now) > AUTO_START_MINT_MS)
-    return false;
-  const created = Date.parse(b.snippet?.publishedAt ?? "");
-  // No creation time: the "starting about now" half is the signal we have, and it is the half
-  // that matters — a leftover from last week never matches it.
-  return Number.isNaN(created) || now - created <= AUTO_START_MINT_MS;
+  return isMintAt(
+    Date.parse(b.snippet?.scheduledStartTime ?? ""),
+    Date.parse(b.snippet?.publishedAt ?? ""),
+    now,
+  );
 }
 
 /**
@@ -84,7 +77,7 @@ export function isAutoStartMint(
 export function pickUpcoming(
   upcoming: youtube_v3.Schema$LiveBroadcast[],
   now: number,
-  /** The default stream key in Settings: between two shows running late, its show airs. */
+  /** The default stream key in Settings: between two bound broadcasts about as close, its one airs. */
   defaultKey: string | null = null,
 ): {
   chosen: youtube_v3.Schema$LiveBroadcast;
@@ -100,11 +93,12 @@ export function pickUpcoming(
   });
   const candidates = fresh.length > 0 ? fresh : upcoming;
 
-  // The order the prepared readout and the prepare-and-go wake use too (airOrder.ts): the mint,
-  // then a bound show running late, then slot by slot from the soonest start (bound first inside a
-  // slot), then overdue stubs and shows long past their slot, then the far-off and undated. The
-  // mint leads because it identifies the broadcast going to air outright; the create-time
-  // tiebreak matters because the mint lands moments before going live, so newest is the real one.
+  // The rule the prepared readout and the prepare-and-go wake use too (airOrder.ts): the mint
+  // first, then closeness to now early or late alike, where bound beats a stub (then the default
+  // key) among broadcasts within 15 minutes of the closest; unbound stubs more than 90 minutes
+  // overdue and undated broadcasts last. The mint leads because it identifies the broadcast going
+  // to air outright; the create-time tiebreak matters because the mint lands moments before going
+  // live, so newest is the real one.
   const sorted = orderForAir(
     candidates,
     (b) => ({

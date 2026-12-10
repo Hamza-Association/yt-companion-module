@@ -263,9 +263,9 @@ describe("decideGo", () => {
       expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "tonight" } });
     });
 
-    // With no preset named, the one going to air in the target's own order (airOrder.ts), so the
-    // broadcast a press wakes is the one Companion's next press edits: a show running late (up to
-    // 90 minutes) first, then the soonest still to start, then one further past its slot.
+    // With no preset named, the one going to air by the target's own rule (airOrder.ts), so the
+    // broadcast a press wakes is the one Companion's next press edits: the closest to now, early or
+    // late alike, so a show running late beats a later one.
     it("wakes the one made from the press's own preset; with no preset named, the target's pick", () => {
       const early = at("early", "Early", "2026-12-08T18:30:00Z", { autoStart: false });
       const late = at("late", "Running late", "2026-12-08T18:45:00Z", { autoStart: false });
@@ -278,11 +278,9 @@ describe("decideGo", () => {
           upcoming,
           records: upcoming.map((b) => record(b.id!)),
         });
-      // 25 minutes overdue against 5 minutes ahead: the show running late, as the target ranks it.
-      expect(pick([early, sundayParked])).toMatchObject({ kind: "wake", broadcast: { id: "early" } });
-      // Two hours overdue is past running late: the one 5 minutes ahead.
-      const longPast = at("long-past", "Long past", "2026-12-08T16:55:00Z", { autoStart: false });
-      expect(pick([longPast, sundayParked])).toMatchObject({ kind: "wake", broadcast: { id: "sun" } });
+      // 25 minutes overdue against 5 minutes ahead: the closer, 5 minutes ahead (20 minutes apart is
+      // outside the 15-minute cluster, so neither key nor readiness decides).
+      expect(pick([early, sundayParked])).toMatchObject({ kind: "wake", broadcast: { id: "sun" } });
       // 10 minutes late against 95 minutes ahead: the show running late.
       expect(pick([later, late])).toMatchObject({ kind: "wake", broadcast: { id: "late" } });
       const decision = (presetId: string | null) =>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { youtube_v3 } from "googleapis";
+import { summarizePrepared } from "@app/shared";
 import { resolve } from "../core/resolve.js";
 import {
   applyPlan,
@@ -441,10 +442,8 @@ describe("pickUpcoming", () => {
 });
 
 /**
- * The #106 review's scenarios, on one clock (tonight, 20:00). Pure closeness to now got each of
- * these wrong: a stub ten minutes before the bound show took the target, a broadcast prepared for
- * six hours ago beat tomorrow's, and the vertical due at 21:00 took it from the main show still
- * running late. The order itself is airOrder.ts in @app/shared; these pin it at the target.
+ * The #106 reviews' scenarios at the target, on one evening's clock. The rule itself is
+ * airOrder.ts in @app/shared (tested there minute by minute); these pin it where a press lands.
  */
 describe("pickUpcoming: which broadcast goes to air", () => {
   const MIN = 60_000;
@@ -455,60 +454,99 @@ describe("pickUpcoming: which broadcast goes to air", () => {
     status: { lifeCycleStatus: "created" },
     snippet: { title: id, scheduledStartTime: iso(start), publishedAt: iso(at(12)) },
   });
-  const bound = (id: string, start: number, key = "stream-main"): youtube_v3.Schema$LiveBroadcast => ({
+  const bound = (id: string, start: number, key = "s1", created = at(12)): youtube_v3.Schema$LiveBroadcast => ({
     id,
     status: { lifeCycleStatus: "ready" },
-    snippet: { title: id, scheduledStartTime: iso(start), publishedAt: iso(at(12)) },
+    snippet: { title: id, scheduledStartTime: iso(start), publishedAt: iso(created) },
     contentDetails: { boundStreamId: key, enableAutoStart: true },
   });
-  const pick = (items: youtube_v3.Schema$LiveBroadcast[], now: number, defaultKey: string | null = "stream-main") =>
+  const pick = (items: youtube_v3.Schema$LiveBroadcast[], now: number, defaultKey: string | null = "s1") =>
     pickUpcoming(items, now, defaultKey)?.chosen.id;
 
-  it("keeps the bound 20:00 show over a 19:50 stub across the whole three hours before", () => {
+  it("TEST 18:00 vs Tonight 19:00: Tonight at 18:50, TEST at 18:20, Tonight on s2 at 19:20", () => {
+    expect(pick([bound("test", at(18)), bound("tonight", at(19))], at(18, 50))).toBe("tonight");
+    expect(pick([bound("test", at(18)), bound("tonight", at(19))], at(18, 20))).toBe("test");
+    expect(pick([bound("test", at(18), "s1"), bound("tonight", at(19), "s2")], at(19, 20))).toBe("tonight");
+  });
+
+  it("unbound tonight 20:00 vs bound tomorrow 19:00: tonight to 21:29, tomorrow at 21:31", () => {
+    const items = [stub("tonight", at(20)), bound("tomorrow", at(20 + 23))];
+    for (const now of [at(20, 1), at(20, 30), at(21, 29)]) expect(pick(items, now), iso(now)).toBe("tonight");
+    expect(pick(items, at(21, 31))).toBe("tomorrow");
+  });
+
+  it("keeps the bound 20:00 show over a 19:50 stub at every minute from 17:00 to 20:00", () => {
     const items = [stub("stub", at(19, 50)), bound("show", at(20))];
-    for (let now = at(17); now <= at(20); now += 5 * MIN) {
+    for (let now = at(17); now <= at(20); now += MIN) {
       expect(pick(items, now), iso(now)).toBe("show");
       expect(pick([...items].reverse(), now), iso(now)).toBe("show");
     }
   });
 
-  it("keeps the bound 20:01 show over a 19:59 stub", () => {
-    const items = [stub("stub", at(19, 59)), bound("show", at(20, 1))];
-    for (const now of [at(19), at(19, 58), at(19, 59), at(20), at(20, 2), at(20, 40)]) {
-      expect(pick(items, now), iso(now)).toBe("show");
-    }
+  it("stub 19:44 vs show 20:00: the stub at 17:00 (16 minutes apart), the show at 19:46", () => {
+    const items = [stub("stub", at(19, 44)), bound("show", at(20))];
+    expect(pick(items, at(17))).toBe("stub");
+    expect(pick(items, at(19, 46))).toBe("show");
   });
 
-  it("ranks a stub three hours overdue below the bound show at +4 h and at +20 h", () => {
+  it("ranks a stub three hours overdue below the bound show at +4 h", () => {
     expect(pick([stub("overdue", at(17)), bound("show", at(24))], at(20))).toBe("show");
-    expect(pick([stub("overdue", at(17)), bound("show", at(40))], at(20))).toBe("show");
   });
 
-  it("keeps main 20:00 over vertical 21:00 at 20:30 and at 21:05", () => {
-    const items = [bound("main", at(20), "stream-main"), bound("vertical", at(21), "stream-vertical")];
+  it("main 20:00 on the default key vs vertical 21:00 on s2: main at 20:30, vertical at 20:50", () => {
+    const items = [bound("main", at(20), "s1"), bound("vertical", at(21), "s2")];
     expect(pick(items, at(20, 30))).toBe("main");
-    expect(pick(items, at(21, 5))).toBe("main");
+    expect(pick(items, at(20, 50))).toBe("vertical");
   });
 
-  it("ranks a bound broadcast prepared for six hours ago below tomorrow's", () => {
-    expect(pick([bound("for-now", at(14)), bound("tomorrow", at(20 + 18))], at(20))).toBe("tomorrow");
+  it("the closer of a bound prepare-for-now from 6 h ago and tomorrow's", () => {
+    expect(pick([bound("six-ago", at(14)), bound("tomorrow", at(20 + 18))], at(20))).toBe("six-ago");
+    expect(pick([bound("six-ago", at(14)), bound("soon", at(24))], at(20))).toBe("soon");
   });
 
   // The tester's original case: "Choose automatically" moved from tonight's show, slipped past its
   // slot or still `created`, to a broadcast three days ahead on the Vertical key.
   it("keeps tonight's show, late or still created, over a ready broadcast three days ahead", () => {
-    const far = bound("vertical", at(20 + 72), "stream-vertical");
+    const far = bound("vertical", at(20 + 72), "s2");
     for (const tonight of [bound("tonight", at(19, 40)), stub("tonight", at(19, 40)), stub("tonight", at(21))]) {
       expect(pick([far, tonight], at(20))).toBe("tonight");
       expect(pick([tonight, far], at(20))).toBe("tonight");
     }
   });
 
+  // Main on s1 prepared at 15:00 and Vertical on s2 prepared at 19:58, both for 20:00. The mint
+  // was computed for the target and not for the readout, so for five minutes they disagreed.
+  it("names the same broadcast as the prepared readout after a last-minute prepare, minute by minute", () => {
+    const main = bound("main", at(20), "s1", at(15));
+    const vertical = bound("vertical", at(20), "s2", at(19, 58));
+    const record = (b: youtube_v3.Schema$LiveBroadcast) => ({
+      id: b.id!,
+      title: b.id!,
+      privacyStatus: "unlisted" as const,
+      scheduledStartTime: b.snippet!.scheduledStartTime!,
+      streamId: b.contentDetails!.boundStreamId!,
+      watchUrl: `https://youtu.be/${b.id}`,
+      createdAt: b.snippet!.publishedAt!,
+      presetId: null,
+      airedAt: null,
+      retiredAt: null,
+      retiredReason: null,
+      intendedStreamId: b.contentDetails!.boundStreamId!,
+    });
+    for (let now = at(19, 58); now <= at(20, 3); now += MIN) {
+      const target = pick([main, vertical], now);
+      expect(target, iso(now)).toBe("vertical");
+      expect(summarizePrepared([record(main), record(vertical)], now, "s1").id, iso(now)).toBe(target);
+    }
+    expect(pick([main, vertical], at(20, 4))).toBe("main");
+    expect(summarizePrepared([record(main), record(vertical)], at(20, 4), "s1").id).toBe("main");
+  });
+
   it("reaches resolveTarget with the default key the caller passes", async () => {
-    const items = [bound("main", at(20), "stream-main"), bound("vertical", at(21), "stream-vertical")];
+    const items = [bound("main", at(20), "s1"), bound("vertical", at(21), "s2")];
     const yt = fakeYt({ upcoming: items });
-    expect((await resolveTarget(yt, at(21, 5), null, undefined, "stream-main")).id).toBe("main");
-    expect((await resolveTarget(yt, at(21, 5), null, undefined, "stream-vertical")).id).toBe("vertical");
+    expect((await resolveTarget(yt, at(20, 30), null, undefined, "s1")).id).toBe("main");
+    expect((await resolveTarget(yt, at(20, 30), null, undefined, "s2")).id).toBe("vertical");
   });
 });
 

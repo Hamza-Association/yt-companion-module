@@ -103,6 +103,11 @@ describe("namedBy", () => {
       expect(namedBy({ id: "test", isLive: false }, state, at(18, 4))).toBe("prepared");
     });
 
+    it("takes the start from the fresh read when the caller has one", () => {
+      const moved = new Date(at(17)).toISOString();
+      expect(namedBy({ id: "test", isLive: false, scheduledStartTime: moved }, state, at(17, 30))).toBe("inferred");
+    });
+
     it("is inferred from 18:05 to 19:30: a public press needs a pin", () => {
       for (let t = at(18, 5); t <= at(19, 30); t += 5 * 60_000) {
         expect(namedBy({ id: "test", isLive: false }, state, t), new Date(t).toISOString()).toBe("inferred");
@@ -375,9 +380,9 @@ describe("ActionRunner: a Companion press makes public only a named broadcast or
     // due 21:00. Between 18:05 and 19:30 the target is the test (a bound show running late), and an
     // off-air Companion public press must not make it public.
     it("refuses public on a prepared test broadcast past its start, from 18:05 to 19:30", async () => {
-      // 89, not 90: the clock runs on between building the channel and the press, and at 90 minutes
-      // and a few milliseconds the test is past running late, so Tonight (prepared, still to
-      // start) is the target and public on it is allowed. The fixed-clock namedBy test covers 19:30.
+      // 89, not 90: at 90 both are 90 minutes from now, and the milliseconds the clock runs on
+      // between building the channel and the press decide which is closer. Tonight (prepared,
+      // still to start) as the target is allowed public. The fixed-clock namedBy test covers 19:30.
       for (const lateMin of [5, 30, 89]) {
         const startOf = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
         const test = { ...upcoming("test", "private"), snippet: { title: "TEST delete me", scheduledStartTime: startOf(-lateMin * 60_000) } };
@@ -396,6 +401,29 @@ describe("ActionRunner: a Companion press makes public only a named broadcast or
         expect(writes).toEqual([]);
         expect(broadcasts.test.status?.privacyStatus).toBe("private");
       }
+    });
+
+    // The store keeps the start the app asked for at prepare time; Studio can move it after. The
+    // fresh GET is what says whether the broadcast is past its start now.
+    it("decides 'past its start' from YouTube's start time, not the stored one, when Studio moved it", async () => {
+      const ahead = new Date(Date.now() + HOUR).toISOString();
+      const halfHourAgo = new Date(Date.now() - 30 * 60_000).toISOString();
+      // Prepared for an hour from now; moved in Studio to half an hour ago, and never aired.
+      broadcasts = { bc1: { ...upcoming("bc1", "private"), snippet: { title: "Title of bc1", scheduledStartTime: halfHourAgo } } };
+      await store.update((s) => {
+        s.preparedBroadcasts = [{ ...prepared("bc1"), scheduledStartTime: ahead }];
+      });
+      await expect(runner().runPrivacy({ status: "public" })).rejects.toMatchObject(refusal);
+      expect(writes).toEqual([]);
+
+      // The other way: stored as half an hour ago, moved in Studio to an hour from now. Still to
+      // start on YouTube, so it is the operator's prepared broadcast and public goes ahead.
+      broadcasts = { bc1: { ...upcoming("bc1", "private"), snippet: { title: "Title of bc1", scheduledStartTime: ahead } } };
+      await store.update((s) => {
+        s.preparedBroadcasts = [{ ...prepared("bc1"), scheduledStartTime: halfHourAgo }];
+      });
+      await runner().runPrivacy({ status: "public" });
+      expect(writes).toEqual(["update bc1 public"]);
     });
 
     it("still refuses when the prepared broadcast is another one than the target", async () => {

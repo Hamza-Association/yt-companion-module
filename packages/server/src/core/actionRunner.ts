@@ -993,8 +993,16 @@ export class ActionRunner {
       const missed = guards.find((guard) => guard.id !== target.id);
       if (missed) throw missed.refusal();
       if (opts.replay && target.id !== opts.replay.targetId) throw new ReplayRefused();
-      const guessed = opts.unnamed === true && namedBy(target, this.store.get(), Date.now()) === "inferred";
       const current = await getBroadcast(this.yt, target.id);
+      // After the GET: whether a prepared broadcast is past its start is read off YouTube's start
+      // now, not the one recorded at prepare time (Studio can move it).
+      const guessed =
+        opts.unnamed === true &&
+        namedBy(
+          { ...target, scheduledStartTime: current.snippet?.scheduledStartTime ?? null },
+          this.store.get(),
+          Date.now(),
+        ) === "inferred";
       const currentKey = current.contentDetails?.boundStreamId ?? null;
       if (opts.replay && !(toStatus(current).isLive && currentKey && currentKey === opts.replay.boundStreamId)) {
         throw new ReplayRefused();
@@ -1048,8 +1056,10 @@ export class ActionRunner {
       // that is already on YouTube.
       await undo.save();
       // Before the cache write below, so the state push it sends names the broadcast by the title
-      // it has now (`prepared`), not the one it was prepared with.
-      await this.syncPrepared(target.id, plan.broadcast).catch((e: unknown) => this.unsynced(e));
+      // it has now (`prepared`), not the one it was prepared with. The whole plan landed, so a
+      // re-bind did too: the record's key follows it (only here, not after a partial failure,
+      // where the bind is the step that may not have landed).
+      await this.syncPrepared(target.id, plan.broadcast, plan.streamBoundId).catch((e: unknown) => this.unsynced(e));
 
       // Applying while idle writes to a broadcast that may not be the one YouTube ends up
       // airing, so remember the intent — but only once the write actually landed. Arming ahead
@@ -1162,15 +1172,27 @@ export class ActionRunner {
    * was prepared with after a preset, an ad-hoc update, a privacy change or an Undo renamed it.
    * A broadcast this app did not make has no record, and none is created.
    */
-  private async syncPrepared(id: string, written: BroadcastResource): Promise<void> {
+  private async syncPrepared(
+    id: string,
+    written: BroadcastResource,
+    /**
+     * The key a landed re-bind put it on, or null when the press bound nothing. Only `streamId`
+     * follows it: `intendedStreamId` is the key it was prepared for, so a press that moved it off
+     * that key reads "Prepared, on another key". An Edit sets both (syncPreparedAfterEdit).
+     */
+    boundKey: string | null = null,
+  ): Promise<void> {
     const record = this.store.get().preparedBroadcasts.find((p) => p.id === id);
     if (!record) return;
     const title = written.snippet?.title ?? record.title;
     const privacy = privacyStatusSchema.safeParse(written.status?.privacyStatus);
     const privacyStatus = privacy.success ? privacy.data : record.privacyStatus;
-    if (title === record.title && privacyStatus === record.privacyStatus) return;
+    const streamId = boundKey ?? record.streamId;
+    if (title === record.title && privacyStatus === record.privacyStatus && streamId === record.streamId) return;
     await this.store.update((s) => {
-      s.preparedBroadcasts = s.preparedBroadcasts.map((p) => (p.id === id ? { ...p, title, privacyStatus } : p));
+      s.preparedBroadcasts = s.preparedBroadcasts.map((p) =>
+        p.id === id ? { ...p, title, privacyStatus, streamId } : p,
+      );
     });
   }
 

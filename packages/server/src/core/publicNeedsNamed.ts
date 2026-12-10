@@ -10,7 +10,7 @@
  *
  * The dashboard names its broadcast on every press (`expectTargetId`), so this never applies to it.
  */
-import { summarizePrepared } from "@app/shared";
+import { AUTO_START_MINT_MS, summarizePrepared } from "@app/shared";
 import type { PreparedBroadcast, TargetPin } from "../storage/schema.js";
 import type { BroadcastResource, MetadataPayload } from "./resolve.js";
 import { AppError } from "./errors.js";
@@ -33,7 +33,16 @@ import { AppError } from "./errors.js";
 export type TargetNaming = "on-air" | "pinned" | "prepared" | "inferred";
 
 export function namedBy(
-  target: { id: string; isLive: boolean },
+  target: {
+    id: string;
+    isLive: boolean;
+    /**
+     * The start YouTube reports for it now (the press's fresh GET). Studio can move a start after
+     * the app recorded it, and "past its start" is about the broadcast as it is. Absent: the
+     * recorded start is all there is.
+     */
+    scheduledStartTime?: string | null;
+  },
   state: {
     targetPin: TargetPin | null;
     preparedBroadcasts: PreparedBroadcast[];
@@ -44,7 +53,8 @@ export function namedBy(
   if (target.isLive) return "on-air";
   if (state.targetPin?.id === target.id) return "pinned";
   const readout = summarizePrepared(state.preparedBroadcasts, nowMs, state.defaults?.defaultStreamBoundId ?? null);
-  if (readout.id === target.id && !pastStart(readout.scheduledStartTime, nowMs)) return "prepared";
+  const start = target.scheduledStartTime !== undefined ? target.scheduledStartTime : readout.scheduledStartTime;
+  if (readout.id === target.id && !pastStart(start, nowMs)) return "prepared";
   return "inferred";
 }
 
@@ -57,8 +67,8 @@ function pastStart(scheduledStartTime: string | null, nowMs: number): boolean {
   return !Number.isNaN(start) && nowMs - start >= PAST_START_MS;
 }
 
-/** The auto-start mint's window (AUTO_START_MINT_MS in broadcasts.ts): a show starting about now. */
-const PAST_START_MS = 5 * 60 * 1000;
+/** The auto-start mint's window: a show starting about now is not yet past its start. */
+const PAST_START_MS = AUTO_START_MINT_MS;
 
 /**
  * True when writing `payload` onto `current` makes it public: the payload sets public and the

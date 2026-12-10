@@ -502,7 +502,11 @@ async function runSweep(ctx: AppContext): Promise<SweepResult> {
       }
       throw err;
     } finally {
-      await forgetWaitingFor(ctx, deleted);
+      // Its own failure is only said: a throw from a `finally` would replace the sweep's error,
+      // which is the one the operator has to act on.
+      await forgetWaitingFor(ctx, deleted).catch((err: unknown) => {
+        console.error(`[sweep] could not clear what waited for the deleted broadcasts: ${(err as Error).message}`);
+      });
     }
   });
   for (const r of result.retired) {

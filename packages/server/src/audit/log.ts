@@ -265,9 +265,10 @@ function outcomeOf(status: number): AuditOutcome {
 }
 
 /**
- * The codes that mean the app declined: a switch, a guard, a precondition, a confirmation still
- * to be given. Nothing was attempted on YouTube. Every other code — YouTube's refusals, the
- * network, the server — is a failure of something that was attempted.
+ * The codes that mean the app or YouTube refused and nothing changed: a switch, a guard, a
+ * precondition, a confirmation still to be given, or a limit YouTube applies to the channel
+ * (BROADCAST_LIMIT_REACHED, LIVE_NOT_ELIGIBLE, BROADCAST_STATE_LOCKED). Every other code — the
+ * network, the server, an error YouTube raised mid-write — is a failure of something attempted.
  */
 const REFUSAL_CODES = new Set([
   "SERVICE_DISABLED",
@@ -282,7 +283,6 @@ const REFUSAL_CODES = new Set([
   "MISSING_TEMPLATE_VARS",
   "INVALID_REQUEST",
   "CONFIRMATION_REQUIRED",
-  "PINNED_TARGET_GONE",
   "BROADCAST_LIMIT_REACHED",
   "GO_REFUSED",
   "LIVE_NOT_ELIGIBLE",

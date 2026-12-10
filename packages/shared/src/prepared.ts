@@ -12,7 +12,7 @@
  * the channel; the sweep (issue 064) is what reconciles the record with reality.
  */
 import type { PreparedBroadcast } from "./schema.js";
-import { orderForAir } from "./airOrder.js";
+import { isAutoStartMint, orderForAir } from "./airOrder.js";
 import { PREPARED_GLOSSARY, type PreparedState, type PreparedTerm } from "./glossary.js";
 
 /**
@@ -52,7 +52,8 @@ export interface PreparedReadout extends PreparedTerm {
  * through the service is one more surface showing yesterday's news.
  *
  * "Next" is the broadcast going to air, in the target's own order (airOrder.ts), so the readout and
- * the next Companion press name the same one. Being bound decides only between starts in one slot:
+ * the next Companion press name the same one. Being bound decides only between starts about as close
+ * to now (within airOrder's 15-minute cluster):
  * the unbound broadcast an hour from now is the one that will fail, and reporting the tidy one
  * behind it would hide exactly the fault this readout exists to show.
  */
@@ -60,21 +61,21 @@ export function summarizePrepared(
   records: PreparedBroadcast[],
   nowMs: number,
   /**
-   * The default stream key in Settings: between two shows running late, the one on this key is
-   * the one the encoder feeds. Null or absent skips that preference.
+   * The default stream key in Settings: between two bound shows about as close to now, the one on
+   * this key is the one the encoder feeds. Null or absent skips that preference.
    */
   defaultStreamId?: string | null,
 ): PreparedReadout {
   const standing = (records ?? []).filter((r) => isStanding(r, nowMs));
   const next = orderForAir(
     standing,
-    (r) => ({
-      startMs: dueAt(r),
-      createdMs: Date.parse(r.createdAt),
-      key: r.streamId,
-      bound: r.streamId !== null,
-      mint: false,
-    }),
+    (r) => {
+      const startMs = Date.parse(r.scheduledStartTime ?? "");
+      const createdMs = Date.parse(r.createdAt);
+      // The target's own mint test, from the record's creation time: a broadcast prepared moments
+      // before its start is the one YouTube is about to air, here as in pickUpcoming.
+      return { startMs, createdMs, key: r.streamId, bound: r.streamId !== null, mint: isAutoStartMint(startMs, createdMs, nowMs) };
+    },
     nowMs,
     defaultStreamId ?? null,
   )[0];
@@ -117,12 +118,4 @@ function isStanding(record: PreparedBroadcast, nowMs: number): boolean {
   // instant it exists, and it is precisely the one the operator just pressed for.
   const created = Date.parse(record.createdAt ?? "");
   return !Number.isNaN(created) && nowMs - created < RETIRE_GRACE_MS;
-}
-
-/** When this broadcast is due, in ms — its slot, or failing that when it was made (NaN when
- * neither is known, which airOrder sorts last). Ordering only: whether a record has aged out is
- * `isStanding`'s question, and it asks the sweep's way. */
-function dueAt(record: PreparedBroadcast): number {
-  const scheduled = record.scheduledStartTime ? Date.parse(record.scheduledStartTime) : NaN;
-  return Number.isNaN(scheduled) ? Date.parse(record.createdAt) : scheduled;
 }

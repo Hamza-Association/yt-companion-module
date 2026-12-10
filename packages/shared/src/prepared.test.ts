@@ -172,7 +172,7 @@ describe("summarizePrepared (issue 063)", () => {
     });
   });
 
-  // The same ordering as the target (airOrder.ts), so the readout and the next press name one
+  // The same rule as the target (airOrder.ts), so the readout and the next press name one
   // broadcast.
   describe("orders as the target does", () => {
     const at = (hh: number, mm = 0) => new Date(Date.parse("2026-09-03T00:00:00.000Z") + hh * 3_600_000 + mm * 60_000).toISOString();
@@ -181,21 +181,55 @@ describe("summarizePrepared (issue 063)", () => {
     it("reports the bound show over a stub ten minutes before it", () => {
       const stub = record({ id: "stub", streamId: null, scheduledStartTime: at(19, 50) });
       const show = record({ id: "show", scheduledStartTime: at(20) });
-      for (const t of [now(17), now(19, 45), now(19, 55)]) {
+      for (const t of [now(17), now(19, 45), now(19, 55), now(20)]) {
         expect(summarizePrepared([stub, show], t).id).toBe("show");
       }
     });
 
-    it("reports tomorrow's over a bound broadcast prepared for six hours ago", () => {
-      const stale = record({ id: "stale", scheduledStartTime: at(12), createdAt: at(11, 55) });
-      const tomorrow = record({ id: "tomorrow", scheduledStartTime: at(20 + 18) });
-      expect(summarizePrepared([stale, tomorrow], now(18)).id).toBe("tomorrow");
+    it("reports Tonight at 18:50 over a forgotten TEST due 18:00", () => {
+      const test = record({ id: "test", scheduledStartTime: at(18) });
+      const tonight = record({ id: "tonight", scheduledStartTime: at(19) });
+      expect(summarizePrepared([test, tonight], now(18, 50)).id).toBe("tonight");
+      expect(summarizePrepared([test, tonight], now(18, 20)).id).toBe("test");
     });
 
-    it("prefers the default key between two shows running late", () => {
+    // An unbound show a minute late lost to tomorrow's bound one, and the readout went green.
+    it("reports tonight's unbound show running late, not tomorrow's bound one, until it is a leftover", () => {
+      const tonight = record({ id: "tonight", streamId: null, scheduledStartTime: at(20), createdAt: at(12) });
+      const tomorrow = record({ id: "tomorrow", scheduledStartTime: at(20 + 23), createdAt: at(12) });
+      for (const t of [now(20, 1), now(20, 30), now(21, 29)]) {
+        const readout = summarizePrepared([tonight, tomorrow], t);
+        expect(readout.id).toBe("tonight");
+        expect(readout.state).toBe("unbound");
+        expect(readout.keyColor).toBe("Yellow");
+      }
+      expect(summarizePrepared([tonight, tomorrow], now(21, 31)).id).toBe("tomorrow");
+    });
+
+    it("reports the closer of a bound prepare-for-now from 6 h ago and tomorrow's", () => {
+      const sixAgo = record({ id: "six-ago", scheduledStartTime: at(12), createdAt: at(11, 55) });
+      expect(summarizePrepared([sixAgo, record({ id: "tomorrow", scheduledStartTime: at(18 + 18) })], now(18)).id).toBe(
+        "six-ago",
+      );
+      expect(summarizePrepared([sixAgo, record({ id: "soon", scheduledStartTime: at(18 + 4) })], now(18)).id).toBe("soon");
+    });
+
+    it("prefers the default key between two shows about as close", () => {
       const main = record({ id: "main", streamId: "stream-main", scheduledStartTime: at(20) });
       const vertical = record({ id: "vertical", streamId: "stream-vertical", scheduledStartTime: at(21) });
-      expect(summarizePrepared([main, vertical], now(21, 5), "stream-main").id).toBe("main");
+      expect(summarizePrepared([main, vertical], now(20, 30), "stream-main").id).toBe("main");
+      expect(summarizePrepared([main, vertical], now(20, 50), "stream-main").id).toBe("vertical");
+    });
+
+    // The mint is decided by the shared helper from the record's own creation time, as the target
+    // decides it from YouTube's: a last-minute prepare is the mint on both for five minutes.
+    it("reports a last-minute prepare as the mint, as the target does", () => {
+      const main = record({ id: "main", streamId: "stream-main", scheduledStartTime: at(20), createdAt: at(15) });
+      const vertical = record({ id: "vertical", streamId: "stream-vertical", scheduledStartTime: at(20), createdAt: at(19, 58) });
+      for (let m = 58; m <= 63; m++) {
+        expect(summarizePrepared([main, vertical], now(19, m), "stream-main").id).toBe("vertical");
+      }
+      expect(summarizePrepared([main, vertical], now(20, 4), "stream-main").id).toBe("main");
     });
   });
 });

@@ -234,6 +234,28 @@ describe("POST /api/dashboard/broadcasts/retire", () => {
     expect(logged.some((m) => /Deleted 1 broadcast from YouTube/.test(m) && /ENOSPC/.test(m))).toBe(true);
   });
 
+  // The cleanup in the sweep's `finally` failing too (here: the feed itself throws) must not
+  // replace the sweep's own error, which is the one the operator has to act on.
+  it("answers with the sweep's own error when clearing what waited fails as well", async () => {
+    const now = new Date().toISOString();
+    await store.update((s) => {
+      s.preparedBroadcasts = [record()];
+      s.cache.pendingMetadata = { payload: { title: "TEST delete me" }, targetId: "ours-1", capturedAt: now, boundStreamId: "stream-9" };
+    });
+    const url = await mount({ channel: [idle("ours-1")], deleted: [], inserts: [] });
+    logger.push.mockImplementation((e: { message: string }) => {
+      if (/could not clear what was waiting/.test(e.message)) throw new Error("feed down");
+    });
+    store.update = async () => {
+      throw new Error("ENOSPC: no space left on device, write");
+    };
+
+    const res = await fetch(`${url}/retire`, { method: "POST" });
+    const body = (await res.json()) as { error: { message: string } };
+    expect(body.error.message).toMatch(/ENOSPC/);
+    expect(body.error.message).not.toMatch(/feed down/);
+  });
+
   it("runs the sweep before a preparation in the action queue too", async () => {
     await store.update((s) => {
       s.preparedBroadcasts = [record()];

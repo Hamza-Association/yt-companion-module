@@ -161,8 +161,9 @@ never touch it.
 - **Prepared broadcast is…** — the pre-show question, answered on a key: is tonight's broadcast
   made, and will the encoder reach it? The dropdown picks the state that lights: *Prepared and
   bound*, *Prepared, on another key*, *Prepared, not bound*, *Nothing prepared*. *On another key*
-  means the bind landed on a key other than the one the broadcast was prepared for (a broadcast
-  made on purpose for another key, such as a Vertical one, reads *Prepared and bound*). The middle one is the one worth a key —
+  means it is now bound to a key other than the one it was prepared for — usually because a press
+  bound it to the default stream key (a broadcast made on purpose for another key, such as a
+  Vertical one, reads *Prepared and bound* until something moves it). The middle one is the one worth a key —
   the broadcast exists and its link works, but no ingestion key is bound, so nothing arrives.
   Attach its key with Edit on the Broadcasts page, or in YouTube Studio if YouTube refused the
   bind or the app is riding along (Live Control Room, Manage tab, then the broadcast). Opening
@@ -302,15 +303,13 @@ stop it. Anything but `ready` (refused, failed, the app unreachable) leaves OBS 
 **On air**, a press lands on the broadcast that is airing. That is not a heuristic: the encoder
 feeds exactly one broadcast, so there is nothing to disambiguate.
 
-**Off air**, it lands on the app's **best guess**. The middleware drops upcoming broadcasts left
-over from more than 12 hours ago, then ranks what remains: a broadcast YouTube just minted for this
-session first; then a show **running late** (due up to 90 minutes ago and bound to a key — the one
-on the default stream key first, else the most recently due); then what is still to start within a
-day, soonest first, where starts within 15 minutes of each other count as one slot and a bound
-broadcast beats an empty stub (then the default key, then the exact time); then anything overdue
-by more than 90 minutes, or overdue and never bound; then the rest, soonest first. So a stub made
-for 19:50 does not take the press from the bound 20:00 show, and tomorrow's show does not take it
-from tonight's running 20 minutes late. The press writes to the winner. That may not be the one you start, and from the deck
+**Off air**, it lands on the app's **best guess**. It ignores broadcasts more than 12 hours past
+their start. A broadcast YouTube just made for an auto-start session goes first. Otherwise the start
+closest to now wins, early or late counted the same, so a show running 20 minutes late beats
+tomorrow's. Broadcasts within 15 minutes of the closest count as equally close: among those, one
+with a stream key bound beats an empty stub, then the default stream key wins, then the closer
+start. An empty stub more than 90 minutes past its start, or a broadcast with no start time, comes
+last. The press writes to the winner. That may not be the one you start, and from the deck
 the two presses look identical. The **Broadcasts page** on the dashboard shows the same evidence
 and is where the guess is settled: pin the right broadcast and `target_state` reads `pinned`.
 
