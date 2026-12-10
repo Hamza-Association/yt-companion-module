@@ -186,11 +186,16 @@ describe("summarizePrepared (issue 063)", () => {
       }
     });
 
-    it("reports Tonight at 18:50 over a forgotten TEST due 18:00", () => {
+    // Both on one key: plain closeness under `refuse`; under `soonest` (the default) the earliest,
+    // as OBS starting on the key airs it, until it is 90 minutes overdue.
+    it("reports Tonight at 18:50 over a forgotten TEST due 18:00 under refuse, TEST under soonest", () => {
       const test = record({ id: "test", scheduledStartTime: at(18) });
       const tonight = record({ id: "tonight", scheduledStartTime: at(19) });
-      expect(summarizePrepared([test, tonight], now(18, 50)).id).toBe("tonight");
-      expect(summarizePrepared([test, tonight], now(18, 20)).id).toBe("test");
+      expect(summarizePrepared([test, tonight], now(18, 50), null, undefined, "refuse").id).toBe("tonight");
+      expect(summarizePrepared([test, tonight], now(18, 20), null, undefined, "refuse").id).toBe("test");
+      expect(summarizePrepared([test, tonight], now(18, 50)).id).toBe("test");
+      expect(summarizePrepared([test, tonight], now(18, 50), null, undefined, "soonest").id).toBe("test");
+      expect(summarizePrepared([test, tonight], now(19, 31)).id).toBe("tonight");
     });
 
     // An unbound show a minute late lost to tomorrow's bound one, and the readout went green.

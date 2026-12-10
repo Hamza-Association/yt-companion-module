@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { emptyStore, storeSchema, type Store } from "./schema.js";
+import { emptyStore, repairUnreadableSettings, storeSchema, type Store } from "./schema.js";
 import { SECRET_DIR_MODE, SECRET_FILE_MODE, tighten, writeSecretFile } from "./secretFiles.js";
 
 /**
@@ -32,7 +32,11 @@ export class JsonStore {
     await tighten(this.filePath, SECRET_FILE_MODE);
     try {
       const raw = await fs.readFile(this.filePath, "utf8");
-      this.cache = storeSchema.parse(JSON.parse(raw));
+      // One unreadable newer setting is repaired, to its safer value, rather than stop the store
+      // loading; said on the console, since the operator chose something else.
+      const { value, repaired } = repairUnreadableSettings(JSON.parse(raw));
+      for (const line of repaired) console.warn(`[store] ${line}`);
+      this.cache = storeSchema.parse(value);
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
         this.cache = emptyStore();

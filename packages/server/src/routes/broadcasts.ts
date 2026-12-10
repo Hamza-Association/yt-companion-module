@@ -676,11 +676,12 @@ export function resolvePrepareInput(
   return {
     title,
     description,
-    // Public is the fallback, because that is what this channel's broadcasts are for (issue 074).
-    // A safe-looking `unlisted` default is the one that fails quietly: nobody notices a service
-    // went out unlisted until it is over. A preset's own privacy still wins — it is a recorded
-    // decision, and a default only applies where none was recorded.
-    privacyStatus: body.privacyStatus ?? preset?.privacyStatus ?? "public",
+    // The request's privacy, else the preset's (a recorded decision), else the default privacy in
+    // Settings: public unless the owner changed it, because that is what this channel's broadcasts
+    // are for (issue 074). Only ever the starting value of the broadcast about to be made, never a
+    // change to one that exists. Prepare-and-go still refuses a public nobody asked for: the
+    // setting is not the button choosing it (see `askedPublic`).
+    privacyStatus: body.privacyStatus ?? preset?.privacyStatus ?? state.defaults.defaultPrivacy,
     scheduledStartTime: scheduled.toISOString(),
     streamId,
     categoryId,

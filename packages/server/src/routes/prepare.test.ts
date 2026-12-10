@@ -106,7 +106,7 @@ beforeEach(async () => {
   await store.init();
   await store.update((s) => {
     s.presets = [preset()];
-    s.defaults = { defaultCategory: null, defaultStreamBoundId: "stream-default" };
+    s.defaults = { ...s.defaults, defaultCategory: null, defaultStreamBoundId: "stream-default" };
   });
 });
 
@@ -180,7 +180,7 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
   it("refuses when no existing key can be resolved, rather than creating one", async () => {
     await store.update((s) => {
       s.presets = [preset({ streamBoundId: null })];
-      s.defaults = { defaultCategory: null, defaultStreamBoundId: null };
+      s.defaults = { ...s.defaults, defaultCategory: null, defaultStreamBoundId: null };
     });
     const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
     const url = await mount(state);
@@ -224,6 +224,41 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     });
     expect(res.status).toBe(200);
     expect(state.inserts[0].requestBody.status.privacyStatus).toBe("public");
+  });
+
+  // The default privacy in Settings is the fallback: the request's privacy, then the preset's, win.
+  describe("with the default privacy in Settings set", () => {
+    it.each(["unlisted", "private"] as const)("creates a broadcast with no privacy named as %s", async (privacy) => {
+      await store.update((s) => {
+        s.defaults.defaultPrivacy = privacy;
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      const res = await post(url, { title: "One-off", streamId: "stream-x", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      expect(state.inserts[0].requestBody.status.privacyStatus).toBe(privacy);
+      expect(store.get().preparedBroadcasts[0].privacyStatus).toBe(privacy);
+    });
+
+    it("keeps the privacy the request names, public included", async () => {
+      await store.update((s) => {
+        s.defaults.defaultPrivacy = "private";
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      await post(url, { title: "One-off", privacyStatus: "public", streamId: "stream-x", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(state.inserts[0].requestBody.status.privacyStatus).toBe("public");
+    });
+
+    it("keeps the preset's privacy: a preset is a recorded decision", async () => {
+      await store.update((s) => {
+        s.defaults.defaultPrivacy = "private";
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(state.inserts[0].requestBody.status.privacyStatus).toBe("unlisted");
+    });
   });
 
   it("resolves the preset's template variables before the insert, never after", async () => {
@@ -366,7 +401,7 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
 
   it("honours an explicit `category: null` instead of falling back to the app default", async () => {
     await store.update((s) => {
-      s.defaults = { defaultCategory: "24", defaultStreamBoundId: "stream-default" };
+      s.defaults = { ...s.defaults, defaultCategory: "24", defaultStreamBoundId: "stream-default" };
     });
     const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
     const url = await mount(state);
@@ -384,7 +419,7 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
 
   it("inherits the app default category when the request says nothing about one, and sets it at insert", async () => {
     await store.update((s) => {
-      s.defaults = { defaultCategory: "24", defaultStreamBoundId: "stream-default" };
+      s.defaults = { ...s.defaults, defaultCategory: "24", defaultStreamBoundId: "stream-default" };
     });
     const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
     const url = await mount(state);
@@ -396,7 +431,7 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
 
   it("reports the video write it fell back to when YouTube's answer did not carry the category", async () => {
     await store.update((s) => {
-      s.defaults = { defaultCategory: "24", defaultStreamBoundId: "stream-default" };
+      s.defaults = { ...s.defaults, defaultCategory: "24", defaultStreamBoundId: "stream-default" };
     });
     const state: FakeState = { inserts: [], binds: [], categoryUpdates: [], bareInsertAnswer: true };
     const url = await mount(state);

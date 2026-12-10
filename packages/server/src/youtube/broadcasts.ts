@@ -40,7 +40,15 @@ const STALE_UPCOMING_MS = 12 * 60 * 60 * 1000;
  */
 export type { TargetConflict } from "../storage/schema.js";
 import type { TargetConflict } from "../storage/schema.js";
-import { isAutoStartMint as isMintAt, isolate, orderForAir } from "@app/shared";
+import {
+  DEFAULT_SHARED_KEY_POLICY,
+  LEFTOVER_MS,
+  DEFAULT_TIE_WINDOW_MS,
+  isAutoStartMint as isMintAt,
+  isolate,
+  orderForAir,
+  type SharedKeyPolicy,
+} from "@app/shared";
 
 export interface TargetResolution extends TargetInfo {
   /** Non-null when the pick is ambiguous — surfaced to the operator, never thrown. */
@@ -69,6 +77,15 @@ export function isAutoStartMint(
 }
 
 /**
+ * The ids of the broadcasts in `upcoming` that YouTube reports with auto-start off (set aside):
+ * what the target was ranked with, kept in the cache (`autoStartOff`) so the Prepared readout and
+ * the off-air public-press check rank with the same facts.
+ */
+export function autoStartOffIn(upcoming: readonly youtube_v3.Schema$LiveBroadcast[]): string[] {
+  return upcoming.filter((b) => b.contentDetails?.enableAutoStart === false && b.id).map((b) => b.id!);
+}
+
+/**
  * Chooses among upcoming broadcasts and reports why the choice might be wrong.
  *
  * Exported for tests: the ordering rules here are the whole reason a pre-live title used to
@@ -79,6 +96,13 @@ export function pickUpcoming(
   now: number,
   /** The default stream key in Settings: between two bound broadcasts about as close, its one airs. */
   defaultKey: string | null = null,
+  /** The tie window in Settings, in ms (`tieWindowMs`): how close counts as "about as close". */
+  tieWindow: number = DEFAULT_TIE_WINDOW_MS,
+  /**
+   * The shared-key policy in Settings (`sharedKeyPolicyOf`): under `soonest`, the broadcasts on one
+   * key rank by start, as a prepare-and-go press picks among them (goLive.ts).
+   */
+  policy: SharedKeyPolicy = DEFAULT_SHARED_KEY_POLICY,
 ): {
   chosen: youtube_v3.Schema$LiveBroadcast;
   conflict: TargetConflict | null;
@@ -95,8 +119,9 @@ export function pickUpcoming(
 
   // The rule the prepared readout and the prepare-and-go wake use too (airOrder.ts): the mint
   // first, then closeness to now early or late alike, where bound beats a stub (then the default
-  // key) among broadcasts within 15 minutes of the closest; unbound stubs more than 90 minutes
-  // overdue and undated broadcasts last. The mint leads because it identifies the broadcast going
+  // key) among broadcasts within the tie window (Settings) of the closest; unbound stubs more than 90 minutes
+  // overdue and undated broadcasts last. Under the shared-key policy `soonest` (Settings), the
+  // broadcasts on one key then go in start order, as OBS starting on it airs them. The mint leads because it identifies the broadcast going
   // to air outright; the create-time tiebreak matters because the mint lands moments before going
   // live, so newest is the real one.
   const sorted = orderForAir(
@@ -107,9 +132,13 @@ export function pickUpcoming(
       key: b.contentDetails?.boundStreamId ?? null,
       bound: isBound(b),
       mint: isAutoStartMint(b, now),
+      // Set aside (auto-start off), it does not start when OBS does, so it is not the soonest.
+      autoStart: b.contentDetails?.enableAutoStart !== false,
     }),
     now,
     defaultKey,
+    tieWindow,
+    policy,
   );
 
   const chosen = sorted[0];
@@ -119,7 +148,7 @@ export function pickUpcoming(
   // delete the real show. Same suppression as driftConflict in stateCache.
   const conflict = isAutoStartMint(chosen, now)
     ? null
-    : conflictAmong(candidates, chosen);
+    : conflictAmong(candidates, chosen, now, policy);
   return { chosen, conflict };
 }
 
@@ -131,6 +160,8 @@ export function pickUpcoming(
 function conflictAmong(
   candidates: youtube_v3.Schema$LiveBroadcast[],
   chosen: youtube_v3.Schema$LiveBroadcast,
+  now: number,
+  policy: SharedKeyPolicy,
 ): TargetConflict | null {
   if (candidates.length < 2) return null;
 
@@ -142,7 +173,9 @@ function conflictAmong(
     if (sharing.length > 1) {
       return {
         code: "SHARED_STREAM_KEY",
-        message: `${sharing.length} upcoming broadcasts share one stream key. Only one will air, and edits may go to the other. Delete the extra ones.`,
+        message:
+          (policy === "soonest" ? sharedKeyWords(sharing, chosen, now) : null) ??
+          `${sharing.length} upcoming broadcasts share one stream key. Only one will air, and edits may go to the other. Delete the extra ones.`,
         ids: sharing.map((b) => b.id!).filter(Boolean),
       };
     }
@@ -153,6 +186,58 @@ function conflictAmong(
     message: `${candidates.length} upcoming broadcasts. Edits go to “${isolate(chosen.snippet?.title ?? chosen.id)}”, which may not be the one you start. Delete the extra ones.`,
     ids: candidates.map((b) => b.id!).filter(Boolean),
   };
+}
+
+/**
+ * The shared-key banner under `soonest`, where the app knows which of them airs first: the
+ * earliest with auto-start on, not more than LEFTOVER_MS overdue (orderForAir, judgeContest). It
+ * names that one and says when it is past its start, since a forgotten TEST at 18:00 beside
+ * Tonight at 19:00 is what airs at 18:55. One more than LEFTOVER_MS overdue that still starts on
+ * its own stays named after the target moves past it: OBS may still air it. Null when none of
+ * them starts with OBS, for the plain words.
+ */
+function sharedKeyWords(
+  sharing: youtube_v3.Schema$LiveBroadcast[],
+  chosen: youtube_v3.Schema$LiveBroadcast,
+  now: number,
+): string | null {
+  const startOf = (b: youtube_v3.Schema$LiveBroadcast) => Date.parse(b.snippet?.scheduledStartTime ?? "");
+  const starting = sharing
+    .filter((b) => b.contentDetails?.enableAutoStart !== false && !Number.isNaN(startOf(b)))
+    .sort((a, b) => startOf(a) - startOf(b));
+  const stale = starting.filter((b) => now - startOf(b) > LEFTOVER_MS);
+  const first = starting.find((b) => now - startOf(b) <= LEFTOVER_MS);
+  if (!first && stale.length === 0) return null;
+  const when = (b: youtube_v3.Schema$LiveBroadcast) => {
+    const hhmm = new Date(startOf(b)).toISOString().slice(11, 16);
+    const late = Math.floor((now - startOf(b)) / 60_000);
+    return late > 0 ? `${hhmm} UTC, ${late} min past its start` : `${hhmm} UTC`;
+  };
+  const name = (b: youtube_v3.Schema$LiveBroadcast) => `“${isolate(b.snippet?.title ?? b.id)}”`;
+  const edits = first === chosen ? "edits go to it" : `edits go to ${name(chosen)}`;
+  const parts = [`${sharing.length} upcoming broadcasts share one stream key.`];
+  for (const b of stale) {
+    parts.push(
+      `${name(b)} (${when(b)}) never aired and still starts on its own on this key, so OBS may still air it${first ? ` before ${name(first)}` : ""}. Delete it or untick its auto-start.`,
+    );
+  }
+  if (first) {
+    // With a stale one still on the key, this is the target but not surely what airs first.
+    parts.push(
+      stale.length > 0
+        ? `${name(first)} (${when(first)}) is next after ${stale.length === 1 ? "it" : "them"}; ${edits}.`
+        : `${name(first)} (${when(first)}) airs first when OBS starts; ${edits}.`,
+    );
+    // Companion's target_conflict_message shows this alone, so it always ends on a remedy.
+    if (stale.length === 0) {
+      parts.push(
+        startOf(first) < now
+          ? `Delete it or untick its auto-start if it is not tonight's.`
+          : `The others start on their own at later OBS starts: delete any you will not use.`,
+      );
+    }
+  }
+  return parts.join(" ");
 }
 
 /**
@@ -186,6 +271,10 @@ export async function resolveTarget(
   ) => void,
   /** The default stream key in Settings, for the ranking (see pickUpcoming). */
   defaultKey: string | null = null,
+  /** The tie window in Settings, in ms, for the ranking (see pickUpcoming). */
+  tieWindow: number = DEFAULT_TIE_WINDOW_MS,
+  /** The shared-key policy in Settings, for the ranking (see pickUpcoming). */
+  policy: SharedKeyPolicy = DEFAULT_SHARED_KEY_POLICY,
 ): Promise<TargetResolution> {
   // Note: broadcastStatus and mine are mutually exclusive (API returns 400). Status
   // queries are already scoped to the authenticated channel, so mine is not needed.
@@ -227,7 +316,7 @@ export async function resolveTarget(
       // the broadcasts sharing that key, and the operator can pin the other one by mistake —
       // every edit then lands on a broadcast that never airs, silently. That is exactly the
       // failure the pin was meant to end, so it still has to be said out loud.
-      const shared = conflictAmong(upcoming, pinned);
+      const shared = conflictAmong(upcoming, pinned, now, policy);
       return {
         id: pinnedId,
         isLive: false,
@@ -240,7 +329,7 @@ export async function resolveTarget(
     // reverting to inference is exactly the invisible failure the pin was added to remove. The
     // pin is left standing on purpose; only the operator clears it, so the banner cannot vanish
     // on the next refresh before they have seen it.
-    const fallback = pickUpcoming(upcoming, now, defaultKey);
+    const fallback = pickUpcoming(upcoming, now, defaultKey, tieWindow, policy);
     const gone: TargetConflict = {
       code: "PINNED_TARGET_GONE",
       message: fallback
@@ -264,7 +353,7 @@ export async function resolveTarget(
     throw new AppError("NO_TARGET_FOUND");
   }
 
-  const picked = pickUpcoming(upcoming, now, defaultKey);
+  const picked = pickUpcoming(upcoming, now, defaultKey, tieWindow, policy);
   if (picked) {
     if (picked.conflict) {
       warnOnce(

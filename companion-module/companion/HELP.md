@@ -265,7 +265,10 @@ no screen. The *Start time* option takes `19:30` (tonight, in this machine's tim
 past by under an hour it stays today, past by more it rolls to tomorrow), `+45m`, `+2h`, `now`, or
 a full date and time; YouTube requires a start on every broadcast it creates. Costs 2 quota units
 (51 more if YouTube needs the category set on the video instead). It is a deliberate press that puts a public link into the world, and
-never a side effect of applying a preset. If YouTube refuses the channel — *riding along*, when it
+never a side effect of applying a preset. *Privacy* left on its blank choice takes the preset's
+privacy, else the dashboard's **Settings → App defaults → Privacy for new broadcasts** (Public
+unless changed). That setting only picks the privacy of the broadcast about to be made: it never
+changes one that exists. If YouTube refuses the channel — *riding along*, when it
 will not let this channel create broadcasts — the refusal lands on `last_error` in YouTube's own
 words rather than the press quietly doing nothing.
 
@@ -291,12 +294,47 @@ twice never makes two, and a press with different options while one is running w
 then gets its own answer. It **refuses**, and `go_state` reads `refused`, when something public
 that neither the button nor its preset chose could air: a public broadcast on the key that this
 app is not using (a Studio leftover, or one the app retired), or a broadcast that would be
-created public with no privacy chosen. It also refuses when two broadcasts this app prepared are
-both on the key with auto-start on and both start within 3 hours, because YouTube, not this app,
-picks which one airs. The refusal names both with their start
-times; choose the one to air, and on the Broadcasts page untick *Start when the encoder starts* on
-the other. Its link stays the same, and a press within 3 hours of its start turns auto-start back
-on. It **never starts OBS** itself.
+created public with no privacy chosen. *Privacy if one is made* left blank takes the preset's,
+else **Privacy for new broadcasts** in Settings; a public that comes only from that setting is not
+the button choosing public, so it is still refused.
+
+**Two or more broadcasts this app prepared on the key**, each with auto-start on and each within 3
+hours of its start (a lecture at 9:00 and a prayer at 10:00, say): what happens is the dashboard's
+**Settings → App defaults → Two or more prepared broadcasts on one key**.
+
+- **Use the soonest** (the default): the press goes ahead with the one that starts first, and
+  `go_message` says so and names the others with their starts, since each of them starts on its
+  own at a later OBS start, after the one before it ends. This follows what the owner sees on their
+  channel: YouTube Studio marks every broadcast sharing the key except the one that goes live next,
+  and that is the next in time. YouTube does not document which one airs. It refuses instead,
+  naming them, when going ahead could air the wrong broadcast or a public one nobody chose:
+  - any of them is public and the button did not choose public, the soonest or a later one (an
+    unlisted 9:00 lecture and a public 10:00 prayer: if YouTube does not go by the start, the
+    prayer airs now);
+  - the first by start is more than 90 minutes past it and never aired (a 7:00 left on the key
+    beside the 10:00 prayer): delete it on the Broadcasts page, or untick its *Start when the
+    encoder starts*;
+  - the button names another of them, by its *Start time* or by its preset;
+  - one of them is more than 3 hours from its start (it may be another day's show).
+
+  - a broadcast this app did not make (a Studio leftover, say), with auto-start on, starts on the
+    key before the one this press would use and is not more than 90 minutes past its start: OBS
+    would air it first. Delete it or untick its auto-start.
+
+  The dashboard's target follows the same rule: under Use the soonest, the broadcast a button like
+  Set title changes, off air, is the first by start on the key (unless it is more than 90 minutes
+  overdue), the one this press goes ahead with and the one OBS airs. A broadcast whose auto-start
+  you turned off never counts as first, under either setting.
+- **Refuse**: the press refuses, naming each with its start time. Choose the one to air, and on
+  the Broadcasts page untick *Start when the encoder starts* on the other. Its link stays the same,
+  and a press within 3 hours of its start turns auto-start back on.
+
+Either way the public refusals above still apply first, and one far off is still set aside (outside
+riding mode). And under either, a press whose preset is not the one a **public** broadcast on the
+key was prepared from, and which did not choose public, is refused rather than air that broadcast
+for it (a test button finding only tonight's public show). So is a press whose own **Privacy** is
+private or unlisted, whatever its preset, rather than reuse or wake a public broadcast. It
+**never starts OBS** itself.
 
 ### Going live from one key
 
@@ -337,9 +375,15 @@ feeds exactly one broadcast, so there is nothing to disambiguate.
 **Off air**, it lands on the app's **best guess**. It ignores broadcasts more than 12 hours past
 their start. A broadcast YouTube just made for an auto-start session goes first. Otherwise the start
 closest to now wins, early or late counted the same, so a show running 20 minutes late beats
-tomorrow's. Broadcasts within 15 minutes of the closest count as equally close: among those, one
-with a stream key bound beats an empty stub, then the default stream key wins, then the closer
-start. An empty stub more than 90 minutes past its start, or a broadcast with no start time, comes
+tomorrow's. Broadcasts within the **same-slot window** of the closest count as equally close (30
+minutes unless changed on the dashboard's **Settings → App defaults**: 15, 30, 45 or 60; it was a
+fixed 15 minutes before the setting existed): among
+those, one with a stream key bound beats an empty stub, then the default stream key wins, then the
+closer start. Under **Two or more prepared broadcasts on one key → Use the soonest** (the default),
+the broadcasts attached to one key then go in start order, since OBS starting on the key airs the
+earliest (one more than 90 minutes past its start and never aired is left out of that); between
+keys nothing changes. Under either setting, a broadcast whose auto-start is off goes behind the
+ones on its key that start on their own: OBS starting never airs it. A pin overrides all of this. An empty stub more than 90 minutes past its start, or a broadcast with no start time, comes
 last. The press writes to the winner. That may not be the one you start, and from the deck
 the two presses look identical. The **Broadcasts page** on the dashboard shows the same evidence
 and is where the guess is settled: pin the right broadcast and `target_state` reads `pinned`.

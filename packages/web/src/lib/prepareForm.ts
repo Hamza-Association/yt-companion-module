@@ -87,7 +87,11 @@ export interface PrepareDraft {
   streamId: string | null;
 }
 
-/** A fresh form opens on public unless a preset says otherwise (issue 074). */
+/**
+ * A fresh form, before Settings are read. It opens on public (issue 074, and the setting's own
+ * default); once Settings arrive an untouched privacy follows their default privacy
+ * ({@link followDefault}), unless a preset says otherwise.
+ */
 export const EMPTY_DRAFT: PrepareDraft = {
   presetId: null,
   title: "",
@@ -100,18 +104,43 @@ export const EMPTY_DRAFT: PrepareDraft = {
 };
 
 /**
- * Choosing (or clearing) a preset: its variables start blank. Privacy follows it only while the
- * operator has not chosen one here — back to public when it is cleared, so a preset's "unlisted"
- * never lingers on a one-off. A privacy they chose stays: picking a public preset after choosing
- * Private must not put the broadcast out public.
+ * The privacy a broadcast made without a preset starts on: the default privacy in Settings, public
+ * while they are not read yet (and on a server from before the setting).
  */
-export function draftForPreset(draft: PrepareDraft, preset: Preset | null): PrepareDraft {
+export function defaultPrivacyOf(settings: Pick<DefaultSettings, "defaultPrivacy"> | null | undefined): PrivacyStatus {
+  return settings?.defaultPrivacy ?? "public";
+}
+
+/**
+ * Choosing (or clearing) a preset: its variables start blank. Privacy follows it only while the
+ * operator has not chosen one here — back to the default privacy in Settings when it is cleared,
+ * so a preset's "unlisted" never lingers on a one-off. A privacy they chose stays: picking a public
+ * preset after choosing Private must not put the broadcast out public.
+ */
+export function draftForPreset(
+  draft: PrepareDraft,
+  preset: Preset | null,
+  /** The default privacy in Settings ({@link defaultPrivacyOf}). */
+  fallback: PrivacyStatus = "public",
+): PrepareDraft {
   return {
     ...draft,
     presetId: preset?.id ?? null,
     vars: {},
-    privacyStatus: draft.privacyTouched ? draft.privacyStatus : preset ? preset.privacyStatus : "public",
+    privacyStatus: draft.privacyTouched ? draft.privacyStatus : preset ? preset.privacyStatus : fallback,
   };
+}
+
+/**
+ * An untouched privacy with no preset follows the default privacy in Settings as this tab knows
+ * it: the settings read arriving after the form opened, or a save made on Settings in this tab
+ * since. The dashboard reads the settings once, on load, so a save in another tab reaches this form
+ * only after a reload. The same
+ * draft back when the operator chose a privacy here, a preset gives one, or it already matches.
+ */
+export function followDefault(draft: PrepareDraft, fallback: PrivacyStatus): PrepareDraft {
+  if (draft.privacyTouched || draft.presetId !== null || draft.privacyStatus === fallback) return draft;
+  return { ...draft, privacyStatus: fallback };
 }
 
 /** The operator chose a privacy on the form. */
@@ -129,16 +158,24 @@ export function followPreset(draft: PrepareDraft, preset: Preset | null): Prepar
   return { ...draft, privacyStatus: preset.privacyStatus };
 }
 
+const PRIVACY_WORD: Record<PrivacyStatus, string> = { public: "Public", unlisted: "Unlisted", private: "Private" };
+
 /**
  * Where the privacy shown came from, said under the control, and only what is true of it now:
- * "From the preset." while it is the preset's current value and untouched, "Public by default."
- * while it is the untouched default with no preset, and the preset's deletion said outright.
+ * "From the preset." while it is the preset's current value and untouched, "Unlisted by default
+ * (Settings)." (or Public, or Private) while it is the untouched default privacy in Settings with no
+ * preset, and the preset's deletion said outright.
  */
-export function privacyHint(draft: PrepareDraft, preset: Preset | null): string {
+export function privacyHint(
+  draft: PrepareDraft,
+  preset: Preset | null,
+  /** The default privacy in Settings ({@link defaultPrivacyOf}). */
+  fallback: PrivacyStatus = "public",
+): string {
   if (!draft.privacyTouched) {
     if (preset && draft.privacyStatus === preset.privacyStatus) return "From the preset.";
     if (!preset && draft.presetId !== null) return "From a preset that was deleted. Choose a privacy here.";
-    if (!preset && draft.privacyStatus === EMPTY_DRAFT.privacyStatus) return "Public by default.";
+    if (!preset && draft.privacyStatus === fallback) return `${PRIVACY_WORD[fallback]} by default (Settings).`;
   }
   return "Chosen for this broadcast.";
 }
@@ -199,7 +236,7 @@ export function inherited(
 export function effectiveCategory(
   draft: PrepareDraft,
   preset: Preset | null,
-  settings: DefaultSettings | null,
+  settings: Pick<DefaultSettings, "defaultCategory" | "defaultStreamBoundId"> | null,
 ): string | null {
   return inherited(draft.category, preset?.category, settings?.defaultCategory).id;
 }

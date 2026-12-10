@@ -1124,8 +1124,8 @@ describe("StateCache broadcast identity (issue 065)", () => {
 });
 
 /**
- * Main 20 minutes late and vertical due in 10, both bound: about as close (within 15 minutes of
- * each other), so the target is the one on the default stream key (airOrder.ts). The refresh and a press both have to hand that key to the
+ * Main 20 minutes late and vertical due in 10, both bound: about as close (within the 30-minute
+ * default tie window), so the target is the one on the default stream key (airOrder.ts). The refresh and a press both have to hand that key to the
  * ranking, or the dashboard shows one broadcast and the next press edits the other.
  */
 describe("the default stream key reaches the ranking", () => {
@@ -1184,6 +1184,262 @@ describe("the default stream key reaches the ranking", () => {
     const cache = new StateCache(clientWith(channel), store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
     await cache.refresh();
     expect(cache.snapshot().status.broadcastId).toBe("vertical");
+  });
+});
+
+/**
+ * Main 50 minutes late on the default key and vertical due in 10 on another: 40 minutes apart. Two
+ * slots at a 30-minute tie window (vertical, the closer, is the target), one slot at 45 (main, on
+ * the default key). The refresh, a press and the prepared readout all read the window from
+ * Settings, so they name the same broadcast.
+ */
+describe("the tie window in Settings reaches the ranking", () => {
+  let store: JsonStore;
+  let dir: string;
+  const show = (id: string, minutesLate: number, key: string) => ({
+    id,
+    snippet: {
+      title: id,
+      scheduledStartTime: new Date(Date.now() - minutesLate * 60_000).toISOString(),
+      publishedAt: new Date(Date.now() - 6 * 3600_000).toISOString(),
+    },
+    status: { lifeCycleStatus: "ready", privacyStatus: "unlisted" },
+    contentDetails: { boundStreamId: key, enableAutoStart: true },
+  });
+  const channel = { upcoming: [show("main", 50, "stream-main"), show("vertical", -10, "stream-vertical")] };
+  const record = (b: (typeof channel.upcoming)[number]) => ({
+    id: b.id,
+    title: b.id,
+    privacyStatus: "unlisted" as const,
+    scheduledStartTime: b.snippet.scheduledStartTime,
+    streamId: b.contentDetails.boundStreamId,
+    watchUrl: `https://youtu.be/${b.id}`,
+    createdAt: b.snippet.publishedAt,
+    presetId: null,
+    airedAt: null,
+    retiredAt: null,
+    retiredReason: null,
+    intendedStreamId: b.contentDetails.boundStreamId,
+  });
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "cache-tie-window-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    [30, "vertical"],
+    [45, "main"],
+  ] as const)("with %i minutes, the refresh, a press and the prepared readout all name %s", async (minutes, winner) => {
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = "stream-main";
+      s.defaults.tieWindowMinutes = minutes;
+      s.preparedBroadcasts = channel.upcoming.map(record);
+    });
+    const yt = clientWith(channel);
+    const cache = new StateCache(yt, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    await cache.refresh();
+    expect(cache.snapshot().status.broadcastId).toBe(winner);
+
+    const read: string[] = [];
+    const pressYt = {
+      liveBroadcasts: {
+        list: async (params: youtube_v3.Params$Resource$Livebroadcasts$List) => {
+          if (params.id) read.push(...(params.id as string[]));
+          return yt.liveBroadcasts.list(params);
+        },
+      },
+    } as unknown as youtube_v3.Youtube;
+    const { ActionRunner } = await import("./actionRunner.js");
+    const runner = new ActionRunner(pressYt, store, cache);
+    await runner.runUpdate({ description: "x" }).catch(() => undefined);
+    expect(read[0]).toBe(winner);
+
+    const { buildDashboardState } = await import("./snapshot.js");
+    const state = buildDashboardState(
+      store,
+      cache,
+      runner,
+      { snapshot: () => ({ date: "2026-12-10", used: 0, limit: 10000, remaining: 10000 }) } as unknown as QuotaTracker,
+      { pending: () => null } as unknown as import("./fillRequests.js").FillRequests,
+    );
+    expect(state.prepared.id).toBe(winner);
+  });
+});
+
+/**
+ * A lecture 20 minutes late and a prayer due in 10, both on the default key with auto-start on.
+ * Under `soonest` OBS starting on the key airs the lecture (the earliest, judgeContest), so the
+ * refresh, a press, the prepared readout and a prepare-and-go press all name it; under `refuse`
+ * closeness decides, as before. Before the #110 review fix the policy reached only the press.
+ */
+describe("the shared-key policy in Settings reaches the ranking", () => {
+  let store: JsonStore;
+  let dir: string;
+  let broadcasts: Record<string, youtube_v3.Schema$LiveBroadcast>;
+  let writes: youtube_v3.Schema$LiveBroadcast[];
+  const show = (id: string, minutesLate: number): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    snippet: {
+      title: id,
+      description: "",
+      scheduledStartTime: new Date(Date.now() - minutesLate * 60_000).toISOString(),
+      publishedAt: new Date(Date.now() - 6 * 3600_000).toISOString(),
+    },
+    status: { lifeCycleStatus: "ready", privacyStatus: "unlisted" },
+    contentDetails: { boundStreamId: KEY, enableAutoStart: true },
+  });
+  const record = (b: youtube_v3.Schema$LiveBroadcast) => ({
+    id: b.id!,
+    title: b.id!,
+    privacyStatus: "unlisted" as const,
+    scheduledStartTime: b.snippet!.scheduledStartTime!,
+    streamId: KEY,
+    watchUrl: `https://youtu.be/${b.id}`,
+    createdAt: b.snippet!.publishedAt!,
+    presetId: null,
+    airedAt: null,
+    retiredAt: null,
+    retiredReason: null,
+    intendedStreamId: KEY,
+  });
+  const yt = () =>
+    ({
+      liveBroadcasts: {
+        list: async (p: youtube_v3.Params$Resource$Livebroadcasts$List) => {
+          const all = Object.values(broadcasts);
+          const items = p.id
+            ? all.filter((x) => (p.id as string[]).includes(x.id!))
+            : all.filter((x) => (x.status?.lifeCycleStatus === "live") === (p.broadcastStatus === "active"));
+          return { data: { items: structuredClone(items) } };
+        },
+        update: async (p: youtube_v3.Params$Resource$Livebroadcasts$Update) => {
+          const body = p.requestBody as youtube_v3.Schema$LiveBroadcast;
+          writes.push(body);
+          broadcasts[body.id!] = structuredClone(body);
+          return { data: body };
+        },
+      },
+      liveStreams: { list: async () => ({ data: { items: [] } }) },
+    }) as unknown as youtube_v3.Youtube;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "cache-shared-key-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    broadcasts = { lecture: show("lecture", 20), prayer: show("prayer", -10) };
+    writes = [];
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["soonest", "lecture"],
+    ["refuse", "prayer"],
+  ] as const)("under %s, the refresh, a press and the prepared readout all name %s", async (policy, winner) => {
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = KEY;
+      s.defaults.sharedKeyPolicy = policy;
+      s.preparedBroadcasts = Object.values(broadcasts).map(record);
+    });
+    const client = yt();
+    const cache = new StateCache(client, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    await cache.refresh();
+    expect(cache.snapshot().status.broadcastId).toBe(winner);
+
+    const { ActionRunner } = await import("./actionRunner.js");
+    const runner = new ActionRunner(client, store, cache);
+    await runner.runUpdate({ description: "x" });
+    expect(writes.map((w) => w.id)).toEqual([winner]);
+
+    const { buildDashboardState } = await import("./snapshot.js");
+    const state = buildDashboardState(
+      store,
+      cache,
+      runner,
+      { snapshot: () => ({ date: "2026-12-10", used: 0, limit: 10000, remaining: 10000 }) } as unknown as QuotaTracker,
+      { pending: () => null } as unknown as import("./fillRequests.js").FillRequests,
+    );
+    expect(state.prepared.id).toBe(winner);
+  });
+
+  // The #110 second review's probe5, through the refresh, the readout and a Companion press: TEST
+  // due in 10 and Tonight in 40 on one key. The operator unticks TEST's auto-start, as Tonight's
+  // refused press told them to. Before, the readout and an off-air public press stayed on TEST.
+  it.each([
+    ["after the next refresh", true],
+    ["before the next refresh", false],
+  ])("after TEST is set aside, the readout and a public press follow Tonight, %s", async (_when, refreshed) => {
+    broadcasts = { test: show("test", -10), tonight: show("tonight", -40) };
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = KEY;
+      s.preparedBroadcasts = Object.values(broadcasts).map(record);
+    });
+    const client = yt();
+    const cache = new StateCache(client, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    const { ActionRunner } = await import("./actionRunner.js");
+    const runner = new ActionRunner(client, store, cache);
+    const { buildDashboardState } = await import("./snapshot.js");
+    const readout = () =>
+      buildDashboardState(
+        store,
+        cache,
+        runner,
+        { snapshot: () => ({ date: "2026-12-10", used: 0, limit: 10000, remaining: 10000 }) } as unknown as QuotaTracker,
+        { pending: () => null } as unknown as import("./fillRequests.js").FillRequests,
+      ).prepared.id;
+    await cache.refresh();
+    expect(cache.snapshot().status.broadcastId).toBe("test");
+    expect(readout()).toBe("test");
+
+    broadcasts.test.contentDetails!.enableAutoStart = false;
+    if (refreshed) {
+      await cache.refresh();
+      expect(store.get().cache.autoStartOff).toEqual(["test"]);
+      expect(cache.snapshot().status.broadcastId).toBe("tonight");
+      expect(readout()).toBe("tonight");
+    }
+
+    // Companion's public press, naming no broadcast: it lands on Tonight, the prepared show the
+    // operator is about to air, and never on TEST.
+    await runner.runUpdate({ privacyStatus: "public" });
+    expect(writes.map((w) => w.id)).toEqual(["tonight"]);
+    expect(broadcasts.test.status?.privacyStatus).toBe("unlisted");
+  });
+
+  // A title set while idle is written to the target and latched. Under `soonest` the target is the
+  // lecture, the broadcast OBS airs, so the title is on it when it goes live and the prayer keeps
+  // its own. Before, the title went to the prayer.
+  it("under soonest, a title set while idle lands on the broadcast that airs, and on no other", async () => {
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = KEY;
+      s.preparedBroadcasts = Object.values(broadcasts).map(record);
+    });
+    const client = yt();
+    const cache = new StateCache(client, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    const { ActionRunner } = await import("./actionRunner.js");
+    const runner = new ActionRunner(client, store, cache);
+    cache.setReplayHandler((pending, targetId) => runner.replayPending(pending, targetId));
+    await cache.refresh();
+
+    await runner.runUpdate({ title: "Tonight's lesson" });
+    expect(store.get().cache.pendingMetadata).toMatchObject({ targetId: "lecture" });
+
+    // OBS starts: YouTube airs the lecture, the earliest on the key.
+    broadcasts.lecture.status!.lifeCycleStatus = "live";
+    await cache.refresh();
+
+    expect(cache.snapshot().status.broadcastId).toBe("lecture");
+    expect(broadcasts.lecture.snippet?.title).toBe("Tonight's lesson");
+    expect(broadcasts.prayer.snippet?.title).toBe("prayer");
+    expect(writes.filter((w) => w.id === "prayer")).toHaveLength(0);
   });
 });
 

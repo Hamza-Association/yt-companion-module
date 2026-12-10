@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CrossSiteReadout } from "@app/shared";
+import type { CrossSiteReadout, DefaultSettings } from "@app/shared";
 import { ApiError } from "../../api.js";
 import { NO_COMPANION_ADDRESS, NO_REACHABLE_ADDRESS } from "../../lib/settings.js";
 import { SettingsPage } from "../../pages/SettingsPage.js";
@@ -141,11 +141,11 @@ describe("the default stream binding", () => {
     { id: "s2", title: "Backup", keyHint: null },
   ];
   beforeEach(() => {
-    api.settings.mockResolvedValue({ defaultCategory: null, defaultStreamBoundId: "s1" });
+    api.settings.mockResolvedValue({ defaultCategory: null, defaultStreamBoundId: "s1", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" });
   });
 
   it("asks before changing it, naming From and To, and Cancel puts the saved value back", async () => {
-    page("no-accounts", "/settings", { streams, settings: { defaultCategory: null, defaultStreamBoundId: "s1" } });
+    page("no-accounts", "/settings", { streams, settings: { defaultCategory: null, defaultStreamBoundId: "s1", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" } });
     const input = (await screen.findByLabelText("Default stream key")) as HTMLInputElement;
     expect(input.value).toBe("s1");
     fireEvent.change(input, { target: { value: "s2" } });
@@ -160,7 +160,7 @@ describe("the default stream binding", () => {
   });
 
   it("saves once confirmed, and warns when the change clears it", async () => {
-    page("no-accounts", "/settings", { streams, settings: { defaultCategory: null, defaultStreamBoundId: "s1" } });
+    page("no-accounts", "/settings", { streams, settings: { defaultCategory: null, defaultStreamBoundId: "s1", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" } });
     const input = (await screen.findByLabelText("Default stream key")) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -190,12 +190,12 @@ describe("the default category", () => {
     await waitFor(() => expect(api.patchSettings).toHaveBeenCalledTimes(1));
     expect(api.patchSettings).toHaveBeenCalledWith({ defaultCategory: "27" });
     expect(api.saveSettings).not.toHaveBeenCalled();
-    await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null }));
+    await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" }));
   });
 
   it("hands the saved category on even when the page is left before the save answers", async () => {
     // Leaving the field by clicking another page's link saves it and unmounts this card at once.
-    let answer!: (v: { defaultCategory: string | null; defaultStreamBoundId: string | null }) => void;
+    let answer!: (v: DefaultSettings) => void;
     api.patchSettings.mockReturnValue(new Promise((r) => (answer = r)));
     const d = settingsDashboard("no-accounts", { categories });
     const view = render(
@@ -208,8 +208,8 @@ describe("the default category", () => {
     fireEvent.blur(select);
     await waitFor(() => expect(api.patchSettings).toHaveBeenCalledTimes(1));
     view.unmount();
-    await act(async () => answer({ defaultCategory: "27", defaultStreamBoundId: null }));
-    expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null });
+    await act(async () => answer({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" }));
+    expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" });
   });
 
   it("sends nothing when it is left unchanged", async () => {
@@ -222,9 +222,73 @@ describe("the default category", () => {
   });
 
   it("hands a change read from another tab to the rest of the dashboard", async () => {
-    api.settings.mockResolvedValue({ defaultCategory: "27", defaultStreamBoundId: null });
+    api.settings.mockResolvedValue({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" });
     const d = pageOf("no-accounts", { categories });
-    await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null }));
+    await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" }));
+  });
+});
+
+/** The text an element is described by (aria-describedby), joined. */
+const reasonOf = (el: HTMLElement) =>
+  (el.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
+
+describe("privacy for new broadcasts and the same-slot window", () => {
+  it("offers Public, Unlisted and Private, starts on Public, and saves only the privacy when left", async () => {
+    const d = pageOf("no-accounts", {});
+    const select = (await screen.findByLabelText("Privacy for new broadcasts")) as HTMLSelectElement;
+    expect(select.value).toBe("public");
+    expect([...select.options].map((o) => o.text)).toEqual(["Public", "Unlisted", "Private"]);
+    expect(reasonOf(select)).toMatch(/never changes a broadcast that already exists/);
+    fireEvent.change(select, { target: { value: "unlisted" } });
+    expect(api.patchSettings).not.toHaveBeenCalled();
+    fireEvent.blur(select);
+    await waitFor(() => expect(api.patchSettings).toHaveBeenCalledWith({ defaultPrivacy: "unlisted" }));
+    await waitFor(() =>
+      expect(d.applySettings).toHaveBeenCalledWith({
+        defaultCategory: null,
+        defaultStreamBoundId: null,
+        defaultPrivacy: "unlisted",
+        tieWindowMinutes: 30,
+        sharedKeyPolicy: "soonest",
+      }),
+    );
+  });
+
+  it("offers 15, 30, 45 and 60 minutes, starts on 30, says what it does, and saves only the window", async () => {
+    pageOf("no-accounts", {});
+    const select = (await screen.findByLabelText("Same-slot window")) as HTMLSelectElement;
+    expect(select.value).toBe("30");
+    expect([...select.options].map((o) => o.value)).toEqual(["15", "30", "45", "60"]);
+    expect(select.selectedOptions[0]!.text).toBe("30 minutes (default)");
+    expect(reasonOf(select)).toMatch(/count as the same slot/);
+    expect(reasonOf(select)).toMatch(/Pinning a broadcast/);
+    fireEvent.change(select, { target: { value: "45" } });
+    fireEvent.blur(select);
+    await waitFor(() => expect(api.patchSettings).toHaveBeenCalledWith({ tieWindowMinutes: 45 }));
+  });
+
+  it("offers Use the soonest and Refuse for two or more prepared on one key, starts on the soonest, and saves only it", async () => {
+    pageOf("no-accounts", {});
+    const select = (await screen.findByLabelText("Two or more prepared broadcasts on one key")) as HTMLSelectElement;
+    expect(select.value).toBe("soonest");
+    expect([...select.options].map((o) => o.text)).toEqual(["Use the soonest (default)", "Refuse"]);
+    expect(reasonOf(select)).toMatch(/Anything public nobody chose is still refused/);
+    expect(reasonOf(select)).toMatch(/the target is that one too/);
+    fireEvent.change(select, { target: { value: "refuse" } });
+    fireEvent.blur(select);
+    await waitFor(() => expect(api.patchSettings).toHaveBeenCalledWith({ sharedKeyPolicy: "refuse" }));
+  });
+
+  it("shows what another tab saved", async () => {
+    api.settings.mockResolvedValue({ defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "private", tieWindowMinutes: 60, sharedKeyPolicy: "refuse" });
+    const d = pageOf("no-accounts", {});
+    await waitFor(() => expect((screen.getByLabelText("Privacy for new broadcasts") as HTMLSelectElement).value).toBe("private"));
+    expect((screen.getByLabelText("Same-slot window") as HTMLSelectElement).value).toBe("60");
+    expect((screen.getByLabelText("Two or more prepared broadcasts on one key") as HTMLSelectElement).value).toBe("refuse");
+    await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith(expect.objectContaining({ defaultPrivacy: "private", tieWindowMinutes: 60 })));
   });
 });
 

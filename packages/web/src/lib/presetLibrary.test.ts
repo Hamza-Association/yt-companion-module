@@ -44,6 +44,9 @@ const streams: StreamInfo[] = [
 const settings = (over: Partial<DefaultSettings> = {}): DefaultSettings => ({
   defaultCategory: null,
   defaultStreamBoundId: null,
+  defaultPrivacy: "public",
+  tieWindowMinutes: 30,
+  sharedKeyPolicy: "soonest",
   ...over,
 });
 

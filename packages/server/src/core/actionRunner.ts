@@ -8,7 +8,7 @@ import type {
   UndoSnapshot,
 } from "../storage/schema.js";
 import { AppError } from "./errors.js";
-import { applyPlan, getBroadcast, resolveTarget, toStatus } from "../youtube/broadcasts.js";
+import { applyPlan, autoStartOffIn, getBroadcast, resolveTarget, toStatus } from "../youtube/broadcasts.js";
 import { resolve, presetToPayload, type BroadcastResource, type MetadataPayload } from "./resolve.js";
 import { resolvePresetText, type ResolvedVar } from "./template.js";
 import { hasReplayableField, ReplayRefused, replayablePayload, type StateCache } from "./stateCache.js";
@@ -16,7 +16,7 @@ import type { StateEvents } from "./events.js";
 import { categoryForCode, isRefusal, levelForCode, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
 import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
-import { isolate } from "@app/shared";
+import { isolate, sharedKeyPolicyOf, tieWindowMs } from "@app/shared";
 import { privacyStatusSchema } from "../storage/schema.js";
 import { makesPublic, namedBy, publicNeedsNamedTarget } from "./publicNeedsNamed.js";
 
@@ -984,12 +984,18 @@ export class ActionRunner {
       // autoStartMint is a refresh-time signal (see stateCache.driftConflict); dropped here so
       // the action result stays the {id, isLive} pair the API contract promises.
       // The default key ranks as the refresh ranks it, so a press lands where the dashboard said.
+      // The upcoming list this resolution reads, for the auto-start facts namedBy ranks with below.
+      let upcoming: youtube_v3.Schema$LiveBroadcast[] | null = null;
       const { conflict, autoStartMint: _mint, ...target } = await resolveTarget(
         this.yt,
         Date.now(),
         this.store.get().targetPin?.id ?? null,
-        undefined,
+        (status, items) => {
+          if (status === "upcoming") upcoming = items;
+        },
         this.store.get().defaults?.defaultStreamBoundId ?? null,
+        tieWindowMs(this.store.get().defaults),
+        sharedKeyPolicyOf(this.store.get().defaults),
       );
       // The one place a press is compared with the broadcast it was meant for: the caller's
       // (review item 2), then an undo point's own (#87). This fresh resolution naming another — an
@@ -1012,7 +1018,12 @@ export class ActionRunner {
         opts.unnamed === true &&
         namedBy(
           { ...target, scheduledStartTime: current.snippet?.scheduledStartTime ?? null },
-          this.store.get(),
+          {
+            ...this.store.get(),
+            // The facts this press's own target was ranked with; the last refresh's when the
+            // upcoming list was not read (something is live, and then the target is that).
+            autoStartOff: upcoming ? autoStartOffIn(upcoming) : this.store.get().cache.autoStartOff,
+          },
           Date.now(),
         ) === "inferred";
       const currentKey = current.contentDetails?.boundStreamId ?? null;
