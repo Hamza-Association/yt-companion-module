@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { ChevronDown, Copy, Globe, Link2, Lock, MoreHorizontal, Pencil, Play, Trash2, TriangleAlert } from "lucide-react";
 import type { BaseUrlInfo } from "@app/shared";
 import { Badge } from "@/components/ui/badge";
@@ -60,11 +60,9 @@ export function PresetRow({
   onApply: () => void;
   onEdit: () => void;
   onDuplicate: () => void;
-  /** Gets the control focus goes back to when the question closes. */
-  onDelete: (returnFocus: HTMLElement | null) => void;
+  onDelete: () => void;
 }) {
   const id = useId();
-  const more = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const vars = extractVars(preset);
   const category = categoryLine(preset, settings, categories);
@@ -126,7 +124,7 @@ export function PresetRow({
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button ref={more} size="icon-sm" variant="ghost" aria-label={`More for ${name}`}>
+              <Button size="icon-sm" variant="ghost" aria-label={`More for ${name}`}>
                 {busy ? <Spinner /> : <MoreHorizontal aria-hidden />}
               </Button>
             </DropdownMenuTrigger>
@@ -136,7 +134,7 @@ export function PresetRow({
                 Duplicate
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => onDelete(more.current)}>
+              <DropdownMenuItem variant="destructive" onSelect={onDelete}>
                 <Trash2 aria-hidden />
                 Delete…
               </DropdownMenuItem>

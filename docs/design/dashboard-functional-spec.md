@@ -950,8 +950,9 @@ ownership record, not a YouTube read. Newest first.
 different question from health (can the app reach YouTube) and from the audience view (what viewers
 see).
 
-**Source.** Pushed `ingestion`. The server re-reads it once a minute while a broadcast is live, or
-while a title is waiting to land. When idle it spends nothing.
+**Source.** Pushed `ingestion`. The server re-reads it with each refresh, about once a minute, while
+a broadcast is live, and while a title is waiting to land for at most the first 30 minutes (the fast
+window, `isFastWindow`). Otherwise it spends nothing.
 - "Check now" (`GET /api/dashboard/ingestion`) has the hint "Asks YouTube what it is seeing on the
   default ingestion key — 1 quota unit."
 - When a pushed reading and an on-demand reading disagree, the newer one wins.
@@ -982,8 +983,9 @@ while a title is waiting to land. When idle it spends nothing.
   | "Not known" | "YouTube has not said what it is seeing on this key — nothing has been read yet, or it answered with something this app does not recognise." | "Re-check, and if it persists open YouTube Studio for the authoritative answer." |
 
   The first three must be told apart at a glance, not only by reading the sentence.
-- Always stated: "Checking costs 1 quota unit. While a broadcast is live or a title is waiting to
-  land, the app re-reads this once a minute on its own; idle, it spends nothing."
+- Always stated: "Checking costs 1 quota unit. The app re-reads this on its own about once a minute
+  while a broadcast is live, and for the first 30 minutes while a title is waiting to land;
+  otherwise it spends nothing."
 
 ### 4.9 Audience view
 
@@ -1182,7 +1184,7 @@ These are on Live.
   - Unavailable while busy, while paused, or with nothing to undo.
   - Its explanation: "Revert the last change (was “{label}”)" or "Nothing to undo yet".
   - Message: "Reverted to previous state".
-  - Server: "Nothing to undo — no change has been made since the last Undo".
+  - Server: "Nothing to undo" (neutral: the same words on a fresh install and after an Undo has been used).
   - Undo is one-shot: a landed Undo spends its point, so a second press answers NO_UNDO_AVAILABLE
     and `undo_state` reads `nothing`. It never puts back the change it took back (QA 2026-12-10,
     LIV-03). An Undo that only partly landed keeps its point, so pressing again retries the restore.
@@ -1772,8 +1774,8 @@ list is read. No notice escalates.
   - It cannot be dismissed while both hold, because a dismissed warning is how the show starts
     into nothing.
 - **Support needed.**
-  - Trigger 1 uses pushed `ingestion`. The server refreshes it once a minute only while live or
-    armed. Otherwise it is fresh only after "Check now". The urgent warning must use the reading
+  - Trigger 1 uses pushed `ingestion`. The server refreshes it about once a minute only while live
+    or in the first 30 minutes of an armed latch. Otherwise it is fresh only after "Check now". The urgent warning must use the reading
     only when it is recent (under 2 minutes old).
   - Trigger 2 uses `prepared.scheduledStartTime`, which is pushed.
   - Trigger 3 needs a server change: the armed latch is not in pushed state today. Add it (for
@@ -1891,9 +1893,14 @@ from a person. Companion cannot show a prompt (issues 002, 003).
    - If a phone push topic is set, the server also sends an ntfy notification:
      - title `Fill “{title}”`, message "Tap to fill and apply on this phone.";
      - tapping it opens `{base}/fill?preset={id}`, with no redirect;
-     - `{base}` is the public base URL if set, else `PUBLIC_ORIGIN`, else the host Companion called
-       when a phone can open it, else this machine's LAN address (for a loopback or container-only
-       host such as `host.containers.internal`; QA 2026-12-10, CMP-07).
+     - `{base}` is `PUBLIC_ORIGIN` if set (the server's owner sets it; the Public base URL any
+       operator may write, so it comes second), else the public base URL, else the host Companion
+       called only when it is an IP literal a phone can open (not loopback, link-local or
+       unspecified), else this machine's LAN address with the port kept. A host *name* is never
+       used: `host.containers.internal` cannot be opened by a phone, a name such as
+       companion.hamzacami.org resolves to 127.0.0.1, and a Host header can be forged (QA
+       2026-12-10, CMP-07; review of #108). The LAN address skips container and VM bridges
+       (podman0, docker0, virbr0, …) and uses a VPN interface only when there is no other.
    - The Activity feed gets a warning if only `localhost` is reachable ("Set a Public base URL in
      the dashboard.") or if the push fails.
 
@@ -1941,11 +1948,11 @@ from a person. Companion cannot show a prompt (issues 002, 003).
   - on Presets, beside the fill links.
 - **Where the address comes from**, in the same priority the server already uses for ntfy links
   (`phoneBaseUrl` in `packages/server/src/core/baseUrl.ts`):
-  1. the "Public base URL" set under Phone push (4.16.8), or `PUBLIC_ORIGIN` on a hosted install;
-  2. the host the request reached the server on, when it is not loopback;
-  3. when that host is loopback (the desktop window) or a container-only name
-     (`host.containers.internal`, `host.docker.internal`), the machine's LAN IPv4 (`lanIPv4`),
-     keeping the port.
+  1. `PUBLIC_ORIGIN` on a hosted install, then the "Public base URL" set under Phone push (4.16.8);
+  2. the host the request reached the server on, when it is an IP literal a phone can open (the
+     Companion-facing address keeps a host name; the phone's never does, see 6.1);
+  3. otherwise (loopback such as the desktop window, a container-only name, or for the phone any
+     name) the machine's LAN IPv4 (`lanIPv4`), keeping the port.
 - **When none is reachable** (loopback only, and no LAN address detected), say so plainly: "This
   app has no address other machines can reach. Set a Public base URL under Phone push." Do not show
   a `localhost` link as if it would work elsewhere.

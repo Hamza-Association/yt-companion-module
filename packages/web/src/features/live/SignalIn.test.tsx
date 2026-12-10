@@ -90,6 +90,21 @@ describe("Signal in (ported)", () => {
     expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
   });
 
+  // LIV-08 (QA 2026-12-10): spec 4.8 states the cost in these words, always, whatever the card shows.
+  // Review of #107: a waiting title is re-read only in the latch's first 30 minutes (isFastWindow).
+  it.each([
+    ["with no reading", () => withPush(null)],
+    ["with a reading", () => withPush(readout())],
+    ["while paused", () => withPush(readout(), { apiEnabled: false })],
+  ])("always states what checking costs, %s", (_, value) => {
+    show(value());
+    expect(
+      screen.getByText(
+        "Checking costs 1 quota unit. The app re-reads this on its own about once a minute while a broadcast is live, and for the first 30 minutes while a title is waiting to land; otherwise it spends nothing.",
+      ),
+    ).toBeTruthy();
+  });
+
   it("checks on demand and says what the check asks", async () => {
     show(withPush(null));
     const hint = document.getElementById(checkNow().getAttribute("aria-describedby") ?? "");

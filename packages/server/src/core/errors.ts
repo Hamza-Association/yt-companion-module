@@ -47,7 +47,7 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   INVALID_PRESET: "Preset not found",
   MISSING_TEMPLATE_VARS: "One or more template variables are unresolved and have no fallback",
   BUSY_TRY_AGAIN: "A request is already in flight and the queue slot is full",
-  NO_UNDO_AVAILABLE: "Nothing to undo — no change has been made since the last Undo",
+  NO_UNDO_AVAILABLE: "Nothing to undo",
   // The caller said which broadcast it meant (`expectTargetId`) and the fresh resolution before
   // the write named another, so nothing was written (review item 2). Worded for the dashboard,
   // which shows it as it is: the operator looks at the new target and presses again if it is

@@ -166,21 +166,37 @@ export const GO_WORKING = Object.freeze({ go_state: 'working', go_message: 'Prep
  * instead. Reading the variable back through Companion (`parseVariablesInString` answers from the
  * same store the If reads) before the callback resolves is the only ordering the module can prove.
  *
- * A read that throws counts as "not yet".
+ * A read that throws counts as "not yet". Each read is raced against the time left, so a read
+ * that never answers (a stalled IPC call) cannot hold the press past `timeoutMs`. `stop` ends the
+ * wait early, answering false: the value it waits for has been replaced by another.
  * @param {() => Promise<string>} read
  * @param {string} expected
- * @param {{ timeoutMs: number, intervalMs: number, now?: () => number, sleep?: (ms: number) => Promise<void> }} opts
+ * @param {{ timeoutMs: number, intervalMs: number, stop?: () => boolean, now?: () => number, sleep?: (ms: number) => Promise<void> }} opts
  * @returns {Promise<boolean>}
  */
 export async function untilRead(read, expected, opts) {
   const now = opts.now ?? (() => Date.now());
   const sleep = opts.sleep ?? ((/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const deadline = now() + opts.timeoutMs;
+  const TIMED_OUT = Symbol('timed out');
   for (;;) {
+    if (opts.stop?.()) return false;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let timer;
     try {
-      if ((await read()) === expected) return true;
+      const left = Math.max(0, deadline - now());
+      const got = await Promise.race([
+        read(),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(TIMED_OUT), left);
+        }),
+      ]);
+      if (got === TIMED_OUT) return false;
+      if (got === expected) return true;
     } catch {
       // Not readable yet: same as not there yet.
+    } finally {
+      clearTimeout(timer);
     }
     if (now() >= deadline) return false;
     await sleep(opts.intervalMs);

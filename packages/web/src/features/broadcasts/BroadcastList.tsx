@@ -173,10 +173,11 @@ export function BroadcastList() {
   const headingId = useId();
   useAnnouncement(m.firstRead ? "Reading the channel…" : null, "polite");
   return (
-    <Card aria-labelledby={headingId}>
+    // A confirmed Delete removes the row whose button asked, so focus comes back to the heading.
+    <Card aria-labelledby={headingId} data-return-focus={headingId}>
       <CardHeader>
         <CardTitle>
-          <h2 id={headingId} className="text-base font-semibold">
+          <h2 id={headingId} tabIndex={-1} className="text-base font-semibold">
             Broadcasts
           </h2>
         </CardTitle>

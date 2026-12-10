@@ -8,6 +8,7 @@ import type { youtube_v3 } from "googleapis";
 import { broadcastsRouter } from "./broadcasts.js";
 import type { AppContext } from "./context.js";
 import { JsonStore } from "../storage/jsonStore.js";
+import { pinGoneFor } from "../core/pinGone.js";
 import type { PreparedBroadcast } from "../storage/schema.js";
 
 /** The channel, and a record of everything the routes asked it to do. */
@@ -78,8 +79,11 @@ let audit: { record: ReturnType<typeof vi.fn> };
 /** What the routes asked of the action queue: a task run through it, and the ids noted deleted. */
 let runner: { queued: number; noted: string[] };
 
+let events: { emitChange: ReturnType<typeof vi.fn> };
+
 async function mount(state: FakeState) {
   logger = { push: vi.fn() };
+  events = { emitChange: vi.fn() };
   audit = { record: vi.fn(async () => {}) };
   runner = { queued: 0, noted: [] };
   const ctx = {
@@ -88,6 +92,7 @@ async function mount(state: FakeState) {
     logger,
     audit,
     cache: { refresh: vi.fn(async () => {}) },
+    events,
     quota: { snapshot: () => ({ used: 0 }) },
     // A confirmed delete runs in the action queue; these tests are about the YouTube calls, and
     // the queue is covered against the real runner in api.integration.test.ts.
@@ -128,6 +133,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await close?.();
   close = null;
   await fs.rm(dir, { recursive: true, force: true });
@@ -434,6 +440,48 @@ describe("DELETE /api/dashboard/broadcasts/:id", () => {
     expect(store.get().targetPin).toBeNull();
     const logged = logger.push.mock.calls.map((c) => String(c[0].message)).join("\n");
     expect(logged).toMatch(/edit target/i);
+    // LIV-10: every other tab hears it from the push, not only the caller from this reply.
+    expect(pinGoneFor(store).read({ targetId: null, pinnedId: null })).toMatchObject({ id: "studio-1" });
+  });
+
+  // Review of #107: noted before the pin-clearing write, a snapshot built while that write was
+  // persisting saw the old pin and wiped the notice for good. Noted only once the pin is cleared,
+  // with a push of its own so every tab hears it.
+  it("notes the deleted pin only once the pin is cleared, then pushes", async () => {
+    await store.update((s) => {
+      s.targetPin = { id: "studio-1", label: "Parish AGM", pinnedAt: "2026-01-01T00:00:00.000Z" };
+    });
+    const update = store.update.bind(store);
+    const seenWhileWriting: unknown[] = [];
+    vi.spyOn(store, "update").mockImplementation(async (...args: Parameters<JsonStore["update"]>) => {
+      seenWhileWriting.push(pinGoneFor(store).read({ targetId: "studio-1", pinnedId: store.get().targetPin?.id ?? null }));
+      return update(...args);
+    });
+    const state: FakeState = { channel: [idle("studio-1")], deleted: [], inserts: [] };
+    const url = await mount(state);
+    events.emitChange.mockImplementation(() => {
+      expect(pinGoneFor(store).read({ targetId: "studio-1", pinnedId: null })).not.toBeNull();
+    });
+
+    await del(url, "studio-1", { confirm: true });
+
+    expect(seenWhileWriting).toEqual([null]);
+    expect(events.emitChange).toHaveBeenCalled();
+    expect(pinGoneFor(store).read({ targetId: "studio-1", pinnedId: null })).toMatchObject({ id: "studio-1" });
+  });
+
+  it("notes nothing when the pin could not be cleared", async () => {
+    await store.update((s) => {
+      s.targetPin = { id: "studio-1", label: "Parish AGM", pinnedAt: "2026-01-01T00:00:00.000Z" };
+    });
+    vi.spyOn(store, "update").mockRejectedValue(new Error("ENOSPC"));
+    const state: FakeState = { channel: [idle("studio-1")], deleted: [], inserts: [] };
+    const url = await mount(state);
+
+    const res = await del(url, "studio-1", { confirm: true });
+
+    expect(((await res.json()) as any).pinCleared).toBe(false);
+    expect(pinGoneFor(store).read({ targetId: "studio-1", pinnedId: null })).toBeNull();
   });
 
   it("leaves a pin on a different broadcast alone", async () => {
@@ -446,6 +494,7 @@ describe("DELETE /api/dashboard/broadcasts/:id", () => {
     const res = await del(url, "ours-1", { confirm: true });
     expect(((await res.json()) as any).pinCleared).toBe(false);
     expect(store.get().targetPin?.id).toBe("other-1");
+    expect(pinGoneFor(store).read({ targetId: null, pinnedId: null })).toBeNull();
   });
 
   it("refuses one that has been on air — deleting it would take the recording too", async () => {

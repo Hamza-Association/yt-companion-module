@@ -5,6 +5,7 @@ import type { ActionRunner } from "./actionRunner.js";
 import type { QuotaTracker } from "./quota.js";
 import type { FillRequests } from "./fillRequests.js";
 import { renderTextPng } from "./titleImage.js";
+import { pinGoneFor } from "./pinGone.js";
 // DashboardState is the shared API contract for the dashboard state / SSE / webhook payloads.
 export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
@@ -65,6 +66,7 @@ export function buildDashboardState(
       now: Date.now(),
     }),
     presetsVersion: presetsVersion(store.get().presets),
+    pinGone: pinGoneFor(store).read({ targetId: c.status.broadcastId, pinnedId: store.get().targetPin?.id ?? null }),
   };
 }
 
@@ -122,7 +124,8 @@ export function undoReadout(
   c: Pick<CacheState, "undoSnapshot" | "status">,
 ): DashboardState["undo"] {
   const point = c.undoSnapshot;
-  if (!point?.targetId || point.targetId !== c.status.broadcastId) return null;
+  // A spent point (Undo already used it) offers nothing to undo.
+  if (!point?.targetId || point.spent || point.targetId !== c.status.broadcastId) return null;
   return { label: point.label, capturedAt: point.capturedAt, privacy: point.payload.privacyStatus ?? null };
 }
 
@@ -219,5 +222,7 @@ export function changeSignature(s: DashboardState): string {
     s.armed,
     // A preset saved, renamed or deleted has to reach Companion's dropdowns without a keypress.
     s.presetsVersion,
+    // Every tab says the pinned broadcast was deleted, and stops saying it, together.
+    s.pinGone?.id ?? null,
   ]);
 }

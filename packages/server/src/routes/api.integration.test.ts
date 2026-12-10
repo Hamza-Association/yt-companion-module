@@ -375,6 +375,32 @@ describe("action routes: always 200, success/error in the body (PRD-01 §7)", ()
     });
   });
 
+  it("undoes a Broadcasts-page edit made after an Undo, and only once (review of #108)", async () => {
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "unlisted" });
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.success).toBe(true);
+    const first = await call("POST", "/api/action/undo");
+    expect(first.body).toMatchObject({ success: true, status: { title: "Original title" } });
+    // The point is spent: nothing to undo, and the readout says so.
+    expect((await call("POST", "/api/action/undo")).body.error.code).toBe("NO_UNDO_AVAILABLE");
+    expect((await call("GET", "/api/dashboard/state")).body.undo).toBeNull();
+
+    const edit = await call("PATCH", "/api/dashboard/broadcasts/bc1", { title: "Fixed by hand" });
+    expect(edit.status).toBe(200);
+    expect(h.state.broadcast?.snippet?.title).toBe("Fixed by hand");
+
+    // The edit made after the spent Undo is the last change this app made, so Undo reverts it.
+    const second = await call("POST", "/api/action/undo");
+    expect(second.body).toMatchObject({ success: true, status: { title: "Original title" } });
+    expect(h.state.broadcast?.snippet?.title).toBe("Original title");
+    expect((await call("POST", "/api/action/undo")).body.error.code).toBe("NO_UNDO_AVAILABLE");
+  });
+
+  it("answers NO_UNDO_AVAILABLE in words that fit a fresh install too", async () => {
+    const res = await call("POST", "/api/action/undo");
+    expect(res.body.error.code).toBe("NO_UNDO_AVAILABLE");
+    expect(res.body.error.message).not.toMatch(/since the last Undo/i);
+  });
+
   it("refuses Companion's Undo once the show it was saved on has ended, and hides it", async () => {
     h.state.broadcast = {
       ...liveBroadcast(),

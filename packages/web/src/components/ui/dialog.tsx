@@ -5,6 +5,7 @@ import { cn } from "cn"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
+import { useReturnFocus, type ReturnFocusTo } from "@/lib/returnFocus"
 import { XIcon } from "lucide-react"
 
 function Dialog({
@@ -51,10 +52,15 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onCloseAutoFocus,
+  returnFocus = "opener",
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  /** Where focus goes on close (lib/returnFocus.tsx). "list" once the opener's row is being removed. */
+  returnFocus?: ReturnFocusTo
   showCloseButton?: boolean
 }) {
+  const focusBack = useReturnFocus(onCloseAutoFocus, returnFocus)
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -65,7 +71,9 @@ function DialogContent({
           className
         )}
         {...props}
+        onCloseAutoFocus={focusBack.onCloseAutoFocus}
       >
+        {focusBack.opener}
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
