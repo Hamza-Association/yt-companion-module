@@ -195,7 +195,7 @@ beforeEach(async () => {
   await store.init();
   await store.update((s) => {
     s.presets = [preset()];
-    s.defaults = { defaultCategory: null, defaultStreamBoundId: "stream-default" };
+    s.defaults = { ...s.defaults, defaultCategory: null, defaultStreamBoundId: "stream-default" };
   });
 });
 
@@ -323,6 +323,66 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
     // rather than repeating the first press's "made it".
     expect(rb.body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "new-1" } });
     expect(ch.inserts).toHaveLength(1);
+  });
+
+  // The setting "Two or more prepared broadcasts on one key": a lecture due in 10 minutes and a
+  // prayer due in 70, both ours, both on the key with auto-start on.
+  describe("two of ours waiting on the key", () => {
+    const at = (id: string, title: string, minutes: number, privacyStatus = "unlisted"): youtube_v3.Schema$LiveBroadcast => ({
+      ...bound(id, title, privacyStatus),
+      snippet: { title, scheduledStartTime: new Date(Date.now() + minutes * 60_000).toISOString() },
+    });
+    const lecture = at("lecture", "Lecture", 10);
+    const prayer = at("prayer", "Prayer", 70);
+    const ours = (policy?: "soonest" | "refuse") =>
+      store.update((s) => {
+        if (policy) s.defaults.sharedKeyPolicy = policy;
+        s.preparedBroadcasts = [record("lecture", { title: "Lecture" }), record("prayer", { title: "Prayer" })];
+      });
+
+    it("goes with the soonest by default, and the answer and the activity name the other", async () => {
+      await ours();
+      const ch = channel({ upcoming: [prayer, lecture] });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(200);
+      expect(body.go).toMatchObject({ state: "ready", reused: true, broadcast: { id: "lecture" } });
+      expect(body.go.message).toMatch(/^Going live on “⁨Lecture⁩”, prepared earlier\. Starting OBS airs it\. It is the soonest of 2/);
+      expect(body.go.message).toContain("“⁨Prayer⁩”");
+      expect(body.go.message).toContain("also waits on this key and will start on its own when OBS starts after this one ends.");
+      expect(ch.inserts).toHaveLength(0);
+      expect(logged).toHaveBeenCalledWith(expect.objectContaining({ level: "warn", message: `Prepare and go: ${body.go.message}` }));
+    });
+
+    it("refuses under Refuse, and writes nothing", async () => {
+      await ours("refuse");
+      const ch = channel({ upcoming: [prayer, lecture] });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(409);
+      expect(body.go.state).toBe("refused");
+      expect(body.go.message).toMatch(/so this press will not guess/);
+      expect(ch.inserts).toHaveLength(0);
+      expect(ch.updates).toHaveLength(0);
+    });
+
+    it("still refuses a public leftover on the key under Use the soonest", async () => {
+      await ours("soonest");
+      const ch = channel({ upcoming: [prayer, lecture, bound("studio", "Studio leftover", "public")] });
+      const url = await mount(ch);
+
+      const { status, body } = await press(url);
+
+      expect(status).toBe(409);
+      expect(body.go.state).toBe("refused");
+      expect(body.go.message).toContain("Studio leftover");
+      expect(ch.inserts).toHaveLength(0);
+      expect(ch.updates).toHaveLength(0);
+    });
   });
 
   describe("a broadcast of ours parked on the key with auto-start off", () => {
@@ -857,6 +917,53 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
     expect(ch.inserts).toHaveLength(0);
   });
 
+  // The default privacy in Settings picks what a press with no privacy creates. Set to public it is
+  // still not the button choosing public, so the press is refused as before; set to unlisted or
+  // private, the press creates that.
+  it("still refuses a press that would create public only because Settings default to public", async () => {
+    await store.update((s) => {
+      s.defaults.defaultPrivacy = "public";
+    });
+    const ch = channel();
+    const url = await mount(ch);
+
+    const { status, body } = await press(url, { title: "Ad-hoc show", streamId: KEY });
+
+    expect(status).toBe(409);
+    expect(body.go.state).toBe("refused");
+    expect(ch.inserts).toHaveLength(0);
+  });
+
+  it.each(["unlisted", "private"] as const)(
+    "creates the broadcast %s when Settings default to it and the press names no privacy",
+    async (privacy) => {
+      await store.update((s) => {
+        s.defaults.defaultPrivacy = privacy;
+      });
+      const ch = channel();
+      const url = await mount(ch);
+
+      const { status, body } = await press(url, { title: "Ad-hoc show", streamId: KEY });
+
+      expect(status).toBe(200);
+      expect(body.go.state).toBe("ready");
+      expect(ch.inserts[0].requestBody.status.privacyStatus).toBe(privacy);
+    },
+  );
+
+  it("creates the broadcast with the preset's privacy, whatever Settings default to", async () => {
+    await store.update((s) => {
+      s.defaults.defaultPrivacy = "private";
+    });
+    const ch = channel();
+    const url = await mount(ch);
+
+    const { status } = await press(url);
+
+    expect(status).toBe(200);
+    expect(ch.inserts[0].requestBody.status.privacyStatus).toBe(preset().privacyStatus);
+  });
+
   it("creates a public broadcast when the press asks for public", async () => {
     const ch = channel();
     const url = await mount(ch);
@@ -907,7 +1014,7 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
   it("refuses with no key to go live on", async () => {
     await store.update((s) => {
       s.presets = [preset({ streamBoundId: null })];
-      s.defaults = { defaultCategory: null, defaultStreamBoundId: null };
+      s.defaults = { ...s.defaults, defaultCategory: null, defaultStreamBoundId: null };
     });
     const ch = channel();
     const url = await mount(ch);

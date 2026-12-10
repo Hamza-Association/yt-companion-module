@@ -13,7 +13,7 @@ const SEEDED = {
   credentials: { clientId: "", clientSecret: "", refreshToken: "" },
   liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
   presets: [],
-  defaults: { defaultCategory: null, defaultStreamBoundId: null },
+  defaults: { defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" },
   accounts: [],
   sessions: [],
   invites: [],
@@ -70,6 +70,25 @@ describe("the store's defaults", () => {
   it("fills every other section's fields when the file carries only one", () => {
     // A store written by an older build carries some sections and not others.
     expect(storeSchema.parse({ presets: [] })).toEqual(SEEDED);
+  });
+
+  it("loads settings saved before the default privacy and the tie window with their defaults", () => {
+    // store.json as builds before these settings wrote it: the two fields it knew, nothing else.
+    const old = storeSchema.parse({ defaults: { defaultCategory: "22", defaultStreamBoundId: "s1" } });
+    expect(old.defaults).toEqual({
+      defaultCategory: "22",
+      defaultStreamBoundId: "s1",
+      defaultPrivacy: "public",
+      tieWindowMinutes: 30,
+      sharedKeyPolicy: "soonest",
+    });
+  });
+
+  it("keeps a saved default privacy and tie window", () => {
+    const saved = storeSchema.parse({
+      defaults: { defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "private", tieWindowMinutes: 15 },
+    });
+    expect(saved.defaults).toMatchObject({ defaultPrivacy: "private", tieWindowMinutes: 15 });
   });
 
   it("hands each empty store objects of its own", () => {

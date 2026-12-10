@@ -10,7 +10,8 @@
  *    five minutes after a last-minute prepare.
  * 2. Closeness to now, early and late counted the same. Shows start 10-30 minutes late, so a show
  *    20 minutes past its slot is as close as one 20 minutes ahead. The closest distance d* opens a
- *    cluster: everything within d* + {@link CLUSTER_MS}. Inside it, bound beats unbound (a stub
+ *    cluster: everything within d* + the tie window (a setting, `tieWindowMinutes`: 15, 30, 45 or
+ *    60 minutes, {@link DEFAULT_TIE_WINDOW_MINUTES} by default). Inside it, bound beats unbound (a stub
  *    made for 19:50 does not take the target from the bound 20:00 show), then the default stream
  *    key, then the smaller distance, then the newest. Nothing outside the cluster beats a member;
  *    the rest is ordered the same way, cluster by cluster.
@@ -28,8 +29,31 @@
 /** How close to air a freshly created broadcast must be to read as YouTube's auto-start mint. */
 export const AUTO_START_MINT_MS = 5 * 60 * 1000;
 
-/** Starts this much further from now than the closest still count as "about as close". */
-export const CLUSTER_MS = 15 * 60 * 1000;
+/**
+ * The tie windows Settings offers, in minutes: starts this much further from now than the closest
+ * still count as "about as close" (the same slot). Every caller of {@link orderForAir} passes the
+ * one saved in Settings ({@link tieWindowMs}), as it passes the default key, so the target, the
+ * prepared readout, the public-press check and the prepare-and-go wake never rank differently.
+ */
+export const TIE_WINDOW_MINUTES = [15, 30, 45, 60] as const;
+export type TieWindowMinutes = (typeof TIE_WINDOW_MINUTES)[number];
+
+/** The tie window when Settings has none saved (a store from before the setting). */
+export const DEFAULT_TIE_WINDOW_MINUTES: TieWindowMinutes = 30;
+
+/** {@link DEFAULT_TIE_WINDOW_MINUTES} in ms: what orderForAir uses when a caller passes none. */
+export const DEFAULT_TIE_WINDOW_MS = DEFAULT_TIE_WINDOW_MINUTES * 60 * 1000;
+
+/**
+ * The tie window saved in Settings, in ms, read the one way every caller reads it. Absent (no
+ * settings, or a record from before the setting), it is the default.
+ */
+export function tieWindowMs(defaults: { tieWindowMinutes?: number | null } | null | undefined): number {
+  const minutes = defaults?.tieWindowMinutes;
+  return (TIE_WINDOW_MINUTES as readonly number[]).includes(minutes ?? NaN)
+    ? (minutes as number) * 60 * 1000
+    : DEFAULT_TIE_WINDOW_MS;
+}
 
 /** Unbound and overdue by more than this, a broadcast is a leftover: a stub nobody used. */
 export const LEFTOVER_MS = 90 * 60 * 1000;
@@ -64,13 +88,15 @@ export interface AirCandidate {
 
 /**
  * Returns `items` ordered most-likely-to-air first. `view` reads each one; `defaultKey` is the
- * default stream key in Settings (null when none is set: that preference is then skipped).
+ * default stream key in Settings (null when none is set: that preference is then skipped);
+ * `tieWindow` is the tie window in Settings, in ms ({@link tieWindowMs}).
  */
 export function orderForAir<T>(
   items: readonly T[],
   view: (item: T) => AirCandidate,
   nowMs: number,
   defaultKey: string | null = null,
+  tieWindow: number = DEFAULT_TIE_WINDOW_MS,
 ): T[] {
   type Row = { item: T; c: AirCandidate; d: number };
   const rows: Row[] = items.map((item) => {
@@ -98,7 +124,7 @@ export function orderForAir<T>(
   const ordered: Row[] = [];
   const left = [...contenders].sort(closest);
   while (left.length > 0) {
-    const reach = left[0].d + CLUSTER_MS;
+    const reach = left[0].d + tieWindow;
     const cluster = left.filter((r) => r.d <= reach);
     ordered.push(...cluster.sort((a, b) => bound(b) - bound(a) || onDefault(b) - onDefault(a) || closest(a, b)));
     // `left` is sorted by distance, so the cluster is its first `cluster.length` rows.

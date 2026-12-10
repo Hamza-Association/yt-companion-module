@@ -54,6 +54,24 @@ describe("JsonStore", () => {
     expect(store.get().cache.status).not.toHaveProperty("persistentTarget");
   });
 
+  it("loads a store saved before the default privacy and the tie window with Public and 30 minutes", async () => {
+    const file = path.join(dir, "store.json");
+    const old = emptyStore();
+    await fs.writeFile(
+      file,
+      JSON.stringify({ ...old, defaults: { defaultCategory: "22", defaultStreamBoundId: "s1" } }),
+    );
+    const store = new JsonStore(file);
+    await store.init();
+    expect(store.get().defaults).toEqual({
+      defaultCategory: "22",
+      defaultStreamBoundId: "s1",
+      defaultPrivacy: "public",
+      tieWindowMinutes: 30,
+      sharedKeyPolicy: "soonest",
+    });
+  });
+
   it("serializes concurrent updates without losing writes", async () => {
     const store = new JsonStore(path.join(dir, "store.json"));
     await store.init();

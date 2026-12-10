@@ -40,7 +40,7 @@ const STALE_UPCOMING_MS = 12 * 60 * 60 * 1000;
  */
 export type { TargetConflict } from "../storage/schema.js";
 import type { TargetConflict } from "../storage/schema.js";
-import { isAutoStartMint as isMintAt, isolate, orderForAir } from "@app/shared";
+import { DEFAULT_TIE_WINDOW_MS, isAutoStartMint as isMintAt, isolate, orderForAir } from "@app/shared";
 
 export interface TargetResolution extends TargetInfo {
   /** Non-null when the pick is ambiguous — surfaced to the operator, never thrown. */
@@ -79,6 +79,8 @@ export function pickUpcoming(
   now: number,
   /** The default stream key in Settings: between two bound broadcasts about as close, its one airs. */
   defaultKey: string | null = null,
+  /** The tie window in Settings, in ms (`tieWindowMs`): how close counts as "about as close". */
+  tieWindow: number = DEFAULT_TIE_WINDOW_MS,
 ): {
   chosen: youtube_v3.Schema$LiveBroadcast;
   conflict: TargetConflict | null;
@@ -95,7 +97,7 @@ export function pickUpcoming(
 
   // The rule the prepared readout and the prepare-and-go wake use too (airOrder.ts): the mint
   // first, then closeness to now early or late alike, where bound beats a stub (then the default
-  // key) among broadcasts within 15 minutes of the closest; unbound stubs more than 90 minutes
+  // key) among broadcasts within the tie window (Settings) of the closest; unbound stubs more than 90 minutes
   // overdue and undated broadcasts last. The mint leads because it identifies the broadcast going
   // to air outright; the create-time tiebreak matters because the mint lands moments before going
   // live, so newest is the real one.
@@ -110,6 +112,7 @@ export function pickUpcoming(
     }),
     now,
     defaultKey,
+    tieWindow,
   );
 
   const chosen = sorted[0];
@@ -186,6 +189,8 @@ export async function resolveTarget(
   ) => void,
   /** The default stream key in Settings, for the ranking (see pickUpcoming). */
   defaultKey: string | null = null,
+  /** The tie window in Settings, in ms, for the ranking (see pickUpcoming). */
+  tieWindow: number = DEFAULT_TIE_WINDOW_MS,
 ): Promise<TargetResolution> {
   // Note: broadcastStatus and mine are mutually exclusive (API returns 400). Status
   // queries are already scoped to the authenticated channel, so mine is not needed.
@@ -240,7 +245,7 @@ export async function resolveTarget(
     // reverting to inference is exactly the invisible failure the pin was added to remove. The
     // pin is left standing on purpose; only the operator clears it, so the banner cannot vanish
     // on the next refresh before they have seen it.
-    const fallback = pickUpcoming(upcoming, now, defaultKey);
+    const fallback = pickUpcoming(upcoming, now, defaultKey, tieWindow);
     const gone: TargetConflict = {
       code: "PINNED_TARGET_GONE",
       message: fallback
@@ -264,7 +269,7 @@ export async function resolveTarget(
     throw new AppError("NO_TARGET_FOUND");
   }
 
-  const picked = pickUpcoming(upcoming, now, defaultKey);
+  const picked = pickUpcoming(upcoming, now, defaultKey, tieWindow);
   if (picked) {
     if (picked.conflict) {
       warnOnce(

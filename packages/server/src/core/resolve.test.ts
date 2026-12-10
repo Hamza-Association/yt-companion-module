@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { resolve, presetToPayload, type BroadcastResource } from "./resolve.js";
 import type { DefaultSettings, Preset } from "../storage/schema.js";
 
-const defaults: DefaultSettings = {
+const defaults: Pick<DefaultSettings, "defaultCategory" | "defaultStreamBoundId"> = {
   defaultCategory: "20",
   defaultStreamBoundId: "default-stream",
 };

@@ -1124,8 +1124,8 @@ describe("StateCache broadcast identity (issue 065)", () => {
 });
 
 /**
- * Main 20 minutes late and vertical due in 10, both bound: about as close (within 15 minutes of
- * each other), so the target is the one on the default stream key (airOrder.ts). The refresh and a press both have to hand that key to the
+ * Main 20 minutes late and vertical due in 10, both bound: about as close (within the 30-minute
+ * default tie window), so the target is the one on the default stream key (airOrder.ts). The refresh and a press both have to hand that key to the
  * ranking, or the dashboard shows one broadcast and the next press edits the other.
  */
 describe("the default stream key reaches the ranking", () => {
@@ -1184,6 +1184,91 @@ describe("the default stream key reaches the ranking", () => {
     const cache = new StateCache(clientWith(channel), store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
     await cache.refresh();
     expect(cache.snapshot().status.broadcastId).toBe("vertical");
+  });
+});
+
+/**
+ * Main 50 minutes late on the default key and vertical due in 10 on another: 40 minutes apart. Two
+ * slots at a 30-minute tie window (vertical, the closer, is the target), one slot at 45 (main, on
+ * the default key). The refresh, a press and the prepared readout all read the window from
+ * Settings, so they name the same broadcast.
+ */
+describe("the tie window in Settings reaches the ranking", () => {
+  let store: JsonStore;
+  let dir: string;
+  const show = (id: string, minutesLate: number, key: string) => ({
+    id,
+    snippet: {
+      title: id,
+      scheduledStartTime: new Date(Date.now() - minutesLate * 60_000).toISOString(),
+      publishedAt: new Date(Date.now() - 6 * 3600_000).toISOString(),
+    },
+    status: { lifeCycleStatus: "ready", privacyStatus: "unlisted" },
+    contentDetails: { boundStreamId: key, enableAutoStart: true },
+  });
+  const channel = { upcoming: [show("main", 50, "stream-main"), show("vertical", -10, "stream-vertical")] };
+  const record = (b: (typeof channel.upcoming)[number]) => ({
+    id: b.id,
+    title: b.id,
+    privacyStatus: "unlisted" as const,
+    scheduledStartTime: b.snippet.scheduledStartTime,
+    streamId: b.contentDetails.boundStreamId,
+    watchUrl: `https://youtu.be/${b.id}`,
+    createdAt: b.snippet.publishedAt,
+    presetId: null,
+    airedAt: null,
+    retiredAt: null,
+    retiredReason: null,
+    intendedStreamId: b.contentDetails.boundStreamId,
+  });
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "cache-tie-window-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    [30, "vertical"],
+    [45, "main"],
+  ] as const)("with %i minutes, the refresh, a press and the prepared readout all name %s", async (minutes, winner) => {
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = "stream-main";
+      s.defaults.tieWindowMinutes = minutes;
+      s.preparedBroadcasts = channel.upcoming.map(record);
+    });
+    const yt = clientWith(channel);
+    const cache = new StateCache(yt, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    await cache.refresh();
+    expect(cache.snapshot().status.broadcastId).toBe(winner);
+
+    const read: string[] = [];
+    const pressYt = {
+      liveBroadcasts: {
+        list: async (params: youtube_v3.Params$Resource$Livebroadcasts$List) => {
+          if (params.id) read.push(...(params.id as string[]));
+          return yt.liveBroadcasts.list(params);
+        },
+      },
+    } as unknown as youtube_v3.Youtube;
+    const { ActionRunner } = await import("./actionRunner.js");
+    const runner = new ActionRunner(pressYt, store, cache);
+    await runner.runUpdate({ description: "x" }).catch(() => undefined);
+    expect(read[0]).toBe(winner);
+
+    const { buildDashboardState } = await import("./snapshot.js");
+    const state = buildDashboardState(
+      store,
+      cache,
+      runner,
+      { snapshot: () => ({ date: "2026-12-10", used: 0, limit: 10000, remaining: 10000 }) } as unknown as QuotaTracker,
+      { pending: () => null } as unknown as import("./fillRequests.js").FillRequests,
+    );
+    expect(state.prepared.id).toBe(winner);
   });
 });
 

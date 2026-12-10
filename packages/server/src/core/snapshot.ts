@@ -9,7 +9,7 @@ import { pinGoneFor } from "./pinGone.js";
 // DashboardState is the shared API contract for the dashboard state / SSE / webhook payloads.
 export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
-import { summarizePrepared, type IngestionSnapshot } from "@app/shared";
+import { summarizePrepared, tieWindowMs, type IngestionSnapshot } from "@app/shared";
 import { describeAir, type AirReadout, type AirSnapshot, type CacheState } from "@app/shared";
 
 /** Assembles the current state from its sources — the single source of truth for the state
@@ -54,6 +54,7 @@ export function buildDashboardState(
       store.get().preparedBroadcasts,
       Date.now(),
       store.get().defaults?.defaultStreamBoundId ?? null,
+      tieWindowMs(store.get().defaults),
     ),
     air: airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt),
     // The latch, read with the replay's own lifetime, so "a title is waiting to land" means

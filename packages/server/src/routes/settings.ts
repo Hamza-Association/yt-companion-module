@@ -1,7 +1,14 @@
 import { Router } from "express";
 import { z } from "zod";
 import type { AppContext } from "./context.js";
-import { defaultSettingsSchema, type DefaultSettings } from "../storage/schema.js";
+import {
+  DEFAULT_TIE_WINDOW_MINUTES,
+  TIE_WINDOW_MINUTES,
+  defaultSettingsSchema,
+  sharedKeyPolicySchema,
+  type DefaultSettings,
+} from "../storage/schema.js";
+import { privacy } from "./fields.js";
 import { AppError, toErrorBody } from "../core/errors.js";
 import { patchRecord } from "./patchRecord.js";
 
@@ -9,11 +16,19 @@ import { patchRecord } from "./patchRecord.js";
 const fields = {
   defaultCategory: z.string().min(1).nullable(),
   defaultStreamBoundId: z.string().min(1).nullable(),
+  defaultPrivacy: privacy("defaultPrivacy"),
+  tieWindowMinutes: z.literal(TIE_WINDOW_MINUTES, {
+    error: `tieWindowMinutes must be one of ${TIE_WINDOW_MINUTES.join(", ")}.`,
+  }),
+  sharedKeyPolicy: z.enum(sharedKeyPolicySchema.options, { error: "sharedKeyPolicy must be soonest or refuse." }),
 };
 
 const body = z.object({
   defaultCategory: fields.defaultCategory.default(null),
   defaultStreamBoundId: fields.defaultStreamBoundId.default(null),
+  defaultPrivacy: fields.defaultPrivacy.default("public"),
+  tieWindowMinutes: fields.tieWindowMinutes.default(DEFAULT_TIE_WINDOW_MINUTES),
+  sharedKeyPolicy: fields.sharedKeyPolicy.default("soonest"),
 });
 
 /**
@@ -33,7 +48,8 @@ export function settingsRouter(ctx: AppContext): Router {
   });
 
   /**
-   * Replaces the whole record: a field left out resets to null. Kept as it is for the callers
+   * Replaces the whole record: a field left out resets (to null, or to its default: public, 30
+   * minutes, use the soonest). Kept as it is for the callers
    * that already use it — prefer PATCH, which changes only the fields sent and so cannot write a
    * stale copy of the rest back over another tab's save.
    */

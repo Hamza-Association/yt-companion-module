@@ -1,5 +1,12 @@
-import { useEffect, useId, useState } from "react";
-import type { DefaultSettings } from "@app/shared";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import {
+  DEFAULT_TIE_WINDOW_MINUTES,
+  TIE_WINDOW_MINUTES,
+  type DefaultSettings,
+  type PrivacyStatus,
+  type SharedKeyPolicy,
+  type TieWindowMinutes,
+} from "@app/shared";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { api } from "../../api.js";
@@ -10,7 +17,31 @@ import { newerReading } from "../../lib/settings.js";
 import { DefaultBindingField } from "./DefaultBindingField.js";
 import { SectionCard } from "./parts.js";
 
-const NONE: DefaultSettings = { defaultCategory: null, defaultStreamBoundId: null };
+/** Nothing saved: no category or key, public, the default tie window, and use the soonest. */
+const NONE: DefaultSettings = {
+  defaultCategory: null,
+  defaultStreamBoundId: null,
+  defaultPrivacy: "public",
+  tieWindowMinutes: DEFAULT_TIE_WINDOW_MINUTES,
+  sharedKeyPolicy: "soonest",
+};
+
+/** True when two readings hold the same settings, field by field. */
+function sameSettings(a: DefaultSettings | null | undefined, b: DefaultSettings): boolean {
+  return (
+    !!a &&
+    a.defaultCategory === b.defaultCategory &&
+    a.defaultStreamBoundId === b.defaultStreamBoundId &&
+    a.defaultPrivacy === b.defaultPrivacy &&
+    a.tieWindowMinutes === b.tieWindowMinutes &&
+    a.sharedKeyPolicy === b.sharedKeyPolicy
+  );
+}
+
+/** The tie window's choices, in words. */
+function windowLabel(minutes: TieWindowMinutes): string {
+  return `${minutes} minutes${minutes === DEFAULT_TIE_WINDOW_MINUTES ? " (default)" : ""}`;
+}
 
 /**
  * App defaults (spec 4.16.6), for everyone: the category and stream binding a preset or ad-hoc
@@ -33,7 +64,7 @@ export function DefaultsCard() {
   const { settings: shared, applySettings } = d;
   useEffect(() => {
     if (!latest) return;
-    if (shared?.defaultCategory === latest.defaultCategory && shared?.defaultStreamBoundId === latest.defaultStreamBoundId) return;
+    if (sameSettings(shared, latest)) return;
     applySettings(latest);
   }, [latest, shared, applySettings]);
 
@@ -57,7 +88,7 @@ export function DefaultsCard() {
   return (
     <SectionCard
       id="app-defaults"
-      description="Used when a preset or ad-hoc update leaves these blank."
+      description="Used when a preset, an ad-hoc update or a new broadcast leaves these blank, and to pick the broadcast a press lands on."
     >
       <Field>
         <FieldLabel htmlFor={`${id}-category`}>Default category</FieldLabel>
@@ -98,7 +129,91 @@ export function DefaultsCard() {
         onSave={(next) => save({ defaultStreamBoundId: next })}
       />
 
-      <p className="text-xs text-muted-foreground">The category saves when you leave it. The stream key asks first.</p>
+      <SelectSetting
+        label="Privacy for new broadcasts"
+        value={saved.defaultPrivacy ?? "public"}
+        description="Where a new broadcast starts when no preset sets its privacy: on Schedule, and for Companion's Prepare buttons with Privacy left blank. It never changes a broadcast that already exists, and Public still asks first."
+        onSave={(next) => save({ defaultPrivacy: next as PrivacyStatus })}
+      >
+        <NativeSelectOption value="public">Public</NativeSelectOption>
+        <NativeSelectOption value="unlisted">Unlisted</NativeSelectOption>
+        <NativeSelectOption value="private">Private</NativeSelectOption>
+      </SelectSetting>
+
+      <SelectSetting
+        label="Same-slot window"
+        value={String(saved.tieWindowMinutes ?? DEFAULT_TIE_WINDOW_MINUTES)}
+        description="Broadcasts this close together count as the same slot. The one attached to a stream key wins, then the one on the default key. Pinning a broadcast on the Broadcasts page overrides all of this."
+        onSave={(next) => save({ tieWindowMinutes: Number(next) as TieWindowMinutes })}
+      >
+        {TIE_WINDOW_MINUTES.map((m) => (
+          <NativeSelectOption key={m} value={String(m)}>
+            {windowLabel(m)}
+          </NativeSelectOption>
+        ))}
+      </SelectSetting>
+
+      <SelectSetting
+        label="Two or more prepared broadcasts on one key"
+        value={saved.sharedKeyPolicy ?? "soonest"}
+        description="What Companion's Prepare and go does when two or more broadcasts this app prepared wait on the key OBS uses. Use the soonest: go live on the one that starts first, and name the others in its answer. Refuse: stop and ask you to choose. Anything public nobody chose is still refused."
+        onSave={(next) => save({ sharedKeyPolicy: next as SharedKeyPolicy })}
+      >
+        <NativeSelectOption value="soonest">Use the soonest (default)</NativeSelectOption>
+        <NativeSelectOption value="refuse">Refuse</NativeSelectOption>
+      </SelectSetting>
+
+      <p className="text-xs text-muted-foreground">
+        The category and the three choices above save when you leave them. The stream key asks first.
+      </p>
     </SectionCard>
+  );
+}
+
+/**
+ * A choice that saves when the operator leaves it, as the category does: not on each pick, so
+ * stepping through the choices with the arrow keys saves once. Follows the saved value while it is
+ * not being changed here.
+ */
+function SelectSetting({
+  label,
+  value,
+  description,
+  onSave,
+  children,
+}: {
+  label: string;
+  value: string;
+  description: string;
+  onSave: (next: string) => Promise<boolean>;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <NativeSelect
+        id={id}
+        className="w-full sm:max-w-sm"
+        value={draft ?? value}
+        disabled={saving}
+        aria-describedby={`${id}-desc`}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={async () => {
+          if (draft === null) return;
+          if (draft !== value) {
+            setSaving(true);
+            await onSave(draft);
+            setSaving(false);
+          }
+          setDraft(null);
+        }}
+      >
+        {children}
+      </NativeSelect>
+      <FieldDescription id={`${id}-desc`}>{saving ? "Saving…" : description}</FieldDescription>
+    </Field>
   );
 }

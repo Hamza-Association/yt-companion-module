@@ -9,7 +9,9 @@ import {
   createdTitle,
   describePrepareCost,
   describeRetire,
+  defaultPrivacyOf,
   draftForPreset,
+  followDefault,
   followPreset,
   effectiveCategory,
   inherited,
@@ -117,6 +119,48 @@ describe("draftForPreset", () => {
   });
 });
 
+describe("the default privacy in Settings", () => {
+  it("is public until Settings are read", () => {
+    expect(defaultPrivacyOf(null)).toBe("public");
+    expect(defaultPrivacyOf(undefined)).toBe("public");
+    expect(defaultPrivacyOf({ defaultPrivacy: "unlisted" })).toBe("unlisted");
+  });
+
+  it("is where clearing a preset goes back to, while the operator has not chosen a privacy", () => {
+    const next = draftForPreset(draft({ presetId: "friday", privacyStatus: "public" }), null, "unlisted");
+    expect(next.privacyStatus).toBe("unlisted");
+    expect(privacyHint(next, null, "unlisted")).toBe("Unlisted by default (Settings).");
+  });
+
+  it("does not replace a preset's privacy or one the operator chose", () => {
+    expect(draftForPreset(draft(), preset({ privacyStatus: "public" }), "private").privacyStatus).toBe("public");
+    expect(draftForPreset(withPrivacy(draft(), "public"), null, "private").privacyStatus).toBe("public");
+  });
+
+  it("names Settings as the source in the hint, for each value", () => {
+    expect(privacyHint(draft({ privacyStatus: "private" }), null, "private")).toBe("Private by default (Settings).");
+    expect(privacyHint(draft({ privacyStatus: "public" }), null, "public")).toBe("Public by default (Settings).");
+    // Not the default any more: the hint does not claim it is.
+    expect(privacyHint(draft({ privacyStatus: "public" }), null, "unlisted")).toBe("Chosen for this broadcast.");
+  });
+});
+
+describe("followDefault", () => {
+  it("moves an untouched privacy with no preset to the default privacy in Settings", () => {
+    expect(followDefault(draft(), "unlisted").privacyStatus).toBe("unlisted");
+    expect(followDefault(draft({ privacyStatus: "unlisted" }), "public").privacyStatus).toBe("public");
+  });
+
+  it("leaves a chosen privacy, a preset's, a deleted preset's, and the draft itself when it already matches", () => {
+    const chose = withPrivacy(draft(), "public");
+    expect(followDefault(chose, "private")).toBe(chose);
+    const fromPreset = draftForPreset(draft(), preset());
+    expect(followDefault(fromPreset, "private")).toBe(fromPreset);
+    const same = draft();
+    expect(followDefault(same, "public")).toBe(same);
+  });
+});
+
 describe("withPrivacy", () => {
   it("marks the privacy as chosen here", () => {
     expect(draft().privacyTouched).toBe(false);
@@ -130,7 +174,7 @@ describe("withPrivacy", () => {
 
 describe("privacyHint", () => {
   it("says public is the default only while it is the untouched default", () => {
-    expect(privacyHint(draft(), null)).toBe("Public by default.");
+    expect(privacyHint(draft(), null)).toBe("Public by default (Settings).");
     expect(privacyHint(withPrivacy(draft(), "unlisted"), null)).toBe("Chosen for this broadcast.");
   });
 
@@ -154,7 +198,7 @@ describe("privacyHint against the preset as it is now", () => {
     expect(privacyHint(fromPreset, preset({ privacyStatus: "private" }))).not.toBe("From the preset.");
   });
 
-  it("says the preset was deleted rather than “Public by default.”", () => {
+  it("says the preset was deleted rather than “Public by default (Settings).”", () => {
     const fromPreset = draftForPreset(draft(), preset({ privacyStatus: "unlisted" }));
     expect(privacyHint(fromPreset, null)).toBe("From a preset that was deleted. Choose a privacy here.");
   });

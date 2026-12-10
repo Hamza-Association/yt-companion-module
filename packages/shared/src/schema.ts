@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { airSnapshotSchema } from "./air.js";
+import { DEFAULT_TIE_WINDOW_MINUTES, TIE_WINDOW_MINUTES } from "./airOrder.js";
 
 export const privacyStatusSchema = z.enum(["public", "unlisted", "private"]);
 export type PrivacyStatus = z.infer<typeof privacyStatusSchema>;
@@ -27,10 +28,35 @@ export const presetSchema = z.object({
 });
 export type Preset = z.infer<typeof presetSchema>;
 
+/** Prepare-and-go with two or more of this app's broadcasts on one key: use the soonest, or refuse. */
+export const sharedKeyPolicySchema = z.enum(["soonest", "refuse"]);
+export type SharedKeyPolicy = z.infer<typeof sharedKeyPolicySchema>;
+
 /** App-level default settings — the baseline fallback for every update (PRD §3.1). */
 export const defaultSettingsSchema = z.object({
   defaultCategory: z.string().min(1).nullable().default(null),
   defaultStreamBoundId: z.string().min(1).nullable().default(null),
+  /**
+   * The privacy a new broadcast starts on when no preset gives one: the Schedule form's opening
+   * value, and the server's fallback for a prepare or prepare-and-go press that names none. Only
+   * ever a starting value for something new: it never changes an existing broadcast, and public
+   * still asks first (prepare-and-go still refuses a public it was not asked for). Public by
+   * default, which is how the app behaved before the setting (issue 074).
+   */
+  defaultPrivacy: privacyStatusSchema.default("public"),
+  /**
+   * The tie window for picking the target, in minutes (airOrder.ts): broadcasts whose start is
+   * this close to the closest one's count as the same slot. Defaulted, so a store from before the
+   * setting loads with it.
+   */
+  tieWindowMinutes: z.literal(TIE_WINDOW_MINUTES).default(DEFAULT_TIE_WINDOW_MINUTES),
+  /**
+   * What prepare-and-go does when two or more broadcasts this app prepared wait on the key with
+   * auto-start on, all near their start (goLive.ts `judgeContest`): `soonest` goes ahead with the
+   * one that starts first and warns about the rest, `refuse` refuses as every build before the
+   * setting did. Defaulted, so a store from before the setting loads with it.
+   */
+  sharedKeyPolicy: sharedKeyPolicySchema.default("soonest"),
 });
 export type DefaultSettings = z.infer<typeof defaultSettingsSchema>;
 
@@ -570,6 +596,9 @@ export const storeSchema = z.object({
   defaults: defaultSettingsSchema.prefault({
     defaultCategory: null,
     defaultStreamBoundId: null,
+    defaultPrivacy: "public",
+    tieWindowMinutes: DEFAULT_TIE_WINDOW_MINUTES,
+    sharedKeyPolicy: "soonest",
   }),
   accounts: z.array(accountSchema).prefault([]),
   sessions: z.array(sessionSchema).prefault([]),

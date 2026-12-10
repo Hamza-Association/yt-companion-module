@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { youtube_v3 } from "googleapis";
-import { summarizePrepared } from "@app/shared";
+import { DEFAULT_TIE_WINDOW_MS, TIE_WINDOW_MINUTES, summarizePrepared, tieWindowMs } from "@app/shared";
 import { resolve } from "../core/resolve.js";
 import {
   applyPlan,
@@ -291,7 +291,7 @@ describe("pickUpcoming", () => {
     };
     expect(pickUpcoming([stub, bound], NOW)?.chosen.id).toBe("bound");
     expect(pickUpcoming([bound, stub], NOW)?.chosen.id).toBe("bound");
-    // A few minutes apart is still one slot: readiness decides inside the 15 minutes.
+    // A few minutes apart is still one slot: readiness decides inside the tie window.
     const boundLater = { ...bound, snippet: { scheduledStartTime: hoursAhead(1.1) } };
     expect(pickUpcoming([stub, boundLater], NOW)?.chosen.id).toBe("bound");
   });
@@ -460,8 +460,13 @@ describe("pickUpcoming: which broadcast goes to air", () => {
     snippet: { title: id, scheduledStartTime: iso(start), publishedAt: iso(created) },
     contentDetails: { boundStreamId: key, enableAutoStart: true },
   });
-  const pick = (items: youtube_v3.Schema$LiveBroadcast[], now: number, defaultKey: string | null = "s1") =>
-    pickUpcoming(items, now, defaultKey)?.chosen.id;
+  /** The pick with s1 the default key and the default 30-minute tie window, unless said otherwise. */
+  const pick = (
+    items: youtube_v3.Schema$LiveBroadcast[],
+    now: number,
+    defaultKey: string | null = "s1",
+    windowMs: number = DEFAULT_TIE_WINDOW_MS,
+  ) => pickUpcoming(items, now, defaultKey, windowMs)?.chosen.id;
 
   it("TEST 18:00 vs Tonight 19:00: Tonight at 18:50, TEST at 18:20, Tonight on s2 at 19:20", () => {
     expect(pick([bound("test", at(18)), bound("tonight", at(19))], at(18, 50))).toBe("tonight");
@@ -483,20 +488,32 @@ describe("pickUpcoming: which broadcast goes to air", () => {
     }
   });
 
-  it("stub 19:44 vs show 20:00: the stub at 17:00 (16 minutes apart), the show at 19:46", () => {
+  // 16 minutes apart is inside the default 30-minute window: the bound show wins from 17:00.
+  it("stub 19:44 vs show 20:00: the show at every minute from 17:00 to 20:00 (30-minute window)", () => {
     const items = [stub("stub", at(19, 44)), bound("show", at(20))];
-    expect(pick(items, at(17))).toBe("stub");
-    expect(pick(items, at(19, 46))).toBe("show");
+    for (let now = at(17); now <= at(20); now += MIN) expect(pick(items, now), iso(now)).toBe("show");
+  });
+
+  it("stub 19:44 vs show 20:00 at 15 minutes: the stub at 17:00 (16 minutes apart), the show at 19:46", () => {
+    const items = [stub("stub", at(19, 44)), bound("show", at(20))];
+    expect(pick(items, at(17), "s1", 15 * MIN)).toBe("stub");
+    expect(pick(items, at(19, 46), "s1", 15 * MIN)).toBe("show");
   });
 
   it("ranks a stub three hours overdue below the bound show at +4 h", () => {
     expect(pick([stub("overdue", at(17)), bound("show", at(24))], at(20))).toBe("show");
   });
 
-  it("main 20:00 on the default key vs vertical 21:00 on s2: main at 20:30, vertical at 20:50", () => {
+  // Main, on the default key, holds the slot until 20:30 + window/2: 20:45 at 30 minutes. At 20:50
+  // only a 45- or 60-minute window still counts the two as one slot.
+  it("main 20:00 on the default key vs vertical 21:00 on s2: main at 20:30 and 20:45, vertical at 20:46 and 20:50", () => {
     const items = [bound("main", at(20), "s1"), bound("vertical", at(21), "s2")];
     expect(pick(items, at(20, 30))).toBe("main");
+    expect(pick(items, at(20, 45))).toBe("main");
+    expect(pick(items, at(20, 46))).toBe("vertical");
     expect(pick(items, at(20, 50))).toBe("vertical");
+    expect(pick(items, at(20, 50), "s1", 45 * MIN)).toBe("main");
+    expect(pick(items, at(20, 50), "s1", 60 * MIN)).toBe("main");
   });
 
   it("the closer of a bound prepare-for-now from 6 h ago and tomorrow's", () => {
@@ -548,6 +565,54 @@ describe("pickUpcoming: which broadcast goes to air", () => {
     expect((await resolveTarget(yt, at(20, 30), null, undefined, "s1")).id).toBe("main");
     expect((await resolveTarget(yt, at(20, 30), null, undefined, "s2")).id).toBe("vertical");
   });
+
+  it("reaches resolveTarget with the tie window the caller passes, and the pin's fallback too", async () => {
+    const items = [bound("main", at(20), "s1"), bound("vertical", at(21), "s2")];
+    expect((await resolveTarget(fakeYt({ upcoming: items }), at(20, 50), null, undefined, "s1", 15 * MIN)).id).toBe("vertical");
+    expect((await resolveTarget(fakeYt({ upcoming: items }), at(20, 50), null, undefined, "s1", 45 * MIN)).id).toBe("main");
+    // A pin whose broadcast is gone falls back to the same ranking, window included.
+    expect((await resolveTarget(fakeYt({ upcoming: items }), at(20, 50), "gone", undefined, "s1", 45 * MIN)).id).toBe(
+      "main",
+    );
+  });
+
+  // The readout, the target and the public-press check (namedBy, through the readout) rank with one
+  // window. For each window Settings offers, every minute of an evening with a stub, two bound
+  // shows on different keys and a late one: the readout names what the target names.
+  it.each(TIE_WINDOW_MINUTES.map((m) => [m]))(
+    "names the same broadcast as the prepared readout at every minute with a %i-minute window",
+    (minutesWide) => {
+      const windowMs = tieWindowMs({ tieWindowMinutes: minutesWide });
+      const evening = [
+        bound("early", at(18, 40), "s2", at(9)),
+        bound("main", at(20), "s1", at(10)),
+        bound("vertical", at(20, 40), "s2", at(11)),
+        bound("late", at(21, 25), "s2", at(12, 30)),
+      ];
+      const records = evening.map((b) => ({
+        id: b.id!,
+        title: b.id!,
+        privacyStatus: "unlisted" as const,
+        scheduledStartTime: b.snippet!.scheduledStartTime!,
+        streamId: b.contentDetails!.boundStreamId!,
+        watchUrl: `https://youtu.be/${b.id}`,
+        createdAt: b.snippet!.publishedAt!,
+        presetId: null,
+        airedAt: null,
+        retiredAt: null,
+        retiredReason: null,
+        intendedStreamId: b.contentDetails!.boundStreamId!,
+      }));
+      const winners = new Set<string>();
+      for (let now = at(18); now <= at(22); now += MIN) {
+        const target = pick(evening, now, "s1", windowMs);
+        expect(summarizePrepared(records, now, "s1", windowMs).id, iso(now)).toBe(target);
+        winners.add(target!);
+      }
+      // The target hands over during the evening, so the agreement is checked across handovers.
+      expect(winners.size).toBeGreaterThanOrEqual(3);
+    },
+  );
 });
 
 /**

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { isAutoStartMint, orderForAir, type AirCandidate } from "./airOrder.js";
+import {
+  DEFAULT_TIE_WINDOW_MINUTES,
+  DEFAULT_TIE_WINDOW_MS,
+  TIE_WINDOW_MINUTES,
+  isAutoStartMint,
+  orderForAir,
+  tieWindowMs,
+  type AirCandidate,
+} from "./airOrder.js";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -31,9 +39,12 @@ const view = (b: B): AirCandidate => ({
   bound: b.bound ?? false,
   mint: b.mint ?? false,
 });
-/** The first pick, with s1 the default stream key unless said otherwise. */
-const first = (items: B[], nowMs: number, defaultKey: string | null = "s1") =>
-  orderForAir(items, view, nowMs, defaultKey)[0]?.id;
+/**
+ * The first pick, with s1 the default stream key and the default tie window (30 minutes) unless
+ * said otherwise.
+ */
+const first = (items: B[], nowMs: number, defaultKey: string | null = "s1", windowMs = DEFAULT_TIE_WINDOW_MS) =>
+  orderForAir(items, view, nowMs, defaultKey, windowMs)[0]?.id;
 /** Every minute from `from` to `to`, inclusive. */
 const minutes = (from: number, to: number) => {
   const out: number[] = [];
@@ -82,26 +93,47 @@ describe("orderForAir", () => {
     for (const now of minutes(AT(17), AT(20))) expect(first(items, now), iso(now)).toBe("show");
   });
 
-  // Sixteen minutes apart is one minute wider than the cluster (d <= d* + 15 min). At 17:00 the
-  // show is 16 minutes further than the stub, so it is outside the stub's cluster and the stub
-  // wins. Near the slots both are close, the show joins the cluster, and bound wins.
-  it("stub 19:44 vs show 20:00: the stub at 17:00 (16 min apart, outside 15), the show at 19:46", () => {
+  // Sixteen minutes apart is inside the default 30-minute window, so the bound show holds the
+  // target from 17:00, when the stub is 16 minutes closer.
+  it("stub 19:44 vs show 20:00: the show at every minute from 17:00 to 20:00 (30-minute window)", () => {
     const items = [stub("stub", AT(19, 44)), show("show", AT(20))];
-    expect(first(items, AT(17))).toBe("stub");
-    expect(first(items, AT(19, 46))).toBe("show");
-    // From 19:45 the show is within 15 minutes of the stub's distance.
-    expect(first(items, AT(19, 44))).toBe("stub");
-    expect(first(items, AT(19, 45))).toBe("show");
+    for (const now of minutes(AT(17), AT(20))) expect(first(items, now), iso(now)).toBe("show");
+  });
+
+  // At 15 minutes, sixteen apart is one minute wider than the window: at 17:00 the show is outside
+  // the stub's cluster and the stub wins. From 19:45 the show is within 15 minutes of the stub's
+  // distance, joins the cluster, and bound wins.
+  it("stub 19:44 vs show 20:00 at 15 minutes: the stub at 17:00 and 19:44, the show from 19:45", () => {
+    const items = [stub("stub", AT(19, 44)), show("show", AT(20))];
+    const at15 = (now: number) => first(items, now, "s1", 15 * MIN);
+    expect(at15(AT(17))).toBe("stub");
+    expect(at15(AT(19, 44))).toBe("stub");
+    expect(at15(AT(19, 45))).toBe("show");
+    expect(at15(AT(19, 46))).toBe("show");
   });
 
   it("stub unbound 3 h overdue vs bound show at +4 h: the show (the stub is a leftover)", () => {
     expect(first([stub("stub", AT(17)), show("show", AT(24))], AT(20))).toBe("show");
   });
 
-  it("main 20:00 on the default key vs vertical 21:00 on s2: main at 20:30, vertical at 20:50", () => {
+  // Main is d = now - 20:00 away, vertical 21:00 - now. Main, on the default key, wins while it is
+  // within the window of vertical's distance: until 20:30 + window/2. At 30 minutes that is 20:45.
+  it("main 20:00 on the default key vs vertical 21:00 on s2: main to 20:45, vertical from 20:46 (30 min)", () => {
     const items = [show("main", AT(20), "s1"), show("vertical", AT(21), "s2")];
-    expect(first(items, AT(20, 30))).toBe("main");
-    expect(first(items, AT(20, 50))).toBe("vertical");
+    for (const now of minutes(AT(20), AT(20, 45))) expect(first(items, now), iso(now)).toBe("main");
+    for (const now of minutes(AT(20, 46), AT(21))) expect(first(items, now), iso(now)).toBe("vertical");
+  });
+
+  // The same pair at 20:50 under each window: main is 50 minutes away, vertical 10. Only a window of
+  // 40 minutes or more holds them in one slot, where the default key wins.
+  it.each([
+    [15, "vertical"],
+    [30, "vertical"],
+    [45, "main"],
+    [60, "main"],
+  ] as const)("main 20:00 vs vertical 21:00 at 20:50 with a %i-minute window: %s", (minutesWide, winner) => {
+    const items = [show("main", AT(20), "s1"), show("vertical", AT(21), "s2")];
+    expect(first(items, AT(20, 50), "s1", minutesWide * MIN)).toBe(winner);
   });
 
   it("a last-minute prepare is the mint for five minutes, then the default key", () => {
@@ -166,9 +198,44 @@ describe("orderForAir", () => {
     expect(first([old, fresh], AT(20))).toBe("fresh");
   });
 
+  // One test per window Settings offers: two bound shows on different keys, the one on the default
+  // key further from now than the other by exactly the window (one slot: the default key wins), then
+  // by a minute more (two slots: the closer wins).
+  it.each(TIE_WINDOW_MINUTES.map((m) => [m]))("honours a %i-minute tie window", (minutesWide) => {
+    const w = minutesWide * MIN;
+    const other = show("other-key", AT(21), "s2");
+    const inside = show("default-key", AT(21) + w, "s1");
+    const outside = show("default-key", AT(21) + w + MIN, "s1");
+    expect(first([other, inside], AT(20), "s1", w)).toBe("default-key");
+    expect(first([other, outside], AT(20), "s1", w)).toBe("other-key");
+    // And a stub as close as the window allows loses to a bound show, a minute more and it wins.
+    expect(first([stub("stub", AT(21)), show("show", AT(21) + w)], AT(20), "s1", w)).toBe("show");
+    expect(first([stub("stub", AT(21)), show("show", AT(21) + w + MIN)], AT(20), "s1", w)).toBe("stub");
+  });
+
+  it("uses the default window when the caller passes none", () => {
+    const items = [stub("stub", AT(21)), show("show", AT(21, 30))];
+    expect(orderForAir(items, view, AT(20), "s1")[0]?.id).toBe("show");
+    expect(orderForAir([stub("stub", AT(21)), show("show", AT(21, 31))], view, AT(20), "s1")[0]?.id).toBe("stub");
+  });
+
   it("does not reorder the caller's array", () => {
     const items = [stub("a", AT(23)), show("b", AT(21))];
     orderForAir(items, view, AT(20), "s1");
     expect(items.map((b) => b.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("tieWindowMs", () => {
+  it("reads the window saved in Settings, in ms", () => {
+    for (const m of TIE_WINDOW_MINUTES) expect(tieWindowMs({ tieWindowMinutes: m })).toBe(m * MIN);
+  });
+
+  it("is 30 minutes when nothing is saved: no settings, a record from before the setting, or a value it does not offer", () => {
+    expect(DEFAULT_TIE_WINDOW_MINUTES).toBe(30);
+    expect(tieWindowMs(null)).toBe(30 * MIN);
+    expect(tieWindowMs(undefined)).toBe(30 * MIN);
+    expect(tieWindowMs({})).toBe(30 * MIN);
+    expect(tieWindowMs({ tieWindowMinutes: 20 })).toBe(30 * MIN);
   });
 });

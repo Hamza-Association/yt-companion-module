@@ -74,7 +74,8 @@ export function presetToPayload(preset: Preset): MetadataPayload {
 export function resolve(
   current: BroadcastResource,
   payload: MetadataPayload,
-  defaults: DefaultSettings,
+  /** Only the two fields an update falls back to: the default privacy is for new broadcasts only. */
+  defaults: Pick<DefaultSettings, "defaultCategory" | "defaultStreamBoundId">,
 ): ResolvedPlan {
   const broadcast: BroadcastResource = structuredClone(current);
 

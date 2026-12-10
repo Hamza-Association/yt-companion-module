@@ -111,11 +111,11 @@ export function stubSettingsApi() {
     crossSite: vi.spyOn(api.crossSite, "readout").mockResolvedValue(crossSite()),
     setCrossSite: vi.spyOn(api.crossSite, "setEnforcing").mockResolvedValue(crossSite()),
     audit: vi.spyOn(api.audit, "list").mockResolvedValue({ entries: [] }),
-    settings: vi.spyOn(api.settings, "get").mockResolvedValue({ defaultCategory: null, defaultStreamBoundId: null }),
+    settings: vi.spyOn(api.settings, "get").mockResolvedValue({ defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" }),
     saveSettings: vi.spyOn(api.settings, "save").mockImplementation(async (s) => s),
     patchSettings: vi
       .spyOn(api.settings, "patch")
-      .mockImplementation(async (f) => ({ defaultCategory: null, defaultStreamBoundId: null, ...f })),
+      .mockImplementation(async (f) => ({ defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", ...f })),
     webhook: vi.spyOn(api.webhook, "get").mockResolvedValue({ url: null }),
     saveWebhook: vi.spyOn(api.webhook, "save").mockImplementation(async (url) => ({ url })),
     notify: vi.spyOn(api.notify, "get").mockResolvedValue({ ntfyServer: "https://ntfy.sh", ntfyTopic: "", publicBaseUrl: "" }),

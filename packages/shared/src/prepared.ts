@@ -53,7 +53,7 @@ export interface PreparedReadout extends PreparedTerm {
  *
  * "Next" is the broadcast going to air, in the target's own order (airOrder.ts), so the readout and
  * the next Companion press name the same one. Being bound decides only between starts about as close
- * to now (within airOrder's 15-minute cluster):
+ * to now (within the tie window in Settings, airOrder's cluster):
  * the unbound broadcast an hour from now is the one that will fail, and reporting the tidy one
  * behind it would hide exactly the fault this readout exists to show.
  */
@@ -65,6 +65,8 @@ export function summarizePrepared(
    * this key is the one the encoder feeds. Null or absent skips that preference.
    */
   defaultStreamId?: string | null,
+  /** The tie window in Settings, in ms (`tieWindowMs`), as the target ranks with it. */
+  tieWindow?: number,
 ): PreparedReadout {
   const standing = (records ?? []).filter((r) => isStanding(r, nowMs));
   const next = orderForAir(
@@ -78,6 +80,7 @@ export function summarizePrepared(
     },
     nowMs,
     defaultStreamId ?? null,
+    tieWindow,
   )[0];
   if (!next) return { state: "none", ...PREPARED_GLOSSARY.none, ...empty() };
   // Against the key the press asked for, not the default key: a broadcast made for the Vertical

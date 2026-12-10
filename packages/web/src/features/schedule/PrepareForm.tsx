@@ -26,7 +26,9 @@ import {
   createdTitle,
   describePrepareCost,
   describeRetire,
+  defaultPrivacyOf,
   draftForPreset,
+  followDefault,
   followPreset,
   keyHint,
   privacyHint,
@@ -87,6 +89,10 @@ export function PrepareForm({
   const preset = presets.find((p) => p.id === draft.presetId) ?? null;
   // A preset edited after it was chosen: an untouched privacy follows it (see followPreset).
   useEffect(() => setDraft((prev) => followPreset(prev, preset)), [preset]);
+  // With no preset, an untouched privacy is the default privacy in Settings, read after the form
+  // opened or changed since (see followDefault). Only the form's starting value: public still asks.
+  const fallbackPrivacy = defaultPrivacyOf(d.settings);
+  useEffect(() => setDraft((prev) => followDefault(prev, fallbackPrivacy)), [fallbackPrivacy]);
   const fields = useMemo(() => (preset ? extractVars(preset) : []), [preset]);
   const missing = missingVars(fields, draft.vars);
   const title = createdTitle(draft, preset);
@@ -204,7 +210,9 @@ export function PrepareForm({
               value={draft.presetId}
               disabled={locked}
               describedBy={lockReason}
-              onChange={(next) => setDraft((prev) => draftForPreset(prev, presets.find((p) => p.id === next) ?? null))}
+              onChange={(next) =>
+                setDraft((prev) => draftForPreset(prev, presets.find((p) => p.id === next) ?? null, fallbackPrivacy))
+              }
             />
 
             <Field>
@@ -304,7 +312,7 @@ export function PrepareForm({
                   <NativeSelectOption value="private">Private</NativeSelectOption>
                 </NativeSelect>
                 <FieldDescription id={`${id}-privacy-hint`}>
-                  {privacyHint(draft, preset)}
+                  {privacyHint(draft, preset, fallbackPrivacy)}
                 </FieldDescription>
               </Field>
             </div>

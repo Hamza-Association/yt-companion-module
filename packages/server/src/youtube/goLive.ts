@@ -19,8 +19,8 @@
  *   names (to the minute): that is this show's, made by an earlier press of the same key. Not in riding mode, where this app's edits may be refused:
  *   there the press behaves as it did before parking.
  * - **Two of ours near their start on the key are a contest**: both start when OBS does, and
- *   YouTube picks which. What a press does then is `judgeContest`'s call (for now: refuse, naming
- *   both).
+ *   YouTube picks which. What a press does then is `judgeContest`'s call, by the setting
+ *   `sharedKeyPolicy`: go ahead with the soonest and warn (the default), or refuse, naming each.
  * - **A parked broadcast is woken near its start**: ours, on the key, auto-start off (how the
  *   contested refusal tells the operator to keep the other one's link). A press within
  *   `WAKE_WINDOW_MS` of its start turns auto-start back on and uses it, rather than make a new
@@ -35,7 +35,14 @@
  * with no client and no clock but the one passed in.
  */
 import type { youtube_v3 } from "googleapis";
-import { isolate, orderForAir, RETIRE_GRACE_MS, type AirLeftover, type PreparedBroadcast } from "@app/shared";
+import {
+  isolate,
+  orderForAir,
+  RETIRE_GRACE_MS,
+  type AirLeftover,
+  type PreparedBroadcast,
+  type SharedKeyPolicy,
+} from "@app/shared";
 import { watchUrlFor } from "./prepare.js";
 
 /**
@@ -76,6 +83,16 @@ export interface GoInput {
    * date), as the route received it. Null or absent for a press for "now".
    */
   requestedStart?: string | null;
+  /**
+   * The tie window in Settings, in ms (`tieWindowMs`), for choosing which parked broadcast to wake
+   * in the target's own order. Absent: the default window.
+   */
+  tieWindow?: number;
+  /**
+   * The setting "Two or more prepared broadcasts on one key" (`judgeContest`). Absent: its default,
+   * `soonest`.
+   */
+  sharedKeyPolicy?: SharedKeyPolicy;
 }
 
 export interface GoBroadcast {
@@ -175,7 +192,15 @@ export function decideGo(input: GoInput): GoDecision {
   const listed = ours.filter((b) => !parking.has(b.id!));
   let warning: string | null = null;
   if (listed.length > 1) {
-    const verdict = judgeContest(listed, input.nowMs);
+    const verdict = judgeContest(listed, input.nowMs, input.sharedKeyPolicy ?? "soonest", {
+      askedPublic: input.askedPublic,
+      // Which of them this press names, if any: the one for its own start (to the minute, as the
+      // set-aside matches it), else one made from its preset.
+      named:
+        listed.find(thisShow) ??
+        (input.presetId != null ? listed.find((b) => standing.get(b.id!)!.presetId === input.presetId) : undefined) ??
+        null,
+    });
     if (verdict.kind === "refuse") return { kind: "refuse", reason: "contested", message: verdict.message };
     warning = verdict.warning;
   }
@@ -231,6 +256,8 @@ export function decideGo(input: GoInput): GoDecision {
       mint: false,
     }),
     input.nowMs,
+    null,
+    input.tieWindow,
   );
   const toWake =
     input.presetId != null
@@ -265,16 +292,76 @@ export type ContestVerdict = { kind: "refuse"; message: string } | { kind: "go";
 /**
  * What a press does when more than one broadcast this app made is on the key with auto-start on
  * and near its start (far off ones are set aside before this, outside riding mode): the one place
- * that policy lives. `listed` is soonest first; going ahead reuses `listed[0]`.
+ * that policy lives. `listed` is soonest first (by scheduled start); going ahead reuses `listed[0]`.
+ * Every check that refuses something public (a public leftover, `publicUnasked`) has already run,
+ * and set-aside has been decided, so neither policy can loosen them.
  *
- * Both start when OBS does, and YouTube, not this app, picks which one airs. The policy for now
- * is to refuse, always, naming each with its start, because going ahead would be a guess about
- * which title airs. Neither is called the wrong one: either may already have its link out.
+ * Each of them starts when OBS does. Which one YouTube airs is YouTube's choice, and it documents
+ * none. The owner's observation (December 2026, his own channel): with two or three broadcasts on
+ * one key, YouTube Studio shows a "shares the same stream key" warning on all of them except the one
+ * that actually goes live next, and that one is the next in time; he routinely prepares a lecture
+ * at 9:00 and a prayer at 10:00 on one key, and OBS starting airs the 9:00 one. That is an
+ * observation, not documented YouTube behaviour, so the policy is a setting:
  *
- * To change it, change only this function. To warn instead, return `{ kind: "go", warning }`;
- * the press reuses the soonest and the warning is added to its answer.
+ * - `soonest` (the default): go ahead with the one that starts first, and warn, naming the others
+ *   with their starts, since each of them starts on its own at a later OBS start. Not when the
+ *   soonest is public and the press did not ask for public, nor when the press names another of
+ *   them (by its start or its preset): going ahead would air the wrong broadcast, so it refuses,
+ *   naming them. Only while every
+ *   one of them is within `WAKE_WINDOW_MS` of its start: today's line-up. One further off (riding
+ *   mode keeps far-off ones in play, and one 3 to 12 hours overdue is still listed) means the
+ *   soonest may be another day's show, so the press refuses as under `refuse`.
+ * - `refuse`: refuse, naming each with its start, because going ahead would be a guess about which
+ *   title airs. Neither is called the wrong one: either may already have its link out.
+ *
+ * "Soonest" is the earliest scheduled start, which is what the owner sees YouTube air. It is not
+ * always the target's order (`orderForAir`): among broadcasts on one key that ranks by closeness to
+ * now, early or late alike, so with one 20 minutes overdue and one 10 minutes ahead the target is
+ * the one ahead while this goes with the overdue one. The two agree whenever none of them is past
+ * its start. This answers "which one will YouTube air when OBS starts", so it follows the start;
+ * once OBS starts, the target is the broadcast on air and the two agree again.
  */
-export function judgeContest(listed: youtube_v3.Schema$LiveBroadcast[], _nowMs: number): ContestVerdict {
+export function judgeContest(
+  listed: youtube_v3.Schema$LiveBroadcast[],
+  nowMs: number,
+  policy: SharedKeyPolicy = "soonest",
+  press: {
+    /** The button or its preset chose public. */
+    askedPublic: boolean;
+    /** The one of `listed` this press names (by its start, else its preset), or null for none. */
+    named: youtube_v3.Schema$LiveBroadcast | null;
+  } = { askedPublic: false, named: null },
+): ContestVerdict {
+  if (policy === "soonest" && listed.every((b) => nearStart(b, nowMs))) {
+    const [soonest, ...rest] = listed;
+    const label = (b: youtube_v3.Schema$LiveBroadcast) => `“${isolate(b.snippet?.title ?? b.id)}” (${startsAt(b)})`;
+    const untick = `On the Broadcasts page, edit it and untick Start when the encoder starts. Its link stays the same, and a press within ${WAKE_WINDOW_MS / 3_600_000} hours of its start turns it back on. Then press again.`;
+    // Going ahead airs the soonest, whichever show the press was for. Two cases would put the wrong
+    // broadcast on air, so they refuse as the contest always did: the soonest is public and this
+    // press did not ask for public (a public 9:00 show and an unlisted 9:30 test: the test's press
+    // would air the show's public broadcast), and the press names another of them.
+    if (soonest.status?.privacyStatus === "public" && !press.askedPublic) {
+      return {
+        kind: "refuse",
+        message: `Not going live: ${listed.length} broadcasts this app prepared are attached to the same key, and each starts on its own when OBS does: ${listed.map(label).join(", ")}. The soonest, ${label(soonest)}, is public, and this press did not ask for public, so starting OBS would put it on air publicly. Choose public on the button if that is the one to air. If not: ${untick}`,
+      };
+    }
+    if (press.named && press.named !== soonest) {
+      return {
+        kind: "refuse",
+        message: `Not going live: this press is for ${label(press.named)}, but ${label(soonest)} is attached to the same key, starts on its own when OBS does, and starts sooner, so starting OBS would air it instead. ${untick}`,
+      };
+    }
+    const others = rest.map((b) => `“${isolate(b.snippet?.title ?? b.id)}” (${shortStart(b.snippet?.scheduledStartTime ?? null)})`);
+    const head = `It is the soonest of ${listed.length} broadcasts this app prepared on this key${soonest.snippet?.scheduledStartTime ? ` (${shortStart(soonest.snippet.scheduledStartTime)})` : ""}.`;
+    return {
+      kind: "go",
+      warning:
+        rest.length === 1
+          ? `${head} ${others[0]} also waits on this key and will start on its own when OBS starts after this one ends.`
+          : `${head} Also waiting on this key, in order: ${others.join(", ")}. Each will start on its own at a later OBS start, after the one before it ends.`,
+    };
+  }
   const named = listed.map((b) => `“${isolate(b.snippet?.title ?? b.id)}” (${startsAt(b)})`).join(", ");
   const two = listed.length === 2;
   return {
