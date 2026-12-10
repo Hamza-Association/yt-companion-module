@@ -653,7 +653,8 @@
                   <td>
                     Read / write the phone push (ntfy) config and the Public base URL. PUT
                     replaces the whole record; prefer PATCH, which changes only the fields sent.
-                    Any session reads it; only an admin writes it.
+                    Any session reads it; only an admin writes it. Anyone but an admin reads the
+                    topic masked (<code>ma•••</code>).
                   </td>
                 </tr>
                 <tr>
@@ -710,7 +711,7 @@
                   <td><code>/api/dashboard/webhook</code></td>
                   <td>
                     Read / set the change webhook URL. Any session reads it; only an admin sets
-                    it.
+                    it. Anyone but an admin reads only its origin (<code>https://host/•••</code>).
                   </td>
                 </tr>
                 <tr>
