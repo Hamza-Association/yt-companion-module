@@ -55,7 +55,7 @@ const { instrumentQuota } = await imp("core/quota.js");
 const { mountApiRoutes, mountBootRoutes, mountErrorHandler, mountWebApp } = await imp("app.js");
 const { mountRequestGuards, startServices } = await imp("runtime.js");
 const { mountDocsRoutes } = await imp("routes/docs.js");
-const { attachStateSocket } = await imp("routes/socket.js");
+const { attachStateSocket, closeServer } = await imp("routes/socket.js");
 const { Auth } = await imp("auth/actor.js");
 const { AuditLog } = await imp("audit/log.js");
 const { loadChangelog } = await imp("core/changelog.js");
@@ -400,7 +400,24 @@ mountWebApp(app, path.resolve(here, "../../web/dist"));
 mountErrorHandler(app);
 
 const server = http.createServer(app);
-attachStateSocket(server, ctx);
+const wss = attachStateSocket(server, ctx);
+// The same graceful shutdown as server.ts, so a restart of the fake drops Companion's socket the
+// way a restart of the app does: a 1012 close, then the port is free for the next one.
+// A second Ctrl+C (or SIGTERM) while that is under way exits at once.
+let stopping = false;
+const shutdown = () => {
+  if (stopping) {
+    console.log("[fake] second signal: exiting now");
+    process.exit(1);
+  }
+  stopping = true;
+  services.stop();
+  void closeServer(server, wss)
+    .then(() => Promise.all([audit.settled(), store.settled()]))
+    .then(() => process.exit(0));
+};
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
 server.listen(port, () => {
   services.start();
   logger.push({ level: "info", category: "system", code: null, message: "Fake YouTube channel started" });

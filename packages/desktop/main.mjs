@@ -22,6 +22,8 @@ import {
   trayTemplate,
   createStartupGate,
   onFirstLoadSettled,
+  closeWithin,
+  QUIT_CLOSE_TIMEOUT_MS,
 } from "./host.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -299,11 +301,10 @@ app.on("will-quit", async (event) => {
     event.preventDefault();
     const handle = serverHandle;
     serverHandle = null;
-    try {
-      await handle.close();
-    } catch {
-      /* best-effort shutdown */
-    }
+    // Bounded: a close that never finished used to keep this process alive after quitting, still
+    // holding the port and Companion's socket (tester report 4). Exit whatever the close did.
+    const outcome = await closeWithin(() => handle.close(), QUIT_CLOSE_TIMEOUT_MS);
+    if (outcome !== "closed") console.warn(`[desktop] server close ${outcome}; exiting anyway`);
     app.exit(0);
   }
 });

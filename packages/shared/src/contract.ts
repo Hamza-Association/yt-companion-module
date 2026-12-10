@@ -145,9 +145,10 @@ export interface DashboardState {
   status: FeedbackStatus;
   activePresetId: string | null;
   /**
-   * Short button label safe for Companion's Latin fonts: the active preset's slug, or its id
-   * when the slug is unset, or "Custom" when no preset is active (PRD §5.4). A button binds
-   * this instead of `status.title` to avoid Arabic rendering as boxes.
+   * Short button label: the active preset's slug, its title when the slug is unset (its id only
+   * when both are blank), or "Custom" when no preset is active (PRD §5.4). A button binds this
+   * instead of `status.title`; an Arabic slug or title still draws as boxes as key text, so the
+   * label image is the way to show one.
    */
   displayLabel: string;
   /**

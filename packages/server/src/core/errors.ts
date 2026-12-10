@@ -67,7 +67,9 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   // is refused, so nothing of it lands. Read on a Companion key, so short and says what to do.
   PUBLIC_NEEDS_NAMED_TARGET:
     "Not made public: nothing is on air and no broadcast is chosen. Choose one on Broadcasts, or go live first.",
-  SERVICE_DISABLED: "The YouTube API is switched off from the dashboard — re-enable it to run actions",
+  // Neutral on who switched it off: the dashboard and Companion both have the switch (tester
+  // report 4, item 17).
+  SERVICE_DISABLED: "The API is switched off. Switch it back on from the dashboard or Companion.",
   YOUTUBE_ERROR: "YouTube API request failed",
   NETWORK_ERROR:
     "Could not reach YouTube — likely a firewall or network problem, not a login problem",

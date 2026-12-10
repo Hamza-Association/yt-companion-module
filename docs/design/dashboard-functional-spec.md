@@ -1325,7 +1325,7 @@ These are on Live.
 - "Ad-hoc update…" (4.13).
 
 All actions answer with success or an error body. Every action except refresh is refused while
-paused: "The YouTube API is switched off from the dashboard — re-enable it to run actions"
+paused: "The API is switched off. Switch it back on from the dashboard or Companion."
 **(exact)**.
 
 ### 4.15 Activity (`/activity`)

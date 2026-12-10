@@ -118,7 +118,7 @@ beforeEach(async () => {
   app.post("/api/action/privacy", auth.requireCompanion(), (_req, res) => {
     res.json({
       success: false,
-      error: { code: "SERVICE_DISABLED", message: "The YouTube API is switched off from the dashboard — re-enable it to run actions" },
+      error: { code: "SERVICE_DISABLED", message: "The API is switched off. Switch it back on from the dashboard or Companion." },
     });
   });
   app.post("/api/action/undo", auth.requireCompanion(), (_req, res) => {
