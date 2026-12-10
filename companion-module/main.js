@@ -534,7 +534,7 @@ class YtMiddlewareInstance extends InstanceBase {
 
 	/**
 	 * Fetches the preset/category/stream lists over HTTP (each independently, tolerating failure)
-	 * and re-defines the actions so the dropdowns repopulate. Called on init, configUpdated and the
+	 * and re-defines the actions and feedbacks so the dropdowns repopulate. Called on init, configUpdated and the
 	 * refresh_lists action — never on a timer.
 	 */
 	async refreshLists() {
@@ -551,6 +551,9 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.categories = await this.getJson('/api/dashboard/categories', [])
 		this.streams = await this.getJson('/api/dashboard/streams', [])
 		this.defineActions()
+		// The feedbacks carry preset dropdowns too (Active preset is…, Preset deleted…, the preset
+		// label image). Defined only in init, before the list was read, they offered no presets.
+		this.defineFeedbacks()
 		this.definePresets()
 		this.checkFeedbacks(...LIST_FEEDBACK_IDS)
 		// The variables that read the preset list (active_preset_title) were last set from the old

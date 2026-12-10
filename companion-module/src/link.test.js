@@ -205,3 +205,42 @@ describe('health while the link is down', () => {
     m.destroy();
   });
 });
+
+describe('the feedback preset dropdowns follow the preset list (tester report 4, item 12)', () => {
+  // Feedbacks were defined once, in init, before the list was read — so "Active preset is…",
+  // "Preset deleted…" and the preset label image offered no presets, and a chosen one showed as
+  // "?? (id)". No manual defineFeedbacks() here: init and refreshLists have to do it themselves.
+  /** @type {Array<{ id: string, title: string, slug: string }>} */
+  let presets;
+  beforeEach(() => {
+    presets = [{ id: 'jumuah', title: 'Jumu’ah', slug: 'JUM' }];
+    vi.stubGlobal('fetch', async (/** @type {string} */ url) => ({
+      ok: true,
+      status: 200,
+      json: async () => (url.endsWith('/api/dashboard/presets') ? presets : url.endsWith('/preset-labels') ? {} : []),
+    }));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** The ids a feedback's preset dropdown offers, as last defined. */
+  const offered = (/** @type {any} */ m, /** @type {string} */ id) =>
+    m.feedbackDefs[id].options.find((/** @type {any} */ o) => o.id === 'presetId').choices.map((/** @type {any} */ c) => c.id);
+
+  it('offers the app presets once init has read them, and a new one after refreshLists', async () => {
+    const m = new captured.Instance('test');
+    await m.init({ url: 'http://127.0.0.1:1', token: '' });
+    for (const id of ['active_preset', 'preset_missing', 'preset_label_image']) {
+      expect(offered(m, id), id).toContain('jumuah');
+    }
+
+    presets = [...presets, { id: 'tafsir', title: 'Tafsir', slug: 'TAF' }];
+    await m.refreshLists();
+
+    for (const id of ['active_preset', 'preset_missing', 'preset_label_image']) {
+      expect(offered(m, id), id).toContain('tafsir');
+    }
+    await m.destroy();
+  });
+});
