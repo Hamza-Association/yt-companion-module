@@ -64,7 +64,8 @@ export function DefaultBindingField({
   }, [saved]);
 
   const ask = (value: string) => {
-    if (pending) return;
+    // A disabled field takes no input from a person; events fired anyway must not ask or save.
+    if (pending || disabled) return;
     const to = value.trim() === "" ? null : value.trim();
     const change = describeBindingChange(saved, to, streams);
     if (!change) {
@@ -115,7 +116,7 @@ export function DefaultBindingField({
           className="font-mono text-sm sm:max-w-sm"
           disabled={disabled}
           aria-describedby={`${id}-desc${stale ? ` ${id}-stale` : ""}`}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => !disabled && setDraft(e.target.value)}
           onBlur={() => ask(draft)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {

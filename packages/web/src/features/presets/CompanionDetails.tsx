@@ -6,11 +6,8 @@ import type { Preset } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { buttonLabel, presetApiBody, presetFillUrl } from "../../lib/presetLibrary.js";
 import { Bidi } from "@/components/bidi";
-import { NO_COMPANION_ADDRESS, NO_REACHABLE_ADDRESS } from "../../lib/settings.js";
+import { NO_COMPANION_ADDRESS, noReachableAddress } from "../../lib/settings.js";
 import { CopyField } from "./CopyField.js";
-
-/** Spec 7.1, the sentence for an app nothing else can reach: one copy, kept in lib/settings. */
-export { NO_REACHABLE_ADDRESS };
 
 const SOURCE: Record<BaseUrlSource, string> = {
   "public-base-url": "The Public base URL from Companion & phones in Settings.",
@@ -60,10 +57,11 @@ export function AppAddress() {
 }
 
 function Unreachable() {
+  const { admin } = useDashboard();
   return (
     <Alert variant="warning" role={undefined}>
       <TriangleAlert aria-hidden />
-      <AlertTitle>{NO_REACHABLE_ADDRESS}</AlertTitle>
+      <AlertTitle>{noReachableAddress(admin)}</AlertTitle>
       <AlertDescription>
         Until then, fill links are hidden.{" "}
         <Link to="/settings#companion" className="text-foreground underline underline-offset-3">

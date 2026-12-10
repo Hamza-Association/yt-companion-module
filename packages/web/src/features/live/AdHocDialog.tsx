@@ -206,8 +206,8 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               </NativeSelect>
               {stream === INHERIT && staleDefault && (
                 <FieldDescription id={`${id}-stale`} className="text-destructive">
-                  The default key (id {defaultStreamId}) isn't on this channel. Pick one here, or fix the default in
-                  Settings.
+                  The default key (id {defaultStreamId}) isn't on this channel. Pick one here, or{" "}
+                  {d.admin ? "fix the default in Settings." : "ask an admin to fix the default in Settings."}
                 </FieldDescription>
               )}
             </Field>

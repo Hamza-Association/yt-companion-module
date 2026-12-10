@@ -267,12 +267,23 @@ function originOf(address: string | null | undefined): string | null {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Spec 7.1, exact. The one copy: Settings and the Presets page's Companion details both say it.
+ * Spec 7.1, exact, said to an admin or anyone on an install without accounts. The one copy:
+ * Settings and the Presets page's Companion details both say it (via {@link noReachableAddress}).
  * The Public base URL lives in Companion & phones, beside this app's address, since that is what
  * it decides.
  */
 export const NO_REACHABLE_ADDRESS =
   "Other machines can't reach this app. Set a Public base URL under Companion & phones.";
+
+/**
+ * Spec 7.1, exact, for this session. Only an admin changes the Public base URL (owner's decision,
+ * 2026-12-10), so anyone else is told who can rather than to do it.
+ */
+export function noReachableAddress(admin: boolean): string {
+  return admin
+    ? NO_REACHABLE_ADDRESS
+    : "Other machines can't reach this app. Ask an admin to set a Public base URL under Companion & phones.";
+}
 
 /**
  * Companion's address is never the Public base URL (that is a phone's way in), so with no network

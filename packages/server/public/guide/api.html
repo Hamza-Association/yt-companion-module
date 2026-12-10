@@ -639,7 +639,8 @@
                   <td><code>/api/dashboard/settings</code></td>
                   <td>
                     Read / write app-level defaults. PUT replaces the whole record; prefer PATCH,
-                    which changes only the fields sent.
+                    which changes only the fields sent. Any session reads them; only an admin
+                    writes them (a user or a device token gets 403 <code>FORBIDDEN</code>).
                   </td>
                 </tr>
                 <tr>
@@ -650,8 +651,10 @@
                   </td>
                   <td><code>/api/dashboard/notify</code></td>
                   <td>
-                    Read / write the phone push (ntfy) config. PUT replaces the whole record;
-                    prefer PATCH, which changes only the fields sent.
+                    Read / write the phone push (ntfy) config and the Public base URL. PUT
+                    replaces the whole record; prefer PATCH, which changes only the fields sent.
+                    Any session reads it; only an admin writes it. Anyone but an admin reads the
+                    topic masked (<code>ma•••</code>).
                   </td>
                 </tr>
                 <tr>
@@ -706,7 +709,10 @@
                     <span class="m put">PUT</span>
                   </td>
                   <td><code>/api/dashboard/webhook</code></td>
-                  <td>Read / set the change webhook URL.</td>
+                  <td>
+                    Read / set the change webhook URL. Any session reads it; only an admin sets
+                    it. Anyone but an admin reads only its origin (<code>https://host/•••</code>).
+                  </td>
                 </tr>
                 <tr>
                   <td>

@@ -59,7 +59,8 @@ export function SaveOnLeaveField({
   }, [saved]);
 
   const commit = async () => {
-    if (busy.current) return;
+    // A disabled field takes no input from a person; events fired anyway must not save.
+    if (busy.current || disabled) return;
     if (draft.trim() === saved) {
       setDraft(saved);
       setError(null);
@@ -108,7 +109,7 @@ export function SaveOnLeaveField({
         disabled={disabled}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => !disabled && setDraft(e.target.value)}
         onBlur={() => void commit()}
         onKeyDown={(e) => {
           if (e.key === "Enter") {

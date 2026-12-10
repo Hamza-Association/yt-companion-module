@@ -10,8 +10,8 @@ import { JsonStore } from "../storage/jsonStore.js";
 import { Auth } from "../auth/actor.js";
 import { AuditLog } from "../audit/log.js";
 import { mountAuditTrail, mountErrorHandler } from "../app.js";
-import { settingsRouter } from "./settings.js";
-import { notifyRouter } from "./fillRequest.js";
+import { settingsReadHandler, settingsRouter } from "./settings.js";
+import { notifyReadHandler, notifyRouter } from "./fillRequest.js";
 import type { AppContext } from "./context.js";
 
 /**
@@ -45,7 +45,9 @@ beforeEach(async () => {
   app.use(express.json());
   mountAuditTrail(app, { audit, auth });
   const ctx = { store } as unknown as AppContext;
+  app.get("/api/dashboard/settings", settingsReadHandler(ctx));
   app.use("/api/dashboard/settings", settingsRouter(ctx));
+  app.get("/api/dashboard/notify", notifyReadHandler(ctx));
   app.use("/api/dashboard/notify", notifyRouter(ctx));
   // Last, as server.ts mounts it: a failure a route hands on is answered here.
   mountErrorHandler(app);

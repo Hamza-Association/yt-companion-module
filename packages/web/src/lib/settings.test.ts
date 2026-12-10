@@ -4,6 +4,7 @@ import { ApiError } from "../api.js";
 import {
   CROSS_SITE_OVERRIDDEN,
   NO_REACHABLE_ADDRESS,
+  noReachableAddress,
   OWN_ADDRESS_REFUSAL,
   baseUrlSourceLine,
   companionAddressCommit,
@@ -330,6 +331,11 @@ describe("this app's address", () => {
 
   it("says plainly when no other machine can reach it", () => {
     expect(NO_REACHABLE_ADDRESS).toBe("Other machines can't reach this app. Set a Public base URL under Companion & phones.");
+    // Only an admin changes the Public base URL, so anyone else is told who can.
+    expect(noReachableAddress(true)).toBe(NO_REACHABLE_ADDRESS);
+    expect(noReachableAddress(false)).toBe(
+      "Other machines can't reach this app. Ask an admin to set a Public base URL under Companion & phones.",
+    );
   });
 
   it("writes the API body a Companion key sends", () => {

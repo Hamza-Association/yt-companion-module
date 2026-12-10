@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CrossSiteReadout, DefaultSettings } from "@app/shared";
 import { ApiError } from "../../api.js";
-import { NO_COMPANION_ADDRESS, NO_REACHABLE_ADDRESS } from "../../lib/settings.js";
+import { NO_COMPANION_ADDRESS, NO_REACHABLE_ADDRESS, noReachableAddress } from "../../lib/settings.js";
 import { SettingsPage } from "../../pages/SettingsPage.js";
 import { AtSettings, settingsDashboard, stubSettingsApi } from "./settings-fixture.js";
 
@@ -196,6 +196,44 @@ describe("the app's settings, read-only for a user", () => {
     expect(api.patchSettings).not.toHaveBeenCalled();
     expect(api.patchNotify).not.toHaveBeenCalled();
     expect(api.saveWebhook).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when a user's browser changes a field anyway", async () => {
+    page("user", "/settings", { streams, settings: saved });
+    await waitFor(() => expect((screen.getByLabelText("Topic") as HTMLInputElement).value).toBe("masjid-fill"));
+    // A disabled control takes no input from a person, but script, an extension or a stale
+    // render can still fire the events. Each one is a change followed by leaving the field, which
+    // is what saves on these sections.
+    for (const label of ["Same-slot window", "Default category", "Latency", "Privacy for new broadcasts", "Two or more prepared broadcasts on one key"]) {
+      const select = screen.getByLabelText(label) as HTMLSelectElement;
+      fireEvent.change(select, { target: { value: "" } });
+      fireEvent.blur(select);
+    }
+    const key = screen.getByLabelText("Default stream key") as HTMLInputElement;
+    fireEvent.change(key, { target: { value: "s-other" } });
+    fireEvent.keyDown(key, { key: "Enter" });
+    for (const label of ["Webhook URL", "Topic", "ntfy server", "Public base URL"]) {
+      const field = screen.getByLabelText(label) as HTMLInputElement;
+      fireEvent.change(field, { target: { value: "https://changed.example" } });
+      fireEvent.keyDown(field, { key: "Enter" });
+    }
+    await act(async () => {});
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(api.patchSettings).not.toHaveBeenCalled();
+    expect(api.saveSettings).not.toHaveBeenCalled();
+    expect(api.patchNotify).not.toHaveBeenCalled();
+    expect(api.saveNotify).not.toHaveBeenCalled();
+    expect(api.saveWebhook).not.toHaveBeenCalled();
+  });
+
+  it("shows a user the masked topic and webhook the server sends, and says they are hidden", async () => {
+    api.notify.mockResolvedValue({ ntfyServer: "https://ntfy.sh", ntfyTopic: "ma•••", publicBaseUrl: "" });
+    api.webhook.mockResolvedValue({ url: "https://hooks.example.test/•••" });
+    page("user");
+    await waitFor(() => expect((screen.getByLabelText("Topic") as HTMLInputElement).value).toBe("ma•••"));
+    expect(within(region("Phone push")).getByText("Hidden. Only an admin sees the topic.")).toBeTruthy();
+    await waitFor(() => expect((screen.getByLabelText("Webhook URL") as HTMLInputElement).value).toBe("https://hooks.example.test/•••"));
+    expect(within(region("State webhook")).getByText("Only an admin sees the full address.")).toBeTruthy();
   });
 
   it.each(["admin", "no-accounts"] as const)("leaves them editable for %s, with no such line", async (kind) => {
@@ -603,6 +641,14 @@ describe("Companion & phones", () => {
     page("no-accounts", "/settings", { baseUrl: { url: null, source: null, companion: { url: null, source: null } } });
     const card = await screen.findByRole("region", { name: "Companion & phones" });
     expect(await within(card).findByText(NO_REACHABLE_ADDRESS)).toBeTruthy();
+  });
+
+  it("tells a user to ask an admin for the Public base URL", async () => {
+    api.baseUrl.mockResolvedValue({ url: null, source: null, companion: { url: null, source: null } });
+    page("user", "/settings", { baseUrl: { url: null, source: null, companion: { url: null, source: null } } });
+    const card = await screen.findByRole("region", { name: "Companion & phones" });
+    expect(await within(card).findByText(noReachableAddress(false), { exact: false })).toBeTruthy();
+    expect(within(card).queryByText(NO_REACHABLE_ADDRESS, { exact: false })).toBeNull();
   });
 
   it("gives Companion its own address, and the Public base URL to phones only", async () => {

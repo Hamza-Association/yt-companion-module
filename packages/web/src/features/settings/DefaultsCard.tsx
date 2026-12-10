@@ -168,9 +168,10 @@ export function NewBroadcastsCard({ defaults }: { defaults: Defaults }) {
           className="w-full sm:max-w-sm"
           value={categoryDraft ?? saved.defaultCategory ?? ""}
           disabled={savingCategory || readOnly}
-          onChange={(e) => setCategoryDraft(e.target.value)}
+          onChange={(e) => !readOnly && setCategoryDraft(e.target.value)}
           onBlur={async () => {
-            if (categoryDraft === null) return;
+            // A disabled field takes no input from a person; events fired anyway must not save.
+            if (categoryDraft === null || readOnly) return;
             const next = categoryDraft || null;
             if (next !== saved.defaultCategory) {
               setSavingCategory(true);
@@ -311,9 +312,9 @@ function SelectSetting({
         value={draft ?? value}
         disabled={saving || disabled}
         aria-describedby={described ? `${id}-desc` : undefined}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => !disabled && setDraft(e.target.value)}
         onBlur={async () => {
-          if (draft === null) return;
+          if (draft === null || disabled) return;
           if (draft !== value) {
             setSaving(true);
             await onSave(draft);

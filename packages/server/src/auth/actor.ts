@@ -339,6 +339,18 @@ export class Auth {
   }
 
   /**
+   * Whether this request may administer the deployment: the same answer {@link requireAdmin}
+   * gives, as a value, for a route open to everyone that answers an admin differently (the
+   * masked settings reads). True on an install with no accounts, where the operator is the
+   * admin; never true for a device token.
+   */
+  async isAdmin(req: Request): Promise<boolean> {
+    if (!this.required) return true;
+    const caller = await this.currentCaller(req);
+    return caller?.kind === "session" && caller.actor.account.role === "admin";
+  }
+
+  /**
    * Guards a route that only an admin may reach (issue 045). Mounted *after* {@link requireSession},
    * which is what turns "no session" into a 401; reaching here with no actor still refuses, so the
    * order can never be the difference between closed and open.
@@ -348,8 +360,12 @@ export class Auth {
    *
    * Dormant with the rest of authentication: a deployment with no accounts has no admins either,
    * and the single operator of a desktop install would otherwise be locked out of their own setup.
+   *
+   * `refusal` words the 403 a signed-in user gets, for a mount whose refusal should say what was
+   * refused ("Only an admin can change the app's settings.") rather than the generic FORBIDDEN
+   * text. The code stays FORBIDDEN either way, and a device token keeps its own message.
    */
-  requireAdmin(): RequestHandler {
+  requireAdmin(refusal?: string): RequestHandler {
     return (req: Request, res: Response, next: NextFunction) => {
       void (async () => {
         if (!this.required) {
@@ -373,7 +389,7 @@ export class Auth {
           return;
         }
         if (caller.actor.account.role !== "admin") {
-          res.status(403).json(toErrorBody(new AppError("FORBIDDEN")));
+          res.status(403).json(toErrorBody(new AppError("FORBIDDEN", refusal)));
           return;
         }
         next();

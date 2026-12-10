@@ -115,7 +115,11 @@ export function NotificationsCard({ notify }: { notify: NotifySettings }) {
             help={SETTING_HELP.ntfyTopic}
             saved={notify.current.ntfyTopic}
             placeholder="masjid-fill-8k2j"
-            description="Keep it secret. Empty turns phone push off."
+            description={
+              readOnly && notify.current.ntfyTopic
+                ? "Hidden. Only an admin sees the topic."
+                : "Keep it secret. Empty turns phone push off."
+            }
             onCommit={notify.commit("ntfyTopic")}
           />
           <SaveOnLeaveField
@@ -234,7 +238,7 @@ function WebhookBlock() {
         inputMode="url"
         saved={saved ?? ""}
         placeholder="http://192.168.1.20:8000/webhook"
-        description="Clear it to turn it off."
+        description={readOnly ? (saved ? "Only an admin sees the full address." : undefined) : "Clear it to turn it off."}
         onCommit={commit}
       />
     </SettingBlock>
