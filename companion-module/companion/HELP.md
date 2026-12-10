@@ -108,9 +108,12 @@ live or a title is waiting to land, and go blank when the dashboard has read not
 
 `prepared_state` / `prepared_label` / `prepared_title` / `prepared_url` / `prepared_start` /
 `prepared_id` describe the next broadcast **this app created** — `prepared` (made and bound to the
-key it was prepared for), `otherKey` (made and bound, but to a different key from the one it was
-prepared for, so the encoder meant for it may not reach it), `unbound` (made, but nothing the
-encoder sends will reach it) or `none`.
+encoder's key, the default stream key), `nextAfter` (on the encoder's key, with an earlier broadcast
+on that key airing first: the usual evening of two shows on one key, still green), `otherKey` (made
+and bound, but to a different key from the one it was prepared for, so the encoder meant for it may
+not reach it), `notEncoderKey` (bound to another key than the encoder's, so starting the encoder on
+its key does not air it), `airsFirst` (the same, and another broadcast on the encoder's key airs
+first), `unbound` (made, but nothing the encoder sends will reach it) or `none`.
 `prepared_url` is the share link, ready to read off a key the moment the broadcast exists.
 
 `target_state` / `target_title` / `target_label` say **where the next press will land, and how

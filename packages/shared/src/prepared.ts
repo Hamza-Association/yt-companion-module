@@ -14,6 +14,8 @@
 import type { PreparedBroadcast } from "./schema.js";
 import { isAutoStartMint, orderForAir, type SharedKeyPolicy } from "./airOrder.js";
 import { PREPARED_GLOSSARY, type PreparedState, type PreparedTerm } from "./glossary.js";
+import type { AirSnapshot } from "./air.js";
+import { isolate } from "./bidi.js";
 
 /**
  * How long after its slot an unused broadcast stops being tonight's show and becomes a leftover.
@@ -40,7 +42,15 @@ export interface PreparedReadout extends PreparedTerm {
   scheduledStartTime: string | null;
   /** The ingestion key it is bound to; null is precisely the `unbound` state. */
   streamId: string | null;
+  /**
+   * The broadcast the air readout says the encoder airs first, when that is not this one
+   * (`airsFirst`, `nextAfter`). Null otherwise, and whenever the air readout names none.
+   */
+  airsFirst: { id: string; title: string | null } | null;
 }
+
+/** The part of the air readout this reads: what airs when the encoder starts on its key. */
+export type PreparedAirView = Pick<AirSnapshot, "state" | "id" | "title">;
 
 /**
  * Reduces the ownership record to the next broadcast still standing, and says whether it is bound.
@@ -74,6 +84,12 @@ export function summarizePrepared(
    * reads them: a set-aside record ranks behind the ones that start with OBS. Absent: none.
    */
   autoStartOff?: Iterable<string> | null,
+  /**
+   * The air readout (what airs when the encoder starts on the default key). When it names another
+   * broadcast, green would say "start the encoder" over a show that is not the one airing.
+   * Null or absent (API paused, not read yet): only the keys are checked.
+   */
+  air?: PreparedAirView | null,
 ): PreparedReadout {
   const standing = (records ?? []).filter((r) => isStanding(r, nowMs));
   const off = new Set(autoStartOff ?? []);
@@ -99,27 +115,51 @@ export function summarizePrepared(
     policy,
   )[0];
   if (!next) return { state: "none", ...PREPARED_GLOSSARY.none, ...empty() };
-  // Against the key the press asked for, not the default key: a broadcast made for the Vertical
-  // key on purpose is prepared. A record from before the intended key was kept has nothing to
-  // compare with, so its bind is trusted.
+  // First against the key the press asked for: a bind that landed elsewhere is the press's own
+  // fault (a record from before the intended key was kept has nothing to compare with, so its bind
+  // is trusted). Then against the encoder: the default key, and what the air readout says airs
+  // when the encoder starts on it (tester report 4, item 3). A broadcast made for the Vertical key
+  // on purpose is no longer green: green says "start the encoder", and the encoder does not air it.
+  const def = defaultStreamId ?? null;
+  const other = air && (air.state === "will-air" || air.state === "on-air") && air.id && air.id !== next.id ? air : null;
   const state: PreparedState = !next.streamId
     ? "unbound"
     : next.intendedStreamId && next.streamId !== next.intendedStreamId
       ? "otherKey"
-      : "prepared";
+      : def && next.streamId !== def
+        ? other
+          ? "airsFirst"
+          : "notEncoderKey"
+        : other
+          ? "nextAfter"
+          : "prepared";
+  const term = PREPARED_GLOSSARY[state];
+  const airsFirst = other && (state === "airsFirst" || state === "nextAfter") ? { id: other.id!, title: other.title } : null;
   return {
     state,
-    ...PREPARED_GLOSSARY[state],
+    ...term,
+    meaning: airsFirst ? airsFirstMeaning(state, airsFirst.title ?? airsFirst.id, other!.state === "on-air") : term.meaning,
     id: next.id,
     title: next.title,
     watchUrl: next.watchUrl,
     scheduledStartTime: next.scheduledStartTime,
     streamId: next.streamId,
+    airsFirst,
   };
 }
 
+/** The glossary's sentence with the broadcast that airs first named, as a key and a panel show it. */
+function airsFirstMeaning(state: PreparedState, title: string, live: boolean): string {
+  const lead = live
+    ? `“${isolate(title)}” is on air on the encoder's key.`
+    : `“${isolate(title)}” airs first when the encoder starts.`;
+  return state === "airsFirst"
+    ? `${lead} The next broadcast this app prepared is on another key than the encoder's, so the encoder does not reach it.`
+    : `${lead} The next broadcast this app prepared is on the same key and airs after it, at a later start.`;
+}
+
 function empty(): Omit<PreparedReadout, keyof PreparedTerm | "state"> {
-  return { id: null, title: null, watchUrl: null, scheduledStartTime: null, streamId: null };
+  return { id: null, title: null, watchUrl: null, scheduledStartTime: null, streamId: null, airsFirst: null };
 }
 
 function isStanding(record: PreparedBroadcast, nowMs: number): boolean {

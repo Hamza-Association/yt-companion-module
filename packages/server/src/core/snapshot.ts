@@ -24,6 +24,7 @@ export function buildDashboardState(
   const c = cache.snapshot();
   const activePresetId = cache.activePresetId();
   const displayLabel = resolveDisplayLabel(store, activePresetId);
+  const air = airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt);
   return {
     status: c.status,
     activePresetId,
@@ -48,8 +49,11 @@ export function buildDashboardState(
     liveEligibility: store.get().liveEligibility,
     // Read from the ownership record, not from YouTube: it is free, so the answer to "is tonight
     // ready?" can ride every push instead of being a button somebody has to remember to press.
-    // Checked against the default stream key, the operator's statement of the key OBS pushes to:
-    // a broadcast bound to some other key is prepared, but not "on the key the encoder uses".
+    // Checked in order against the key the press asked for (a bind that landed elsewhere is
+    // `otherKey`), the default stream key, the operator's statement of the key OBS pushes to (a
+    // broadcast on another key is `notEncoderKey`, not green), and the air readout below: when it
+    // names another broadcast as the one the encoder airs first, the readout says so (`airsFirst`
+    // off the encoder's key, `nextAfter` on it, which is the soonest-first evening and stays green).
     prepared: summarizePrepared(
       store.get().preparedBroadcasts,
       Date.now(),
@@ -58,8 +62,9 @@ export function buildDashboardState(
       sharedKeyPolicyOf(store.get().defaults),
       // Ranked with the auto-start facts the target was ranked with (the last upcoming list).
       c.autoStartOff,
+      air,
     ),
-    air: airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt),
+    air,
     // The latch, read with the replay's own lifetime, so "a title is waiting to land" means
     // exactly what would land it: applied while idle, still fresh enough to replay (six hours),
     // with the switch on and nothing yet on air (spec 5.6, trigger 3). Not the 30-minute fast-probe
@@ -211,7 +216,8 @@ export function changeSignature(s: DashboardState): string {
     // operator is about to send the audience — is a different one.
     // The meaning too: with no default key set, "prepared" says the key could not be checked, and
     // setting the default changes those words without moving the state.
-    [s.prepared.state, s.prepared.id, s.prepared.meaning],
+    // And the broadcast it airs after, which can change under an unchanged state.
+    [s.prepared.state, s.prepared.id, s.prepared.meaning, s.prepared.airsFirst?.id ?? null],
     // Which key "Signal in" names. The target moving to a broadcast on another key changes the key
     // the panel and Check now are about before any reading of it arrives.
     s.signalKey ? [s.signalKey.streamId, s.signalKey.source] : null,

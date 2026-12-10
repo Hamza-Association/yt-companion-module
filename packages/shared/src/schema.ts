@@ -196,6 +196,11 @@ export const targetConflictSchema = z.object({
   ]),
   message: z.string(),
   ids: z.array(z.string()).prefault([]),
+  /**
+   * The banner's heading when the server words it from the facts (the count of broadcasts on the
+   * key, and whether that key is the encoder's). Absent: the glossary's label for the code.
+   */
+  heading: z.string().optional(),
 });
 export type TargetConflict = z.infer<typeof targetConflictSchema>;
 

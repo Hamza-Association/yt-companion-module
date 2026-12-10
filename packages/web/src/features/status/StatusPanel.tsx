@@ -122,10 +122,19 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
       </Readout>
 
       <Readout label="Prepared" asOf={asOf} explain={`${state.prepared.meaning} ${state.prepared.remedy}`}>
-        <p className="font-medium">{state.prepared.label}</p>
+        <p className={cn("font-medium", state.prepared.keyColor === "Yellow" && asOf == null && "text-warning")}>
+          {state.prepared.label}
+        </p>
         {state.prepared.title && (
           <p className="mt-1">
             <Bidi className="block">{state.prepared.title}</Bidi>
+          </p>
+        )}
+        {/* Which broadcast the encoder airs first, when it is not this one (tester report 4, item 3). */}
+        {state.prepared.airsFirst && (
+          <p className="mt-1 text-muted-foreground">
+            Airs first when the encoder starts:{" "}
+            <Bidi className="text-foreground">{state.prepared.airsFirst.title ?? state.prepared.airsFirst.id}</Bidi>
           </p>
         )}
         {state.prepared.scheduledStartTime && (

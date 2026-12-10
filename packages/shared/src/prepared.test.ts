@@ -136,9 +136,9 @@ describe("summarizePrepared (issue 063)", () => {
   // default key instead turned a broadcast made on purpose for the Vertical key yellow. The record
   // now keeps the key the press asked for, and only a bind that landed elsewhere is yellow.
   describe("checks the bound key against the key it was prepared for", () => {
-    it("is prepared when the broadcast is bound to the key it was made for, default or not", () => {
-      for (const key of ["stream-main", "stream-vertical"]) {
-        const readout = summarizePrepared([record({ streamId: key, intendedStreamId: key })], NOW, "stream-main");
+    it("is prepared when the broadcast is bound to the key it was made for, and that is the encoder's", () => {
+      for (const def of ["stream-main", null]) {
+        const readout = summarizePrepared([record({ streamId: "stream-main", intendedStreamId: "stream-main" })], NOW, def);
         expect(readout.state).toBe("prepared");
         expect(readout.keyColor).toBe("Green");
       }
@@ -161,14 +161,96 @@ describe("summarizePrepared (issue 063)", () => {
       expect(readout.state).toBe("unbound");
     });
 
-    it("trusts a record from before the intended key was kept: prepared, whatever the default", () => {
-      const readout = summarizePrepared([record({ streamId: "stream-vertical" })], NOW, "stream-main");
+    it("trusts a record from before the intended key was kept: prepared, with no default to check", () => {
+      const readout = summarizePrepared([record({ streamId: "stream-vertical" })], NOW);
       expect(readout.state).toBe("prepared");
     });
 
     it("never calls a broadcast days away tonight's", () => {
       const nextWeek = record({ scheduledStartTime: "2026-09-10T19:00:00.000Z", streamId: "stream-main" });
       expect(summarizePrepared([nextWeek], NOW, "stream-main").meaning).not.toMatch(/tonight/i);
+    });
+  });
+
+  // Tester report 4, item 3: a broadcast 200 h away on `stream-backup` read green "Nothing to do.
+  // Start the encoder when it is time" while the air readout said a public broadcast on the
+  // encoder's key would air. Green now means the encoder, started on its key, reaches this one.
+  describe("checks the encoder's key and what airs first", () => {
+    const backup = () =>
+      record({
+        id: "backup",
+        title: "Backup test",
+        streamId: "stream-backup",
+        intendedStreamId: "stream-backup",
+        scheduledStartTime: new Date(NOW + 200 * 3_600_000).toISOString(),
+      });
+    const willAir = (id: string, title: string) => ({ state: "will-air" as const, id, title });
+
+    it("is not green when the broadcast is on a key other than the default", () => {
+      const readout = summarizePrepared([backup()], NOW, "stream-main");
+      expect(readout.state).toBe("notEncoderKey");
+      expect(readout.keyColor).not.toBe("Green");
+      expect(readout.label).toBe("Prepared, not on the encoder's key");
+      expect(readout.remedy).not.toMatch(/Nothing to do/);
+      expect(readout.airsFirst).toBeNull();
+    });
+
+    it("names the broadcast that airs first when the encoder starts, when it is not this one", () => {
+      const readout = summarizePrepared([backup()], NOW, "stream-main", undefined, undefined, null, willAir("pub", "Sunday public"));
+      expect(readout.state).toBe("airsFirst");
+      expect(readout.keyColor).toBe("Yellow");
+      expect(readout.airsFirst).toEqual({ id: "pub", title: "Sunday public" });
+      expect(readout.meaning).toContain("“\u2068Sunday public\u2069” airs first when the encoder starts");
+      expect(readout.meaning).toMatch(/another key than the encoder's/);
+    });
+
+    it("says on air rather than airs first when the other one is already live", () => {
+      const readout = summarizePrepared([backup()], NOW, "stream-main", undefined, undefined, null, {
+        state: "on-air",
+        id: "pub",
+        title: "Sunday public",
+      });
+      expect(readout.state).toBe("airsFirst");
+      expect(readout.meaning).toContain("is on air on the encoder's key");
+    });
+
+    // The owner's normal evening: a lecture at 9 and a prayer at 10, both prepared on the default
+    // key. YouTube airs the soonest (sharedKeyPolicy "soonest"), so 9:00 is green, and 10:00 is
+    // not a fault merely because 9:00 airs first.
+    describe("two shows on the default key (the owner's workflow)", () => {
+      const at = (hh: number) => new Date(Date.parse("2026-09-03T00:00:00.000Z") + hh * 3_600_000).toISOString();
+      const lecture = record({ id: "lecture", title: "Lecture", streamId: "stream-main", intendedStreamId: "stream-main", scheduledStartTime: at(21) });
+      const prayer = record({ id: "prayer", title: "Prayer", streamId: "stream-main", intendedStreamId: "stream-main", scheduledStartTime: at(22) });
+
+      it("reads the 9:00 green whether the air readout names it or calls the key contested", () => {
+        for (const air of [willAir("lecture", "Lecture"), { state: "contested" as const, id: null, title: null }, null]) {
+          const readout = summarizePrepared([lecture, prayer], NOW, "stream-main", undefined, undefined, null, air);
+          expect(readout.id).toBe("lecture");
+          expect(readout.state).toBe("prepared");
+          expect(readout.keyColor).toBe("Green");
+        }
+      });
+
+      it("reads the 10:00 as next after the 9:00, still green, once only it is this app's", () => {
+        const readout = summarizePrepared([prayer], NOW, "stream-main", undefined, undefined, null, willAir("lecture", "Lecture"));
+        expect(readout.state).toBe("nextAfter");
+        expect(readout.keyColor).toBe("Green");
+        expect(readout.label).toBe("Prepared, next after another");
+        expect(readout.airsFirst).toEqual({ id: "lecture", title: "Lecture" });
+        expect(readout.meaning).toContain("“\u2068Lecture\u2069” airs first when the encoder starts");
+      });
+    });
+
+    it("keeps the earlier faults first: unbound and a bind on the wrong key", () => {
+      const air = willAir("pub", "Sunday public");
+      expect(summarizePrepared([record({ streamId: null })], NOW, "stream-main", undefined, undefined, null, air).state).toBe("unbound");
+      expect(
+        summarizePrepared([record({ streamId: "stream-vertical", intendedStreamId: "stream-main" })], NOW, "stream-main", undefined, undefined, null, air).state,
+      ).toBe("otherKey");
+    });
+
+    it("says nothing airs first when nothing is prepared", () => {
+      expect(summarizePrepared([], NOW, "stream-main", undefined, undefined, null, willAir("pub", "P")).airsFirst).toBeNull();
     });
   });
 

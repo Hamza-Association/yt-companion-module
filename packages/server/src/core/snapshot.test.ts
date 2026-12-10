@@ -590,14 +590,24 @@ describe("buildDashboardState: the prepared key and the signal key", () => {
     retiredReason: null,
     intendedStreamId,
   });
-  const build = (opts: { defaultKey: string | null; record: PreparedBroadcast; signal?: unknown }) => {
-    const cache = cacheSchema.parse({ status: { title: null, privacyStatus: null, isLive: false } });
+  const build = (opts: {
+    defaultKey: string | null;
+    record: PreparedBroadcast;
+    signal?: unknown;
+    air?: unknown;
+    status?: { broadcastId: string; title: string };
+    apiEnabled?: boolean;
+  }) => {
+    const cache = cacheSchema.parse({
+      status: { title: null, privacyStatus: null, isLive: false, ...opts.status },
+      air: opts.air ?? null,
+    });
     return buildDashboardState(
       {
         get: () =>
           ({
             presets: [],
-            service: { apiEnabled: true },
+            service: { apiEnabled: opts.apiEnabled ?? true },
             targetPin: null,
             defaults: { defaultStreamBoundId: opts.defaultKey },
             liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
@@ -616,9 +626,34 @@ describe("buildDashboardState: the prepared key and the signal key", () => {
     );
   };
 
-  it("calls a broadcast prepared on purpose for another key prepared, not yellow", () => {
-    expect(build({ defaultKey: "stream-main", record: record("stream-vertical") }).prepared.state).toBe("prepared");
+  // Tester report 4, item 3: green said "start the encoder" over a broadcast the encoder does not
+  // reach. A Vertical broadcast made on purpose now reads yellow, with a remedy that allows for it.
+  it("calls a broadcast on a key other than the default not on the encoder's key", () => {
+    const s = build({ defaultKey: "stream-main", record: record("stream-vertical") });
+    expect(s.prepared.state).toBe("notEncoderKey");
+    expect(s.prepared.keyColor).toBe("Yellow");
   });
+
+  it("names the broadcast the air readout says airs first", () => {
+    const s = build({
+      defaultKey: "stream-main",
+      record: record("stream-backup"),
+      air: { state: "will-air", id: "pub", title: "Public show", leftovers: [] },
+    });
+    expect(s.prepared.state).toBe("airsFirst");
+    expect(s.prepared.airsFirst).toEqual({ id: "pub", title: "Public show" });
+  });
+
+  it("reads the pushed air readout, and not the cached one while the API is paused", () => {
+    const air = { state: "will-air", id: "pub", title: "Public show", leftovers: [] };
+    const on = build({ defaultKey: "stream-main", record: record("stream-main"), air });
+    expect(on.air?.id).toBe("pub");
+    expect(on.prepared.state).toBe("nextAfter");
+    const paused = build({ defaultKey: "stream-main", record: record("stream-main"), air, apiEnabled: false });
+    expect(paused.air).toBeNull();
+    expect(paused.prepared.state).toBe("prepared");
+  });
+
 
   it("calls it another key when the bind landed somewhere other than the key asked for", () => {
     const s = build({ defaultKey: "stream-main", record: record("stream-vertical", "stream-main") });

@@ -145,6 +145,27 @@ describe("a target conflict whose remedy is a delete", () => {
     expect(onScreen(TARGET_CONFLICT_GLOSSARY.MULTIPLE_UPCOMING.remedy)).toHaveLength(1);
     expect(onScreen(STRAYS_IN_STUDIO)).toHaveLength(0);
   });
+
+  // Tester report 4, item 3: the heading said "Two" whatever the count.
+  it("heads the banner with the server's words when it sends them", () => {
+    render(
+      <WithDashboard
+        value={fakeDashboard({
+          state: fakeState({
+            targetConflict: {
+              code: "SHARED_STREAM_KEY",
+              heading: "Three broadcasts share your stream key",
+              message: "3 upcoming broadcasts share one stream key.",
+              ids: ["a", "b", "c"],
+            },
+          }),
+        })}
+      >
+        <Notices />
+      </WithDashboard>,
+    );
+    expect(onScreen("Three broadcasts share your stream key")).toHaveLength(1);
+  });
 });
 
 describe("Made here's Delete, by YouTube's reason", () => {

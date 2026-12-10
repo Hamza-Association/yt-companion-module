@@ -400,7 +400,9 @@ function TargetConflictNotice({ conflict }: { conflict: NonNullable<DashboardSta
   const { refreshFromYouTube, refreshing, state } = useDashboard();
   const { listing } = useBroadcasts();
   const term = TARGET_CONFLICT_GLOSSARY[conflict.code];
-  useAnnouncement(`${term.label}. ${conflict.message}`, "polite");
+  // The server words the heading from the facts (how many share the key, and whose key it is).
+  const heading = conflict.heading ?? term.label;
+  useAnnouncement(`${heading}. ${conflict.message}`, "polite");
   // Titles, not raw ids: from the list when it has been read, else the broadcast the app holds.
   const known = [
     ...(listing?.entries ?? []),
@@ -414,7 +416,7 @@ function TargetConflictNotice({ conflict }: { conflict: NonNullable<DashboardSta
   return (
     <Alert variant="warning" role={undefined}>
       <TriangleAlert aria-hidden />
-      <AlertTitle>{term.label}</AlertTitle>
+      <AlertTitle>{heading}</AlertTitle>
       <AlertDescription className="grid gap-2 text-foreground/80">
         <p dir="auto" className="bidi-lines">
           {conflict.message}

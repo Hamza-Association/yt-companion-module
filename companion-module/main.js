@@ -759,7 +759,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'ingestion_label', name: 'Signal in, in words ("Receiving video")' },
 			{ variableId: 'ingestion_key', name: 'Ingestion key the reading is about' },
 			{ variableId: 'ingestion_checked_at', name: 'When the signal was last read (ISO)' },
-			{ variableId: 'prepared_state', name: 'Prepared broadcast (prepared/otherKey/unbound/none)' },
+			{ variableId: 'prepared_state', name: 'Prepared broadcast (prepared/nextAfter/otherKey/notEncoderKey/airsFirst/unbound/none)' },
 			{ variableId: 'prepared_label', name: 'Prepared, in words ("Prepared and bound")' },
 			{ variableId: 'prepared_title', name: 'Prepared broadcast title' },
 			{ variableId: 'prepared_url', name: 'Prepared broadcast share link' },
@@ -959,7 +959,10 @@ class YtMiddlewareInstance extends InstanceBase {
 						default: 'unbound',
 						choices: [
 							{ id: 'prepared', label: 'Prepared and bound' },
+							{ id: 'nextAfter', label: 'Prepared, next after another' },
 							{ id: 'otherKey', label: 'Prepared, on another key' },
+							{ id: 'notEncoderKey', label: "Prepared, not on the encoder's key" },
+							{ id: 'airsFirst', label: 'Prepared, another airs first' },
 							{ id: 'unbound', label: 'Prepared, not bound' },
 							{ id: 'none', label: 'Nothing prepared' },
 						],
@@ -1471,7 +1474,16 @@ class YtMiddlewareInstance extends InstanceBase {
 						options: { which: 'prepared' },
 						style: { bgcolor: healthColor('ok'), color: white },
 					},
+					// Green too for "next after another": the soonest-first evening on one key is the norm.
+					{
+						feedbackId: 'prepared_state',
+						options: { which: 'nextAfter' },
+						style: { bgcolor: healthColor('ok'), color: white },
+					},
 					{ feedbackId: 'prepared_state', options: { which: 'otherKey' }, style: attention },
+					// The encoder, started on its key, does not reach it (tester report 4, item 3).
+					{ feedbackId: 'prepared_state', options: { which: 'notEncoderKey' }, style: attention },
+					{ feedbackId: 'prepared_state', options: { which: 'airsFirst' }, style: attention },
 					{ feedbackId: 'prepared_state', options: { which: 'unbound' }, style: attention },
 					linkDownOverlay,
 				],

@@ -148,8 +148,10 @@ export interface TargetConflictTerm {
 
 export const TARGET_CONFLICT_GLOSSARY: Record<TargetConflict["code"], TargetConflictTerm> = {
   SHARED_STREAM_KEY: {
-    label: "Two broadcasts share your stream key",
-    remedy: "Delete the one you are not starting, then re-check.",
+    // The fallback only: the server words the heading with the real count and whose key it is
+    // (the conflict's `heading`), so this one names no number.
+    label: "Broadcasts share a stream key",
+    remedy: "Delete the ones you are not starting, then re-check.",
   },
   MULTIPLE_UPCOMING: {
     label: "More than one broadcast is waiting",
@@ -472,7 +474,7 @@ export function canCreateBroadcasts(eligibility: LiveEligibility): boolean {
  * it. Folding it into "prepared" would light a green key over exactly the fault the operator has
  * until the show starts to fix.
  */
-export type PreparedState = "prepared" | "otherKey" | "unbound" | "none";
+export type PreparedState = "prepared" | "nextAfter" | "otherKey" | "notEncoderKey" | "airsFirst" | "unbound" | "none";
 
 export interface PreparedTerm {
   /** Display name for the state ("Prepared and bound"). */
@@ -499,6 +501,37 @@ export const PREPARED_GLOSSARY: Record<PreparedState, PreparedTerm> = {
     meaning: "The next broadcast this app prepared has its title and link, but it is bound to a different stream key from the one it was prepared for, so the encoder meant for it may not reach it.",
     keyColor: "Yellow",
     remedy: "Check its key with Edit on the Broadcasts page and set the one the encoder uses.",
+  },
+  // Bound to the key it was made for, but that is not the default stream key: starting the
+  // encoder on its key does not air it (tester report 4, item 3). Fine for a second encoder on
+  // purpose, which is why the remedy offers that before the fix.
+  notEncoderKey: {
+    label: "Prepared, not on the encoder's key",
+    meaning:
+      "The next broadcast this app prepared is bound to another key than the encoder's (the default stream key in Settings), so starting the encoder on its key does not air it.",
+    keyColor: "Yellow",
+    remedy:
+      "If a second encoder streams to its key, nothing to do. If not, set the encoder's key with Edit on the Broadcasts page.",
+  },
+  // As notEncoderKey, and the air readout names the broadcast that does air: the words carry its
+  // title (summarizePrepared fills it in), so this generic sentence is what the guide shows.
+  airsFirst: {
+    label: "Prepared, another airs first",
+    meaning:
+      "Another broadcast airs first when the encoder starts: it is on the encoder's key, and the next broadcast this app prepared is on another key than the encoder's.",
+    keyColor: "Yellow",
+    remedy:
+      "Check which one should air. Set the prepared one to the encoder's key with Edit on the Broadcasts page, or delete the other on the Broadcasts page if it is not the show.",
+  },
+  // On the encoder's key, with an earlier broadcast on that key named by the air readout. YouTube
+  // airs the soonest on a shared key (sharedKeyPolicy "soonest"), so a prayer at 10 behind a
+  // lecture at 9 is the owner's normal evening, not a fault: green.
+  nextAfter: {
+    label: "Prepared, next after another",
+    meaning:
+      "Another broadcast on the encoder's key airs first when the encoder starts. The next broadcast this app prepared airs after it, at a later start.",
+    keyColor: "Green",
+    remedy: "Nothing to do if that order is right. Start the encoder for each show when it is time.",
   },
   unbound: {
     label: "Prepared, not bound",
