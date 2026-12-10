@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import type { AppContext } from "./context.js";
 import {
@@ -43,13 +43,30 @@ const body = z.object({
  */
 const patchBody = z.strictObject(fields).partial();
 
-/** App-level default settings (PRD §3.1, §8.2). */
+/**
+ * App-level default settings (PRD §3.1, §8.2): the default category and stream key, the privacy
+ * for new broadcasts, the same-slot window and the shared-key policy.
+ *
+ * Two halves, mounted apart in app.ts the way the Companion address is (owner's decision,
+ * 2026-12-10):
+ *
+ * - **Reading** is open to any session ({@link settingsReadHandler}). The dashboard falls back to
+ *   these values on every page, and a user account runs the show with them.
+ * - **Changing** is admin only ({@link settingsRouter}, listed in `ADMIN_ONLY`). The tie window and
+ *   the shared-key policy change what every press does for every operator, and the default key is
+ *   where the show goes when nothing else says.
+ */
+
+/** `GET /api/dashboard/settings` — any session. */
+export function settingsReadHandler(ctx: AppContext): RequestHandler {
+  return (_req, res) => {
+    res.json(ctx.store.get().defaults);
+  };
+}
+
+/** `PUT` and `PATCH /api/dashboard/settings` — admin only, by the mount. */
 export function settingsRouter(ctx: AppContext): Router {
   const router = Router();
-
-  router.get("/", (_req, res) => {
-    res.json(ctx.store.get().defaults);
-  });
 
   /**
    * Replaces the default category and stream key, as it always did: one left out is cleared. Kept

@@ -165,7 +165,8 @@ never see admin controls, not even for an instant while the dashboard is still a
 |---|---|---|---|
 | Sign in | not asked | yes | yes |
 | Run the show: presets, on-air actions, target, prepare, edit, delete broadcasts, signal check, audience view | yes | yes | yes |
-| App defaults, state webhook, phone push | yes | yes | yes |
+| See app defaults, state webhook, phone push | yes | yes | yes |
+| Change app defaults, state webhook, phone push (the Public base URL included) | yes | yes | no. Sees the values read-only with "Only an admin can change this." The server refuses the save (403 `FORBIDDEN`), and refuses a device key too. |
 | See connection status | yes | yes | yes |
 | Connect, reconnect, disconnect YouTube, paste credentials | yes | yes | no. Told "Only an admin can change the YouTube connection." |
 | First-time setup | yes | yes | no. Sees "setup pending" instead. |
@@ -1493,7 +1494,13 @@ Shown only when the server answers the readout, so an older server shows nothing
 - Empty: "No account or role changes recorded yet." or "Nothing recorded yet."
 - Read-only. There is no way to clear it.
 
-#### 4.16.6 App defaults (everyone)
+#### 4.16.6 App defaults (everyone sees; admin, or anyone on an install without accounts, changes)
+
+Owner's decision, 2026-12-10. A user sees every value with the fields disabled, no stream-key
+picker and no save note, and the line "Only an admin can change this." The stream key's hint reads
+"Ask an admin to set this to the key OBS uses." The server refuses a user's
+or a device key's `PUT`/`PATCH /api/dashboard/settings` with 403 `FORBIDDEN` ("Only an admin can
+change the app's settings."); `GET` stays open to any session and to device keys.
 
 - Intro: "Used when a preset, an ad-hoc update or a new broadcast leaves these blank, and to pick
   the broadcast a press lands on."
@@ -1552,7 +1559,11 @@ Shown only when the server answers the readout, so an older server shows nothing
   first."
 - **[PR #70]** If defaults cannot be read at load, they read as "none" rather than failing.
 
-#### 4.16.7 State webhook (everyone)
+#### 4.16.7 State webhook (everyone sees; admin, or anyone on an install without accounts, changes)
+
+A user sees it read-only, as 4.16.6. `PUT /api/dashboard/webhook` is admin only; `GET` stays open,
+but answers anyone other than an admin with the origin only (`https://host/•••`), since a webhook's
+path often carries its token. The field then says "Only an admin sees the full address."
 
 - Intro: "Optional. When set, every meaningful state change (live/idle, privacy, health, busy) is
   POSTed here as { "event": "state", "state": {…} } — so Companion reacts instantly instead of
@@ -1563,7 +1574,12 @@ Shown only when the server answers the readout, so an older server shows nothing
 - Messages: "Webhook saved" / "Webhook cleared".
 - Note: "Saves when you leave the field. Clear it to disable."
 
-#### 4.16.8 Phone push (ntfy) (everyone)
+#### 4.16.8 Phone push (ntfy) (everyone sees; admin, or anyone on an install without accounts, changes)
+
+A user sees it read-only, as 4.16.6. `PUT`/`PATCH /api/dashboard/notify`, which also carries the
+Public base URL, is admin only; `GET` stays open, but answers anyone other than an admin with the
+topic masked to its first two characters (`ma•••`), since anyone with the topic receives every fill
+link. The Topic field then says "Hidden. Only an admin sees the topic."
 
 - Intro: "Optional. A Companion “Request fill” key pops the fill dialog in any open dashboard. With
   a topic set here it also sends an ntfy notification — tap it on your phone to open the fill page,
@@ -2098,9 +2114,11 @@ from a person. Companion cannot show a prompt (issues 002, 003).
      Companion-facing address keeps a host name; the phone's never does, see 6.1);
   3. otherwise (loopback such as the desktop window, a container-only name, or for the phone any
      name) the machine's LAN IPv4 (`lanIPv4`), keeping the port.
-- **When none is reachable** (loopback only, and no LAN address detected), say so plainly: "This
-  app has no address other machines can reach. Set a Public base URL under Phone push." Do not show
-  a `localhost` link as if it would work elsewhere.
+- **When none is reachable** (loopback only, and no LAN address detected), say so plainly
+  **(exact)**: "Other machines can't reach this app. Set a Public base URL under Phone push." A
+  session that cannot change Phone push (a user, on an install with accounts) is told instead
+  **(exact)**: "Other machines can't reach this app. Ask an admin to set a Public base URL under
+  Phone push." Do not show a `localhost` link as if it would work elsewhere.
 - **Plain HTTP.** On a LAN install the address is `http://`. The dashboard must not rewrite it to
   `https://`.
 
@@ -2752,7 +2770,8 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 264. Cross-site protection: state, evidence, off asks first, on is one press. [PR #71]
 265. Audit log: admin only, "Account changes" default, widen to "Everything", empty text,
    read-only. [T]
-266. App defaults for both roles. [T]
+266. App defaults, state webhook and phone push: both roles see them; only an admin (or anyone
+   without accounts) changes them, and a user sees them read-only. [T]
 267. Default category saves on change.
 267a. Privacy for new broadcasts, the same-slot window and the shared-key policy each save when
    left, and a store from before them loads with Public, 30 minutes and Use the soonest. [T]

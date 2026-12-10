@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CrossSiteReadout, DefaultSettings } from "@app/shared";
 import { ApiError } from "../../api.js";
-import { NO_COMPANION_ADDRESS, NO_REACHABLE_ADDRESS } from "../../lib/settings.js";
+import { NO_COMPANION_ADDRESS, NO_REACHABLE_ADDRESS, noReachableAddress } from "../../lib/settings.js";
 import { SettingsPage } from "../../pages/SettingsPage.js";
 import { AtSettings, settingsDashboard, stubSettingsApi } from "./settings-fixture.js";
 
@@ -102,6 +102,99 @@ describe("what each session sees", () => {
     expect(api.companionAddress).not.toHaveBeenCalled();
     expect(screen.queryByText(/people|audit|cross-site/i)).toBeNull();
     expect(screen.getByText(/An admin creates them\./)).toBeTruthy();
+  });
+});
+
+/**
+ * The app's settings are an admin's to change (owner's decision, 2026-12-10), and the server
+ * refuses anyone else's save. A user still sees the values — they run the show on them — read-only,
+ * with one line that says why.
+ */
+describe("the app's settings, read-only for a user", () => {
+  const SECTIONS = ["App defaults", "State webhook", "Phone push (ntfy)"];
+  const saved: DefaultSettings = {
+    defaultCategory: null,
+    defaultStreamBoundId: "s1",
+    defaultPrivacy: "unlisted",
+    tieWindowMinutes: 45,
+    sharedKeyPolicy: "refuse",
+  };
+  const streams = [{ id: "s1", title: "Main", keyHint: "…mnop" }];
+  const region = (name: string) => screen.getByRole("region", { name });
+  const fields = (name: string) =>
+    [...region(name).querySelectorAll("input, select")] as Array<HTMLInputElement | HTMLSelectElement>;
+
+  beforeEach(() => {
+    api.settings.mockResolvedValue(saved);
+    api.webhook.mockResolvedValue({ url: "https://hooks.example.test/state" });
+    api.notify.mockResolvedValue({ ntfyServer: "https://ntfy.sh", ntfyTopic: "masjid-fill", publicBaseUrl: "" });
+  });
+
+  it("shows a user the saved values, every field disabled, and says only an admin can change them", async () => {
+    page("user", "/settings", { streams, settings: saved });
+    await waitFor(() => expect((screen.getByLabelText("Webhook URL") as HTMLInputElement).value).toBe("https://hooks.example.test/state"));
+    await waitFor(() => expect((screen.getByLabelText("Topic") as HTMLInputElement).value).toBe("masjid-fill"));
+    for (const name of SECTIONS) {
+      expect(within(region(name)).getByText("Only an admin can change this."), name).toBeTruthy();
+      expect(fields(name).length, name).toBeGreaterThan(0);
+      for (const f of fields(name)) expect(f.disabled, `${name}: ${f.id}`).toBe(true);
+    }
+    expect((screen.getByLabelText("Default stream key") as HTMLInputElement).value).toBe("s1");
+    expect((screen.getByLabelText("Same-slot window") as HTMLSelectElement).value).toBe("45");
+    expect((screen.getByLabelText("Privacy for new broadcasts") as HTMLSelectElement).value).toBe("unlisted");
+    // Nothing offers a change: no key picker, and no "saves when you leave" promise.
+    expect(screen.queryByLabelText("Choose from this channel's stream keys")).toBeNull();
+    expect(screen.queryByText(/save when you leave them/)).toBeNull();
+    expect(screen.queryByText("Each field saves when you leave it.")).toBeNull();
+    // The binding's hint tells them who can change it, not to change it.
+    expect(screen.getByText("Ask an admin to set this to the key OBS uses.")).toBeTruthy();
+    expect(screen.queryByText("Set this to the key OBS uses.")).toBeNull();
+  });
+
+  it("sends nothing when a user's browser changes a field anyway", async () => {
+    page("user", "/settings", { streams, settings: saved });
+    await waitFor(() => expect((screen.getByLabelText("Topic") as HTMLInputElement).value).toBe("masjid-fill"));
+    // A disabled control takes no input from a person, but script, an extension or a stale
+    // render can still fire the events. Each one is a change followed by leaving the field, which
+    // is what saves on these cards.
+    const window = screen.getByLabelText("Same-slot window") as HTMLSelectElement;
+    fireEvent.change(window, { target: { value: "60" } });
+    fireEvent.blur(window);
+    const category = screen.getByLabelText("Default category") as HTMLSelectElement;
+    fireEvent.change(category, { target: { value: "" } });
+    fireEvent.blur(category);
+    const key = screen.getByLabelText("Default stream key") as HTMLInputElement;
+    fireEvent.change(key, { target: { value: "s-other" } });
+    fireEvent.keyDown(key, { key: "Enter" });
+    for (const label of ["Webhook URL", "Topic", "Public base URL"]) {
+      const field = screen.getByLabelText(label) as HTMLInputElement;
+      fireEvent.change(field, { target: { value: "https://changed.example" } });
+      fireEvent.keyDown(field, { key: "Enter" });
+    }
+    await act(async () => {});
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(api.patchSettings).not.toHaveBeenCalled();
+    expect(api.saveSettings).not.toHaveBeenCalled();
+    expect(api.patchNotify).not.toHaveBeenCalled();
+    expect(api.saveNotify).not.toHaveBeenCalled();
+    expect(api.saveWebhook).not.toHaveBeenCalled();
+  });
+
+  it("shows a user the masked topic the server sends, and says it is hidden", async () => {
+    api.notify.mockResolvedValue({ ntfyServer: "https://ntfy.sh", ntfyTopic: "ma•••", publicBaseUrl: "" });
+    page("user");
+    await waitFor(() => expect((screen.getByLabelText("Topic") as HTMLInputElement).value).toBe("ma•••"));
+    expect(within(region("Phone push (ntfy)")).getByText("Hidden. Only an admin sees the topic.")).toBeTruthy();
+  });
+
+  it.each(["admin", "no-accounts"] as const)("leaves them editable for %s, with no such line", async (kind) => {
+    page(kind, "/settings", { streams, settings: saved });
+    await screen.findByRole("heading", { name: "App defaults" });
+    expect(screen.queryByText("Only an admin can change this.")).toBeNull();
+    for (const name of SECTIONS) {
+      for (const f of fields(name)) expect(f.disabled, `${name}: ${f.id}`).toBe(false);
+    }
+    expect(screen.getByLabelText("Choose from this channel's stream keys")).toBeTruthy();
   });
 });
 
@@ -445,6 +538,14 @@ describe("Companion setup", () => {
     page("no-accounts", "/settings", { baseUrl: { url: null, source: null, companion: { url: null, source: null } } });
     const card = await screen.findByRole("region", { name: "Companion setup" });
     expect(await within(card).findByText(NO_REACHABLE_ADDRESS)).toBeTruthy();
+  });
+
+  it("tells a user to ask an admin for the Public base URL", async () => {
+    api.baseUrl.mockResolvedValue({ url: null, source: null, companion: { url: null, source: null } });
+    page("user", "/settings", { baseUrl: { url: null, source: null, companion: { url: null, source: null } } });
+    const card = await screen.findByRole("region", { name: "Companion setup" });
+    expect(await within(card).findByText(noReachableAddress(false), { exact: false })).toBeTruthy();
+    expect(within(card).queryByText(NO_REACHABLE_ADDRESS, { exact: false })).toBeNull();
   });
 
   it("gives Companion its own address, and the Public base URL to phones only", async () => {

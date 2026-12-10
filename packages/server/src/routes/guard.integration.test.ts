@@ -16,6 +16,7 @@ import WebSocket from "ws";
 import {
   ADMIN_ONLY,
   GUARD_EXEMPTIONS,
+  SETTINGS_REFUSAL,
   mountApiRoutes,
   mountAuditTrail,
   mountBootRoutes,
@@ -716,6 +717,195 @@ describe("a deployment with no accounts", () => {
 });
 
 /**
+ * Who may change the app-wide settings (owner's decision, 2026-12-10). Reading them stays open —
+ * the dashboard and Companion run the show on them — but changing the defaults, phone push and
+ * the Public base URL, or the state webhook, is an admin's. The role audit above already proves
+ * each mount refuses a user's GET on an unknown path; this block asks the real questions: does a
+ * write land or not, and what does the caller get told.
+ */
+describe("who may change the app's settings", () => {
+  /** One write per route, each a change from what a fresh store holds. */
+  const WRITES: ReadonlyArray<{ method: "PUT" | "PATCH"; route: string; body: unknown }> = [
+    { method: "PATCH", route: "/api/dashboard/settings", body: { tieWindowMinutes: 60 } },
+    { method: "PATCH", route: "/api/dashboard/settings", body: { sharedKeyPolicy: "refuse" } },
+    { method: "PATCH", route: "/api/dashboard/settings", body: { defaultPrivacy: "private" } },
+    {
+      method: "PUT",
+      route: "/api/dashboard/settings",
+      body: { defaultCategory: "27", defaultStreamBoundId: "stream-planted" },
+    },
+    { method: "PATCH", route: "/api/dashboard/notify", body: { publicBaseUrl: "https://elsewhere.example" } },
+    {
+      method: "PUT",
+      route: "/api/dashboard/notify",
+      body: { ntfyServer: "", ntfyTopic: "planted-topic", publicBaseUrl: "" },
+    },
+    { method: "PUT", route: "/api/dashboard/webhook", body: { url: "https://hooks.example.test/state" } },
+  ];
+
+  /** The three records these routes write, as the store holds them now. */
+  const saved = () => {
+    const s = h.store.get();
+    return JSON.stringify({ defaults: s.defaults, notify: s.notify, webhook: s.webhook });
+  };
+
+  async function write(
+    w: (typeof WRITES)[number],
+    headers: Record<string, string> = {},
+  ): Promise<{ status: number; body: any }> {
+    const res = await fetch(`${h.url}${w.route}`, {
+      method: w.method,
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(w.body),
+    });
+    return { status: res.status, body: await res.json() };
+  }
+
+  async function mint(): Promise<string> {
+    const admin = h.store.get().accounts.find((a) => a.role === "admin")!;
+    return (await h.auth.devices.create({ name: "companion machine", createdBy: admin.id })).token;
+  }
+
+  describe("with accounts", () => {
+    beforeEach(async () => {
+      h = await boot(ADMIN);
+    });
+
+    it("lets an admin write each of them", async () => {
+      const cookie = await signIn(h);
+      for (const w of WRITES) {
+        expect((await write(w, { cookie })).status, `${w.method} ${w.route}`).toBe(200);
+      }
+      const s = h.store.get();
+      expect(s.defaults).toMatchObject({
+        tieWindowMinutes: 60,
+        sharedKeyPolicy: "refuse",
+        defaultPrivacy: "private",
+        defaultCategory: "27",
+        defaultStreamBoundId: "stream-planted",
+      });
+      expect(s.notify.ntfyTopic).toBe("planted-topic");
+      expect(s.webhook.url).toBe("https://hooks.example.test/state");
+    });
+
+    it("refuses a user with FORBIDDEN and says what was refused, and nothing is written", async () => {
+      const cookie = await signIn(h, USER);
+      const before = saved();
+      for (const w of WRITES) {
+        const res = await write(w, { cookie });
+        expect(res.status, `${w.method} ${w.route}`).toBe(403);
+        expect(res.body.error, `${w.method} ${w.route}`).toEqual({
+          code: "FORBIDDEN",
+          message: SETTINGS_REFUSAL,
+        });
+      }
+      expect(saved()).toBe(before);
+    });
+
+    it("refuses a device token, however the module is configured, and nothing is written", async () => {
+      const authorization = `Bearer ${await mint()}`;
+      const before = saved();
+      for (const w of WRITES) {
+        const res = await write(w, { authorization });
+        expect(res.status, `${w.method} ${w.route}`).toBe(403);
+        expect(res.body.error.code, `${w.method} ${w.route}`).toBe("FORBIDDEN");
+      }
+      expect(saved()).toBe(before);
+    });
+
+    it("refuses a caller with no credential with a 401, not a 403", async () => {
+      for (const w of WRITES) expect((await write(w)).status, `${w.method} ${w.route}`).toBe(401);
+    });
+
+    it("still lets a user and a device token read them", async () => {
+      const cookie = await signIn(h, USER);
+      const authorization = `Bearer ${await mint()}`;
+      for (const route of ["/api/dashboard/settings", "/api/dashboard/notify", "/api/dashboard/webhook"]) {
+        for (const headers of [{ cookie }, { authorization }] as Array<Record<string, string>>) {
+          const res = await fetch(`${h.url}${route}`, { headers });
+          expect(res.status, route).toBe(200);
+          await res.json();
+        }
+      }
+      const res = await fetch(`${h.url}/api/dashboard/settings`, { headers: { cookie } });
+      expect(await res.json()).toEqual(h.store.get().defaults);
+    });
+  });
+
+  /**
+   * The ntfy topic and the webhook URL work as secrets: anyone with the topic receives every fill
+   * link, and a webhook's path often carries a token. Only someone who may change them sees them.
+   */
+  describe("the topic and the webhook, masked for anyone who cannot change them", () => {
+    const TOPIC = "masjid-fill-8k2j";
+    const HOOK = "https://hooks.example.test/services/T00/secret-token";
+
+    beforeEach(async () => {
+      h = await boot(ADMIN);
+      await h.store.update((s) => {
+        s.notify = { ntfyServer: "https://ntfy.sh", ntfyTopic: TOPIC, publicBaseUrl: "https://studio.example" };
+        s.webhook = { url: HOOK };
+      });
+    });
+
+    const read = async (headers: Record<string, string>) => {
+      const notify = (await (await fetch(`${h.url}/api/dashboard/notify`, { headers })).json()) as Record<string, unknown>;
+      const webhook = (await (await fetch(`${h.url}/api/dashboard/webhook`, { headers })).json()) as Record<string, unknown>;
+      return { notify, webhook };
+    };
+
+    it("shows an admin the full values", async () => {
+      const { notify, webhook } = await read({ cookie: await signIn(h) });
+      expect(notify).toEqual({ ntfyServer: "https://ntfy.sh", ntfyTopic: TOPIC, publicBaseUrl: "https://studio.example" });
+      expect(webhook).toEqual({ url: HOOK });
+    });
+
+    it("masks them for a user, and leaves the rest of the record as it is", async () => {
+      const { notify, webhook } = await read({ cookie: await signIn(h, USER) });
+      expect(notify).toEqual({ ntfyServer: "https://ntfy.sh", ntfyTopic: "ma•••", publicBaseUrl: "https://studio.example" });
+      expect(webhook).toEqual({ url: "https://hooks.example.test/•••" });
+    });
+
+    it("masks them for a device token", async () => {
+      const { notify, webhook } = await read({ authorization: `Bearer ${await mint()}` });
+      expect(notify.ntfyTopic).toBe("ma•••");
+      expect(webhook.url).toBe("https://hooks.example.test/•••");
+    });
+
+    it("never writes the mask back: the store keeps the real values", async () => {
+      await read({ cookie: await signIn(h, USER) });
+      expect(h.store.get().notify.ntfyTopic).toBe(TOPIC);
+      expect(h.store.get().webhook.url).toBe(HOOK);
+    });
+  });
+
+  describe("with no accounts — the desktop and LAN install", () => {
+    beforeEach(async () => {
+      h = await boot(null);
+    });
+
+    it("shows the operator the full topic and webhook: with no accounts they are the admin", async () => {
+      await h.store.update((s) => {
+        s.notify = { ...s.notify, ntfyTopic: "masjid-fill-8k2j" };
+        s.webhook = { url: "https://hooks.example.test/secret" };
+      });
+      const notify = (await (await fetch(`${h.url}/api/dashboard/notify`)).json()) as { ntfyTopic: string };
+      const webhook = (await (await fetch(`${h.url}/api/dashboard/webhook`)).json()) as { url: string };
+      expect(notify.ntfyTopic).toBe("masjid-fill-8k2j");
+      expect(webhook.url).toBe("https://hooks.example.test/secret");
+    });
+
+    it("lets the operator change them as before: with no accounts there is no one else to be admin", async () => {
+      for (const w of WRITES) {
+        expect((await write(w)).status, `${w.method} ${w.route}`).toBe(200);
+      }
+      expect(h.store.get().defaults.tieWindowMinutes).toBe(60);
+      expect(h.store.get().webhook.url).toBe("https://hooks.example.test/state");
+    });
+  });
+});
+
+/**
  * The cross-site guard (auth/crossSite.ts), against the real route table. Every test above this
  * one already ran with the guard mounted and on — that is the proof it leaves the callers this
  * server is built for alone. These pin what it refuses, on the install it exists for: one with
@@ -1079,10 +1269,11 @@ describe("cross-site protection", () => {
     });
   });
 
-  // The notify settings are open to every signed-in account and every device token. If the
-  // guard trusted the "public base URL" stored there, any of them could name an attacker's site
-  // as this server's own — the admin-only off switch, by another door.
-  it("does not let a setting any account can write widen what it trusts", async () => {
+  // The notify settings are an admin's to change now, but they were open to every account and
+  // device token when this was written, and an admin is not the right person to widen this guard
+  // either. If it trusted the "public base URL" stored there, saving one setting would name an
+  // attacker's site as this server's own — the admin-only off switch, by another door.
+  it("does not let the saved Public base URL widen what it trusts", async () => {
     const put = json({ ntfyServer: "", ntfyTopic: "", publicBaseUrl: "https://evil.example" });
     expect((await send("PUT", "/api/dashboard/notify", put.headers, put.body)).status).toBe(200);
     expect((await send("POST", "/api/action/undo", { origin: "https://evil.example" })).status).toBe(403);

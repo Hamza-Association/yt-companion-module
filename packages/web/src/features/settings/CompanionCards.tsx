@@ -11,7 +11,7 @@ import { messageOf, flash } from "../../lib/flash.js";
 import { buildFillUrl } from "../../lib/fillRoute.js";
 import {
   NO_COMPANION_ADDRESS,
-  NO_REACHABLE_ADDRESS,
+  noReachableAddress,
   baseUrlSourceLine,
   companionAddressCommit,
   presetApiBody,
@@ -141,11 +141,12 @@ function AddressValue({ url, source, what }: { url: string; source: BaseUrlSourc
 }
 
 function NoPhoneAddress() {
+  const { admin } = useDashboard();
   return (
     <p className="flex gap-1.5 text-warning">
       <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
       <span>
-        {NO_REACHABLE_ADDRESS}{" "}
+        {noReachableAddress(admin)}{" "}
         <SectionLink to="phone-push">Go to Phone push</SectionLink>
       </span>
     </p>
@@ -162,6 +163,7 @@ function PresetLinks({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
 }
 
 function PresetLinkList({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
+  const { admin } = useDashboard();
   const [presets, setPresets] = useState<Preset[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -213,7 +215,7 @@ function PresetLinkList({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
                   handCopyMessage="Couldn't copy. Select the fill URL above and copy it by hand"
                 />
               ) : (
-                <p className="text-sm text-warning">{NO_REACHABLE_ADDRESS}</p>
+                <p className="text-sm text-warning">{noReachableAddress(admin)}</p>
               )}
             </div>
             <div className="grid gap-1">

@@ -266,9 +266,19 @@ function originOf(address: string | null | undefined): string | null {
 // What Companion is told (spec 7)
 // ---------------------------------------------------------------------------------------------
 
-/** Spec 7.1, exact. */
+/** Spec 7.1, exact: said to an admin, or anyone on an install without accounts. */
 export const NO_REACHABLE_ADDRESS =
   "Other machines can't reach this app. Set a Public base URL under Phone push.";
+
+/**
+ * Spec 7.1, exact, for this session. Only an admin changes Phone push (owner's decision,
+ * 2026-12-10), so anyone else is told who can rather than to do it.
+ */
+export function noReachableAddress(admin: boolean): string {
+  return admin
+    ? NO_REACHABLE_ADDRESS
+    : "Other machines can't reach this app. Ask an admin to set a Public base URL under Phone push.";
+}
 
 /**
  * Companion's address is never the Public base URL (that is a phone's way in), so with no network
@@ -317,15 +327,22 @@ export interface SettingsSection {
   label: string;
 }
 
-const SECTIONS: Array<SettingsSection & { who: "everyone" | "admin" | "admin-accounts" }> = [
+/**
+ * Who may use each section. `who` is who may change it: `admin` is an admin, or anyone on an
+ * install without accounts; `admin-accounts` needs accounts as well. `othersRead` keeps an admin
+ * section on the page for everyone else, read-only with {@link ADMIN_ONLY_CHANGE} — for the app's
+ * settings, which every operator runs the show on but only an admin changes (owner's decision,
+ * 2026-12-10). Without it an admin section is not shown at all.
+ */
+const SECTIONS: Array<SettingsSection & { who: "everyone" | "admin" | "admin-accounts"; othersRead?: true }> = [
   { id: "youtube-connection", title: "YouTube connection", label: "YouTube", who: "everyone" },
   { id: "people", title: "People", label: "People", who: "admin-accounts" },
   { id: "machines", title: "Machines and the key requirement", label: "Machines", who: "admin-accounts" },
   { id: "cross-site", title: "Cross-site protection", label: "Cross-site", who: "admin" },
   { id: "audit-log", title: "Audit log", label: "Audit log", who: "admin-accounts" },
-  { id: "app-defaults", title: "App defaults", label: "Defaults", who: "everyone" },
-  { id: "state-webhook", title: "State webhook", label: "Webhook", who: "everyone" },
-  { id: "phone-push", title: "Phone push (ntfy)", label: "Phone push", who: "everyone" },
+  { id: "app-defaults", title: "App defaults", label: "Defaults", who: "admin", othersRead: true },
+  { id: "state-webhook", title: "State webhook", label: "Webhook", who: "admin", othersRead: true },
+  { id: "phone-push", title: "Phone push (ntfy)", label: "Phone push", who: "admin", othersRead: true },
   { id: "companion-setup", title: "Companion setup", label: "Companion setup", who: "everyone" },
   { id: "companion-address", title: "Companion address", label: "Companion address", who: "admin" },
 ];
@@ -338,11 +355,14 @@ const SECTIONS: Array<SettingsSection & { who: "everyone" | "admin" | "admin-acc
 export function settingsSections(o: { admin: boolean; accounts: boolean; crossSite: boolean }): SettingsSection[] {
   return SECTIONS.filter((s) => {
     if (s.id === "cross-site" && !o.crossSite) return false;
-    if (s.who === "admin") return o.admin;
+    if (s.who === "admin") return o.admin || s.othersRead === true;
     if (s.who === "admin-accounts") return o.admin && o.accounts;
     return true;
   }).map(({ id, title, label }) => ({ id, title, label }));
 }
+
+/** Said on a section a non-admin sees but cannot change. The server refuses the save as well. */
+export const ADMIN_ONLY_CHANGE = "Only an admin can change this.";
 
 export function sectionTitle(id: SettingsSectionId): string {
   return SECTIONS.find((s) => s.id === id)!.title;
