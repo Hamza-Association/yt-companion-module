@@ -6,7 +6,7 @@ Status: **Done**; **Done, tested** (a component or unit test asserts it); **Chan
 
 Items the old app tested (`[T]`) are tested here too, most by porting the old component tests' assertions (files named `*.ported.test.tsx`). Three are not: 115 and 272 rest on Radix dialog behaviour that jsdom does not model, and 339 is two separately labelled buttons.
 
-Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of scope 1 (342 in all).
+Totals: Done, tested 261, Done 49, Changed 15, Server 16, Superseded 4, Out of scope 1 (346 in all).
 
 ## Decisions that change the spec
 
@@ -234,7 +234,7 @@ Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of s
 | 160a | Two or more of ours near their start on the key: the soonest with a warning (default) or a refusal, by Settings; under the soonest, refused when any is public and not asked for, when the first by start is more than 90 minutes overdue, or when the press names another; the target ranks one key by start too. [T] | Server | server (`goLive.ts` `judgeContest`, `airOrder.ts`); `goLive.test.ts`, `sharedKey.test.ts`; the choice is on Settings | Its effects show in the list, Made here and Activity. |
 | 160b | Refuses to reuse or wake a public broadcast for a press that did not ask for public, when it was prepared from another preset or the press set its own Privacy to private or unlisted. [T] | Server | server (`goLive.ts`); `goLive.test.ts`, `prepareAndGo.test.ts` | Its effects show in the list, Made here and Activity. |
 | 160c | Under the soonest, refuses when a broadcast this app did not make starts first on the key; a set-aside broadcast ranks behind its key's auto-start ones in the target, the readout and the public-press check. [T] | Server | server (`goLive.ts`, `airOrder.ts`, cache `autoStartOff`); `sharedKey.test.ts`, `stateCache.test.ts` | Its effects show in the list, the shared-key banner, Made here and Activity. |
-| 160d | A press that names one of ours by its start or preset never goes ahead on another: refused, naming both, when the named one is set aside (or far off) and another of ours on the key has auto-start on; woken when nothing else is on; a wake takes the one named by its start. [T] | Server | server (`goLive.ts`); `goLive.test.ts` | Its effects show in the list, Made here and Activity. |
+| 160d | A press that names one of ours (by its start among all of ours on the key, else by its preset among those within 3 hours of their start) never goes ahead on another: refused, naming each with its start, when the named one is set aside or a fresh record and others of ours on the key have auto-start on; woken when nothing else is on, by its start whatever its distance; each refusal's advice, followed, holds. [T] | Server | server (`goLive.ts`); `goLive.test.ts` | Its effects show in the list, Made here and Activity. |
 | 161 | Never starts OBS. Answers `go: {state, message, reused, broadcast, leftovers}` with ready, refused or failed, and logs each to Activity. [PR #76] | Server | server (PR #76); no dashboard control, by the spec | Its effects show in the list, Made here and Activity. |
 
 ## Made here
