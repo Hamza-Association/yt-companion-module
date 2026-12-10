@@ -16,7 +16,10 @@ middleware's Arabic-rendered PNGs via `png64`, so an Arabic title/slug shows cor
 
 The module keeps a persistent WebSocket to `/api/feedback/ws`. The server pushes a `state` frame
 on connect and on every change — **instant, no polling** — and the module auto-reconnects if the
-link drops. Actions are HTTP `POST`s to `/api/action/*`; after each one the server pushes a fresh
+link drops. The server also sends a frame at least every 25 s, so a socket that stays open with
+nothing on it for 60 s counts as down too (a frozen or left-behind app process): the module cuts it,
+shows the link down and reconnects. When the app shuts down or restarts it closes the socket
+itself, so the link shows down at once. Actions are HTTP `POST`s to `/api/action/*`; after each one the server pushes a fresh
 state, so there is nothing to poll.
 
 ## Quick setup
@@ -88,7 +91,7 @@ standing dashboard warning, and that window closes on evidence.
 
 `display_label` (slug → preset id → "Custom"; an Arabic slug draws as boxes as key text, so use
 the label picture for it), `live_title`, `active_preset_id`,
-`active_preset_title`, `is_live`, `no_target`, `privacy`, `health` (`ok`/`degraded`/`offline`/`auth_error`), `health_message`, `busy`,
+`active_preset_title`, `is_live`, `no_target`, `privacy`, `health` (`ok`/`degraded`/`offline`/`auth_error`, and `unknown` while the link is down), `health_message`, `busy`,
 `api_enabled`, `quota_used`, `quota_limit`, `quota_remaining`, `undo_label`, `undo_state` (`nothing`,
 `ready`, or `to public` and so on when undo would change the privacy; Undo works once, so it reads
 `nothing` again after an Undo lands), `last_error`, `dashboard_url`,
@@ -100,7 +103,8 @@ change only when the picture does. See **Arabic image as an element (Companion 5
 
 `link` is the state socket: `connected`, `connecting` or `disconnected`. Every other variable is a
 reading the server pushed — while `link` is not `connected`, they are all as old as the outage and
-a key press goes nowhere. See **Server unreachable** below.
+a key press goes nowhere. `health` is the exception: it reads `unknown` until the link is back,
+rather than the last `ok`. See **Server unreachable** below.
 
 `ingestion_state` / `ingestion_label` / `ingestion_key` / `ingestion_checked_at` describe what
 YouTube is seeing on the ingestion key OBS pushes to. They fill themselves in while a broadcast is

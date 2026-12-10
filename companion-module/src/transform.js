@@ -32,10 +32,13 @@ function undoState(s) {
  * Maps the middleware's nested `DashboardState` (as carried by the WebSocket `state` frame) onto
  * Companion variable values. Tolerates a missing/partial state (e.g. an early frame before the
  * server's first push). `presets` is used to resolve `active_preset_title` from `activePresetId`.
+ * `link`, when given, is the state socket: while it is down the health reading is the frame's no
+ * longer, but `LINK_DOWN_HEALTH` (the frame is as old as the outage).
  * @param {Record<string, any>} state
  * @param {Array<{ id: string, title?: string }>} [presets]
+ * @param {unknown} [link]
  */
-export function mapVariables(state, presets = []) {
+export function mapVariables(state, presets = [], link = undefined) {
   const s = state ?? {};
   const status = s.status ?? {};
   const quota = s.quota ?? {};
@@ -49,8 +52,9 @@ export function mapVariables(state, presets = []) {
     is_live: Boolean(status.isLive),
     no_target: Boolean(status.noTarget),
     privacy: status.privacyStatus ?? '',
-    health: s.health ?? '',
-    health_message: s.healthMessage ?? '',
+    ...(link !== undefined && isLinkDown(link)
+      ? LINK_DOWN_HEALTH
+      : { health: s.health ?? '', health_message: s.healthMessage ?? '' }),
     busy: Boolean(s.busy),
     api_enabled: s.apiEnabled !== false,
     quota_used: num(quota.used),
@@ -708,16 +712,59 @@ export function apiHeaders(token) {
 }
 
 /**
+ * How long the state socket's opening handshake may take. A server that accepts the connection
+ * and never answers the upgrade (a frozen process, a stalled proxy) would otherwise hold the
+ * module on "connecting" for good, with no retry.
+ */
+export const WS_HANDSHAKE_TIMEOUT_MS = 10_000;
+
+/**
  * The `ws` client options for the state socket. A WebSocket handshake is an HTTP upgrade, so the
  * same bearer header rides along on it — the server checks both surfaces through one seam, and a
  * token sent on only one of them guards nothing.
  * @param {unknown} token
- * @returns {{ headers?: Record<string, string> }}
+ * @returns {{ handshakeTimeout: number, headers?: Record<string, string> }}
  */
 export function wsHandshakeOptions(token) {
   const headers = bearerHeaders(token);
-  return Object.keys(headers).length > 0 ? { headers } : {};
+  return Object.keys(headers).length > 0
+    ? { handshakeTimeout: WS_HANDSHAKE_TIMEOUT_MS, headers }
+    : { handshakeTimeout: WS_HANDSHAKE_TIMEOUT_MS };
 }
+
+/**
+ * How long the state socket may stay silent before the link counts as down. The server sends a
+ * state frame at least every 25 s (a forced resend with its ping), so this is two missed frames
+ * and then some. An open socket with nothing on it is a server that stopped: frozen, or an old
+ * process left behind after a restart, still holding the socket (tester report 4).
+ */
+export const WATCHDOG_TIMEOUT_MS = 60_000;
+
+/** How often the module checks the time since the last frame. */
+export const WATCHDOG_CHECK_MS = 5_000;
+
+/**
+ * Whether the state socket has been silent too long: nothing heard since `lastFrameAt` (epoch ms)
+ * for `timeoutMs`. False when no frame time is known — there is no silence to measure yet.
+ * @param {number | undefined} lastFrameAt
+ * @param {number} nowMs
+ * @param {number} [timeoutMs]
+ * @returns {boolean}
+ */
+export function frameOverdue(lastFrameAt, nowMs, timeoutMs = WATCHDOG_TIMEOUT_MS) {
+  if (typeof lastFrameAt !== 'number') return false;
+  return nowMs - lastFrameAt >= timeoutMs;
+}
+
+/**
+ * What `health` and `health_message` read while the state socket is down. Not the last frame's
+ * reading: that one is as old as the outage, and a key bound to health must not stay green over a
+ * server nobody can hear. Not `offline` either, which is the server saying it cannot reach YouTube.
+ */
+export const LINK_DOWN_HEALTH = Object.freeze({
+  health: 'unknown',
+  health_message: 'No link to the app, so its health is not known.',
+});
 
 /**
  * The operator-facing explanation for a refused HTTP status, or `undefined` when the status is not

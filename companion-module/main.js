@@ -13,6 +13,7 @@ import {
 	changedImageVariables,
 	COMPANION_COLORS,
 	formatLastError,
+	frameOverdue,
 	GO_WORKING,
 	GO_IDLE,
 	goAfterReconnect,
@@ -34,6 +35,7 @@ import {
 	prepareAnswer,
 	prepareBody,
 	LIST_FEEDBACK_IDS,
+	LINK_DOWN_HEALTH,
 	PRESET_TEXT_SIZE,
 	presetButtons,
 	presetLabelStyle,
@@ -42,6 +44,8 @@ import {
 	streamChoices,
 	wsHandshakeOptions,
 	wsUrl,
+	WATCHDOG_CHECK_MS,
+	WATCHDOG_TIMEOUT_MS,
 	answerRejection,
 	lastErrorAfter,
 	NO_PRESET_CHOSEN,
@@ -145,6 +149,10 @@ class YtMiddlewareInstance extends InstanceBase {
 	ws = undefined
 	/** @type {import('./src/transform.js').LinkState} state-socket link, as the keys see it */
 	link = 'disconnected'
+	/** @type {number | undefined} when the open socket last carried anything (epoch ms) */
+	lastFrameAt = undefined
+	/** @type {ReturnType<typeof setInterval> | undefined} the no-frame watchdog (see `watchLink`) */
+	watchdogTimer = undefined
 	/** @type {string | undefined} set while the server is refusing this module's credential */
 	authError = undefined
 	/** @type {string} the last prepare-and-go answer (PRD-18): ''/working/ready/refused/failed */
@@ -191,7 +199,12 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.definePresets()
 		// last_error starts blank. A failed action sets it and the next action that lands clears it (or
 		// puts its warning there); state frames never touch it (issue 029).
-		this.setVariableValues({ dashboard_url: this.config.url, last_error: '', ...linkVariables(this.link) })
+		this.setVariableValues({
+			dashboard_url: this.config.url,
+			last_error: '',
+			...linkVariables(this.link),
+			...LINK_DOWN_HEALTH,
+		})
 		await this.refreshLists()
 		this.connectWs()
 	}
@@ -204,6 +217,15 @@ class YtMiddlewareInstance extends InstanceBase {
 			this.reconnectTimer = undefined
 		}
 		this.closeWs()
+	}
+
+	/**
+	 * The health the keys show: the last frame's, but none while the link is down — that reading is
+	 * as old as the outage (tester report 4). The health feedbacks read this, `health` the same.
+	 * @returns {string | undefined}
+	 */
+	healthReading() {
+		return isLinkDown(this.link) ? undefined : this.latest?.health
 	}
 
 	/** @param {ModuleConfig} config */
@@ -533,7 +555,7 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.checkFeedbacks(...LIST_FEEDBACK_IDS)
 		// The variables that read the preset list (active_preset_title) were last set from the old
 		// one: a rename would otherwise show only on the next state frame.
-		this.setVariableValues(mapVariables(this.latest, this.presets))
+		this.setVariableValues(mapVariables(this.latest, this.presets, this.link))
 		if (this.authError) this.updateStatus(InstanceStatus.AuthenticationFailure, this.authError)
 	}
 
@@ -628,6 +650,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			if (this.authError) this.updateStatus(InstanceStatus.AuthenticationFailure, this.authError)
 			else this.updateStatus(InstanceStatus.Ok)
 			this.setLink('connected')
+			this.watchLink()
 			this.onLinkUp()
 			this.reconnectDelay = 1000
 			// Any inbound frame forces the server to resend current state — belt-and-suspenders resync.
@@ -638,7 +661,12 @@ class YtMiddlewareInstance extends InstanceBase {
 			}
 		})
 
+		// Anything the server sends is a sign of life: a frame, or the ping that rides with each one.
+		ws.on('ping', () => {
+			this.lastFrameAt = Date.now()
+		})
 		ws.on('message', (data) => {
+			this.lastFrameAt = Date.now()
 			let msg
 			try {
 				msg = JSON.parse(data.toString())
@@ -664,7 +692,7 @@ class YtMiddlewareInstance extends InstanceBase {
 		const images = changedImageFeedbacks(this.latest, next)
 		const imageVariables = changedImageVariables(this.latest, next)
 		this.latest = next
-		this.setVariableValues({ ...mapVariables(this.latest, this.presets), ...imageVariables })
+		this.setVariableValues({ ...mapVariables(this.latest, this.presets, this.link), ...imageVariables })
 		this.checkFeedbacks(...STATE_FEEDBACK_IDS, ...images)
 		if (presetsMoved) {
 			this.refreshLists().catch((err) => this.log('warn', `refreshing the preset list failed: ${errText(err)}`))
@@ -681,8 +709,40 @@ class YtMiddlewareInstance extends InstanceBase {
 		if (go) this.setGo({ ...go })
 	}
 
+	/**
+	 * Starts the no-frame watchdog for the socket that just opened. The server sends a frame at
+	 * least every 25 s, so a socket silent for `WATCHDOG_TIMEOUT_MS` is a server that stopped —
+	 * frozen, or an old process that kept the socket after a restart (tester report 4). Its close
+	 * never comes, so without this the link read "connected" over variables that never moved.
+	 */
+	watchLink() {
+		this.stopWatchdog()
+		this.lastFrameAt = Date.now()
+		this.watchdogTimer = setInterval(() => {
+			if (frameOverdue(this.lastFrameAt, Date.now())) this.dropSilentLink()
+		}, WATCHDOG_CHECK_MS)
+	}
+
+	stopWatchdog() {
+		if (this.watchdogTimer) {
+			clearInterval(this.watchdogTimer)
+			this.watchdogTimer = undefined
+		}
+		this.lastFrameAt = undefined
+	}
+
+	/** The socket went silent: cut it, show the link down, and reconnect. */
+	dropSilentLink() {
+		const message = `No word from the app for ${Math.round(WATCHDOG_TIMEOUT_MS / 1000)} s — reconnecting`
+		this.log('warn', message)
+		// Terminated, not closed: a close waits for an answer a stopped server never sends.
+		this.closeWs({ terminate: true })
+		this.onWsDown(message)
+	}
+
 	/** @param {string} message */
 	onWsDown(message) {
+		this.stopWatchdog()
 		if (this.destroyed) return
 		this.updateStatus(InstanceStatus.ConnectionFailure, message)
 		this.setLink('disconnected')
@@ -700,8 +760,11 @@ class YtMiddlewareInstance extends InstanceBase {
 	setLink(next) {
 		if (this.link === next) return
 		this.link = next
-		this.setVariableValues(linkVariables(next))
-		this.checkFeedbacks('link_down')
+		// Health goes with the link: while it is down the last frame's reading is as old as the
+		// outage, so it reads unknown (see mapVariables), and the frame's again once the link is up.
+		const { health, health_message } = mapVariables(this.latest, this.presets, next)
+		this.setVariableValues({ ...linkVariables(next), health, health_message })
+		this.checkFeedbacks('link_down', 'health_state', 'health_color')
 	}
 
 	scheduleReconnect() {
@@ -714,12 +777,19 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.reconnectDelay = Math.min(10000, this.reconnectDelay * 2)
 	}
 
-	closeWs() {
+	/** @param {{ terminate?: boolean }} [opts] terminate: drop the socket at once, without a close handshake */
+	closeWs({ terminate = false } = {}) {
+		this.stopWatchdog()
 		if (this.ws) {
 			// Drop listeners first so a close during teardown doesn't schedule a reconnect.
 			this.ws.removeAllListeners()
+			// Then handle errors again: closing a socket that is still connecting emits one ("closed
+			// before the connection was established"), and an unhandled 'error' crashes the module —
+			// on a config save or a disable mid-handshake (tester report 4).
+			this.ws.on('error', () => {})
 			try {
-				this.ws.close()
+				if (terminate) this.ws.terminate()
+				else this.ws.close()
 			} catch {
 				// already closed
 			}
@@ -738,7 +808,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'is_live', name: 'On Air' },
 			{ variableId: 'no_target', name: 'No broadcast target' },
 			{ variableId: 'privacy', name: 'Privacy status' },
-			{ variableId: 'health', name: 'Health (ok/degraded/offline/auth_error)' },
+			{ variableId: 'health', name: 'Health (ok/degraded/offline/auth_error; unknown while the link is down)' },
 			{ variableId: 'health_message', name: 'Health message' },
 			{ variableId: 'busy', name: 'Action in progress' },
 			{ variableId: 'api_enabled', name: 'API master switch enabled' },
@@ -900,7 +970,7 @@ class YtMiddlewareInstance extends InstanceBase {
 						],
 					},
 				],
-				callback: (fb) => this.latest?.health === fb.options.which,
+				callback: (fb) => this.healthReading() === fb.options.which,
 			},
 			health_color: {
 				type: 'advanced',
@@ -909,7 +979,7 @@ class YtMiddlewareInstance extends InstanceBase {
 					'Recolors the key to match the current middleware health: green ok, amber degraded, slate offline, red auth_error.',
 				options: [],
 				callback: () => {
-					const health = this.latest?.health
+					const health = this.healthReading()
 					if (!health) return {}
 					return { bgcolor: healthColor(health), color: combineRgb(255, 255, 255) }
 				},

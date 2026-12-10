@@ -54,6 +54,10 @@ import {
   wsHandshakeOptions,
   wsUrl,
   prepareAnswer,
+  frameOverdue,
+  LINK_DOWN_HEALTH,
+  WATCHDOG_TIMEOUT_MS,
+  WS_HANDSHAKE_TIMEOUT_MS,
 } from './transform.js';
 
 const rgb = (r, g, b) => (r << 16) | (g << 8) | b;
@@ -576,14 +580,80 @@ describe('authErrorMessage', () => {
 
 describe('wsHandshakeOptions', () => {
   it('passes the credential as a handshake header', () => {
-    expect(wsHandshakeOptions('ytm_abc123')).toEqual({ headers: { Authorization: 'Bearer ytm_abc123' } });
+    expect(wsHandshakeOptions('ytm_abc123')).toEqual({
+      handshakeTimeout: WS_HANDSHAKE_TIMEOUT_MS,
+      headers: { Authorization: 'Bearer ytm_abc123' },
+    });
   });
 
-  // `new WebSocket(url, {})` and `new WebSocket(url)` behave identically, but an empty `headers`
-  // object would be a lie about what the handshake carries.
+  // An empty `headers` object would be a lie about what the handshake carries.
   it('passes no headers when there is no token', () => {
-    expect(wsHandshakeOptions('')).toEqual({});
-    expect(wsHandshakeOptions(undefined)).toEqual({});
+    expect(wsHandshakeOptions('')).toEqual({ handshakeTimeout: WS_HANDSHAKE_TIMEOUT_MS });
+    expect(wsHandshakeOptions(undefined)).toEqual({ handshakeTimeout: WS_HANDSHAKE_TIMEOUT_MS });
+  });
+
+  // A server that accepts the TCP connection and never answers the upgrade (a frozen process, a
+  // stalled proxy) would otherwise hold the module on "connecting" for good, with no retry.
+  it('gives up on a handshake that is never answered, well inside the watchdog', () => {
+    expect(WS_HANDSHAKE_TIMEOUT_MS).toBeGreaterThan(0);
+    expect(WS_HANDSHAKE_TIMEOUT_MS).toBeLessThan(WATCHDOG_TIMEOUT_MS);
+  });
+});
+
+// --- The no-frame watchdog (tester report 4) ----------------------------------
+// The server sends a state frame at least every 25 s. A socket that stays open with nothing on it
+// is a server that stopped (frozen, or an old process left behind) — the module must not go on
+// reading "connected" while every variable is frozen.
+
+describe('frameOverdue', () => {
+  it('is false while frames keep coming', () => {
+    expect(frameOverdue(1_000, 1_000 + 25_000)).toBe(false);
+    expect(frameOverdue(1_000, 1_000 + WATCHDOG_TIMEOUT_MS - 1)).toBe(false);
+  });
+
+  it('is true once nothing has arrived for the timeout', () => {
+    expect(frameOverdue(1_000, 1_000 + WATCHDOG_TIMEOUT_MS)).toBe(true);
+    expect(frameOverdue(1_000, 1_000 + 5 * WATCHDOG_TIMEOUT_MS)).toBe(true);
+  });
+
+  it('allows two missed server frames before giving up', () => {
+    // The server forces a frame every 25 s; one late frame is not an outage.
+    expect(WATCHDOG_TIMEOUT_MS).toBeGreaterThan(2 * 25_000);
+  });
+
+  it('takes its own timeout', () => {
+    expect(frameOverdue(0, 10, 10)).toBe(true);
+    expect(frameOverdue(0, 9, 10)).toBe(false);
+  });
+
+  // A frame never seen has no age: overdue only once a socket came up and went quiet.
+  it('is false when no frame time is known', () => {
+    expect(frameOverdue(undefined, 1e12)).toBe(false);
+  });
+});
+
+describe('health while the link is down (tester report 4)', () => {
+  const frame = { health: 'ok', healthMessage: 'All good' };
+
+  it('reads the frame while connected', () => {
+    const vars = mapVariables(frame, [], 'connected');
+    expect(vars.health).toBe('ok');
+    expect(vars.health_message).toBe('All good');
+  });
+
+  // The last frame said ok, but it is as old as the outage: a key bound to health must not keep
+  // reading green over a server nobody can hear.
+  it('reads unknown, not the last frame, while the link is down', () => {
+    for (const link of ['connecting', 'disconnected']) {
+      const vars = mapVariables(frame, [], link);
+      expect(vars.health).toBe(LINK_DOWN_HEALTH.health);
+      expect(vars.health_message).toBe(LINK_DOWN_HEALTH.health_message);
+    }
+    expect(LINK_DOWN_HEALTH.health).toBe('unknown');
+  });
+
+  it('reads the frame when no link is given, as before', () => {
+    expect(mapVariables(frame).health).toBe('ok');
   });
 });
 
