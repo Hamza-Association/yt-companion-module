@@ -311,8 +311,9 @@
               <strong>Why the app is careful here.</strong> Whichever broadcast YouTube picks gets
               the video, under its own title and its own privacy. If a public broadcast is one of
               the candidates, it may be the one that airs. So the app warns with <em>Two could
-              air</em>, refuses to go ahead when anything public that nobody chose could air, and
-              lets you pin the broadcast your presses change. <span class="pill">App</span>
+              air</em>, follows the owner's observation only as a setting (<em>Use the
+              soonest</em>, below), refuses to go ahead when anything public that nobody chose could
+              air, and lets you pin the broadcast your presses change. <span class="pill">App</span>
               <code>willAir.ts</code>, <code>goLive.ts</code>
             </p>
           </div>
@@ -453,9 +454,22 @@
               20 minutes late is as close as one 20 minutes ahead.
             </li>
             <li>
-              <strong>The tie window.</strong> Broadcasts starting within the tie window of the
+              <strong>The same-slot window.</strong> Broadcasts starting within the window of the
               closest one count as the same slot. Inside it, one bound to a key beats one with no
-              key, then the one on the default key wins, then the closer start.
+              key, then the one on the default key wins, then the closer start. Between different
+              keys, this step decides.
+            </li>
+            <li>
+              <strong>On one key, the earliest start first</strong> (under <em>Use the soonest</em>,
+              the default). The broadcasts bound to one key with auto-start on keep the places the
+              steps above gave that key, but are put in start order, because OBS starting on the
+              key airs the earliest (the owner's observation, below). One more than 90 minutes past
+              its start keeps its place by closeness: a broadcast that late and never aired is not
+              tonight's show. Under <em>Refuse</em>, closeness alone decides.
+            </li>
+            <li>
+              <strong>Auto-start off goes behind auto-start on</strong>, on the same key, under
+              either setting. OBS starting never airs a broadcast whose auto-start is off.
             </li>
             <li>
               <strong>Leftovers last:</strong> a broadcast with no key more than 90 minutes past
@@ -464,63 +478,119 @@
             </li>
           </ol>
           <p>
-            <span class="pill">App</span> <code>packages/server/src/youtube/broadcasts.ts</code>
-            (<code>resolveTarget</code>, <code>pickUpcoming</code>),
-            <code>packages/shared/src/airOrder.ts</code>
+            <span class="pill">App</span> <code>packages/shared/src/airOrder.ts</code>
+            (<code>orderForAir</code>), <code>packages/server/src/youtube/broadcasts.ts</code>
+            (<code>resolveTarget</code>, <code>pickUpcoming</code>). The same order picks the
+            Prepared readout, the broadcast an off-air public press may reach, and the broadcast
+            Prepare and go uses, so they never name different broadcasts.
           </p>
           <p>
-            The tie window is a setting in <strong>Settings → App defaults</strong>: 15, 30, 45 or
-            60 minutes, 30 by default. Versions before that setting use a fixed 15 minutes. Studio
-            gives a broadcast made without a start time the date 1 January 1970, which is why
-            "no start time" is treated as a leftover. <span class="pill">Google</span>
+            Two settings in <strong>Settings → App defaults</strong> shape it. The
+            <strong>Same-slot window</strong> is 15, 30, 45 or 60 minutes, 30 by default; before
+            the setting existed it was a fixed 15 minutes. <strong>Two or more prepared broadcasts
+            on one key</strong> is <em>Use the soonest</em> (the default) or <em>Refuse</em>. A
+            saved value the app cannot read is replaced, when the app starts, by the safer one
+            (Refuse, 30 minutes), with a warning in the log; a setting that was never saved takes
+            the default. <span class="pill">App</span>
+            <code>packages/shared/src/schema.ts</code>
+          </p>
+          <p>
+            Studio gives a broadcast made without a start time the date 1 January 1970, which is
+            why "no start time" counts as a leftover. <span class="pill">Google</span>
             <a href="https://developers.google.com/youtube/v3/live/docs/liveBroadcasts" target="_blank" rel="noopener">liveBroadcasts resource</a>
           </p>
           <p>
-            The dashboard always says which broadcast it is changing. On Companion,
-            <code>target_state</code> says how the target was chosen: <code>live</code>, <code>pinned</code> or
-            <code>guessed</code>. See <a href="./companion.html#companion-feedback">State on the keys</a>.
+            The dashboard always says which broadcast it is changing. When two or more broadcasts
+            share a key, its banner names the one that airs first and says if it is past its start,
+            for example: <em>“TEST” (18:00 UTC, 55 min past its start) airs first when OBS starts;
+            edits go to it.</em> <span class="pill">App</span> <code>broadcasts.ts</code>. On
+            Companion, <code>target_state</code> says how the target was chosen:
+            <code>live</code>, <code>pinned</code> or <code>guessed</code>. See
+            <a href="./companion.html#companion-feedback">State on the keys</a>.
           </p>
 
           <h4>Example: a lecture at 9:00 and a prayer at 10:00</h4>
           <p>
-            Both prepared on the OBS Laptop key, both with auto-start on.
+            Both prepared on the OBS Laptop key, both with auto-start on, settings at their
+            defaults.
           </p>
           <ul>
             <li>
-              <strong>8:30.</strong> The lecture is 30 minutes away, the prayer 90. The prayer is
-              outside the tie window, so presses change the lecture.
+              <strong>8:30.</strong> The lecture starts first and is closer. Presses change the
+              lecture.
             </li>
             <li>
-              <strong>9:20, lecture running late, OBS not started yet.</strong> The lecture is 20
-              minutes late and the prayer 40 minutes ahead. Both are in the same slot and on the
-              same key, so the closer start wins: still the lecture.
+              <strong>9:40, lecture running late, OBS not started yet.</strong> The lecture is 40
+              minutes late, the prayer 20 minutes ahead. The prayer is closer, but both are on one
+              key and the lecture starts first, so starting OBS airs the lecture. Presses change the
+              lecture. A Prepare and go press for the lecture, or one that names no show, goes ahead
+              with it and names the prayer as next. Under
+              <em>Refuse</em>, presses would change the prayer (the closer one) and Prepare and go
+              would refuse.
             </li>
             <li>
-              <strong>9:25 to 9:55, lecture on air.</strong> Presses change the live lecture.
+              <strong>10:35, the lecture never went live.</strong> It is now 95 minutes late, more
+              than 90, so it no longer counts as first: presses change the prayer. But the lecture
+              still starts on its own when OBS does, so the banner keeps naming it ("never aired
+              and still starts on its own on this key"), and Prepare and go refuses until you delete
+              it or untick its auto-start.
             </li>
             <li>
-              <strong>9:57.</strong> OBS stopped at 9:55; auto-stop completes the lecture about a
-              minute later. The prayer is now the only one waiting, and presses change it.
+              <strong>After a lecture that did air.</strong> OBS stops at 9:55; auto-stop completes
+              the lecture about a minute later. The prayer is the only one waiting, and presses
+              change it.
             </li>
           </ul>
 
-          <h4>Example: a show running 20 minutes late</h4>
+          <h4>Example: a stray TEST at 18:00 and Tonight at 19:00, on one key</h4>
           <p>
-            "Tonight" is bound to the key for 19:00. Someone also made an empty broadcast in Studio
-            for 19:30, with no key. Tomorrow's show is bound for 19:00 tomorrow.
+            Someone prepared "TEST" for 18:00 on the OBS key and forgot it. "Tonight" is prepared
+            for 19:00 on the same key. Both have auto-start on.
           </p>
           <ul>
             <li>
-              <strong>19:20.</strong> The empty one is closest (10 minutes ahead), "Tonight" is 20
-              minutes late, tomorrow's is nearly a day away. "Tonight" is inside the tie window and
-              has a key, so it beats the empty one. Presses change "Tonight".
+              <strong>18:55.</strong> TEST is 55 minutes late and Tonight 5 minutes ahead. TEST
+              starts first, so starting OBS now would air TEST. The target is TEST, and the banner
+              says so: <em>“TEST” (18:00 UTC, 55 min past its start) airs first when OBS starts; edits go to it.</em> A Prepare and go button for Tonight's 19:00 start is refused, because the
+              press names a later broadcast.
+            </li>
+            <li>
+              <strong>19:35.</strong> TEST is more than 90 minutes late. The target moves to
+              Tonight, but the banner keeps warning that OBS may still air TEST, and Prepare and go
+              refuses until TEST is gone or unticked.
+            </li>
+            <li>
+              <strong>The fix: untick TEST.</strong> On the Broadcasts page, edit TEST and untick
+              <em>Start when the encoder starts</em>. TEST now goes behind Tonight under either
+              setting. The target, the Prepared readout and Prepare and go all name Tonight, and an
+              off-air public press can no longer reach TEST. Deleting TEST does the same.
             </li>
           </ul>
 
-          <h4>Example: a stray test 16 minutes before the show</h4>
+          <h4>Example: a Studio leftover before the show</h4>
+          <p>
+            A broadcast made in Studio, not by this app, sits on the OBS key with auto-start on,
+            due at 18:30. Tonight is prepared here for 19:00.
+          </p>
+          <ul>
+            <li>
+              <strong>18:50.</strong> The leftover starts first on the key, so it is the target and
+              OBS would air it. Prepare and go refuses, naming it as "not made by this app" that
+              "starts first on this key", and asks you to delete it or untick its auto-start.
+            </li>
+            <li>
+              If the leftover is <strong>public</strong>, Prepare and go refuses whatever its start
+              time, unless the press asked for public.
+            </li>
+            <li>
+              Under <em>Refuse</em>, a leftover that is not public is only named in the answer.
+            </li>
+          </ul>
+
+          <h4>Example: a test on another key, 16 minutes before the show</h4>
           <p>
             "TEST delete me" is bound to the Vertical key for 18:44. The show is bound to the
-            default key, OBS Laptop, for 19:00.
+            default key, OBS Laptop, for 19:00. Different keys, so the same-slot window decides.
           </p>
           <ul>
             <li>
@@ -528,13 +598,8 @@
               Both are in the same slot and both have a key, so the default key wins: the show.
             </li>
             <li>
-              <strong>18:30, 15-minute window</strong> (older versions). The show is 16 minutes
-              further away than the test, outside the window, so the test is the target. A title
-              pressed now lands on the test.
-            </li>
-            <li>
-              If the test were on the same key as the show, the window could not separate them and
-              the closer one (the test) would win. Pin the show, or delete the test.
+              <strong>18:30, 15-minute window.</strong> The show is 16 minutes further away than the
+              test, outside the window, so the test is the target. Pin the show, or delete the test.
             </li>
           </ul>
 
@@ -595,6 +660,10 @@
               auto-start on, and the press did not ask for public: <strong>refused</strong>.
             </li>
             <li>
+              One of this app's broadcasts on the key has turned public since it was prepared as
+              something else, and the press did not ask for public: refused.
+            </li>
+            <li>
               <strong>Set aside (park).</strong> A broadcast of this app's on the key that starts
               more than 3 hours from now, or started more than 12 hours ago, belongs to another
               show. Its auto-start is turned off so tonight's show cannot air on it. Nothing else
@@ -602,14 +671,18 @@
               made for exactly the start time the button names: that one is this show's.
             </li>
             <li>
-              <strong>Reuse.</strong> One of this app's broadcasts is on the key with auto-start on
-              and near its start: use it. If YouTube now says it is public when it was prepared as
-              something else, and the press did not ask for public: refused.
+              <strong>Two or more of this app's broadcasts</strong> left on the key with auto-start
+              on: the setting decides (below).
             </li>
             <li>
-              <strong>Wake.</strong> One of this app's broadcasts is on the key with auto-start off,
-              within 3 hours of its start: turn auto-start back on and use it, link unchanged. If
-              the button names a preset, only a broadcast made from that preset is woken.
+              <strong>Reuse.</strong> One of this app's broadcasts is on the key with auto-start on
+              and near its start: use it.
+            </li>
+            <li>
+              <strong>Wake.</strong> Otherwise, one of this app's broadcasts on the key with
+              auto-start off, within 3 hours of its start: turn auto-start back on and use it, link
+              unchanged. If the button names a preset, only a broadcast made from that preset is
+              woken.
             </li>
             <li>
               One was made in the last 10 minutes and is not bound to a key: refused, because
@@ -617,13 +690,34 @@
             </li>
             <li>
               Otherwise <strong>create</strong> one from the preset. Refused first if it would be
-              created public and neither the button nor its preset chose public.
+              created public and neither the button nor its preset chose public. A public that
+              comes only from <em>Privacy for new broadcasts</em> in Settings does not count as
+              choosing public.
             </li>
           </ol>
+          <p>Before it reuses or wakes a broadcast, the press is also refused when:</p>
+          <ul>
+            <li>
+              the broadcast is public and the button's own Privacy is private or unlisted
+              (<code>public-asked-otherwise</code>), whatever its preset;
+            </li>
+            <li>
+              the broadcast is public, was prepared from another preset, and the press did not ask
+              for public (<code>public-other-preset</code>): a test button finding only tonight's
+              public show;
+            </li>
+            <li>
+              under <em>Use the soonest</em>, a broadcast this app did not make, with auto-start on,
+              starts on the key before the one the press would use, and is not more than 90 minutes
+              past its start (<code>not-ours-first</code>). OBS would air it first. This applies to
+              a new broadcast too, measured from its start (now, or the button's start time).
+            </li>
+          </ul>
           <p>
-            A double press makes one broadcast. The press never starts OBS itself: Companion's
-            Action Group starts OBS only when <code>go_state</code> reads <code>ready</code>. See
-            <a href="./companion.html#companion-actions">Every action</a>.
+            <span class="pill">App</span> <code>packages/server/src/youtube/goLive.ts</code>
+            (<code>decideGo</code>). A double press makes one broadcast. The press never starts OBS
+            itself: Companion's Action Group starts OBS only when <code>go_state</code> reads
+            <code>ready</code>. See <a href="./companion.html#companion-actions">Every action</a>.
           </p>
 
           <h4>Example: Sunday's link shared on Wednesday</h4>
@@ -646,27 +740,38 @@
 
           <h3>Two or more prepared broadcasts on one key</h3>
           <p>
-            Both start when OBS does, and YouTube picks which (see
-            <a href="#yt-obs-start">above</a>). What a press does here is a setting,
-            <strong>Two or more prepared broadcasts on one key</strong>, in Settings → App defaults:
+            Each of them starts when OBS does, and YouTube picks which (see
+            <a href="#yt-obs-start">above</a>). What a press does is the setting
+            <strong>Two or more prepared broadcasts on one key</strong>, in Settings → App
+            defaults.
           </p>
           <ul>
             <li>
               <strong>Use the soonest</strong> (the default): go live on the one with the earliest
-              start, and name the others in the answer as a warning. This follows the owner's
-              observation that YouTube airs the soonest. It still refuses when the soonest is
-              public and the press did not ask for public, and when the press names a different
-              one of them (by its start time or its preset).
+              start, and name the others in the answer as next. This follows the owner's
+              observation that YouTube airs the soonest, and the target follows the same order, so
+              the press and your edits name the same broadcast. It refuses instead, naming them,
+              when:
+              <ul>
+                <li>any of them is public and the press did not ask for public, the soonest or a later one;</li>
+                <li>the press names a later one, by its start time or its preset;</li>
+                <li>the earliest is more than 90 minutes past its start and never aired;</li>
+                <li>one of them is more than 3 hours from its start (it may be another day's show).</li>
+              </ul>
             </li>
             <li>
-              <strong>Refuse</strong>: stop and name each one with its start. Untick
-              <em>Start when the encoder starts</em> on the ones not airing now (Broadcasts page,
-              Edit). Their links stay the same, and a press within 3 hours of their start turns it
-              back on.
+              <strong>Refuse</strong>: stop and name each one with its start.
             </li>
           </ul>
           <p>
-            Versions before this setting always refuse. Defaults may differ on older versions.
+            To choose which one airs, untick <em>Start when the encoder starts</em> on the others
+            (Broadcasts page, Edit). Their links stay the same, and a press within 3 hours of their
+            start turns it back on. <span class="pill">App</span> <code>goLive.ts</code>
+            (<code>judgeContest</code>)
+          </p>
+          <p>
+            Before this setting existed, the press always refused here. An unreadable saved value
+            is replaced by Refuse when the app starts.
           </p>
         </section>
 
@@ -698,15 +803,26 @@
             </li>
             <li>
               <strong>Prepare and go refuses anything public nobody chose</strong>: a public
-              leftover on the key, a broadcast that turned public after it was prepared, or a new
-              one that would be created public by default. Why: Studio's Stream tab made a public
-              broadcast on the key in Test 4. <span class="pill">App</span> <code>goLive.ts</code>
+              leftover on the key, a broadcast that turned public after it was prepared, a public
+              broadcast among several on the key, a public broadcast prepared from another preset,
+              a public broadcast when the button asked for private or unlisted, or a new one that
+              would be created public by default. Why: Studio's Stream tab made a public broadcast
+              on the key in Test 4, and YouTube does not document which broadcast on a key airs.
+              <span class="pill">App</span> <code>goLive.ts</code>
             </li>
             <li>
               <strong>Privacy for new broadcasts</strong> is a setting in Settings → App defaults:
               the privacy a new broadcast gets when no preset sets one. Public by default. It never
               changes a broadcast that already exists, and Prepare and go does not count it as
               asking for public.
+            </li>
+            <li>
+              <strong>An unreadable setting falls back to the safe value.</strong> If a saved
+              setting cannot be read (a hand edit, a backup from a later version), the app replaces
+              it when it starts: Privacy for new broadcasts becomes Private, the shared-key setting
+              Refuse, and the same-slot window 30 minutes, with a warning in the log. A setting that
+              was never saved takes the defaults: Public, Use the soonest, 30 minutes.
+              <span class="pill">App</span> <code>packages/shared/src/schema.ts</code>
             </li>
             <li>
               <strong>Undo is one-shot.</strong> It takes back the last change once. A second press
@@ -826,7 +942,7 @@
                 <tr><td>Monitor stream</td><td>A private preview before going live. Off on broadcasts this app makes.</td></tr>
                 <tr><td>Target</td><td>The broadcast a press changes.</td></tr>
                 <tr><td>Pin</td><td>Your choice of target on the Broadcasts page.</td></tr>
-                <tr><td>Tie window</td><td>How close two start times must be to count as the same slot.</td></tr>
+                <tr><td>Same-slot window</td><td>How close two start times must be to count as the same slot (also called the tie window). 30 minutes by default.</td></tr>
                 <tr><td>Studio leftover</td><td>A broadcast on the OBS key that this app did not make, usually from Studio's Stream tab.</td></tr>
                 <tr><td>Set aside (park)</td><td>Auto-start turned off on another show's broadcast so tonight's cannot air on it.</td></tr>
                 <tr><td>Wake</td><td>Auto-start turned back on, near the broadcast's start.</td></tr>
@@ -868,6 +984,7 @@
           <h3>The app's code</h3>
           <ul>
             <li><code>packages/shared/src/airOrder.ts</code>: the order for the target</li>
+            <li><code>packages/shared/src/schema.ts</code>: the settings and their safe fallbacks</li>
             <li><code>packages/server/src/youtube/broadcasts.ts</code>: live, pin, then the order</li>
             <li><code>packages/server/src/youtube/goLive.ts</code>: Prepare and go</li>
             <li><code>packages/server/src/youtube/prepare.ts</code>: Prepare</li>
