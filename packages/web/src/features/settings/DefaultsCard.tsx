@@ -101,7 +101,7 @@ export function DefaultsCard() {
           className="w-full sm:max-w-sm"
           value={categoryDraft ?? saved.defaultCategory ?? ""}
           disabled={savingCategory || readOnly}
-          onChange={(e) => setCategoryDraft(e.target.value)}
+          onChange={(e) => !readOnly && setCategoryDraft(e.target.value)}
           onBlur={async () => {
             if (categoryDraft === null) return;
             const next = categoryDraft || null;
@@ -212,9 +212,9 @@ function SelectSetting({
         value={draft ?? value}
         disabled={saving || disabled}
         aria-describedby={`${id}-desc`}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => !disabled && setDraft(e.target.value)}
         onBlur={async () => {
-          if (draft === null) return;
+          if (draft === null || disabled) return;
           if (draft !== value) {
             setSaving(true);
             await onSave(draft);

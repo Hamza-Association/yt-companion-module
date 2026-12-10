@@ -10,7 +10,7 @@ import { resetFill } from "../../lib/presetFill.js";
 import { resetPresets, setPresets } from "../../lib/presetStore.js";
 import { PresetsPage } from "../../pages/PresetsPage.js";
 import { CLIPBOARD_FAILED } from "./CopyField.js";
-import { NO_REACHABLE_ADDRESS } from "./CompanionDetails.js";
+import { NO_REACHABLE_ADDRESS, noReachableAddress } from "../../lib/settings.js";
 import { PresetFillHost } from "./PresetFillHost.js";
 
 /**
@@ -341,6 +341,12 @@ describe("what Companion is given", () => {
     withLibrary([preset()], fakeDashboard({ baseUrl: { url: "http://192.168.1.37:8080", source: null, companion: { url: "http://192.168.1.37:8080", source: null } } }));
     const field = screen.getByLabelText("This app's address, for Companion and phones");
     expect(field.getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("tells a user to ask an admin for the Public base URL, which they cannot set", () => {
+    withLibrary([preset()], fakeDashboard({ admin: false, baseUrl: { url: null, source: null, companion: { url: null, source: null } } }));
+    expect(screen.getByText(noReachableAddress(false))).toBeTruthy();
+    expect(screen.queryByText(NO_REACHABLE_ADDRESS)).toBeNull();
   });
 
   it("offers no fill link when no other machine can reach the app, and says what to do", () => {

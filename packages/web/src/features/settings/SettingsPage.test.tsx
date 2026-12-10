@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CrossSiteReadout, DefaultSettings } from "@app/shared";
 import { ApiError } from "../../api.js";
-import { NO_COMPANION_ADDRESS, NO_REACHABLE_ADDRESS } from "../../lib/settings.js";
+import { NO_COMPANION_ADDRESS, NO_REACHABLE_ADDRESS, noReachableAddress } from "../../lib/settings.js";
 import { SettingsPage } from "../../pages/SettingsPage.js";
 import { AtSettings, settingsDashboard, stubSettingsApi } from "./settings-fixture.js";
 
@@ -146,9 +146,45 @@ describe("the app's settings, read-only for a user", () => {
     expect(screen.queryByLabelText("Choose from this channel's stream keys")).toBeNull();
     expect(screen.queryByText(/save when you leave them/)).toBeNull();
     expect(screen.queryByText("Each field saves when you leave it.")).toBeNull();
+    // The binding's hint tells them who can change it, not to change it.
+    expect(screen.getByText("Ask an admin to set this to the key OBS uses.")).toBeTruthy();
+    expect(screen.queryByText("Set this to the key OBS uses.")).toBeNull();
+  });
+
+  it("sends nothing when a user's browser changes a field anyway", async () => {
+    page("user", "/settings", { streams, settings: saved });
+    await waitFor(() => expect((screen.getByLabelText("Topic") as HTMLInputElement).value).toBe("masjid-fill"));
+    // A disabled control takes no input from a person, but script, an extension or a stale
+    // render can still fire the events. Each one is a change followed by leaving the field, which
+    // is what saves on these cards.
+    const window = screen.getByLabelText("Same-slot window") as HTMLSelectElement;
+    fireEvent.change(window, { target: { value: "60" } });
+    fireEvent.blur(window);
+    const category = screen.getByLabelText("Default category") as HTMLSelectElement;
+    fireEvent.change(category, { target: { value: "" } });
+    fireEvent.blur(category);
+    const key = screen.getByLabelText("Default stream key") as HTMLInputElement;
+    fireEvent.change(key, { target: { value: "s-other" } });
+    fireEvent.keyDown(key, { key: "Enter" });
+    for (const label of ["Webhook URL", "Topic", "Public base URL"]) {
+      const field = screen.getByLabelText(label) as HTMLInputElement;
+      fireEvent.change(field, { target: { value: "https://changed.example" } });
+      fireEvent.keyDown(field, { key: "Enter" });
+    }
+    await act(async () => {});
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(api.patchSettings).not.toHaveBeenCalled();
+    expect(api.saveSettings).not.toHaveBeenCalled();
     expect(api.patchNotify).not.toHaveBeenCalled();
+    expect(api.saveNotify).not.toHaveBeenCalled();
     expect(api.saveWebhook).not.toHaveBeenCalled();
+  });
+
+  it("shows a user the masked topic the server sends, and says it is hidden", async () => {
+    api.notify.mockResolvedValue({ ntfyServer: "https://ntfy.sh", ntfyTopic: "ma•••", publicBaseUrl: "" });
+    page("user");
+    await waitFor(() => expect((screen.getByLabelText("Topic") as HTMLInputElement).value).toBe("ma•••"));
+    expect(within(region("Phone push (ntfy)")).getByText("Hidden. Only an admin sees the topic.")).toBeTruthy();
   });
 
   it.each(["admin", "no-accounts"] as const)("leaves them editable for %s, with no such line", async (kind) => {
@@ -502,6 +538,14 @@ describe("Companion setup", () => {
     page("no-accounts", "/settings", { baseUrl: { url: null, source: null, companion: { url: null, source: null } } });
     const card = await screen.findByRole("region", { name: "Companion setup" });
     expect(await within(card).findByText(NO_REACHABLE_ADDRESS)).toBeTruthy();
+  });
+
+  it("tells a user to ask an admin for the Public base URL", async () => {
+    api.baseUrl.mockResolvedValue({ url: null, source: null, companion: { url: null, source: null } });
+    page("user", "/settings", { baseUrl: { url: null, source: null, companion: { url: null, source: null } } });
+    const card = await screen.findByRole("region", { name: "Companion setup" });
+    expect(await within(card).findByText(noReachableAddress(false), { exact: false })).toBeTruthy();
+    expect(within(card).queryByText(NO_REACHABLE_ADDRESS, { exact: false })).toBeNull();
   });
 
   it("gives Companion its own address, and the Public base URL to phones only", async () => {

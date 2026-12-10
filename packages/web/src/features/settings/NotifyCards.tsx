@@ -61,7 +61,13 @@ export function WebhookCard() {
         inputMode="url"
         saved={saved ?? ""}
         placeholder="http://192.168.1.20:8000/webhook"
-        description={readOnly ? undefined : "Saves when you leave the field. Clear it to turn it off."}
+        description={
+          readOnly
+            ? saved
+              ? "Only an admin sees the full address."
+              : undefined
+            : "Saves when you leave the field. Clear it to turn it off."
+        }
         onCommit={commit}
         disabled={readOnly}
       />
@@ -126,7 +132,7 @@ export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
           label="Topic"
           saved={current.ntfyTopic}
           placeholder="masjid-fill-8k2j"
-          description="Empty turns phone push off."
+          description={readOnly && current.ntfyTopic ? "Hidden. Only an admin sees the topic." : "Empty turns phone push off."}
           onCommit={commitField("ntfyTopic")}
           disabled={readOnly}
         />

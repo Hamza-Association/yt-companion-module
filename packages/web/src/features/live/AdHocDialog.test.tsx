@@ -24,15 +24,22 @@ const streams = [
 ] as unknown as Dashboard["streams"];
 
 function show(
-  over: { status?: Record<string, unknown>; target?: Record<string, unknown>; liveness?: Dashboard["liveness"] } = {},
+  over: {
+    status?: Record<string, unknown>;
+    target?: Record<string, unknown>;
+    liveness?: Dashboard["liveness"];
+    admin?: boolean;
+    defaultStreamBoundId?: string;
+  } = {},
 ) {
   const d = fakeDashboard({
     ...(over.liveness ? { liveness: over.liveness } : {}),
+    ...(over.admin === undefined ? {} : { admin: over.admin }),
     state: fakeState({
       status: { title: "Friday khutbah", privacyStatus: "private", ...over.status },
       target: { state: "pinned", label: "Pinned", title: "Friday khutbah", ...over.target },
     }),
-    settings: { defaultCategory: null, defaultStreamBoundId: "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" },
+    settings: { defaultCategory: null, defaultStreamBoundId: over.defaultStreamBoundId ?? "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" },
     streams,
   });
   render(
@@ -187,5 +194,17 @@ describe("Ad-hoc names the broadcast it will update", () => {
   it("shows the line in the dialog", () => {
     show({ target: { state: "guessed" } });
     expect(screen.getByText(/^Will update .*Friday khutbah.*best guess/)).toBeTruthy();
+  });
+});
+
+describe("a default key that is not on the channel", () => {
+  // Only an admin changes Settings (owner's decision, 2026-12-10), so a user is not told to.
+  it.each([
+    [true, "Pick one here, or fix the default in Settings."],
+    [false, "Pick one here, or ask an admin to fix the default in Settings."],
+  ])("admin %s: says what this person can do about it", (admin, advice) => {
+    show({ admin, defaultStreamBoundId: "s-gone" });
+    fireEvent.change(select("Stream key"), { target: { value: "__inherit__" } });
+    expect(screen.getByText(/isn't on this channel/).textContent).toContain(advice);
   });
 });
