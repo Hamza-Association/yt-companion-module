@@ -359,6 +359,12 @@ function choose(text: string, name = "presets-2026-12-01.json") {
 describe("Import", () => {
   const backup = JSON.stringify({ version: 2, presets: [{ title: "A" }, { title: "B" }] });
 
+  it("names the hidden file picker, so an audit or a screen reader that reaches it can say what it is for", () => {
+    withLibrary([preset()]);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(input.getAttribute("aria-label")).toBe("Preset backup file to import");
+  });
+
   it("refuses a file with no presets in it", async () => {
     const send = vi.spyOn(api.presets, "import");
     const err = vi.spyOn(toast, "error");

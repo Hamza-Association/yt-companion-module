@@ -224,3 +224,11 @@ describe("from outside", () => {
     expect(screen.getByText(/24-hour time/)).toBeTruthy();
   });
 });
+
+describe("accessible markup (tester's audit, round 2)", () => {
+  it("puts required on the time box only: aria-required is not allowed on a button", () => {
+    render(<DateTimeField label="Starts" value="" required zone="Europe/Istanbul" onChange={() => {}} />);
+    expect(dayButton().hasAttribute("aria-required")).toBe(false);
+    expect(timeInput().getAttribute("aria-required")).toBe("true");
+  });
+});

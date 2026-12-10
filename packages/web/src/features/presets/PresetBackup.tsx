@@ -159,6 +159,9 @@ export function PresetBackup() {
             className="sr-only"
             tabIndex={-1}
             aria-hidden
+            // Hidden and out of the tab order (the Import button opens it), but named anyway: an
+            // audit or a screen reader that does reach it should hear what it is for.
+            aria-label="Preset backup file to import"
             onChange={(e) => void chosen(e)}
           />
         </div>

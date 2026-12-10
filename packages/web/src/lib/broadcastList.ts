@@ -190,6 +190,29 @@ export function pinClearedLine(title: string): string {
   return `${quote(title)} was the target. Edits now go to the broadcast the app picks.`;
 }
 
+/**
+ * What the page says once a delete has landed. `line` is the cleared pin; `warning` is the
+ * server's own sentence when YouTube deleted the broadcast but the app's bookkeeping after it
+ * failed (a full disk): "Made here" may still list it, or a waiting title was not cleared. The
+ * delete worked, so it is not reported as a failure, but it is never dropped either.
+ */
+export interface DeleteAftermath {
+  line: string | null;
+  warning: string | null;
+}
+
+export function deleteAftermath(title: string, res: { pinCleared: boolean; warning?: string }): DeleteAftermath | null {
+  const line = res.pinCleared ? pinClearedLine(title) : null;
+  const warning = res.warning?.trim() || null;
+  return line || warning ? { line, warning } : null;
+}
+
+/** The aftermath as one sentence, for a screen reader announcement. */
+export function aftermathText(aftermath: DeleteAftermath | null): string | null {
+  if (!aftermath) return null;
+  return [aftermath.line, aftermath.warning].filter(Boolean).join(" ") || null;
+}
+
 /** The radio label: title plus the markers, so a screen reader hears the row's standing. */
 export function rowAccessibleName(entry: BroadcastListEntry, contested: boolean, pinned: boolean): string {
   const parts = [entry.title];
