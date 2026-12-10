@@ -30,8 +30,9 @@ state, so there is nothing to poll.
 4. Confirm it works: set any key's text to `$(ytmeta:link)`; it reads `connected`.
 5. On a key, add a **feedback** (image or boolean) and/or an **action** from the tables below.
 
-After editing presets in the dashboard, run the **Refresh preset/category/stream lists** action
-once so the dropdowns pick up the change.
+Presets you save, rename or delete in the dashboard reach the dropdowns and the Presets tab on their
+own, with the next state push. The **Refresh preset/category/stream lists** action is for the
+category and stream dropdowns (a stream key or category that changed on YouTube).
 
 ## Presets (drag-drop buttons)
 
@@ -39,9 +40,10 @@ Open the **Presets** tab for ready-made buttons — the quickest way to build a 
 
 - **Apply preset** category — one button *per middleware preset*, already labelled with its slug
   (its title when it has none), already wired to the apply action, and already carrying the *Active preset is…* highlight. Drag
-  one onto a key and it applies + self-labels + lights up when active, no config. After editing
-  presets in the dashboard, run **Refresh preset/category/stream lists** so new ones appear. An
-  Arabic label goes on the key as a picture, because Companion's fonts draw Arabic as boxes.
+  one onto a key and it applies + self-labels + lights up when active, no config. Presets added,
+  renamed or deleted in the dashboard reach this list on their own, with the next state push. An
+  Arabic label goes on the key as a picture, because Companion's fonts draw Arabic as boxes. A key
+  whose preset is deleted shows **NO PRESET** (module 2.12.0 and later; see the feedback below).
 - **State & controls** category — Arabic-safe title/label images, on-air & busy indicators,
   privacy toggle, undo, refresh, the API kill-switch toggle, and the *Prepare tonight's broadcast*
   key with its *Prepared broadcast* readout beside it. Set the preset and start time on the
@@ -127,7 +129,10 @@ previous show's title and often public. The app never deletes them for you; the 
 flags them and has the delete.
 
 `go_state` / `go_message` hold the last **Prepare and go** answer: `working`, `ready`, `refused`
-or `failed`, and why. Only `ready` means starting OBS airs this app's broadcast.
+or `failed`, and why. Only `ready` means starting OBS airs this app's broadcast. Both go back to
+blank (idle) whenever the module's link to the app comes up — on start, after a drop, after the
+app restarts — so the GO key never keeps a `ready` the app may no longer stand behind. A `ready`
+press also clears `last_error`.
 
 `last_error` holds the code + message of the most recent **failed** action (e.g.
 `INVALID_PRESET: no such preset`, `MISSING_TEMPLATE_VARS: …`). A press the app refused is also
@@ -144,7 +149,12 @@ never touch it.
   Add one as the button's feedback; a two-state button can toggle slug ↔ title.
 - **Image: a preset's label** — draws the chosen preset's label (its slug, or its title when it has
   none) as a picture. The apply keys of presets with an Arabic label use it. It is read with the
-  preset list, so after renaming a preset run **Refresh preset/category/stream lists**.
+  preset list, which follows the app on its own when a preset is saved, renamed or deleted.
+- **Preset deleted: show NO PRESET** — shows **NO PRESET**, white on grey, once the chosen preset
+  is no longer in the app, instead of the deleted preset's label. The apply keys from the Presets
+  tab end with it (module 2.12.0 and later). **Keys placed before 2.12.0 do not have it: drag them
+  from the Presets tab again**, or add this feedback by hand and choose the preset. With no preset
+  chosen it does nothing.
 - **On air / Busy / API disabled / Health state is… / Active preset is…** — boolean feedbacks
   that recolor a key. *Active preset is…* highlights the key whose preset is currently applied.
 - **Server unreachable (no live link)** — magenta, and the one to add to any key you would

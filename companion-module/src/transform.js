@@ -137,6 +137,21 @@ export function hasStudioLeftover(state) {
   return Array.isArray(leftovers) && leftovers.length > 0;
 }
 
+/** The GO key at rest: blank until a press, and again whenever the link to the app comes up. */
+export const GO_IDLE = Object.freeze({ go_state: '', go_message: '' });
+
+/**
+ * What `go_state` becomes when the link to the app comes up (QA 2026-12-10, CMP-11): idle. A
+ * `ready` from before says nothing about an app that has restarted since, possibly on a fresh data
+ * dir, so the GO key must not keep claiming it. A press still running (or queued) is left to
+ * finish: it writes its own answer. Asked of the presses, not of `go_state`, so a `working` no
+ * press is behind any more is cleared too (review of #109). null means leave it.
+ * @param {boolean} pressInFlight
+ */
+export function goAfterReconnect(pressInFlight) {
+  return pressInFlight ? null : GO_IDLE;
+}
+
 /** Set before every prepare-and-go press, so a `ready` from an earlier press can never carry over. */
 export const GO_WORKING = Object.freeze({ go_state: 'working', go_message: 'Preparing the broadcast…' });
 
@@ -507,23 +522,54 @@ export function toPng64(value) {
 }
 
 /**
+ * What an apply key shows once its preset is gone from the app (QA 2026-12-10, PRE-04): the key
+ * kept its old label, so it looked like it still applied something. Grey, like a key with nothing
+ * behind it, and never the preset's raw id, which means nothing to an operator.
+ */
+// Colours as numbers (white on rgb(72, 72, 72)): `rgb` is defined further down this file.
+export const NO_PRESET_STYLE = Object.freeze({ text: 'NO PRESET', color: 0xffffff, bgcolor: 0x484848 });
+
+/**
+ * The `preset_missing` feedback: NO_PRESET_STYLE when the preset list no longer has the key's
+ * preset, else nothing. `presets` null means the list could not be read, which says nothing about
+ * the preset, so the key is left alone.
+ * @param {Array<{ id: string }> | null} presets
+ * @param {string} presetId
+ */
+export function presetMissingStyle(presets, presetId) {
+  // No preset chosen yet (a feedback just added by hand): nothing is missing (review of #109).
+  if (!presets || !presetId) return {};
+  return presets.some((p) => p.id === presetId) ? {} : NO_PRESET_STYLE;
+}
+
+/**
  * What the `preset_label_image` feedback puts on an apply key: the preset's label PNG, read from
- * /api/feedback/preset-labels with the preset list. A server too old to send one gets the id as
- * text, so the key is never blank.
+ * /api/feedback/preset-labels with the preset list. A server too old to send one gets the label as
+ * text when Companion can draw it (never an Arabic one). A preset no longer in the list gets
+ * NO_PRESET_STYLE. Never the raw id.
  * @param {Record<string, unknown> | undefined} labels preset id → base64 PNG
  * @param {string} presetId
- * @returns {{ png64: string } | { text: string }}
+ * @param {Array<{ id: string, slug?: string, title?: string }> | null} presets null while unread
+ * @returns {Record<string, any>}
  */
-export function presetLabelStyle(labels, presetId) {
+export function presetLabelStyle(labels, presetId, presets) {
+  if (!presets || !presetId) return {};
+  const preset = presets.find((p) => p.id === presetId);
+  if (!preset) return NO_PRESET_STYLE;
   const png64 = toPng64(labels?.[presetId]);
-  return png64 ? { png64 } : { text: presetId };
+  if (png64) return { png64 };
+  // No image (an older server): the label as text, only when Companion can draw it. An Arabic
+  // label would be a row of boxes, worse than the key's own text (review of #109).
+  const text = preset.slug?.trim() || preset.title || '';
+  return text && companionCanDraw(text) ? { text } : {};
 }
 
 /**
  * The feedbacks that follow the preset list, not the state frames: re-checked each time the lists
- * are read (on start, on a settings change and on Refresh lists).
+ * are read (on start, on a settings change, when a state push says the presets changed, and on
+ * Refresh lists).
  */
-export const LIST_FEEDBACK_IDS = Object.freeze(['preset_label_image']);
+export const LIST_FEEDBACK_IDS = Object.freeze(['preset_label_image', 'preset_missing']);
 
 /**
  * The two images the server draws: the state field each comes in, the image feedback that puts
@@ -862,6 +908,8 @@ export function presetButtons(presets) {
           options: { presetId: p.id },
           style: { bgcolor: COMPANION_COLORS.activePreset, color: rgb(255, 255, 255) },
         },
+        // Last, so it wins: a deleted preset's key says so instead of keeping its label.
+        { feedbackId: 'preset_missing', options: { presetId: p.id } },
       ],
     };
   }

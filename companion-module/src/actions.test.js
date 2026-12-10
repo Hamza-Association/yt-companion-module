@@ -37,7 +37,9 @@ vi.mock('@companion-module/base', () => {
       this.actions = d;
       this.actionDefinitions = (this.actionDefinitions ?? 0) + 1;
     }
-    setFeedbackDefinitions() {}
+    setFeedbackDefinitions(/** @type {Record<string, any>} */ d) {
+      this.feedbackDefs = d;
+    }
     setPresetDefinitions() {}
     checkFeedbacks() {}
     updateStatus() {}
@@ -366,5 +368,59 @@ describe('Prepare and go: Companion holds the answer before the group’s next s
     expect(await waiting).toBe(false);
     expect(Date.now() - started).toBeLessThan(1000);
     expect(m.logs.some(([, msg]) => /replaced/.test(msg))).toBe(true);
+  });
+});
+
+describe('Prepare and go: last_error and the GO key after it (QA CMP-09, CMP-11)', () => {
+  it('clears an old last_error when the press answers ready', async () => {
+    const m = await moduleWith();
+    m.setVariableValues({ last_error: 'INVALID_REQUEST: No ingestion key to go live on.' });
+    answer = { go: { state: 'ready', message: 'Going live.' } };
+    await press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    expect(m.variables.last_error).toBe('');
+  });
+
+  it('puts the GO key back to idle when the link to the app comes up again', async () => {
+    const m = await moduleWith();
+    answer = { go: { state: 'ready', message: 'Going live.' } };
+    await press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    expect(m.variables.go_state).toBe('ready');
+    m.onLinkUp();
+    expect(m.variables.go_state).toBe('');
+    expect(m.goState).toBe('');
+  });
+
+  it('clears a working left by no running press, and leaves one that is still running (review of #109)', async () => {
+    const m = await moduleWith();
+    // Stuck: nothing is running, yet the key reads working.
+    m.setGo({ go_state: 'working', go_message: 'Preparing the broadcast…' });
+    m.onLinkUp();
+    expect(m.variables.go_state).toBe('');
+
+    /** @type {(v?: unknown) => void} */
+    let finish = () => {};
+    vi.stubGlobal('fetch', async () => {
+      await new Promise((resolve) => (finish = resolve));
+      return { ok: true, status: 200, json: async () => ({ go: { state: 'ready', message: 'Going live.' } }) };
+    });
+    const running = press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    await vi.waitFor(() => expect(m.variables.go_state).toBe('working'));
+    m.onLinkUp();
+    expect(m.variables.go_state).toBe('working');
+    finish();
+    await running;
+    expect(m.variables.go_state).toBe('ready');
+  });
+});
+
+describe('a deleted preset’s key (QA PRE-04)', () => {
+  it('shows no preset, not its old label, once the list no longer has it', async () => {
+    const m = await moduleWith();
+    m.presetsKnown = true;
+    m.defineFeedbacks();
+    const fb = m.feedbackDefs.preset_missing;
+    expect(fb.callback({ options: { presetId: 'jumuah' } })).toEqual({});
+    m.presets = [];
+    expect(fb.callback({ options: { presetId: 'jumuah' } }).text).toMatch(/no preset/i);
   });
 });

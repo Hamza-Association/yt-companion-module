@@ -10,19 +10,12 @@ import { JsonStore } from "./storage/jsonStore.js";
 import { createYouTubeClient } from "./youtube/client.js";
 import { connectYouTube } from "./youtube/connect.js";
 import { HostedOAuth } from "./youtube/hostedOAuth.js";
-import { StateCache } from "./core/stateCache.js";
-import { ActionRunner } from "./core/actionRunner.js";
-import { QuotaTracker, instrumentQuota } from "./core/quota.js";
-import { StateEvents, announceStoreWrites } from "./core/events.js";
-import { Logger } from "./core/logger.js";
-import { WebhookDispatcher } from "./core/webhook.js";
-import { FillRequests } from "./core/fillRequests.js";
+import { type QuotaTracker, instrumentQuota } from "./core/quota.js";
+import { mountRequestGuards, startServices, type Services } from "./runtime.js";
 import type { AppContext } from "./routes/context.js";
 import {
   mountApiRoutes,
-  mountAuditTrail,
   mountBootRoutes,
-  mountCrossSiteGuard,
   mountErrorHandler,
   mountWebApp,
 } from "./app.js";
@@ -93,11 +86,10 @@ async function bootOnce(
   const app = express();
   // Nothing reads the header, and it tells a stranger which framework to look up advisories for.
   app.disable("x-powered-by");
-  // Refuses requests that a browser marks as coming from another website. First of all — ahead
-  // of the body parser, so a refused request's body is never read, and ahead of the audit trail
-  // — see mountCrossSiteGuard.
-  mountCrossSiteGuard(app, auth);
-  app.use(express.json());
+  // The cross-site guard (once: mounted twice, one request counted twice), the body parser and
+  // the audit trail, in that order and ahead of every route — shared with the dev fake, see
+  // mountRequestGuards.
+  mountRequestGuards(app, { auth, audit });
   // Cloudflare (PRD-15) terminates TLS and proxies to this origin, so the client address and
   // scheme arrive in X-Forwarded-*. Trusting them is opt-in (TRUST_PROXY): when nothing is in
   // front, X-Forwarded-For is just a header the caller wrote, and honouring it hands every
@@ -144,15 +136,6 @@ async function bootOnce(
       })
     : undefined;
 
-  // Refuses state-changing requests that a browser marks as coming from another website. Ahead of
-  // the audit trail on purpose — see mountCrossSiteGuard.
-  mountCrossSiteGuard(app, auth);
-
-  // Who did what, before anything that could be done (issue 050). Ahead of every route mount,
-  // boot routes included: it hooks the response on the way in, so a route mounted first would
-  // answer — connect YouTube, sign in, save credentials — without leaving a trace.
-  mountAuditTrail(app, { audit, auth });
-
   // Sign-in, setup, and version/changelog/update state (PRD-09 §B.2) — the routes that must
   // answer in setup mode too, so they cannot live in mountApiRoutes. On a hosted deployment the
   // person who has to finish setup is the person who has to sign in first (issue 043), and the
@@ -168,85 +151,57 @@ async function bootOnce(
   });
 
   // Pieces that only exist once we have credentials — captured for graceful shutdown.
-  let cache: StateCache | null = null;
-  let webhooks: WebhookDispatcher | null = null;
+  let services: Services | null = null;
   let wss: { close(): void } | null = null;
-  let stopStoreAnnounce: (() => void) | null = null;
   let ctx: AppContext | null = null;
 
   if (configured) {
-    const events = new StateEvents();
-    // The store outlives this boot (it is shared across restarts), so the subscription is dropped
-    // in close() below: a restarted server must not keep announcing into a dead event bus.
-    stopStoreAnnounce = announceStoreWrites(store, events);
-    // In-memory activity feed (PRD-06 §3). Producers below push into it; the dashboard reads it
-    // via GET /api/dashboard/logs. Not persisted — a restart starts the feed fresh.
-    const logger = new Logger();
-    const quota = new QuotaTracker(store, config.quotaLimit, events, logger);
-    quota.init();
     // A stable proxy handed to every consumer (cache, runner, routes). Rebuilding on reconnect
     // swaps `activeClient` underneath it, so the YouTube client is replaced in-process with no
     // restart and no dangling references (PRD-03 §2.4). Every call site reads `yt.liveBroadcasts`
     // (etc.) fresh, so the swap is picked up on the next call.
-    let activeClient = instrumentQuota(createYouTubeClient({ ...config, youtube: creds }), quota);
+    let activeClient!: youtube_v3.Youtube;
+    let meter!: QuotaTracker;
     const yt = new Proxy({} as youtube_v3.Youtube, {
       get: (_t, prop) => activeClient[prop as keyof youtube_v3.Youtube],
     });
+    // The same wiring as the dev fake (runtime.ts): store-write announcements, cache, runner,
+    // fill requests, webhooks.
+    services = startServices({
+      store,
+      auth,
+      audit,
+      quotaLimit: config.quotaLimit,
+      refresh: {
+        refreshIntervalMs: config.refreshIntervalMs,
+        healthFailureThreshold: config.healthFailureThreshold,
+      },
+      regionCode: config.regionCode,
+      publicOrigin: config.publicOrigin,
+      youtube: (quota) => {
+        meter = quota;
+        activeClient = instrumentQuota(createYouTubeClient({ ...config, youtube: creds }), quota);
+        return yt;
+      },
+    });
+    const { cache } = services;
     applyCredentials = (newCreds) => {
       // Through resolveCredentials rather than straight off `newCreds`, because that is where the
       // scrubber is kept current (issue 067). Building the client here directly would leave the
       // scrubber holding the *previous* token after an in-app reconnect — the one case the
       // registration exists for.
       const nextCreds = resolveCredentials(config, newCreds);
-      activeClient = instrumentQuota(
-        createYouTubeClient({ ...config, youtube: nextCreds }),
-        quota,
-      );
+      activeClient = instrumentQuota(createYouTubeClient({ ...config, youtube: nextCreds }), meter);
       // Re-evaluate health immediately so a successful reconnect clears an auth_error banner.
-      void cache?.refresh();
+      void cache.refresh();
     };
-    cache = new StateCache(
-      yt,
-      store,
-      {
-        refreshIntervalMs: config.refreshIntervalMs,
-        healthFailureThreshold: config.healthFailureThreshold,
-      },
-      events,
-      logger,
-    );
-    const runner = new ActionRunner(yt, store, cache, events, logger);
-    // Breaks the runner/cache cycle: the cache spots a new broadcast going live, the runner is
-    // what can write to it. See StateCache.replayPendingIfNeeded.
-    cache.setReplayHandler((pending, targetId) => runner.replayPending(pending, targetId));
-    // Feeds the go-live half of grace mode's exit condition (issue 047). The poll loop already
-    // watches broadcasts change state, so the counter costs no extra quota and cannot disagree
-    // with what the dashboard shows.
-    cache.setGoLiveHandler((broadcastId) => auth.grace.recordGoLive(broadcastId));
-    const fills = new FillRequests(events);
-    ctx = {
-      store,
-      runner,
-      cache,
-      yt,
-      quota,
-      events,
-      logger,
-      fills,
-      auth,
-      audit,
-      regionCode: config.regionCode,
-      publicOrigin: config.publicOrigin,
-    };
-
-    webhooks = new WebhookDispatcher(store, cache, runner, quota, events, fills);
+    ctx = services.ctx;
 
     // The whole credentialed route table (health, Companion, dashboard, dual alias) — see app.ts.
     mountApiRoutes(app, ctx);
 
-    cache.start();
-    webhooks.start();
-    logger.push({
+    services.start();
+    services.logger.push({
       level: "info",
       category: "system",
       code: null,
@@ -315,9 +270,7 @@ async function bootOnce(
     async close() {
       if (closed) return;
       closed = true;
-      stopStoreAnnounce?.();
-      cache?.stop();
-      webhooks?.stop();
+      services?.stop();
       wss?.close();
       // Drop keep-alive sockets so the port frees immediately for the restart.
       server.closeAllConnections?.();

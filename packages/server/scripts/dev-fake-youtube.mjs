@@ -49,14 +49,9 @@ const dist = path.resolve(here, "../dist");
 const imp = (/** @type {string} */ p) => import(path.join(dist, p));
 
 const { JsonStore } = await imp("storage/jsonStore.js");
-const { StateCache } = await imp("core/stateCache.js");
-const { ActionRunner } = await imp("core/actionRunner.js");
-const { QuotaTracker, instrumentQuota } = await imp("core/quota.js");
-const { StateEvents } = await imp("core/events.js");
-const { Logger } = await imp("core/logger.js");
-const { FillRequests } = await imp("core/fillRequests.js");
-const { mountApiRoutes, mountAuditTrail, mountBootRoutes, mountCrossSiteGuard, mountWebApp } =
-  await imp("app.js");
+const { instrumentQuota } = await imp("core/quota.js");
+const { mountApiRoutes, mountBootRoutes, mountErrorHandler, mountWebApp } = await imp("app.js");
+const { mountRequestGuards, startServices } = await imp("runtime.js");
 const { mountDocsRoutes } = await imp("routes/docs.js");
 const { attachStateSocket } = await imp("routes/socket.js");
 const { Auth } = await imp("auth/actor.js");
@@ -369,45 +364,22 @@ if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
   await auth.seed({ name: process.env.ADMIN_USERNAME, password: process.env.ADMIN_PASSWORD });
 }
 const audit = new AuditLog(path.join(dataDir, "audit.log"));
-const events = new StateEvents();
-const logger = new Logger();
-const quota = new QuotaTracker(store, 10_000, events, logger);
-quota.init();
-const yt = instrumentQuota(/** @type {any} */ (fakeYouTube), quota);
-const cache = new StateCache(
-  yt,
+// The same wiring as server.ts (runtime.ts), so the fake announces store writes to the sockets,
+// fires webhooks, and counts the cross-site guard once, as the real server does.
+const services = startServices({
   store,
-  // The same checked reader as the real server, so a value it refuses is refused here too.
-  { refreshIntervalMs: refreshIntervalMsFromEnv(), healthFailureThreshold: 3 },
-  events,
-  logger,
-);
-const runner = new ActionRunner(yt, store, cache, events, logger);
-cache.setReplayHandler((/** @type {any} */ pending, /** @type {string} */ targetId) =>
-  runner.replayPending(pending, targetId),
-);
-const fills = new FillRequests(events);
-const ctx = {
-  store,
-  runner,
-  cache,
-  yt,
-  quota,
-  events,
-  logger,
-  fills,
   auth,
   audit,
+  quotaLimit: 10_000,
+  // The same checked reader as the real server, so a value it refuses is refused here too.
+  refresh: { refreshIntervalMs: refreshIntervalMsFromEnv(), healthFailureThreshold: 3 },
   regionCode: "US",
-};
+  youtube: (/** @type {any} */ quota) => instrumentQuota(/** @type {any} */ (fakeYouTube), quota),
+});
+const { ctx, logger } = services;
 
 const app = express();
-// Same order as server.ts: the cross-site guard first, then the body parser and the audit trail.
-mountCrossSiteGuard(app, auth);
-app.use(express.json());
-// Same order as server.ts: the cross-site guard first, then the audit trail.
-mountCrossSiteGuard(app, auth);
-mountAuditTrail(app, { audit, auth });
+mountRequestGuards(app, { auth, audit });
 mountBootRoutes(app, {
   auth,
   setup: { store, configured: true, requestRestart: () => {} },
@@ -419,11 +391,12 @@ mountBootRoutes(app, {
 mountApiRoutes(app, ctx);
 mountDocsRoutes(app, path.resolve(here, "../public"));
 mountWebApp(app, path.resolve(here, "../../web/dist"));
+mountErrorHandler(app);
 
 const server = http.createServer(app);
 attachStateSocket(server, ctx);
 server.listen(port, () => {
-  cache.start();
+  services.start();
   logger.push({ level: "info", category: "system", code: null, message: "Fake YouTube channel started" });
   console.log(`[fake] dashboard on http://127.0.0.1:${port} — FAKE YouTube, nothing leaves this machine`);
   console.log(`[fake] data store: ${path.join(dataDir, "store.json")}`);

@@ -434,7 +434,8 @@ This is available on every dashboard page. It holds:
   - Re-reads the title, status and privacy from YouTube (`POST /api/dashboard/action/refresh`) and
     applies the returned state.
   - While running: "Refreshing…", and the action is locked against a second press.
-  - Unavailable while paused, with the reason "Enable the YouTube API to refresh". Otherwise its
+  - Unavailable while paused, with the reason "Turn the YouTube API on to refresh"; the server
+    refuses it then too (`SERVICE_DISABLED`), since a refresh is YouTube reads. Otherwise its
     hint is "Re-fetch the current title, status and privacy live from YouTube".
   - Message: "Session refreshed from YouTube".
   - Distinct from "Refresh list" (4.2). The two refreshes must never be merged or share a name
@@ -832,8 +833,9 @@ The server:
 **Refusals (exact, from the server).**
 - `“{x}” is not a date and time YouTube can schedule against.`
 - "A broadcast needs a title before it is created."
-- "No ingestion key to bind — set one on the preset or as the app default. Preparing never creates
-  a key, because OBS already holds one."
+- "No stream key to use. Set one on the preset or in Settings." (`routes/broadcasts.ts`; the code
+  is the truth here, QA 2026-12-10 SCH-03. Preparing never creates a key, because OBS already
+  holds one.)
 - "Unresolved template variables: …"
 - An unknown preset.
 - YouTube refused creation for eligibility: the app records riding mode (5.5).
@@ -2124,7 +2126,7 @@ call; 50 only for a video write.
 | POST | `/api/dashboard/action/update` | Ad-hoc update | session or device key | write |
 | POST | `/api/dashboard/action/privacy` | `{mode:"toggle"}` | session or device key | write |
 | POST | `/api/dashboard/action/undo` | Revert the last change. **[REDESIGN]** Includes the category (4.14). | session or device key | write; the video fallback adds its cost |
-| POST | `/api/dashboard/action/refresh` | Refresh from YouTube; works while paused | session or device key | read |
+| POST | `/api/dashboard/action/refresh` | Refresh from YouTube; refused while paused (`SERVICE_DISABLED`), as 4.1 says and the code does (QA 2026-12-10, SET-02) | session or device key | read |
 | POST | `/api/dashboard/fill-request` | Companion asks for a fill `{presetId}` | session or device key | – |
 | GET | `/api/dashboard/people` | People and roles | admin | – |
 | PUT | `/api/dashboard/people/:id/role` | Change role | admin | – |
