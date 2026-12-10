@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyStore, storeSchema } from "./schema.js";
+import { emptyStore, repairUnreadableSettings, storeSchema } from "./schema.js";
 
 /**
  * The store's defaults under zod 4 (#73). In v4 `.default(value)` short-circuits: it returns the
@@ -50,6 +50,7 @@ const SEEDED = {
     lastTargetId: null,
     ingestion: null,
     air: null,
+    autoStartOff: [],
   },
 };
 
@@ -91,22 +92,32 @@ describe("the store's defaults", () => {
     expect(saved.defaults).toMatchObject({ defaultPrivacy: "private", tieWindowMinutes: 15 });
   });
 
+  // Strict when parsed: an unreadable value is repaired only on load, by the store, to the safer
+  // value (repairUnreadableSettings, jsonStore.test.ts).
   it.each([
     ["a window Settings does not offer", { tieWindowMinutes: 20 }],
     ["a policy it does not know", { sharedKeyPolicy: "latest" }],
     ["no privacy", { defaultPrivacy: null }],
     ["a privacy it does not know", { defaultPrivacy: "members" }],
-  ])("loads a store whose settings hold %s, with that setting's default", (_label, bad) => {
-    // A hand edit or a later build's backup: one unreadable setting must not stop the store loading
-    // (the reviewer's S2 and S3 refused the whole defaults object).
-    const loaded = storeSchema.parse({ defaults: { defaultCategory: "22", defaultStreamBoundId: "s1", ...bad } });
-    expect(loaded.defaults).toEqual({
-      defaultCategory: "22",
-      defaultStreamBoundId: "s1",
-      defaultPrivacy: "public",
-      tieWindowMinutes: 30,
-      sharedKeyPolicy: "soonest",
+  ])("refuses settings holding %s", (_label, bad) => {
+    expect(storeSchema.safeParse({ defaults: { defaultCategory: "22", defaultStreamBoundId: "s1", ...bad } }).success).toBe(false);
+  });
+
+  it("repairs each unreadable newer setting to its safer value, and names it", () => {
+    const { value, repaired } = repairUnreadableSettings({
+      defaults: { defaultCategory: "22", defaultPrivacy: "members", tieWindowMinutes: 20, sharedKeyPolicy: "latest" },
     });
+    expect(storeSchema.parse(value).defaults).toEqual({
+      defaultCategory: "22",
+      defaultStreamBoundId: null,
+      defaultPrivacy: "private",
+      tieWindowMinutes: 30,
+      sharedKeyPolicy: "refuse",
+    });
+    expect(repaired).toHaveLength(3);
+    // Missing fields are not repairs: they take the owner's defaults.
+    expect(repairUnreadableSettings({ defaults: { defaultCategory: "22" } }).repaired).toEqual([]);
+    expect(repairUnreadableSettings(null).repaired).toEqual([]);
   });
 
   it("hands each empty store objects of its own", () => {

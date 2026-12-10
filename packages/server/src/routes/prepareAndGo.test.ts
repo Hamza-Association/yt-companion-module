@@ -245,6 +245,11 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
       "Delete them on the Broadcasts page to be sure.",
     ],
   ])("names the leftovers left on the key, and asks for each to be deleted in the right number (%#)", async (upcoming, advice) => {
+    // Under Refuse: under Use the soonest a leftover starting before the new one refuses the press
+    // (the next test).
+    await store.update((s) => {
+      s.defaults.sharedKeyPolicy = "refuse";
+    });
     const ch = channel({ upcoming });
     const url = await mount(ch);
 
@@ -253,6 +258,24 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
     expect(body.go.state).toBe("ready");
     expect(body.go.message).toContain("Also on this key, starting on its own:");
     expect(body.go.message.endsWith(` YouTube decides which one airs. ${advice}`)).toBe(true);
+  });
+
+  // The #110 second review: under Use the soonest the target ranks a broadcast this app did not
+  // make, starting on the key before ours, first, since OBS starting airs it. A press that went
+  // ahead would air one broadcast and edit another.
+  it("refuses under Use the soonest when a broadcast this app did not make starts first on the key, and writes nothing", async () => {
+    const ch = channel({ upcoming: [bound("aaa", "Live stream", "unlisted")] });
+    const url = await mount(ch);
+
+    const { status, body } = await press(url);
+
+    expect(status).toBe(409);
+    expect(body.go.state).toBe("refused");
+    expect(body.go.message).toMatch(
+      /^Not going live: “⁨Live stream⁩” \(starts [^)]+\), not made by this app, starts first on this key and would air when OBS starts\. Delete it on the Broadcasts page, or edit it there and untick Start when the encoder starts, then press again\.$/,
+    );
+    expect(ch.inserts).toHaveLength(0);
+    expect(ch.updates).toHaveLength(0);
   });
 
   it("never creates two on a double press", async () => {
@@ -280,7 +303,11 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
   it("never hands a press another press's answer when it asked for something different", async () => {
     // The press that asked for public may go ahead past a public leftover; the one that did not
     // must be refused. Joining the first would have given the second a `ready`, and OBS would
-    // have started with a public broadcast nobody on that key chose.
+    // have started with a public broadcast nobody on that key chose. Under Refuse, where a leftover
+    // is named rather than refused for starting first.
+    await store.update((s) => {
+      s.defaults.sharedKeyPolicy = "refuse";
+    });
     let release!: () => void;
     const ch = channel({
       upcoming: [bound("aEFaAs2qXvM", "Last week's show", "public")],

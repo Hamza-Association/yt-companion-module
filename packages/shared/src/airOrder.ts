@@ -20,6 +20,8 @@
  *    OBS starting on the key airs the earliest ({@link soonestOnEachKey}); one more than
  *    {@link LEFTOVER_MS} overdue keeps its own place. That is the press's rule too (`judgeContest`),
  *    so a press and the target name the same broadcast. Under `refuse` closeness alone decides.
+ *    Under either policy, a key's broadcasts with auto-start off (set aside) then go behind its
+ *    ones with auto-start on ({@link setAsideLastOnEachKey}): OBS starting never airs them.
  * 3. Leftovers last: unbound and more than {@link LEFTOVER_MS} overdue (a stub nobody used), and
  *    anything with no start time, since nothing says when it airs. Closest first among them, the
  *    undated last (bound first between two undated ones).
@@ -166,6 +168,7 @@ export function orderForAir<T>(
     left.splice(0, cluster.length);
   }
   if (policy === "soonest") soonestOnEachKey(ordered, nowMs, newest);
+  setAsideLastOnEachKey(ordered);
 
   return [
     ...mint.sort((a, b) => newest(a, b) || closest(a, b)),
@@ -203,6 +206,31 @@ function soonestOnEachKey<R extends { c: AirCandidate }>(
     const byStart = at.map((i) => ordered[i]).sort((a, b) => a.c.startMs - b.c.startMs || newest(a, b));
     at.forEach((slot, j) => {
       ordered[slot] = byStart[j];
+    });
+  }
+}
+
+/**
+ * On every key, under either policy, a broadcast set aside (auto-start off) goes behind the ones
+ * with auto-start on, whatever its start: OBS starting on the key airs one of those, never it. So
+ * once the operator unticks a 9:00 lecture's auto-start, as a refusal told him to, the target, the
+ * readout and the press all move to the 9:30 prayer, and an off-air public press can no longer
+ * reach the lecture as "prepared". As in {@link soonestOnEachKey}, the key keeps its places and
+ * only who sits in them changes; a key whose broadcasts are all set aside is left as it is.
+ */
+function setAsideLastOnEachKey<R extends { c: AirCandidate }>(ordered: R[]): void {
+  const slots = new Map<string, number[]>();
+  ordered.forEach((r, i) => {
+    if (r.c.key === null || !r.c.bound) return;
+    slots.set(r.c.key, [...(slots.get(r.c.key) ?? []), i]);
+  });
+  for (const at of slots.values()) {
+    const members = at.map((i) => ordered[i]);
+    const on = members.filter((r) => r.c.autoStart !== false);
+    if (on.length === 0 || on.length === members.length) continue;
+    const reordered = [...on, ...members.filter((r) => r.c.autoStart === false)];
+    at.forEach((slot, j) => {
+      ordered[slot] = reordered[j];
     });
   }
 }

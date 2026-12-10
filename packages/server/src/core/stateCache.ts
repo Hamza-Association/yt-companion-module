@@ -1,7 +1,7 @@
 import type { youtube_v3 } from "googleapis";
 import type { JsonStore } from "../storage/jsonStore.js";
 import type { CacheState, PendingMetadata, TargetConflict } from "../storage/schema.js";
-import { getBroadcast, listBroadcasts, resolveTarget, toStatus } from "../youtube/broadcasts.js";
+import { autoStartOffIn, getBroadcast, listBroadcasts, resolveTarget, toStatus } from "../youtube/broadcasts.js";
 import { isAuthError, isNetworkError, mapYouTubeError } from "../youtube/client.js";
 import { failurePersists, initialHealth, onFailure, onSuccess, type HealthState } from "./health.js";
 import type { StateEvents } from "./events.js";
@@ -384,6 +384,9 @@ export class StateCache {
           (first ? null : driftConflict(previous, target, this.store.get().liveEligibility.mode === "riding")),
         lastTargetId: target.id,
         air: this.airFrom(lists),
+        // Only when the upcoming list was read: while something is live it is not, and the last
+        // facts stand until it is read again.
+        ...(lists.upcoming ? { autoStartOff: autoStartOffIn(lists.upcoming) } : {}),
         // Read before this write lands, so it compares against the preset recorded so far.
         ...(replaying
           ? {}
@@ -423,6 +426,7 @@ export class StateCache {
           lastTargetId: null,
           // Both lists were read and both were empty, which is exactly "nothing will air".
           air: this.airFrom(lists),
+          autoStartOff: [],
           // No broadcast at all, so no preset is on air either — unless the preset was written to
           // a broadcast this refresh simply could not see. An empty list is routinely transient
           // during the upcoming -> active handover, and clearing on it drops the preset for good

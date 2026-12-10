@@ -47,6 +47,12 @@ export function namedBy(
     targetPin: TargetPin | null;
     preparedBroadcasts: PreparedBroadcast[];
     defaults?: { defaultStreamBoundId: string | null; tieWindowMinutes?: number; sharedKeyPolicy?: string } | null;
+    /**
+     * The ids YouTube reports with auto-start off, as the target was ranked with them: the press's
+     * own fresh list, else the cache's `autoStartOff`. Without them a set-aside broadcast could
+     * stay the readout's while the target moved on, and count as "prepared" for a public press.
+     */
+    autoStartOff?: Iterable<string> | null;
   },
   nowMs: number,
 ): TargetNaming {
@@ -61,6 +67,7 @@ export function namedBy(
     state.defaults?.defaultStreamBoundId ?? null,
     tieWindowMs(state.defaults),
     sharedKeyPolicyOf(state.defaults),
+    state.autoStartOff,
   );
   const start = target.scheduledStartTime !== undefined ? target.scheduledStartTime : readout.scheduledStartTime;
   if (readout.id === target.id && !pastStart(start, nowMs)) return "prepared";

@@ -69,8 +69,14 @@ export function summarizePrepared(
   tieWindow?: number,
   /** The shared-key policy in Settings (`sharedKeyPolicyOf`), as the target ranks with it. */
   policy?: SharedKeyPolicy,
+  /**
+   * The ids YouTube last reported with auto-start off (the cache's `autoStartOff`), as the target
+   * reads them: a set-aside record ranks behind the ones that start with OBS. Absent: none.
+   */
+  autoStartOff?: Iterable<string> | null,
 ): PreparedReadout {
   const standing = (records ?? []).filter((r) => isStanding(r, nowMs));
+  const off = new Set(autoStartOff ?? []);
   const next = orderForAir(
     standing,
     (r) => {
@@ -78,7 +84,14 @@ export function summarizePrepared(
       const createdMs = Date.parse(r.createdAt);
       // The target's own mint test, from the record's creation time: a broadcast prepared moments
       // before its start is the one YouTube is about to air, here as in pickUpcoming.
-      return { startMs, createdMs, key: r.streamId, bound: r.streamId !== null, mint: isAutoStartMint(startMs, createdMs, nowMs) };
+      return {
+        startMs,
+        createdMs,
+        key: r.streamId,
+        bound: r.streamId !== null,
+        mint: isAutoStartMint(startMs, createdMs, nowMs),
+        autoStart: off.has(r.id) ? false : undefined,
+      };
     },
     nowMs,
     defaultStreamId ?? null,

@@ -24,7 +24,7 @@
  *   Under the default the target ranks them the same way (`orderForAir`), so both name one.
  * - **A public broadcast another preset prepared is not this press's**: reusing it for a press
  *   that names a different preset and did not ask for public would air that press's show publicly
- *   under the other's link (`publicForAnotherPreset`), so it refuses.
+ *   under the other's link (`publicNotForThisPress`), so it refuses.
  * - **A parked broadcast is woken near its start**: ours, on the key, auto-start off (how the
  *   contested refusal tells the operator to keep the other one's link). A press within
  *   `WAKE_WINDOW_MS` of its start turns auto-start back on and uses it, rather than make a new
@@ -83,6 +83,12 @@ export interface GoInput {
   riding?: boolean;
   /** The press's preset, if it named one: which parked broadcast to wake, which of a contest it names, and whether a public one was prepared for another preset. */
   presetId?: string | null;
+  /**
+   * The privacy the press itself sent (Companion's Privacy), not its preset's: null or absent when
+   * left blank. One that is not public never reuses or wakes a public broadcast, whatever the
+   * preset (`publicNotForThisPress`).
+   */
+  requestedPrivacy?: string | null;
   /** The presets in Settings, to name them in a refusal. Absent: named by id. */
   presets?: ReadonlyArray<{ id: string; title: string }>;
   /**
@@ -129,7 +135,14 @@ export type GoDecision =
   | { kind: "insert"; leftovers: AirLeftover[]; park: GoParked[] }
   | {
       kind: "refuse";
-      reason: "public-leftover" | "public-unasked" | "public-other-preset" | "contested" | "unbound-recent";
+      reason:
+        | "public-leftover"
+        | "public-unasked"
+        | "public-other-preset"
+        | "public-asked-otherwise"
+        | "not-ours-first"
+        | "contested"
+        | "unbound-recent";
       message: string;
     };
 
@@ -173,6 +186,29 @@ export function decideGo(input: GoInput): GoDecision {
       message: `Not going live: “${isolate(publicLeftover.title)}” is public, starts on its own, and is attached to the same key, and it is not a broadcast this app is using. YouTube decides which broadcast on a key airs, so starting OBS could put it on air publicly. ${input.riding ? "Make it private in YouTube Studio under Content (Live tab, Visibility), or delete it there" : "Delete it on the Broadcasts page, or make it private there with Edit"}, then press again.`,
     };
   }
+
+  // Under `soonest`, a broadcast this app did not make that starts on the key before the one this
+  // press would air is what OBS starting airs first (judgeContest), and the target ranks it first
+  // too (orderForAir). Going ahead would put this show's press on one broadcast and the air on
+  // another, so it refuses and names it. Not one more than LEFTOVER_MS overdue: the target has
+  // dropped that one, and it stays a leftover the ready answer names, as before the setting.
+  // Under `refuse` the leftovers are only named, as before.
+  const notOursFirst = (ourStart: number): Extract<GoDecision, { kind: "refuse" }> | null => {
+    if ((input.sharedKeyPolicy ?? "soonest") !== "soonest" || Number.isNaN(ourStart)) return null;
+    const first = input.upcoming
+      .filter((b) => onKey(b) && autoStart(b) && !standing.has(b.id ?? "") && !justRetired.has(b.id ?? ""))
+      .filter((b) => {
+        const at = Date.parse(b.snippet?.scheduledStartTime ?? "");
+        return at < ourStart && input.nowMs - at <= LEFTOVER_MS;
+      })
+      .sort((a, b) => startKey(a).localeCompare(startKey(b)))[0];
+    if (!first) return null;
+    return {
+      kind: "refuse",
+      reason: "not-ours-first",
+      message: `Not going live: “${isolate(first.snippet?.title ?? first.id)}” (${startsAt(first)}), not made by this app, starts first on this key and would air when OBS starts. ${input.riding ? "Delete it in YouTube Studio under Content (Live tab), or untick its auto-start there" : "Delete it on the Broadcasts page, or edit it there and untick Start when the encoder starts"}, then press again.`,
+    };
+  };
 
   const ours = input.upcoming
     .filter((b) => onKey(b) && autoStart(b) && standing.has(b.id ?? ""))
@@ -218,7 +254,9 @@ export function decideGo(input: GoInput): GoDecision {
   const candidate = listed[0];
   if (candidate) {
     const record = standing.get(candidate.id!)!;
-    const other = publicForAnotherPreset(candidate.status?.privacyStatus ?? null, candidate.snippet?.title ?? candidate.id!, record, input);
+    const other =
+      publicNotForThisPress(candidate.status?.privacyStatus ?? null, candidate.snippet?.title ?? candidate.id!, record, input, "reuse") ??
+      notOursFirst(Date.parse(candidate.snippet?.scheduledStartTime ?? ""));
     if (other) return other;
     return { kind: "reuse", broadcast: { ...fromResource(candidate), watchUrl: record.watchUrl }, leftovers, park, warning };
   }
@@ -236,7 +274,9 @@ export function decideGo(input: GoInput): GoDecision {
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   if (fresh) {
-    const other = publicForAnotherPreset(fresh.privacyStatus, fresh.title, fresh, input);
+    const other =
+      publicNotForThisPress(fresh.privacyStatus, fresh.title, fresh, input, "reuse") ??
+      notOursFirst(Date.parse(fresh.scheduledStartTime ?? ""));
     if (other) return other;
     return {
       kind: "reuse",
@@ -283,7 +323,10 @@ export function decideGo(input: GoInput): GoDecision {
       : parked[0];
   if (toWake) {
     const record = standing.get(toWake.id!)!;
-    const unasked = publicUnasked(toWake, record, input.askedPublic);
+    const unasked =
+      publicUnasked(toWake, record, input.askedPublic) ??
+      publicNotForThisPress(toWake.status?.privacyStatus ?? null, toWake.snippet?.title ?? toWake.id!, record, input, "wake") ??
+      notOursFirst(Date.parse(toWake.snippet?.scheduledStartTime ?? ""));
     if (unasked) return unasked;
     return { kind: "wake", broadcast: { ...fromResource(toWake), watchUrl: record.watchUrl }, leftovers, park };
   }
@@ -302,6 +345,9 @@ export function decideGo(input: GoInput): GoDecision {
     };
   }
 
+  // The new one starts at the press's start, else now.
+  const first = notOursFirst(Date.parse(input.requestedStart ?? "") || input.nowMs);
+  if (first) return first;
   return { kind: "insert", leftovers, park };
 }
 
@@ -391,7 +437,8 @@ export function judgeContest(
       };
     }
     const others = rest.map((b) => `“${isolate(b.snippet?.title ?? b.id)}” (${shortStart(b.snippet?.scheduledStartTime ?? null)})`);
-    const head = `It is the soonest of ${listed.length} broadcasts this app prepared on this key${soonest.snippet?.scheduledStartTime ? ` (${shortStart(soonest.snippet.scheduledStartTime)})` : ""}.`;
+    const late = minutesPast(soonest, nowMs);
+    const head = `It is the soonest of ${listed.length} broadcasts this app prepared on this key${soonest.snippet?.scheduledStartTime ? ` (${shortStart(soonest.snippet.scheduledStartTime)}${late > 0 ? `, ${late} min past its start` : ""})` : ""}.`;
     return {
       kind: "go",
       warning:
@@ -409,22 +456,39 @@ export function judgeContest(
 }
 
 /**
- * A press for one preset reusing the public broadcast another preset prepared (the reviewer's P6):
- * a test press, unlisted, finding only the public show on the key. Public was asked for when that
- * show was prepared, not by this press, so going ahead would put the test on air publicly under
- * the show's link. Refused, naming the broadcast and both presets. A press that names no preset is
- * not a different show, and one that asked for public chose public itself.
+ * A public broadcast this press did not ask for, though it was prepared public:
+ *
+ * - The press sent a privacy of its own that is not public (Companion's Privacy: private or
+ *   unlisted), whatever its preset: a test button set to private, finding only tonight's public
+ *   show on the key, would put the test on air publicly under the show's link. Reuse, a fresh
+ *   record and a wake alike.
+ * - The press names a preset other than the one it was prepared from (the #110 review's P6), and
+ *   did not ask for public: the same, by the button's preset. A press that names no preset is not a
+ *   different show, and one that asked for public chose public itself.
+ *
+ * Refused, naming the broadcast and what the press asked for.
  */
-function publicForAnotherPreset(
+function publicNotForThisPress(
   privacyStatus: string | null,
   title: string,
   record: Pick<PreparedBroadcast, "presetId">,
-  input: Pick<GoInput, "askedPublic" | "presetId" | "presets">,
+  input: Pick<GoInput, "askedPublic" | "presetId" | "presets" | "requestedPrivacy">,
+  how: "reuse" | "wake",
 ): Extract<GoDecision, { kind: "refuse" }> | null {
-  if (privacyStatus !== "public" || input.askedPublic || input.presetId == null || record.presetId === input.presetId) {
-    return null;
-  }
+  if (privacyStatus !== "public") return null;
+  const asked = input.requestedPrivacy;
   const preset = (id: string) => `the preset “${isolate(input.presets?.find((p) => p.id === id)?.title ?? id)}”`;
+  if (asked != null && asked !== "public") {
+    return {
+      kind: "refuse",
+      reason: "public-asked-otherwise",
+      message:
+        how === "wake"
+          ? `Not going live: “${isolate(title)}” is public and set aside on this key, and this press would turn its auto-start back on, but the press asked for ${asked}. Choose public on the button if it is what should air. If this press is for another show, choose that show's preset on the button: a press for another preset leaves it set aside. Then press again.`
+          : `Not going live: “${isolate(title)}” is public and starts on its own when OBS starts on this key, but this press asked for ${asked}. Starting OBS would air it publicly. Choose public on the button if it is what should air. If this press is for another show, choose that show's preset on the button, and on the Broadcasts page edit “${isolate(title)}” and untick Start when the encoder starts (its link stays the same). Then press again.`,
+    };
+  }
+  if (input.askedPublic || input.presetId == null || record.presetId === input.presetId) return null;
   return {
     kind: "refuse",
     reason: "public-other-preset",
@@ -466,6 +530,12 @@ function farOff(b: youtube_v3.Schema$LiveBroadcast, nowMs: number): boolean {
   const at = Date.parse(b.snippet?.scheduledStartTime ?? "");
   if (Number.isNaN(at)) return false;
   return at - nowMs > WAKE_WINDOW_MS || nowMs - at > RETIRE_GRACE_MS;
+}
+
+/** Whole minutes a broadcast is past its scheduled start: 0 when not yet, or with no start. */
+export function minutesPast(b: youtube_v3.Schema$LiveBroadcast, nowMs: number): number {
+  const at = Date.parse(b.snippet?.scheduledStartTime ?? "");
+  return Number.isNaN(at) || nowMs <= at ? 0 : Math.floor((nowMs - at) / 60_000);
 }
 
 /** A time to the minute (minutes since the epoch), or null when there is none to read. */

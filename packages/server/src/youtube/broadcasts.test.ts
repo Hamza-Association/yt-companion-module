@@ -206,8 +206,10 @@ describe("pickUpcoming", () => {
     };
     const conflict = pickUpcoming([alsoFresh, tonight], NOW)?.conflict;
     expect(conflict?.code).toBe("SHARED_STREAM_KEY");
-    // Companion's target_conflict_message shows this sentence alone, with no remedy line.
-    expect(conflict?.message).toMatch(/Delete the extra ones\.$/);
+    // Companion's target_conflict_message shows this sentence alone, with no remedy line. Under
+    // Use the soonest (the default) it names the one that airs first, then the remedy.
+    expect(conflict?.message).toMatch(/airs first when OBS starts; edits go to it\. The others start on their own at later OBS starts: delete any you will not use\.$/);
+    expect(pickUpcoming([alsoFresh, tonight], NOW, null, undefined, "refuse")?.conflict?.message).toMatch(/Delete the extra ones\.$/);
     expect(conflict?.ids).toEqual(
       expect.arrayContaining(["X8tfFO-lL7w", "kn_lwgeVyNY"]),
     );
@@ -482,6 +484,40 @@ describe("pickUpcoming: which broadcast goes to air", () => {
     for (const policy of ["soonest", "refuse"] as const) {
       expect(pick([bound("test", at(18), "s1"), bound("tonight", at(19), "s2")], at(19, 20), "s1", DEFAULT_TIE_WINDOW_MS, policy)).toBe("tonight");
     }
+  });
+
+  // The #110 second review (probe3): the shared-key banner named nothing. Under soonest it names
+  // the one that airs first and says when it is late; a stale one stays named after the target
+  // moves past it.
+  describe("the shared-key banner under soonest", () => {
+    const test = bound("test", at(18));
+    const tonight = bound("tonight", at(19));
+    test.snippet!.title = "TEST";
+    tonight.snippet!.title = "Tonight";
+    const banner = (now: number, policy: SharedKeyPolicy = "soonest") => pickUpcoming([test, tonight], now, "s1", DEFAULT_TIE_WINDOW_MS, policy)?.conflict;
+
+    it("names TEST, late, as what airs first and where edits go", () => {
+      expect(banner(at(18, 55))).toMatchObject({
+        code: "SHARED_STREAM_KEY",
+        message:
+          "2 upcoming broadcasts share one stream key. “⁨TEST⁩” (18:00 UTC, 55 min past its start) airs first when OBS starts; edits go to it. Delete it or untick its auto-start if it is not tonight's.",
+      });
+      expect(banner(at(17, 30))?.message).toBe(
+        "2 upcoming broadcasts share one stream key. “⁨TEST⁩” (18:00 UTC) airs first when OBS starts; edits go to it. The others start on their own at later OBS starts: delete any you will not use.",
+      );
+    });
+
+    it("keeps naming TEST once it is more than 90 minutes late and the target is Tonight", () => {
+      expect(banner(at(19, 31))?.message).toBe(
+        "2 upcoming broadcasts share one stream key. “⁨TEST⁩” (18:00 UTC, 91 min past its start) never aired and still starts on its own on this key, so OBS may still air it before “⁨Tonight⁩”. Delete it or untick its auto-start. “⁨Tonight⁩” (19:00 UTC, 31 min past its start) is next after it; edits go to it.",
+      );
+    });
+
+    it("keeps the plain words under refuse", () => {
+      expect(banner(at(18, 55), "refuse")?.message).toBe(
+        "2 upcoming broadcasts share one stream key. Only one will air, and edits may go to the other. Delete the extra ones.",
+      );
+    });
   });
 
   it("leaves a broadcast set aside (auto-start off) out of the soonest on its key", () => {

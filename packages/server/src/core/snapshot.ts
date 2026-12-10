@@ -56,6 +56,8 @@ export function buildDashboardState(
       store.get().defaults?.defaultStreamBoundId ?? null,
       tieWindowMs(store.get().defaults),
       sharedKeyPolicyOf(store.get().defaults),
+      // Ranked with the auto-start facts the target was ranked with (the last upcoming list).
+      c.autoStartOff,
     ),
     air: airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt),
     // The latch, read with the replay's own lifetime, so "a title is waiting to land" means

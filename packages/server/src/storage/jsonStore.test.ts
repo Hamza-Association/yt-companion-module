@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -70,6 +70,47 @@ describe("JsonStore", () => {
       tieWindowMinutes: 30,
       sharedKeyPolicy: "soonest",
     });
+  });
+
+  // The #110 reviews: an unreadable setting stopped the whole store loading (S2, S3), then, with a
+  // schema fallback, became the less safe value. Now it is repaired on load, to the safer value,
+  // and said; a missing one still takes the owner's default.
+  it.each([
+    [{ defaultPrivacy: "members" }, { defaultPrivacy: "private" }, "defaultPrivacy (\"members\")"],
+    [{ defaultPrivacy: null }, { defaultPrivacy: "private" }, "defaultPrivacy (null)"],
+    [{ tieWindowMinutes: 20 }, { tieWindowMinutes: 30 }, "tieWindowMinutes (20)"],
+    [{ sharedKeyPolicy: "latest" }, { sharedKeyPolicy: "refuse" }, "sharedKeyPolicy (\"latest\")"],
+  ])("loads a store holding %j as %j, and warns once", async (bad, repaired, named) => {
+    const file = path.join(dir, "store.json");
+    await fs.writeFile(file, JSON.stringify({ ...emptyStore(), defaults: { defaultCategory: "22", defaultStreamBoundId: "s1", ...bad } }));
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const store = new JsonStore(file);
+      await store.init();
+      expect(store.get().defaults).toEqual({
+        defaultCategory: "22",
+        defaultStreamBoundId: "s1",
+        defaultPrivacy: "public",
+        tieWindowMinutes: 30,
+        sharedKeyPolicy: "soonest",
+        ...repaired,
+      });
+      expect(warned).toHaveBeenCalledTimes(1);
+      expect(String(warned.mock.calls[0][0])).toContain(`[store] Settings: the saved ${named} could not be read`);
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
+  it("still refuses to write an unreadable setting", async () => {
+    const store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    await expect(
+      store.update((s) => {
+        (s.defaults as Record<string, unknown>).defaultPrivacy = "members";
+      }),
+    ).rejects.toThrow();
+    expect(store.get().defaults.defaultPrivacy).toBe("public");
   });
 
   it("serializes concurrent updates without losing writes", async () => {

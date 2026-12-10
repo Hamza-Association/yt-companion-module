@@ -1370,6 +1370,50 @@ describe("the shared-key policy in Settings reaches the ranking", () => {
     expect(state.prepared.id).toBe(winner);
   });
 
+  // The #110 second review's probe5, through the refresh, the readout and a Companion press: TEST
+  // due in 10 and Tonight in 40 on one key. The operator unticks TEST's auto-start, as Tonight's
+  // refused press told him to. Before, the readout and an off-air public press stayed on TEST.
+  it.each([
+    ["after the next refresh", true],
+    ["before the next refresh", false],
+  ])("after TEST is set aside, the readout and a public press follow Tonight, %s", async (_when, refreshed) => {
+    broadcasts = { test: show("test", -10), tonight: show("tonight", -40) };
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = KEY;
+      s.preparedBroadcasts = Object.values(broadcasts).map(record);
+    });
+    const client = yt();
+    const cache = new StateCache(client, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    const { ActionRunner } = await import("./actionRunner.js");
+    const runner = new ActionRunner(client, store, cache);
+    const { buildDashboardState } = await import("./snapshot.js");
+    const readout = () =>
+      buildDashboardState(
+        store,
+        cache,
+        runner,
+        { snapshot: () => ({ date: "2026-12-10", used: 0, limit: 10000, remaining: 10000 }) } as unknown as QuotaTracker,
+        { pending: () => null } as unknown as import("./fillRequests.js").FillRequests,
+      ).prepared.id;
+    await cache.refresh();
+    expect(cache.snapshot().status.broadcastId).toBe("test");
+    expect(readout()).toBe("test");
+
+    broadcasts.test.contentDetails!.enableAutoStart = false;
+    if (refreshed) {
+      await cache.refresh();
+      expect(store.get().cache.autoStartOff).toEqual(["test"]);
+      expect(cache.snapshot().status.broadcastId).toBe("tonight");
+      expect(readout()).toBe("tonight");
+    }
+
+    // Companion's public press, naming no broadcast: it lands on Tonight, the prepared show the
+    // operator is about to air, and never on TEST.
+    await runner.runUpdate({ privacyStatus: "public" });
+    expect(writes.map((w) => w.id)).toEqual(["tonight"]);
+    expect(broadcasts.test.status?.privacyStatus).toBe("unlisted");
+  });
+
   // A title set while idle is written to the target and latched. Under `soonest` the target is the
   // lecture, the broadcast OBS airs, so the title is on it when it goes live and the prayer keeps
   // its own. Before, the title went to the prayer.

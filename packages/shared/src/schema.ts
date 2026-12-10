@@ -40,17 +40,17 @@ export const defaultSettingsSchema = z.object({
    * value, and the server's fallback for a prepare or prepare-and-go press that names none. Only
    * ever a starting value for something new: it never changes an existing broadcast, and public
    * still asks first (prepare-and-go still refuses a public it was not asked for). Public by
-   * default, which is how the app behaved before the setting (issue 074). A saved value it cannot
-   * read (a hand edit, a backup from a later build) falls back to the default rather than stop the
-   * whole store loading, as the next two do.
+   * default, which is how the app behaved before the setting (issue 074). Strict here: a saved
+   * value it cannot read is repaired only when the store loads (`repairUnreadableSettings`), to
+   * private, not public, and said so.
    */
-  defaultPrivacy: privacyStatusSchema.default("public").catch("public"),
+  defaultPrivacy: privacyStatusSchema.default("public"),
   /**
    * The tie window for picking the target, in minutes (airOrder.ts): broadcasts whose start is
    * this close to the closest one's count as the same slot. Defaulted, so a store from before the
    * setting loads with it.
    */
-  tieWindowMinutes: z.literal(TIE_WINDOW_MINUTES).default(DEFAULT_TIE_WINDOW_MINUTES).catch(DEFAULT_TIE_WINDOW_MINUTES),
+  tieWindowMinutes: z.literal(TIE_WINDOW_MINUTES).default(DEFAULT_TIE_WINDOW_MINUTES),
   /**
    * What prepare-and-go does when two or more broadcasts this app prepared wait on the key with
    * auto-start on, all near their start (goLive.ts `judgeContest`): `soonest` goes ahead with the
@@ -59,9 +59,45 @@ export const defaultSettingsSchema = z.object({
    * (airOrder.ts), so the press and the target name the same one. Defaulted, so a store from
    * before the setting loads with it.
    */
-  sharedKeyPolicy: sharedKeyPolicySchema.default(DEFAULT_SHARED_KEY_POLICY).catch(DEFAULT_SHARED_KEY_POLICY),
+  sharedKeyPolicy: sharedKeyPolicySchema.default(DEFAULT_SHARED_KEY_POLICY),
 });
 export type DefaultSettings = z.infer<typeof defaultSettingsSchema>;
+
+/**
+ * The fallback for a saved setting the store cannot read, when it loads: never the less safe
+ * value. An unreadable privacy becomes private (a missing one is still public, the owner's
+ * default), an unreadable shared-key policy becomes refuse, an unreadable window the default.
+ */
+const UNREADABLE_FALLBACK = {
+  defaultPrivacy: "private",
+  tieWindowMinutes: DEFAULT_TIE_WINDOW_MINUTES,
+  sharedKeyPolicy: "refuse",
+} as const;
+
+/**
+ * Repairs, in a store just read from disk, each of the three newer settings that is present but
+ * unreadable (a hand edit, a backup from a later build), so one bad value does not stop the whole
+ * store loading. Returns the repaired copy and a line per repair, for the caller to log. A field
+ * that is missing is left for the schema's default. Load time only: every write still validates
+ * strictly.
+ */
+export function repairUnreadableSettings(raw: unknown): { value: unknown; repaired: string[] } {
+  if (typeof raw !== "object" || raw === null) return { value: raw, repaired: [] };
+  const defaults = (raw as { defaults?: unknown }).defaults;
+  if (typeof defaults !== "object" || defaults === null) return { value: raw, repaired: [] };
+  const shape = defaultSettingsSchema.shape;
+  const fixed: Record<string, unknown> = { ...(defaults as Record<string, unknown>) };
+  const repaired: string[] = [];
+  for (const field of Object.keys(UNREADABLE_FALLBACK) as (keyof typeof UNREADABLE_FALLBACK)[]) {
+    if (!(field in fixed) || fixed[field] === undefined) continue;
+    if (shape[field].safeParse(fixed[field]).success) continue;
+    repaired.push(
+      `Settings: the saved ${field} (${JSON.stringify(fixed[field])}) could not be read, so it is ${UNREADABLE_FALLBACK[field]} until changed in Settings.`,
+    );
+    fixed[field] = UNREADABLE_FALLBACK[field];
+  }
+  return repaired.length === 0 ? { value: raw, repaired } : { value: { ...raw, defaults: fixed }, repaired };
+}
 
 export const healthStatusSchema = z.enum(["ok", "degraded", "offline", "auth_error"]);
 export type HealthStatus = z.infer<typeof healthStatusSchema>;
@@ -272,6 +308,15 @@ export const cacheSchema = z.object({
    * the first one, which is also what a store written before this field loads as.
    */
   air: airSnapshotSchema.nullable().default(null),
+  /**
+   * The upcoming broadcasts YouTube last reported with auto-start off (set aside), by id, from the
+   * last refresh that read the upcoming list. The target ranks those behind the ones with
+   * auto-start on (airOrder.ts); the Prepared readout and the off-air public-press check read the
+   * same facts from here, so the three cannot split on a broadcast the operator unticked. Kept
+   * from YouTube's own list rather than on each ownership record, so an untick made in Studio
+   * counts as much as one made here. Empty in a store from before the field.
+   */
+  autoStartOff: z.array(z.string()).default([]),
 });
 export type CacheState = z.infer<typeof cacheSchema>;
 

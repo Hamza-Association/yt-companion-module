@@ -191,6 +191,9 @@ async function goLive(ctx: AppContext, rawBody: GoBody): Promise<Outcome> {
       askedPublic,
       nowMs: Date.now(),
       presetId: body.presetId ?? null,
+      // The button's own Privacy, not the preset's: one that is not public never airs a public
+      // broadcast, whatever the preset (goLive.ts publicNotForThisPress).
+      requestedPrivacy: body.privacyStatus ?? null,
       presets: state.presets,
       requestedStart: body.scheduledStartTime ?? null,
       riding: ctx.store.get().liveEligibility.mode === "riding",
