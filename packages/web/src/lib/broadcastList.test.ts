@@ -222,6 +222,16 @@ describe("fresher titles", () => {
     ]);
   });
 
+  // Review of #118: the Made-here record keeps the title it was prepared with and is not synced
+  // from YouTube reads, so a Studio rename must win over it.
+  it("ranks the prepared record's title below the list, which YouTube re-reads", () => {
+    const known = knownTitles(state, [{ id: "p", title: "Renamed in Studio" }]);
+    expect(conflictBroadcasts(["p"], known)).toEqual([{ id: "p", title: "Renamed in Studio" }]);
+    expect(conflictBroadcasts(["p"], knownTitles(state, []))).toEqual([{ id: "p", title: "Prepared show" }]);
+    const rows = [entry({ id: "p", title: "Renamed in Studio" })];
+    expect(freshTitles(rows, { prepared: { id: "p", title: "Old record title" } })).toBe(rows);
+  });
+
   it("names the conflict's broadcasts on a page with no list read", () => {
     expect(conflictBroadcasts(["y"], knownTitles(null, [], { y: "From conflict" }))).toEqual([{ id: "y", title: "From conflict" }]);
   });

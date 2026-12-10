@@ -82,22 +82,27 @@ export interface PushedTitles {
   air?: { id: string | null; title: string | null } | null;
 }
 
-/** The titles the pushed state knows, freshest first: the target, then the prepared and air ones. */
-function pushedTitles(state: PushedTitles | null | undefined): { id: string; title: string }[] {
-  const out: { id: string; title: string }[] = [];
-  const add = (id: string | null | undefined, title: string | null | undefined) => {
-    if (id && title?.trim()) out.push({ id, title });
-  };
-  add(state?.status?.broadcastId, state?.status?.title);
-  add(state?.prepared?.id, state?.prepared?.title);
-  add(state?.air?.id, state?.air?.title);
-  return out;
+type Titled = { id: string; title: string };
+
+function titled(id: string | null | undefined, title: string | null | undefined): Titled[] {
+  return id && title?.trim() ? [{ id, title }] : [];
+}
+
+/**
+ * The pushed titles fresher than any list: the target's (re-read after every write) and the air
+ * readout's (read from YouTube with every refresh). Not the prepared one: the Made-here record
+ * keeps the title it was prepared with and no YouTube read updates it, so a Studio rename would
+ * lose to it (review of #118).
+ */
+function pushedTitles(state: PushedTitles | null | undefined): Titled[] {
+  return [...titled(state?.status?.broadcastId, state?.status?.title), ...titled(state?.air?.id, state?.air?.title)];
 }
 
 /**
  * Every title the dashboard knows for a broadcast id, freshest first (tester report 4, item 6):
- * the pushed state (re-read after each write, so a Companion retitle shows at once), then the list
- * as last read, then the titles the conflict itself carries, which is what names its broadcasts on a
+ * the target's and the air readout's (re-read with each write and refresh, so a Companion retitle
+ * shows at once), then the list as last read, then the prepared record's (as prepared, never
+ * re-read), then the titles the conflict itself carries, which is what names its broadcasts on a
  * page where the list has not been read (Presets, Schedule).
  */
 export function knownTitles(
@@ -108,6 +113,7 @@ export function knownTitles(
   return [
     ...pushedTitles(state),
     ...listed,
+    ...titled(state?.prepared?.id, state?.prepared?.title),
     ...Object.entries(conflictTitles ?? {}).map(([id, title]) => ({ id, title })),
   ];
 }
