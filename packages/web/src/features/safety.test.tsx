@@ -80,11 +80,27 @@ function entry(over: Partial<BroadcastListEntry> = {}): BroadcastListEntry {
   };
 }
 
+// Tester report 4, item 23: every row's Edit, Delete and Copy link had the same name, so a screen
+// reader's button list read "Edit, Edit, Edit". Named per broadcast, as Presets names its rows.
+describe("a broadcast row's buttons", () => {
+  it("name the broadcast they act on", () => {
+    show(<RowActions entry={entry({ title: "Friday khutbah" })} locked={false} onDeleted={vi.fn()} />, fakeDashboard());
+    expect(screen.getByRole("button", { name: "Edit: Friday khutbah" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Delete: Friday khutbah" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy link: Friday khutbah" })).toBeTruthy();
+  });
+
+  it("keep the broadcast in the name of a locked button too", () => {
+    show(<RowActions entry={entry({ title: "Friday khutbah" })} locked onDeleted={vi.fn()} />, fakeDashboard());
+    expect(screen.getByRole("button", { name: "Edit: Friday khutbah" })).toBeTruthy();
+  });
+});
+
 describe("deleting a broadcast asks first", () => {
   it("deletes nothing until confirmed, and Keep it has the focus", async () => {
     const remove = vi.spyOn(api.broadcasts, "remove").mockResolvedValue({ pinCleared: false } as never);
     show(<RowActions entry={entry()} locked={false} onDeleted={vi.fn()} />, fakeDashboard());
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Delete:/ }));
     const dialog = await screen.findByRole("alertdialog");
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Keep it" }));
     expect(remove).not.toHaveBeenCalled();
@@ -95,10 +111,10 @@ describe("deleting a broadcast asks first", () => {
 
   it("never offers Delete on a broadcast that is on air or has aired", () => {
     const { unmount } = show(<RowActions entry={entry({ isLive: true })} locked={false} onDeleted={vi.fn()} />, fakeDashboard());
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Delete:/ })).toBeNull();
     unmount();
     show(<RowActions entry={entry({ lifeCycleStatus: "complete" })} locked={false} onDeleted={vi.fn()} />, fakeDashboard());
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Delete:/ })).toBeNull();
   });
 });
 

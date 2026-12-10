@@ -133,7 +133,8 @@ describe("Ad-hoc opens fresh every time", () => {
     );
     expect(optionText(select("Privacy"))).toBe("Keep as it is (Private)");
     expect(optionText(select("Stream key"))).toBe("Keep current key");
-    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("");
+    // Opens on the broadcast's current title (tester report 4, item 19), not on what was typed last.
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Friday khutbah");
     await pushTitle();
     const [payload] = (d.pushAdHoc as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(payload).toEqual({ title: "Tonight", keepStream: true });

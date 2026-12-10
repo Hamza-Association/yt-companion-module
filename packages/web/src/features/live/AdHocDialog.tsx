@@ -67,10 +67,14 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const [category, setCategory] = useState(INHERIT);
   const [stream, setStream] = useState(KEEP);
   const [pushing, setPushing] = useState(false);
+  // The target's title as it is when the dialog opens: a one-word fix should not mean retyping the
+  // whole title (tester report 4, item 19). Read through a ref so a push while open keeps what is typed.
+  const currentTitle = useRef<string>("");
+  currentTitle.current = d.state?.status.noTarget ? "" : (d.state?.target?.title ?? d.state?.status.title ?? "");
 
   useEffect(() => {
     if (open) {
-      setTitle("");
+      setTitle(currentTitle.current);
       setDescription("");
       setPrivacy(KEEP);
       setCategory(INHERIT);

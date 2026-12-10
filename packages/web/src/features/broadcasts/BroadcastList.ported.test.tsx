@@ -302,7 +302,7 @@ describe("managing broadcasts (ported)", () => {
 describe("after a delete (ported)", () => {
   const confirmDelete = async (title: string) => {
     const row = (await screen.findByRole("radio", { name: new RegExp(title) })).closest("div.grid") as HTMLElement;
-    fireEvent.click(within(row).getByRole("button", { name: /^Delete$/ }));
+    fireEvent.click(within(row).getByRole("button", { name: /^Delete:/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete from YouTube" }));
   };
 
@@ -354,7 +354,7 @@ describe("after a delete (ported)", () => {
     vi.spyOn(api.broadcasts, "remove").mockResolvedValue({ pinCleared: false } as never);
     show(<BroadcastList />);
     const row = (await screen.findByRole("radio", { name: /Tafsir night/ })).closest("div.grid") as HTMLElement;
-    const del = within(row).getByRole("button", { name: /^Delete$/ });
+    const del = within(row).getByRole("button", { name: /^Delete:/ });
     del.focus();
     fireEvent.click(del);
     fireEvent.click(await screen.findByRole("button", { name: "Delete from YouTube" }));
@@ -376,7 +376,7 @@ describe("after a delete (ported)", () => {
     list().mockResolvedValue(listing(TWO));
     show(<BroadcastList />);
     const row = (await screen.findByRole("radio", { name: /Tafsir night/ })).closest("div.grid") as HTMLElement;
-    fireEvent.click(within(row).getByRole("button", { name: /^Delete$/ }));
+    fireEvent.click(within(row).getByRole("button", { name: /^Delete:/ }));
     const question = await screen.findByRole("alertdialog");
     expect(within(question).getByRole("heading").textContent).toMatch(/Delete “.*Tafsir night.*” from YouTube\?/);
     expect(within(question).getByText("https://www.youtube.com/watch?v=b2")).toBeTruthy();

@@ -217,6 +217,12 @@ describe("Ad-hoc update (ported from AdHocModal)", () => {
     expect(screen.queryByText(/^Will update/)).toBeNull();
   });
 
+  // Tester report 4, item 19: the Title box opened empty, so fixing one word meant retyping it all.
+  it("opens with the target's current title in the Title box", () => {
+    show(<AdHocDialog open onOpenChange={() => {}} />, fakeDashboard({ state: panelState() }));
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Friday khutbah");
+  });
+
   it("is unavailable while paused and with no target, and says why", () => {
     show(<OnAirActions />, fakeDashboard({ state: status(), apiEnabled: false }));
     const paused = screen.getByRole("button", { name: /Ad-hoc update/ });

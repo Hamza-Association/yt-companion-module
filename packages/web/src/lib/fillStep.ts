@@ -12,6 +12,9 @@ import { detectVars, extractVars, resolveField, resolvePresetText, templateSegme
 export const FILL_NOTE =
   "A blank box uses the example shown in it.";
 
+/** The note when no box shows an example: every one is required (tester report 4, item 25). */
+export const FILL_NOTE_ALL_REQUIRED = "Every box needs a value.";
+
 export interface FillVarView {
   name: string;
   /** Example text: the default, or "leave blank for fallback"; none for a required box, whose note says so. */
@@ -41,6 +44,8 @@ export interface FillStepView {
   /** The values the title still needs. Applying is refused while any is blank. */
   missing: string[];
   missingWarning: string | null;
+  /** The step's note: {@link FILL_NOTE} when some box shows an example, else {@link FILL_NOTE_ALL_REQUIRED}. */
+  note: string;
 }
 
 export function fillStepView(
@@ -100,6 +105,7 @@ export function fillStepView(
     descriptionMissing: description.missing.length > 0,
     missing: title.missing,
     missingWarning: title.missing.length > 0 ? missingWarning(title.missing) : null,
+    note: vars.some((v) => v.placeholder !== "") ? FILL_NOTE : FILL_NOTE_ALL_REQUIRED,
   };
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isolate } from "@app/shared";
 import type { Preset } from "../api.js";
-import { FILL_NOTE, fillStepView, missingWarning, templateParts } from "./fillStep.js";
+import { FILL_NOTE, FILL_NOTE_ALL_REQUIRED, fillStepView, missingWarning, templateParts } from "./fillStep.js";
 
 function preset(over: Partial<Preset>): Preset {
   return {
@@ -187,6 +187,16 @@ describe("missingWarning", () => {
 });
 
 describe("the note", () => {
+  const p = (title: string) => ({ title, description: "", titleFallback: null, descriptionFallback: null });
+
+  // Tester report 4, item 25: "A blank box uses the example shown in it" over a required box with
+  // no example in it.
+  it("speaks of the example only when a box shows one", () => {
+    expect(fillStepView(p("Lesson {topic|fiqh}"), {}).note).toBe(FILL_NOTE);
+    expect(fillStepView(p("Lesson {topic}"), {}).note).toBe(FILL_NOTE_ALL_REQUIRED);
+    expect(fillStepView(p("Lesson {topic} with {speaker|the imam}"), {}).note).toBe(FILL_NOTE);
+  });
+
   it("no longer speaks of a greyed default", () => {
     expect(FILL_NOTE).not.toMatch(/grey/i);
     expect(FILL_NOTE).toMatch(/^A blank box uses the example shown in it\./);

@@ -63,7 +63,7 @@ async function showList(value: ReturnType<typeof fakeDashboard>) {
       <BroadcastList />
     </WithDashboard>,
   );
-  return screen.findByRole("button", { name: "Edit" });
+  return screen.findByRole("button", { name: /^Edit:/ });
 }
 
 beforeEach(() => resetBroadcasts());
@@ -75,7 +75,7 @@ afterEach(() => {
 describe.each(["insufficientLivePermissions", "liveStreamingNotEnabled", null])("riding for %s", (reason) => {
   it("shows Edit and Delete off, each read with why and where to go instead", async () => {
     const edit = await showList(riding(reason));
-    const del = screen.getByRole("button", { name: "Delete" });
+    const del = screen.getByRole("button", { name: /^Delete:/ });
     for (const button of [edit, del]) {
       expect((button as HTMLButtonElement).disabled).toBe(true);
       expect(reasonOf(button)).toContain(CHANGES_REFUSED_REASON);
@@ -97,7 +97,7 @@ describe("riding for livePermissionBlocked", () => {
   it("keeps Edit and Delete, and says only creating is refused", async () => {
     const edit = await showList(riding("livePermissionBlocked"));
     expect((edit as HTMLButtonElement).disabled).toBe(false);
-    const del = screen.getByRole("button", { name: "Delete" });
+    const del = screen.getByRole("button", { name: /^Delete:/ });
     expect((del as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByText(RIDING_CAN_CHANGE)).toBeTruthy();
     fireEvent.click(del);
@@ -109,7 +109,7 @@ describe("driving", () => {
   it("locks nothing and shows no riding note", async () => {
     const edit = await showList(fakeDashboard());
     expect((edit as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /^Delete:/ }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByText(CHANGES_REFUSED_NOTE)).toBeNull();
     expect(screen.queryByText(RIDING_CAN_CHANGE)).toBeNull();
   });
