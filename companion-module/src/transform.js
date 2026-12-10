@@ -2,6 +2,32 @@
 // Pure helpers for the YT Companion middleware module. Kept free of the Companion SDK so they
 // can be unit-tested directly (see transform.test.js) without a running Companion instance.
 
+/** Arabic (and other right-to-left scripts), which Companion's bundled fonts cannot draw. */
+// Ends at U+FEFC, short of U+FEFF: the byte-order mark a label pasted from a document can carry.
+const RTL_SCRIPT = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/;
+
+/**
+ * Whether Companion's own fonts can draw `text` on a key. False for Arabic (and the other
+ * right-to-left scripts), which they draw as a row of boxes: the module shows those as the PNGs
+ * the server draws instead.
+ * @param {string} text
+ */
+export function companionCanDraw(text) {
+  return !RTL_SCRIPT.test(text);
+}
+
+/**
+ * What a press of Undo would do, for the Undo key's value line: 'nothing' when it would be refused,
+ * 'to public' (and so on) when it would also change the broadcast's privacy, 'ready' otherwise. The
+ * title it would put back is not used: an Arabic title is a row of boxes on a key.
+ * @param {Record<string, any>} s the state frame
+ */
+function undoState(s) {
+  const undo = s.undo;
+  if (!undo) return 'nothing';
+  return undo.privacy && undo.privacy !== s.status?.privacyStatus ? `to ${undo.privacy}` : 'ready';
+}
+
 /**
  * Maps the middleware's nested `DashboardState` (as carried by the WebSocket `state` frame) onto
  * Companion variable values. Tolerates a missing/partial state (e.g. an early frame before the
@@ -31,6 +57,7 @@ export function mapVariables(state, presets = []) {
     quota_limit: num(quota.limit),
     quota_remaining: num(quota.remaining),
     undo_label: s.undo?.label ?? '',
+    undo_state: undoState(s),
     target_conflict: s.targetConflict?.code ?? '',
     target_conflict_message: s.targetConflict?.message ?? '',
     ...targetVariables(s),
@@ -55,7 +82,8 @@ export function airVariables(state) {
   const leftovers = Array.isArray(air?.leftovers) ? air.leftovers : [];
   return {
     air_state: air?.state ?? '',
-    air_label: air?.label ?? '',
+    // Never blank: an empty label left the AIR key with no value line (API off, or no read yet)
+    air_label: air?.label || 'Not known',
     air_title: air?.title ?? '',
     studio_leftovers: leftovers.length,
     studio_leftover_title: leftovers[0]?.title ?? '',
@@ -91,9 +119,9 @@ export function plainVariables(values) {
 }
 
 /**
- * The red key (PRD-18): true only on an explicit "nothing will air". Unknown is not nothing. A key
- * that turns red whenever the app has not read the channel yet is a key the operator learns to
- * ignore, and then it is ignored on the night it is right.
+ * The "nothing will air" alarm (PRD-18), amber on the key: true only on an explicit "nothing will
+ * air". Unknown is not nothing. A key that lights whenever the app has not read the channel yet is
+ * a key the operator learns to ignore, and then it is ignored on the night it is right.
  * @param {Record<string, any> | undefined} state
  */
 export function nothingWillAir(state) {
@@ -109,8 +137,72 @@ export function hasStudioLeftover(state) {
   return Array.isArray(leftovers) && leftovers.length > 0;
 }
 
+/** The GO key at rest: blank until a press, and again whenever the link to the app comes up. */
+export const GO_IDLE = Object.freeze({ go_state: '', go_message: '' });
+
+/**
+ * What `go_state` becomes when the link to the app comes up (QA 2026-12-10, CMP-11): idle. A
+ * `ready` from before says nothing about an app that has restarted since, possibly on a fresh data
+ * dir, so the GO key must not keep claiming it. A press still running (or queued) is left to
+ * finish: it writes its own answer. Asked of the presses, not of `go_state`, so a `working` no
+ * press is behind any more is cleared too (review of #109). null means leave it.
+ * @param {boolean} pressInFlight
+ */
+export function goAfterReconnect(pressInFlight) {
+  return pressInFlight ? null : GO_IDLE;
+}
+
 /** Set before every prepare-and-go press, so a `ready` from an earlier press can never carry over. */
 export const GO_WORKING = Object.freeze({ go_state: 'working', go_message: 'Preparing the broadcast…' });
+
+/**
+ * Waits until the host reads back `expected`, polling `read` every `intervalMs`, for up to
+ * `timeoutMs`. Answers whether it did.
+ *
+ * Why prepare-and-go needs it: a module's `setVariableValues` is not applied the moment it is
+ * called. Companion 5.1.4 (ChildHandlerLegacy) passes a module's values through a per-connection
+ * VariableValueBatcher that commits them up to 20 ms later when values arrived in the last 20 ms,
+ * and it answers the action as done when the callback resolves. So a sequential Action Group's
+ * Logic: If could read `go_state` before this press's answer was in, and see the last press's
+ * instead. Reading the variable back through Companion (`parseVariablesInString` answers from the
+ * same store the If reads) before the callback resolves is the only ordering the module can prove.
+ *
+ * A read that throws counts as "not yet". Each read is raced against the time left, so a read
+ * that never answers (a stalled IPC call) cannot hold the press past `timeoutMs`. `stop` ends the
+ * wait early, answering false: the value it waits for has been replaced by another.
+ * @param {() => Promise<string>} read
+ * @param {string} expected
+ * @param {{ timeoutMs: number, intervalMs: number, stop?: () => boolean, now?: () => number, sleep?: (ms: number) => Promise<void> }} opts
+ * @returns {Promise<boolean>}
+ */
+export async function untilRead(read, expected, opts) {
+  const now = opts.now ?? (() => Date.now());
+  const sleep = opts.sleep ?? ((/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const deadline = now() + opts.timeoutMs;
+  const TIMED_OUT = Symbol('timed out');
+  for (;;) {
+    if (opts.stop?.()) return false;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let timer;
+    try {
+      const left = Math.max(0, deadline - now());
+      const got = await Promise.race([
+        read(),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(TIMED_OUT), left);
+        }),
+      ]);
+      if (got === TIMED_OUT) return false;
+      if (got === expected) return true;
+    } catch {
+      // Not readable yet: same as not there yet.
+    } finally {
+      clearTimeout(timer);
+    }
+    if (now() >= deadline) return false;
+    await sleep(opts.intervalMs);
+  }
+}
 
 const GO_STATES = new Set(['ready', 'refused', 'failed']);
 
@@ -184,13 +276,25 @@ export function offAirRefusal(options, state, link) {
     return 'Not on air \u2014 this key is set to press only while a broadcast is airing, and the link to the app is down, so what it last said about the channel may be minutes old. Wait for the link to come back, or clear "Only when on air" on this key.';
   if (state?.status?.isLive === true) return undefined;
   const target = state?.target ?? null;
+  const lead = 'Not on air \u2014 this key is set to press only while a broadcast is airing'
+  const clear = 'clear "Only when on air" on this key'
+  // A pin is the operator's own answer to "which broadcast": nothing on the dashboard needs
+  // settling, the broadcast is simply not live yet.
+  if (target?.state === 'pinned') {
+    const named = target.title ? `\u201c${target.title}\u201d, the broadcast pinned on the Broadcasts page,` : 'the broadcast pinned on the Broadcasts page'
+    return `${lead}, and ${named} is not live yet. Press again once it is on air, or ${clear}.`
+  }
+  // Before the first refresh the app has not read the channel: it has picked nothing yet.
+  if (target?.state === 'unknown') {
+    return `${lead}, and the app has not read the channel yet, so where the write would land is not known yet. Wait a moment, or ${clear}.`
+  }
   const where =
     target?.state === 'none'
       ? 'there is nothing on the channel to edit'
       : target?.title
         ? `the write would land on \u201c${target.title}\u201d, which the app chose for you`
         : 'the write would land on whichever broadcast the app picks';
-  return `Not on air \u2014 this key is set to press only while a broadcast is airing, and ${where}. Settle the target on the dashboard, or clear "Only when on air" on this key.`;
+  return `${lead}, and ${where}. Settle the target on the dashboard, or ${clear}.`;
 }
 
 /**
@@ -418,6 +522,56 @@ export function toPng64(value) {
 }
 
 /**
+ * What an apply key shows once its preset is gone from the app (QA 2026-12-10, PRE-04): the key
+ * kept its old label, so it looked like it still applied something. Grey, like a key with nothing
+ * behind it, and never the preset's raw id, which means nothing to an operator.
+ */
+// Colours as numbers (white on rgb(72, 72, 72)): `rgb` is defined further down this file.
+export const NO_PRESET_STYLE = Object.freeze({ text: 'NO PRESET', color: 0xffffff, bgcolor: 0x484848 });
+
+/**
+ * The `preset_missing` feedback: NO_PRESET_STYLE when the preset list no longer has the key's
+ * preset, else nothing. `presets` null means the list could not be read, which says nothing about
+ * the preset, so the key is left alone.
+ * @param {Array<{ id: string }> | null} presets
+ * @param {string} presetId
+ */
+export function presetMissingStyle(presets, presetId) {
+  // No preset chosen yet (a feedback just added by hand): nothing is missing (review of #109).
+  if (!presets || !presetId) return {};
+  return presets.some((p) => p.id === presetId) ? {} : NO_PRESET_STYLE;
+}
+
+/**
+ * What the `preset_label_image` feedback puts on an apply key: the preset's label PNG, read from
+ * /api/feedback/preset-labels with the preset list. A server too old to send one gets the label as
+ * text when Companion can draw it (never an Arabic one). A preset no longer in the list gets
+ * NO_PRESET_STYLE. Never the raw id.
+ * @param {Record<string, unknown> | undefined} labels preset id → base64 PNG
+ * @param {string} presetId
+ * @param {Array<{ id: string, slug?: string, title?: string }> | null} presets null while unread
+ * @returns {Record<string, any>}
+ */
+export function presetLabelStyle(labels, presetId, presets) {
+  if (!presets || !presetId) return {};
+  const preset = presets.find((p) => p.id === presetId);
+  if (!preset) return NO_PRESET_STYLE;
+  const png64 = toPng64(labels?.[presetId]);
+  if (png64) return { png64 };
+  // No image (an older server): the label as text, only when Companion can draw it. An Arabic
+  // label would be a row of boxes, worse than the key's own text (review of #109).
+  const text = preset.slug?.trim() || preset.title || '';
+  return text && companionCanDraw(text) ? { text } : {};
+}
+
+/**
+ * The feedbacks that follow the preset list, not the state frames: re-checked each time the lists
+ * are read (on start, on a settings change, when a state push says the presets changed, and on
+ * Refresh lists).
+ */
+export const LIST_FEEDBACK_IDS = Object.freeze(['preset_label_image', 'preset_missing']);
+
+/**
  * The two images the server draws: the state field each comes in, the image feedback that puts
  * it on a whole key, and the variable that carries it for an Image element (Companion 5).
  * @type {ReadonlyArray<{ feedbackId: string, field: string, variableId: string }>}
@@ -470,6 +624,7 @@ export const STATE_FEEDBACK_IDS = Object.freeze([
   'prepared_state',
   'nothing_will_air',
   'studio_leftover',
+  'air_state',
 ]);
 
 /**
@@ -641,6 +796,27 @@ export function formatLastError(error) {
 }
 
 /**
+ * What a prepare press that the server answered 200 means for the deck: the `last_error` value and
+ * the log lines. `warning` is a preparation that only half landed (the broadcast exists with a
+ * public link, but, say, its key is not bound), which an operator must not press through, so it
+ * goes on `last_error` as PREPARE_INCOMPLETE. `notice` is information about a broadcast that landed
+ * whole (the latency YouTube would not take): logged, never an error on a key.
+ * @param {{ prepared?: { title?: unknown, watchUrl?: unknown } | null, warning?: unknown, notice?: unknown } | undefined | null} json
+ * @returns {{ lastError: string, logs: Array<{ level: 'info' | 'warn', text: string }> }}
+ */
+export function prepareAnswer(json) {
+  const title = typeof json?.prepared?.title === 'string' ? json.prepared.title : 'broadcast';
+  const url = typeof json?.prepared?.watchUrl === 'string' ? json.prepared.watchUrl : 'no link returned';
+  /** @type {Array<{ level: 'info' | 'warn', text: string }>} */
+  const logs = [{ level: 'info', text: `Prepared \u201c${title}\u201d \u2014 ${url}` }];
+  const warning = typeof json?.warning === 'string' ? json.warning.trim() : '';
+  const notice = typeof json?.notice === 'string' ? json.notice.trim() : '';
+  if (notice) logs.push({ level: 'info', text: notice });
+  if (warning) logs.push({ level: 'warn', text: warning });
+  return { lastError: warning ? formatLastError({ code: 'PREPARE_INCOMPLETE', message: warning }) : '', logs };
+}
+
+/**
  * Given the latest DashboardState, returns what the API master switch (kill switch) should become
  * on a toggle: enable when it is currently off, otherwise disable. An unknown/missing state is
  * treated as "on", so a first toggle turns it off.
@@ -682,11 +858,12 @@ export function healthColor(status) {
 // instead of re-hardcoding literals. Health-state colours live in HEALTH_COLORS / healthColor()
 // above; these are the rest a rebrand would touch.
 //
-// The system is broadcast-console tally logic: idle keys sit on dark surfaces tinted by role
-// (so a key's job reads even unlit), and saturated colour is reserved for live states. The
-// active-preset highlight is violet, not green — green already means "healthy" on the health
-// lamp, and two identical greens meaning different things is how keys get misread mid-service.
-/** @type {{ onAir: number, busy: number, activePreset: number, apiOff: number, linkDown: number, presetIdle: number, indicator: number, imageCanvas: number, utility: number, privacy: number, caution: number, targetGuess: number, danger: number }} */
+// The system is broadcast-console tally logic: every key sits on one dark surface at rest, as
+// the ATEM and OBS keys on the same deck do, and colour is reserved for state, one colour per
+// meaning. The active-preset highlight is violet, not green — green already means "healthy" on
+// the health lamp, and two identical greens meaning different things is how keys get misread
+// mid-service.
+/** @type {{ onAir: number, busy: number, activePreset: number, apiOff: number, linkDown: number, presetIdle: number, targetGuess: number }} */
 export const COMPANION_COLORS = {
   // Live states — saturated, white text
   onAir: rgb(220, 28, 28), // On Air — broadcast is live (tally red)
@@ -699,20 +876,22 @@ export const COMPANION_COLORS = {
   // means the module is not talking to the server at all, and the key it lights is lying about
   // everything else it shows.
   linkDown: rgb(190, 24, 140),
-  // Idle surfaces — dark, tinted by role
-  presetIdle: rgb(24, 27, 38), // a preset key at rest (cool indigo-charcoal)
-  indicator: rgb(16, 18, 24), // passive indicators (on-air / busy) until they light
-  imageCanvas: rgb(12, 13, 17), // image-feedback keys — near-black so the PNG owns the key
-  utility: rgb(36, 52, 76), // steel blue — refresh-type actions
-  privacy: rgb(16, 84, 90), // teal — visibility control
-  caution: rgb(148, 88, 6), // amber-brown — undo
+  // The one surface every key has at rest (cool indigo-charcoal); colour is kept for state
+  presetIdle: rgb(24, 27, 38),
   // Target is a guess (issue 076) — muted plum. Deliberately not the amber `target_conflict`
   // wears: a conflict says the app can see evidence its aim is wrong, while a guess is the
   // ordinary off-air state and is usually right. One colour for both would train the operator
   // to ignore the one that matters. Muted, too, because it is not an alarm.
   targetGuess: rgb(96, 84, 140),
-  danger: rgb(118, 26, 32), // deep maroon — the API kill switch at rest
 };
+
+/**
+ * The one text size every preset key uses, in every state. It matches the other Companion modules on
+ * the studio's Stream Deck (ATEM auto-switch, OBS multi-RTMP), so keys from all three read as one
+ * set; at 10.5 "disconnected" on the link key still fit, at 11 it breaks. A number never shrinks,
+ * so anything larger breaks words; 'auto' would size each key differently.
+ */
+export const PRESET_TEXT_SIZE = 10;
 
 /**
  * Builds Companion **preset buttons** (the drag-drop templates in the Presets tab) — one per
@@ -727,20 +906,31 @@ export function presetButtons(presets) {
   /** @type {Record<string, any>} */
   const defs = {};
   for (const p of presets ?? []) {
-    const slug = p.slug?.trim();
-    const text = slug || p.title || p.id;
+    // The slug, else the title, else the id. A label Companion's fonts can't draw (Arabic) goes on
+    // the key as the server's PNG of it: as text it is a row of boxes, and the id that stood in for
+    // it is random (nanoid), no label for an operator
+    const label = p.slug?.trim() || p.title || p.id;
+    const drawable = companionCanDraw(label);
     defs[`apply_${p.id}`] = {
       type: 'button',
       category: 'Apply preset',
       name: p.title || p.id,
-      style: { text, size: '14', color: rgb(255, 255, 255), bgcolor: COMPANION_COLORS.presetIdle },
+      style: {
+        text: drawable ? label : '',
+        size: PRESET_TEXT_SIZE,
+        color: rgb(255, 255, 255),
+        bgcolor: COMPANION_COLORS.presetIdle,
+      },
       steps: [{ down: [{ actionId: 'apply_preset', options: { presetId: p.id, vars: '' } }], up: [] }],
       feedbacks: [
+        ...(drawable ? [] : [{ feedbackId: 'preset_label_image', options: { presetId: p.id } }]),
         {
           feedbackId: 'active_preset',
           options: { presetId: p.id },
           style: { bgcolor: COMPANION_COLORS.activePreset, color: rgb(255, 255, 255) },
         },
+        // Last, so it wins: a deleted preset's key says so instead of keeping its label.
+        { feedbackId: 'preset_missing', options: { presetId: p.id } },
       ],
     };
   }
@@ -768,4 +958,117 @@ export function streamChoices(streams) {
     { id: '', label: '— inherit default —' },
     ...(streams ?? []).map((s) => ({ id: s.id, label: s.title ?? s.id })),
   ];
+}
+
+/**
+ * What a newly added "Privacy: set" action starts on. Private, because a key dragged onto the deck
+ * and pressed before anyone opened its options must never be what makes a show public. Companion
+ * copies an option's default into an action only when the action is created, so keys already on
+ * the deck keep the status they were saved with.
+ */
+export const PRIVACY_SET_DEFAULT = 'private';
+
+/**
+ * The Update action's "keep the key the broadcast has" choice: a marker the module turns into
+ * `keepStream: true`, never sent as a stream id.
+ */
+export const KEEP_CURRENT_KEY = '__keep__';
+
+/**
+ * The Update action's key choices: keep the current key (the default for new actions), the
+ * default key from Settings, which is what `''` has always meant and what buttons saved before
+ * this still hold, then each key by name.
+ * @param {Array<{ id: string, title?: string }>} streams
+ */
+export function updateStreamChoices(streams) {
+  return [
+    { id: KEEP_CURRENT_KEY, label: 'Keep current key' },
+    { id: '', label: 'Default key from Settings (moves the broadcast to it)' },
+    ...(streams ?? []).map((s) => ({ id: s.id, label: s.title ?? s.id })),
+  ];
+}
+
+/**
+ * The request fields for the Update action's key choice. Keep → `keepStream: true`, which the
+ * server answers by leaving the binding alone. The default choice sends nothing, so the server
+ * binds the default key from Settings, as it always has. A key sends its id.
+ * @param {unknown} choice
+ * @returns {{ keepStream?: true, streamBoundId?: string }}
+ */
+export function updateStreamFields(choice) {
+  if (choice === KEEP_CURRENT_KEY) return { keepStream: true };
+  if (typeof choice === 'string' && choice !== '') return { streamBoundId: choice };
+  return {};
+}
+
+/**
+ * The failure an action-bus answer carries, as the `last_error` text, or null when it is not one.
+ * The bus always answers HTTP 200 and puts `success:false` in the body, so a press the server
+ * refused looks like a success to Companion unless the module says otherwise.
+ * @param {any} json
+ * @returns {string | null}
+ */
+export function actionRejection(json) {
+  if (!json || json.success !== false) return null;
+  return formatLastError(json.error);
+}
+
+/**
+ * The failure an HTTP answer to a press carries, as the `last_error` text, or null when it is not
+ * one. A refusal in the body wins, whatever the status. An error status with no refusal in it — a
+ * proxy's 502, an Express 404, an empty body — is a failure too: the press did not land, and
+ * reading it as a success would clear `last_error` for nothing.
+ * @param {any} json
+ * @param {{ ok: boolean, status: number, path: string }} http
+ * @returns {string | null}
+ */
+export function answerRejection(json, http) {
+  // Only an error object says why; a bare string or null in its place reads "unknown error", and
+  // on an error status the status itself says more.
+  const readable = json?.error !== null && typeof json?.error === 'object';
+  if (!http.ok) {
+    return readable ? formatLastError(json.error) : formatLastError({ message: `${http.path} failed: HTTP ${http.status}` });
+  }
+  return actionRejection(json);
+}
+
+/**
+ * What `$(ytmeta:last_error)` reads once an answer to a press is in: the refusal for a refused
+ * press (answerRejection), the warning for one that landed with a part left undone (a preset whose
+ * description could not be built), and blank for a clean landing — so a failure from an hour ago
+ * stops reading as the state of things the moment a press works.
+ * @param {any} json
+ * @param {{ ok: boolean, status: number, path: string }} [http] the HTTP answer; a 200 when left out
+ * @returns {string}
+ */
+export function lastErrorAfter(json, http = { ok: true, status: 200, path: '' }) {
+  const rejection = answerRejection(json, http);
+  if (rejection) return rejection;
+  return typeof json?.warning === 'string' ? json.warning.trim() : '';
+}
+
+/**
+ * Whether a state push says the app's preset list changed since the last one, so the preset
+ * dropdowns must be read again. Only a known version that moves counts: the first frame follows a
+ * list read on connect anyway, and an app older than `presetsVersion` sends none.
+ * @param {Record<string, any> | undefined} prev
+ * @param {Record<string, any> | undefined} next
+ */
+export function presetsChanged(prev, next) {
+  const before = prev?.presetsVersion;
+  const after = next?.presetsVersion;
+  return typeof before === 'string' && typeof after === 'string' && before !== after;
+}
+
+/** Said when a preset key is pressed before anyone chose its preset. */
+export const NO_PRESET_CHOSEN = 'No preset on this key yet: edit the button and choose a preset.';
+
+/**
+ * Preset choices for an action that starts on none: a newly added key names no preset, so pressing
+ * it unconfigured refuses clearly instead of applying whichever preset happened to sort first —
+ * which may well be a public one.
+ * @param {Array<{ id: string, title?: string, slug?: string }>} presets
+ */
+export function presetChoicesOrNone(presets) {
+  return [{ id: '', label: '— choose a preset —' }, ...presetChoices(presets)];
 }

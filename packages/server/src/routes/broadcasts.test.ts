@@ -210,6 +210,15 @@ describe("GET /api/dashboard/broadcasts", () => {
  * Changing a broadcast that already exists (issue 070). The route's whole job is to be the one
  * place an edit happens: a read, the merge, and `writeBroadcast` — never a bare update.
  */
+/**
+ * Every edit runs in the action queue (runBroadcastEdit). These tests are about the YouTube calls,
+ * so this one runs each straight away and records nothing; the queue and the undo point are
+ * covered against the real runner in api.integration.test.ts.
+ */
+const passThroughRunner = {
+  runBroadcastEdit: (_id: string, task: (record: () => object) => Promise<unknown>) => task(() => ({})),
+} as unknown as AppContext["runner"];
+
 describe("PATCH /api/dashboard/broadcasts/:id", () => {
   let close: (() => Promise<void>) | null = null;
   afterEach(async () => {
@@ -255,6 +264,7 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
       } as unknown as AppContext["store"],
       logger: { push: () => {} } as unknown as AppContext["logger"],
       cache: { refresh: async () => {} } as unknown as AppContext["cache"],
+      runner: passThroughRunner,
     };
   }
 
@@ -563,8 +573,51 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
       } as unknown as AppContext["store"],
       logger: { push: () => {} } as unknown as AppContext["logger"],
       cache: { refresh: async () => {} } as unknown as AppContext["cache"],
+      runner: passThroughRunner,
     };
   }
+
+  it("takes a key chosen in Edit as the intended key, so a deliberate move does not read 'on another key'", async () => {
+    const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
+    const yt = editableYt(edited, {
+      id: "b1",
+      snippet: { title: "Sunday service", scheduledStartTime: "2030-01-01T18:00:00Z" },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    });
+    const prepared = [
+      {
+        id: "b1",
+        title: "Sunday service",
+        privacyStatus: "private",
+        scheduledStartTime: "2030-01-01T18:00:00Z",
+        streamId: "s1",
+        watchUrl: "https://youtu.be/b1",
+        createdAt: "2020-01-01T00:00:00Z",
+        presetId: null,
+        airedAt: null,
+        retiredAt: null,
+        retiredReason: null,
+        intendedStreamId: "s1",
+      },
+    ];
+    const ctx = ctxWithStore(yt, prepared);
+    const m = await mount(ctx);
+    close = m.close;
+
+    const res = await fetch(`${m.url}/b1`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ streamId: "s2" }),
+    });
+
+    expect(res.status).toBe(200);
+    const record = (ctx.store as unknown as { get: () => { preparedBroadcasts: Array<Record<string, unknown>> } })
+      .get()
+      .preparedBroadcasts[0];
+    expect(record.streamId).toBe("s2");
+    expect(record.intendedStreamId).toBe("s2");
+  });
 
   it("moves the ownership record with the broadcast, so the next sweep does not delete what was just rescheduled", async () => {
     const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
@@ -587,6 +640,7 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
         airedAt: null,
         retiredAt: null,
         retiredReason: null,
+        intendedStreamId: null,
       },
     ];
     const ctx = ctxWithStore(yt, prepared);
@@ -683,6 +737,7 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
         airedAt: null,
         retiredAt: null,
         retiredReason: null,
+        intendedStreamId: null,
       },
     ];
     const ctx = ctxWithStore(yt, prepared);

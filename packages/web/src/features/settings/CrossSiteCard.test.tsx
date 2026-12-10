@@ -47,7 +47,7 @@ describe("who sees cross-site protection", () => {
 
     api.crossSite.mockClear();
     page("user");
-    await screen.findByText(/only an admin can change/i);
+    await screen.findByText("Only an admin can change the YouTube connection.");
     expect(screen.queryByText(/cross-site protection/i)).toBeNull();
     expect(api.crossSite).not.toHaveBeenCalled();
   });

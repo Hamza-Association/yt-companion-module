@@ -10,7 +10,7 @@ import { resetFill } from "../../lib/presetFill.js";
 import { resetPresets, setPresets } from "../../lib/presetStore.js";
 import { PresetsPage } from "../../pages/PresetsPage.js";
 import { CLIPBOARD_FAILED } from "./CopyField.js";
-import { NO_REACHABLE_ADDRESS } from "./CompanionDetails.js";
+import { NO_REACHABLE_ADDRESS, noReachableAddress } from "../../lib/settings.js";
 import { PresetFillHost } from "./PresetFillHost.js";
 
 /**
@@ -204,6 +204,17 @@ describe("Apply now", () => {
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toMatch(/Busy with a change/);
   });
 
+  // PRE-06 (QA 2026-12-10): "…or go live.. Editing still works." The reason already ends a sentence.
+  it.each([
+    ["on an empty channel", fakeState({ status: { broadcastId: null, noTarget: true } }), "Can't apply now: No broadcast. Prepare one on Schedule, or go live. Editing still works."],
+    ["while busy", fakeState({ busy: true }), "Can't apply now: Busy with a change. Wait a moment. Editing still works."],
+    ["while waiting", null, "Can't apply now: Waiting for the connection… Editing still works."],
+  ])("says why Apply is off in one clean sentence %s", (_, state, sentence) => {
+    withLibrary([preset()], fakeDashboard({ state }));
+    const button = screen.getByRole("button", { name: /^Apply now/ });
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(sentence);
+  });
+
   const maghrib = preset({ id: "maghrib", title: "صلاة المغرب", slug: "Maghrib" });
 
   it("offers no other Apply while one preset is being applied, and says why", async () => {
@@ -276,6 +287,17 @@ describe("Duplicate and Delete", () => {
     await waitFor(() => expect(d.applyState).toHaveBeenCalledWith(fresh));
   });
 
+  // Review of #107: the row whose "More" button asked is gone, so focus goes to the heading.
+  it("puts focus on the Presets heading once the preset is deleted", async () => {
+    vi.spyOn(api.presets, "remove").mockResolvedValue({ success: true });
+    withLibrary([preset()]);
+    openMore(/^More for/);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete preset" }));
+    await waitFor(() => expect(screen.queryByRole("listitem")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Presets" })));
+  });
+
   it("does not call a delete that worked a failure when the state read after it fails", async () => {
     vi.spyOn(api.presets, "remove").mockResolvedValue({ success: true });
     const state = vi.spyOn(api, "state").mockRejectedValue(new Error("Could not reach the app."));
@@ -321,6 +343,12 @@ describe("what Companion is given", () => {
     expect(field.getAttribute("aria-describedby")).toBeNull();
   });
 
+  it("tells a user to ask an admin for the Public base URL, which they cannot set", () => {
+    withLibrary([preset()], fakeDashboard({ admin: false, baseUrl: { url: null, source: null, companion: { url: null, source: null } } }));
+    expect(screen.getByText(noReachableAddress(false))).toBeTruthy();
+    expect(screen.queryByText(NO_REACHABLE_ADDRESS)).toBeNull();
+  });
+
   it("offers no fill link when no other machine can reach the app, and says what to do", () => {
     withLibrary([preset()], fakeDashboard({ baseUrl: { url: null, source: null, companion: { url: null, source: null } } }));
     expect(screen.getByText(NO_REACHABLE_ADDRESS)).toBeTruthy();
@@ -358,6 +386,12 @@ function choose(text: string, name = "presets-2026-12-01.json") {
 
 describe("Import", () => {
   const backup = JSON.stringify({ version: 2, presets: [{ title: "A" }, { title: "B" }] });
+
+  it("names the hidden file picker, so an audit or a screen reader that reaches it can say what it is for", () => {
+    withLibrary([preset()]);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(input.getAttribute("aria-label")).toBe("Preset backup file to import");
+  });
 
   it("refuses a file with no presets in it", async () => {
     const send = vi.spyOn(api.presets, "import");

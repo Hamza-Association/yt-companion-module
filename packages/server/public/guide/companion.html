@@ -131,7 +131,7 @@
               once the WebSocket is up. Stuck on <strong>Connection
               failure</strong> means a wrong/unreachable URL or a rejected token
               — fix it and it reconnects on its own. Confirm live: set any key's
-              text to <code>$(ytmeta:display_label)</code>.
+              text to <code>$(ytmeta:link)</code>; it reads <code>connected</code>.
             </p>
             <p>
               Nobody watches that pill mid-show, though — the operator is looking
@@ -163,7 +163,11 @@
             your dashboard. Each drops with:
           </p>
           <ul>
-            <li>its <strong>slug</strong> as the button text (Latin-safe label);</li>
+            <li>
+              its <strong>slug</strong> as the button text, or its title when it
+              has none. A label in Arabic goes on the key as a picture instead,
+              because Companion's fonts draw Arabic as boxes;
+            </li>
             <li>the <strong>Apply preset</strong> action already bound to that preset's id;</li>
             <li>
               the <strong>Active preset is…</strong> feedback already pointed at
@@ -198,23 +202,23 @@
                 </tr>
                 <tr>
                   <td><strong>On-air indicator</strong></td>
-                  <td>Shows <code>$(ytmeta:live_title)</code>, turns red while live.</td>
+                  <td>Shows the live title as a picture (so an Arabic title draws), turns red while live.</td>
                 </tr>
                 <tr>
                   <td><strong>Busy indicator</strong></td>
-                  <td>Shows the active label, turns blue while an action is applying.</td>
+                  <td>Shows the active preset's label as a picture, turns blue while an action is applying.</td>
                 </tr>
                 <tr>
                   <td><strong>Privacy toggle</strong></td>
-                  <td>Flips private ↔ public; label shows the current <code>$(ytmeta:privacy)</code>.</td>
+                  <td>Flips private ↔ public; its second line shows the current <code>$(ytmeta:privacy)</code>.</td>
                 </tr>
                 <tr>
                   <td><strong>Undo last change</strong></td>
-                  <td>Reverts the last change; label shows <code>$(ytmeta:undo_label)</code>.</td>
+                  <td>Reverts the last change; its second line shows <code>$(ytmeta:undo_state)</code>, what a press would do: <code>nothing</code> when it would be refused, <code>ready</code>, or <code>to public</code> (and so on) when it would also change the privacy.</td>
                 </tr>
                 <tr>
                   <td><strong>Refresh from YouTube</strong> / <strong>Refresh lists</strong></td>
-                  <td>Force a state refresh / re-pull the preset&amp;category&amp;stream dropdowns.</td>
+                  <td>Force a state refresh / re-pull the category and stream dropdowns (the preset ones follow the app on their own).</td>
                 </tr>
                 <tr>
                   <td><strong>API kill switch (toggle)</strong></td>
@@ -222,6 +226,22 @@
                 </tr>
               </tbody>
             </table>
+          </div>
+          <p>
+            The presets share one look: the same text size, a dark key at rest
+            with a label line then a value line, green when ready, blue while
+            working, violet for the active preset, red only for on air, and
+            amber when something needs you. Every preset turns magenta while the
+            server can't be reached. The pictures (titles, Arabic labels) are
+            white text with no outline, drawn for that dark key: on a light
+            colour of your own they are hard to read.
+          </p>
+          <div class="callout">
+            <p>
+              Buttons already on the deck keep the look they were dropped with:
+              drag a key from the Presets tab again to get the current one. The
+              pictures change by themselves, because the server draws them.
+            </p>
           </div>
           <div class="deck" role="img" aria-label="Example Stream Deck layout">
             <div class="key live">
@@ -327,10 +347,16 @@
                     privacy, and the category when that change set a new one —
                     on the broadcast it was made to, never on another one. Once
                     a different broadcast is the target (the show ended, say),
-                    it refuses and changes nothing.
-                    <code>$(ytmeta:undo_label)</code> on the key tells the
-                    operator what "undo" will revert before they press it, and
-                    goes blank while there is nothing it would do. An Undo that
+                    it refuses and changes nothing. It works once: after it
+                    lands, a second press is refused (<code>NO_UNDO_AVAILABLE</code>)
+                    and <code>undo_state</code> reads <code>nothing</code> until
+                    the next change.
+                    The <em>Undo</em> preset's second line,
+                    <code>$(ytmeta:undo_state)</code>, tells the operator what a
+                    press will do before they press it: <code>nothing</code>
+                    while it would be refused, <code>ready</code>, or
+                    <code>to public</code> (and so on) when it would also change
+                    the privacy. An Undo that
                     would put public back, off air: see <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
@@ -347,9 +373,11 @@
                   <td><strong>Refresh lists</strong></td>
                   <td>—</td>
                   <td>
-                    Re-pulls the dropdown choices <em>and</em> regenerates the
-                    Presets tab after you add/rename presets in the dashboard.
-                    Bind it to a spare key or press it from the button editor.
+                    Re-pulls the category and stream dropdowns, for a stream key or
+                    category that changed on YouTube. Presets need no press: a preset
+                    saved, renamed or deleted in the dashboard reaches the dropdowns and
+                    the Presets tab with the next state push. Bind it to a spare key or
+                    press it from the button editor.
                   </td>
                 </tr>
                 <tr>
@@ -369,7 +397,10 @@
                     <code>now</code>, or a full date and time. About 100 quota
                     units, 150 with a category. It is a deliberate press that puts
                     a public link into the world — applying a preset never creates
-                    anything. Pair it with the <strong>Prepared broadcast is…</strong>
+                    anything. <code>Privacy</code> left blank takes the preset's, else
+                    <em>Privacy for new broadcasts</em> in Settings; a public that comes only
+                    from that setting is refused, with nothing made: choose Public on the button
+                    or the preset. Pair it with the <strong>Prepared broadcast is…</strong>
                     feedback.
                   </td>
                 </tr>
@@ -400,8 +431,29 @@
                     app's own old leftovers), and a press that reuses or wakes one fails. If
                     setting aside fails after tonight's was made, the answer is
                     <code>failed</code>, tonight's is kept with its auto-start off, and
-                    nothing airs until you fix it and press again. It never starts OBS
-                    itself.
+                    nothing airs until you fix it and press again.
+                    <strong>Two or more broadcasts this app prepared on the key</strong>
+                    (a lecture at 9:00 and a prayer at 10:00, say), each within 3 hours
+                    of its start: by default the press goes ahead with the one that
+                    starts first, and <code>$(ytmeta:go_message)</code> names the others,
+                    since each starts on its own at a later OBS start. Set
+                    <em>Two or more prepared broadcasts on one key</em> to
+                    <em>Refuse</em> in the dashboard's Settings to be asked to choose
+                    instead. Even under <em>Use the soonest</em> it refuses, naming them,
+                    when any of them is public and the button did not choose public, when
+                    the first by start is more than 90 minutes past it and never aired
+                    (delete it, or untick its auto-start), or when the button names a later
+                    one by its start time or its preset: going ahead could air the wrong
+                    broadcast. Under <em>Use the soonest</em> the dashboard's target is the
+                    first by start on the key too, so an edit lands on the broadcast that
+                    airs. It also refuses when a broadcast this app did not make starts first
+                    on the key (delete it, or untick its auto-start); one whose auto-start you
+                    turned off never counts as first. A public broadcast nobody chose always
+                    refuses the press, and so does a public one prepared from another preset
+                    than the button's, or any public one when the button's own Privacy is
+                    private or unlisted. <code>Privacy</code> left blank takes the preset's, else
+                    <em>Privacy for new broadcasts</em> in Settings; a public that comes
+                    only from that setting still refuses. It never starts OBS itself.
                   </td>
                 </tr>
                 <tr>
@@ -435,7 +487,13 @@
           <h3 id="public-off-air">Off air, public needs a chosen broadcast</h3>
           <p>
             Off air, a key lands on the app's guess among the upcoming
-            broadcasts. So a key that would make a broadcast public (a public
+            broadcasts: the start closest to now, where broadcasts within the
+            <em>same-slot window</em> of it (30 minutes unless changed in
+            Settings) count as one slot, and in it the one attached to a stream
+            key wins, then the one on the default key. Under <em>Use the soonest</em>
+            (Settings), the broadcasts on one key then go in start order, as OBS
+            starting on it airs the earliest; one with auto-start off goes behind
+            them, since OBS never airs it. A pin overrides this. So a key that would make a broadcast public (a public
             preset, <em>Privacy: set</em> public, the toggle from private, an
             <em>Update</em> that sets public, or an Undo that puts public back)
             only works off air on a broadcast you chose: the one pinned on the
@@ -471,7 +529,7 @@
                 <tr><th>Variable</th><th>Meaning</th></tr>
               </thead>
               <tbody>
-                <tr><td><code>display_label</code></td><td>Button label: slug → preset id → <code>Custom</code> (Latin-safe).</td></tr>
+                <tr><td><code>display_label</code></td><td>Button label: slug → preset id → <code>Custom</code>. An Arabic slug draws as boxes as key text, so use the label picture for it.</td></tr>
                 <tr><td><code>live_title</code></td><td>Live broadcast title (may be Arabic — use the image feedback to render it).</td></tr>
                 <tr><td><code>active_preset_id</code> / <code>active_preset_title</code></td><td>Id / title of the currently applied preset.</td></tr>
                 <tr><td><code>is_live</code> · <code>no_target</code> · <code>busy</code></td><td>On Air / no broadcast target / action in progress.</td></tr>
@@ -480,6 +538,7 @@
                 <tr><td><code>api_enabled</code></td><td><code>false</code> when the middleware kill-switch is off.</td></tr>
                 <tr><td><code>quota_used</code> · <code>quota_limit</code> · <code>quota_remaining</code></td><td>YouTube quota counters.</td></tr>
                 <tr><td><code>undo_label</code></td><td>What <strong>Undo</strong> would revert. Blank when there is nothing to undo on the current target.</td></tr>
+                <tr><td><code>undo_state</code></td><td>What a press of <strong>Undo</strong> would do: <code>nothing</code> (it would be refused), <code>ready</code>, or <code>to public</code> and so on when it would also change the privacy. The <em>Undo</em> preset shows this rather than <code>undo_label</code>: a title in Arabic is a row of boxes on a key.</td></tr>
                 <tr><td><code>dashboard_url</code></td><td>The configured base URL — handy for bookmarks and custom integrations.</td></tr>
                 <tr><td><code>slug_png</code> · <code>title_png</code></td><td>The label and full-title pictures (Arabic-safe) as <code>data:image/png;base64,…</code> text, for an <strong>Image element</strong> on a Companion 5 button. Changes only when the picture does.</td></tr>
               </tbody>
@@ -495,13 +554,15 @@
               <tbody>
                 <tr><td><strong>Image: button label (slug)</strong></td><td>image</td><td>Draws the slug PNG — Arabic-safe.</td></tr>
                 <tr><td><strong>Image: full live title</strong></td><td>image</td><td>Draws the full title PNG — Arabic-safe.</td></tr>
+                <tr><td><strong>Image: a preset's label</strong></td><td>image</td><td>Draws the chosen preset's label (its slug, or its title when it has none) as a picture — Arabic-safe. The apply keys of presets with an Arabic label use it. It is read with the preset list, which follows the app on its own when a preset is saved or renamed.</td></tr>
+                <tr><td><strong>Preset deleted: show NO PRESET</strong></td><td>style</td><td>Shows <strong>NO PRESET</strong> on grey once the chosen preset is no longer in the app, instead of the deleted preset's label. The ready-made apply keys end with it; on a key dragged before module 2.12.0, add it by hand or drag the key again.</td></tr>
                 <tr><td><strong>On Air</strong></td><td>boolean</td><td>While <code>is_live</code>. Default red.</td></tr>
                 <tr><td><strong>Busy</strong></td><td>boolean</td><td>While an action applies. Default blue.</td></tr>
                 <tr><td><strong>API disabled</strong></td><td>boolean</td><td>When the kill-switch is off. Default amber with black text.</td></tr>
                 <tr><td><strong>Health state is…</strong></td><td>boolean</td><td>When <code>health</code> equals the chosen value. Default amber.</td></tr>
                 <tr><td><strong>Signal in is…</strong></td><td>boolean</td><td>When YouTube's view of the ingestion key equals the chosen value — <code>receiving</code>, <code>problems</code>, <code>no-data</code>, <code>unknown</code>. This is “is video actually arriving?”, not health: the middleware can be reaching YouTube fine while the encoder pushes nothing. Default amber with black text.</td></tr>
                 <tr><td><strong>Active preset is…</strong></td><td>boolean</td><td>When the chosen preset is the active one — highlights its key. Default violet.</td></tr>
-                <tr><td><strong>Prepared broadcast is…</strong></td><td>boolean</td><td>When the next broadcast <em>this app created</em> is in the chosen state — <code>prepared</code> (made and bound to the ingestion key), <code>unbound</code> (made, but nothing the encoder sends reaches it), <code>none</code>. The pre-show “is tonight ready?” question on a key. <code>unbound</code> is the one worth lighting: the share link works and no video will ever arrive on it. Default amber with black text.</td></tr>
+                <tr><td><strong>Prepared broadcast is…</strong></td><td>boolean</td><td>When the next broadcast <em>this app created</em> is in the chosen state — <code>prepared</code> (made and bound to the key it was prepared for), <code>otherKey</code> (made and bound, but to a different key from the one it was prepared for, so the encoder meant for it may not reach it), <code>unbound</code> (made, but nothing the encoder sends reaches it), <code>none</code>. The pre-show “is tonight ready?” question on a key. <code>unbound</code> is the one worth lighting: the share link works and no video will ever arrive on it. Default amber with black text.</td></tr>
               </tbody>
             </table>
           </div>
@@ -529,7 +590,9 @@
             with a bundled Arabic font (shaped + joined), and the module turns
             them into the two <strong>image feedbacks</strong> above —
             <strong>Image: button label (slug)</strong> and
-            <strong>Image: full live title</strong>.
+            <strong>Image: full live title</strong>. A third,
+            <strong>Image: a preset's label</strong>, draws one chosen preset's
+            label: the apply keys of presets with an Arabic label carry it.
           </p>
           <p>
             <strong>On Companion 5</strong> you can also place the picture yourself,

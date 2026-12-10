@@ -20,7 +20,7 @@
  */
 import type { youtube_v3 } from "googleapis";
 import { STREAM_TAB_WARNING, STREAM_TAB_WARNING_RIDING } from "@app/shared";
-import type { PreparedBroadcast, PrivacyStatus } from "../storage/schema.js";
+import type { LatencyPreference, PreparedBroadcast, PrivacyStatus } from "../storage/schema.js";
 import { AppError } from "../core/errors.js";
 import { QUOTA_COST } from "../core/quota.js";
 import { mapYouTubeError } from "./client.js";
@@ -39,6 +39,11 @@ export interface PrepareInput {
   categoryId: string | null;
   /** The preset this came from, recorded for the operator's benefit. Null for an ad-hoc payload. */
   presetId: string | null;
+  /**
+   * The latency to ask YouTube for (Settings → New broadcasts), or null to send none and leave
+   * YouTube's own default. Optional so a caller from before the setting sends none.
+   */
+  latencyPreference?: LatencyPreference | null;
 }
 
 export interface PrepareOptions {
@@ -70,6 +75,12 @@ export interface PrepareResult {
   broadcast: PreparedBroadcast;
   /** What still needs doing by hand, or null when the whole preparation landed. */
   warning: string | null;
+  /**
+   * Information about a preparation that did land whole, or null: today only that YouTube would
+   * not take the latency in Settings, so the broadcast uses its own. Kept apart from `warning`,
+   * which callers (the module's PREPARE_INCOMPLETE, the Schedule form) read as "half made".
+   */
+  notice: string | null;
   /** What the calls this preparation made cost, from YouTube's per-method quota table. */
   quotaUnits: number;
 }
@@ -111,20 +122,51 @@ export function buildInsertBody(input: PrepareInput): youtube_v3.Schema$LiveBroa
       // (PRD-18). With it on, YouTube documents a `testing` stage before `live`; auto-start
       // happened to cope with that in Test 3, but nothing promises it always will.
       monitorStream: { enableMonitorStream: false },
+      // Only when Settings names one. Left out, YouTube's own default applies, as it did before the
+      // setting. Sent at insert only: YouTube refuses a change once testing or live starts, and
+      // nothing here changes a broadcast that already exists.
+      ...(input.latencyPreference ? { latencyPreference: input.latencyPreference } : {}),
     },
   };
 }
 
+/** The latency setting in the operator's words, for the notice when YouTube would not take it. */
+const LATENCY_WORD: Record<LatencyPreference, string> = { normal: "Normal", low: "Low", ultraLow: "Ultra-low" };
+
 /**
- * The insert, with the category retried away if YouTube refuses that one field. A refused insert
- * created nothing, so the retry cannot put a second broadcast on the channel; any other refusal is
- * thrown as it came, mapped.
+ * True when YouTube refused an insert because of the latency asked for: its documented reason,
+ * `invalidLatencyPreferenceOptions` ("not all settings are supported with the chosen latency
+ * preference", liveBroadcasts.insert on YouTube's errors page), or an error located at the field.
+ * The message text is the backup, trusted only on a refusal that maps to YOUTUBE_ERROR.
+ */
+export function isLatencyRefusal(err: unknown): boolean {
+  const mapped = mapYouTubeError(err);
+  // A refusal of the request is a 4xx (YouTube documents 400). A server fault or a dropped
+  // connection says nothing about the setting, and retrying without it would drop the operator's
+  // choice for nothing.
+  if (mapped.status === null || mapped.status < 400 || mapped.status > 499) return false;
+  if (mapped.youtubeErrors.some((e) => e.reason === "invalidLatencyPreferenceOptions" || /latencyPreference/i.test(e.location ?? ""))) {
+    return true;
+  }
+  return mapped.code === "YOUTUBE_ERROR" && /latency/i.test(mapped.message);
+}
+
+/** Said beside the result when the broadcast was made without the latency Settings asked for. */
+export function latencyDroppedNote(latency: LatencyPreference): string {
+  return `YouTube would not take the latency set in Settings (${LATENCY_WORD[latency]}), so this broadcast uses YouTube's own. Change it in Settings → New broadcasts if this keeps happening.`;
+}
+
+/**
+ * The insert, with the category or the latency retried away if YouTube refuses that one field. A
+ * refused insert created nothing, so a retry cannot put a second broadcast on the channel; any
+ * other refusal is thrown as it came, mapped. The latency is a preference: tonight's broadcast
+ * matters more than its delay, so a refused one is dropped and said, never a reason to fail.
  */
 async function insertBroadcast(
   yt: youtube_v3.Youtube,
   input: PrepareInput,
   spend: (units: number) => void,
-): Promise<youtube_v3.Schema$LiveBroadcast> {
+): Promise<{ created: youtube_v3.Schema$LiveBroadcast; latencyDropped: boolean }> {
   const insert = async (body: youtube_v3.Schema$LiveBroadcast) => {
     spend(QUOTA_COST["liveBroadcasts.insert"]);
     return (
@@ -134,11 +176,24 @@ async function insertBroadcast(
       })
     ).data;
   };
-  try {
-    return await insert(buildInsertBody(input));
-  } catch (err) {
-    if (input.categoryId === null || !isCategoryRefusal(err)) throw err;
-    return insert(buildInsertBody({ ...input, categoryId: null }));
+  let attempt = input;
+  let latencyDropped = false;
+  // Each retry takes one field away, so this ends after at most three inserts.
+  for (;;) {
+    try {
+      return { created: await insert(buildInsertBody(attempt)), latencyDropped };
+    } catch (err) {
+      if (attempt.latencyPreference && isLatencyRefusal(err)) {
+        attempt = { ...attempt, latencyPreference: null };
+        latencyDropped = true;
+        continue;
+      }
+      if (attempt.categoryId !== null && isCategoryRefusal(err)) {
+        attempt = { ...attempt, categoryId: null };
+        continue;
+      }
+      throw err;
+    }
   }
 }
 
@@ -155,8 +210,11 @@ export async function prepareBroadcast(
     quotaUnits += units;
   };
   let created: youtube_v3.Schema$LiveBroadcast;
+  let latencyNote: string | null = null;
   try {
-    created = await insertBroadcast(yt, input, spend);
+    const inserted = await insertBroadcast(yt, input, spend);
+    created = inserted.created;
+    if (inserted.latencyDropped && input.latencyPreference) latencyNote = latencyDroppedNote(input.latencyPreference);
   } catch (err) {
     // mapYouTubeError names the eligibility refusals before the 403 family, so an ineligible
     // channel arrives at the caller as LIVE_NOT_ELIGIBLE — riding mode — and not as a login
@@ -188,6 +246,9 @@ export async function prepareBroadcast(
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    // The key this press asked for, kept apart from `streamId` (the key that landed), so the
+    // prepared readout can tell a bind that went elsewhere from a broadcast made for another key.
+    intendedStreamId: input.streamId,
   };
   await opts.onRecord?.(record);
 
@@ -212,6 +273,7 @@ export async function prepareBroadcast(
           ? ` Its category is not set either: set it in the same Edit, or in YouTube Studio under Content if Edit is refused.`
           : ``) +
         ` ${afterFailedBind(err)} — do not press create a second time, that makes a duplicate.`,
+      notice: latencyNote,
       quotaUnits,
     };
   }
@@ -235,12 +297,13 @@ export async function prepareBroadcast(
         warning:
           `The broadcast is created and bound, but its category could not be set ` +
           `(${mapYouTubeError(err).message}). ${next} — everything else is ready.`,
+        notice: latencyNote,
         quotaUnits,
       };
     }
   }
 
-  return { broadcast: bound, warning: null, quotaUnits };
+  return { broadcast: bound, warning: null, notice: latencyNote, quotaUnits };
 }
 
 /**

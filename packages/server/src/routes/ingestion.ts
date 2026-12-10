@@ -32,30 +32,36 @@ export function ingestionRouter(ctx: AppContext): Router {
       res.status(409).json(toErrorBody(new AppError("SERVICE_DISABLED")));
       return;
     }
-    const streamId = ctx.store.get().defaults.defaultStreamBoundId;
-    if (!streamId) {
+    // The same key the poll loop reads and the dashboard names: the target broadcast's bound key,
+    // else the default. This route used to read the default only, while the loop read the bound
+    // key, and both were described as "the default stream key".
+    const key = ctx.cache.signalKey();
+    if (!key) {
       // Not an error: an install that has never been told which key OBS pushes to is a normal
       // half-configured install, and the fix is one sentence long.
       res.json(unavailable(
-        "No default ingestion key is set, so there is no key to ask YouTube about. Pick the key OBS pushes to in Settings.",
+        "The target broadcast has no stream key and no default stream key is set, so there is no key to ask YouTube about. Pick the key OBS pushes to in Settings.",
       ));
       return;
     }
+    const streamId = key.streamId;
     try {
       const snapshot = await readIngestion(ctx.yt, streamId, new Date().toISOString());
       const quotaUnits = QUOTA_COST["liveStreams.list"];
       if (!snapshot) {
-        // The setting names a key the channel does not have — deleted, or belonging to another
-        // channel. The same fact the broadcast list calls a dangling default, said the same way.
+        // The key is not one of the channel's — deleted, or belonging to another channel. For the
+        // default, the same fact the broadcast list calls a dangling default, said the same way.
         // Any cached reading about *this* key is now known to be about a key that is gone, so it
         // is dropped rather than left to be pushed to the dashboard and Companion as current.
-        // A reading about a different key (the bound one the poll loop prefers) is left alone.
+        // A reading about a different key is left alone.
         if (ctx.store.get().cache?.ingestion?.streamId === streamId) {
           await ctx.cache.writeCache({ ingestion: null });
         }
         res.json({
           ...unavailable(
-            `The default ingestion key (“${streamId}”) is no longer one of this channel's keys — it was deleted, or it belongs to another channel. Pick the key OBS pushes to in Settings.`,
+            key.source === "target"
+              ? `The stream key the target broadcast is bound to (“${streamId}”) is no longer one of this channel's keys — it was deleted, or it belongs to another channel. Bind the broadcast to the key OBS pushes to with Edit on the Broadcasts page.`
+              : `The default stream key (“${streamId}”) is no longer one of this channel's keys — it was deleted, or it belongs to another channel. Pick the key OBS pushes to in Settings.`,
           ),
           quotaUnits,
         });

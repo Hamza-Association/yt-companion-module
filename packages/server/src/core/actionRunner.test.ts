@@ -1,3 +1,4 @@
+import { summarizePrepared } from "@app/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -229,7 +230,7 @@ describe("ActionRunner cache writes", () => {
   });
 
   afterEach(async () => {
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("latches the intent when the write lands, so it can be replayed at go-live", async () => {
@@ -457,6 +458,11 @@ describe("ActionRunner target precondition (expectTargetId)", () => {
     const result = await c.runner.runUndo({ expectTargetId: "bc2" });
     expect(result).toMatchObject({ target: { id: "bc2" }, status: { title: "Before" } });
     expect(c.writes).toEqual(["bc2"]);
+    // That Undo spent the point (Undo is one-shot), so the next press needs a point of its own.
+    expect(store.get().cache.undoSnapshot?.spent).toBe(true);
+    await store.update((s) => {
+      s.cache.undoSnapshot = undoPoint;
+    });
 
     // Absent, as Companion sends it: the undo runs exactly as it always has.
     await c.runner.runUndo();
@@ -674,6 +680,89 @@ describe("ActionRunner.runUndo — the category", () => {
     await c.runner.runUndo();
 
     expect(c.state).toEqual({ category: "27", title: "Old" });
+  });
+
+  /** A "Made here" record for the channel's broadcast, as a preparation writes it. */
+  const madeHere = () =>
+    store.update((s) => {
+      s.preparedBroadcasts = [
+        {
+          id: "live-1",
+          title: "Old",
+          privacyStatus: "private",
+          scheduledStartTime: null,
+          streamId: null,
+          watchUrl: "https://www.youtube.com/watch?v=live-1",
+          createdAt: "2026-12-01T10:00:00.000Z",
+          presetId: null,
+          airedAt: null,
+          retiredAt: null,
+          retiredReason: null,
+          intendedStreamId: null,
+        },
+      ];
+    });
+
+  // Review of #104: the record follows what is on YouTube, even when a later step of the press fails.
+  it("updates the Made-here record when the broadcast write landed and a later step failed", async () => {
+    await madeHere();
+    const c = channel(true, { bindFails: true });
+    await expect(
+      c.runner.runUpdate({ title: "New", privacyStatus: "unlisted", streamBoundId: "stream-2" }),
+    ).rejects.toThrow();
+    expect(c.state.title).toBe("New");
+    expect(store.get().preparedBroadcasts[0]).toMatchObject({ title: "New", privacyStatus: "unlisted" });
+  });
+
+  // otherKey was unreachable: nothing moved a record's key after its bind. A press binds the
+  // default key (resolve: preset key, else the default), so a broadcast prepared on purpose for
+  // the Vertical key that a Companion press moved onto the main key is on another key than the one
+  // it was prepared for: the record follows YouTube, the intended key stays, and the readout says so.
+  it("moves the Made-here record's key when a press rebinds it, keeps the intended key, and reads otherKey", async () => {
+    await madeHere();
+    await store.update((s) => {
+      s.preparedBroadcasts[0].streamId = "stream-vertical";
+      s.preparedBroadcasts[0].intendedStreamId = "stream-vertical";
+      s.defaults.defaultStreamBoundId = "stream-main";
+    });
+    const c = channel(true);
+    await c.runner.runUpdate({ title: "New" });
+    expect(store.get().preparedBroadcasts[0]).toMatchObject({
+      streamId: "stream-main",
+      intendedStreamId: "stream-vertical",
+    });
+    const readout = summarizePrepared(store.get().preparedBroadcasts, Date.now(), "stream-main");
+    expect(readout).toMatchObject({ state: "otherKey", keyColor: "Yellow" });
+  });
+
+  it("leaves the Made-here record's key alone when the bind did not land", async () => {
+    await madeHere();
+    const c = channel(true, { bindFails: true });
+    await expect(c.runner.runUpdate({ title: "New", streamBoundId: "stream-2" })).rejects.toThrow();
+    expect(store.get().preparedBroadcasts[0].streamId).toBeNull();
+  });
+
+  it("does not fail a press whose write landed when only the Made-here record cannot be saved", async () => {
+    await madeHere();
+    const c = channel(true);
+    const update = store.update.bind(store);
+    // A store that refuses exactly the record write (a full disk, say) and takes every other one.
+    vi.spyOn(store, "update").mockImplementation(async (mutator, opts) => {
+      const probe = structuredClone(store.get());
+      mutator(probe);
+      if (JSON.stringify(probe.preparedBroadcasts) !== JSON.stringify(store.get().preparedBroadcasts)) {
+        throw new Error("disk full");
+      }
+      return update(mutator, opts);
+    });
+
+    const result = await c.runner.runUpdate({ title: "New" });
+
+    expect(result.status.title).toBe("New");
+    expect(c.state.title).toBe("New");
+    expect(c.warnings()).toContain('The change landed, but the "Made here" list could not be updated: disk full');
+    vi.restoreAllMocks();
+    expect(store.get().preparedBroadcasts[0]?.title).toBe("Old");
   });
 
   it("keeps the undo point when a press fails before its write lands", async () => {
@@ -1002,7 +1091,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
   });
 
   afterEach(async () => {
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("refuses to write a public show's undo point onto the private test broadcast that follows it", async () => {
@@ -1274,6 +1363,26 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     expect(store.get().cache.undoSnapshot?.targetId).toBe("bc1");
   });
 
+  it("is one-shot: a second Undo is refused and never puts back the change it took back (QA LIV-03)", async () => {
+    // QA 2026-12-10: unlisted, a public preset, Undo (unlisted again), Undo again: public, with no
+    // question, because the Undo saved the misfire it had just taken back as the next point.
+    broadcasts.bc1.status!.privacyStatus = "unlisted";
+    const r = runner();
+    await r.runUpdate({ title: "QA Public Talk", privacyStatus: "public" });
+    expect(broadcasts.bc1.status?.privacyStatus).toBe("public");
+    await r.runUndo();
+    expect(broadcasts.bc1.status?.privacyStatus).toBe("unlisted");
+    const writesBefore = writes.length;
+
+    const err = await r.runUndo().catch((e: unknown) => e);
+
+    expect((err as AppError).code).toBe("NO_UNDO_AVAILABLE");
+    expect(broadcasts.bc1.status?.privacyStatus).toBe("unlisted");
+    expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+    expect(writes.length).toBe(writesBefore);
+    expect(store.get().cache.undoSnapshot?.spent).toBe(true);
+  });
+
   it("still undoes on the broadcast the change was made to", async () => {
     const r = runner();
     await r.runUpdate({ title: "Mistake", privacyStatus: "unlisted" });
@@ -1284,8 +1393,8 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
     expect(broadcasts.bc1.status?.privacyStatus).toBe("public");
     expect(writes.every((w) => w.id === "bc1")).toBe(true);
-    // Undo saves its own point on the same broadcast, so pressing it again still lands there.
-    expect(store.get().cache.undoSnapshot?.targetId).toBe("bc1");
+    // The point is spent: there is nothing left to undo.
+    expect(store.get().cache.undoSnapshot?.spent).toBe(true);
   });
 
   it("treats a point saved before points named their broadcast as nothing to undo, before asking YouTube", async () => {
@@ -1854,7 +1963,7 @@ describe("ActionRunner.runUndo only undoes the point the caller saw (expectUndoA
 
   afterEach(async () => {
     vi.useRealTimers();
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   const UNDO_CHANGED = {

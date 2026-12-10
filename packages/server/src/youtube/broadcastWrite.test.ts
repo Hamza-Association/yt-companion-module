@@ -158,3 +158,68 @@ describe("writeBroadcast — undefined is a deletion", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+/**
+ * `enableLowLatency` is deprecated and superseded by `latencyPreference`. YouTube's reference: if
+ * both are set they must match (false = normal, true = low), and ultraLow requires omitting
+ * `enableLowLatency`. A GET may carry both, and the read-modify-write resends the GET's whole
+ * contentDetails, so an ultraLow broadcast would have every later update (a preset, a privacy
+ * toggle, going public once live) refused. Omitted properties on update keep their existing
+ * values (liveBroadcasts.update), so leaving the deprecated one out changes nothing it carried that
+ * `latencyPreference` does not already say.
+ */
+describe("writeBroadcast — the deprecated low-latency flag", () => {
+  // The shape a GET answers with on a broadcast made with ultraLow, both properties present.
+  const ultraLowGet = (): BroadcastResource => {
+    const r = fullyPopulated();
+    r.contentDetails = { ...r.contentDetails, latencyPreference: "ultraLow", enableLowLatency: true } as BroadcastResource["contentDetails"];
+    return r;
+  };
+
+  it("leaves enableLowLatency out when latencyPreference is there, and keeps the latency", async () => {
+    const current = ultraLowGet();
+    const next = structuredClone(current);
+    next.status!.privacyStatus = "public";
+    const { yt, calls } = recordingYt();
+    await writeBroadcast(yt, current, next);
+    const details = (calls[0].requestBody as BroadcastResource).contentDetails as Record<string, unknown>;
+    expect(details).not.toHaveProperty("enableLowLatency");
+    expect(details.latencyPreference).toBe("ultraLow");
+    // Everything else in contentDetails still goes back as it came.
+    expect(details.boundStreamId).toBe("stream-1");
+    expect(details.enableDvr).toBe(true);
+  });
+
+  it.each([
+    ["low", true],
+    ["normal", false],
+  ] as const)("leaves it out beside %s too: latencyPreference alone carries the same setting", async (latency, flag) => {
+    const current = fullyPopulated();
+    current.contentDetails = { ...current.contentDetails, latencyPreference: latency, enableLowLatency: flag } as BroadcastResource["contentDetails"];
+    const { yt, calls } = recordingYt();
+    await writeBroadcast(yt, current, structuredClone(current));
+    const details = (calls[0].requestBody as BroadcastResource).contentDetails as Record<string, unknown>;
+    expect(details).not.toHaveProperty("enableLowLatency");
+    expect(details.latencyPreference).toBe(latency);
+  });
+
+  it("keeps enableLowLatency on a broadcast that has no latencyPreference: it is the only record of the setting", async () => {
+    const current = fullyPopulated();
+    const details = { ...current.contentDetails } as Record<string, unknown>;
+    delete details.latencyPreference;
+    details.enableLowLatency = true;
+    current.contentDetails = details as BroadcastResource["contentDetails"];
+    const { yt, calls } = recordingYt();
+    await writeBroadcast(yt, current, structuredClone(current));
+    expect(((calls[0].requestBody as BroadcastResource).contentDetails as Record<string, unknown>).enableLowLatency).toBe(true);
+  });
+
+  it("still refuses a body that lost any other field", async () => {
+    const current = ultraLowGet();
+    const next = structuredClone(current);
+    delete (next.contentDetails as Record<string, unknown>).enableDvr;
+    const { yt, calls } = recordingYt();
+    await expect(writeBroadcast(yt, current, next)).rejects.toThrow(/enableDvr/);
+    expect(calls).toHaveLength(0);
+  });
+});

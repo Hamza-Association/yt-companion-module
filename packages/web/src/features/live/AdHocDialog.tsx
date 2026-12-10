@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { describeTarget, type DashboardState } from "@app/shared";
+import { describeTarget, isolate, type DashboardState } from "@app/shared";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,16 +18,39 @@ import type { PrivacyStatus } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { NO_BROADCAST_HINT, decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
 import { isStaleBinding, streamOptionLabel } from "../../lib/streamBinding.js";
+import { privacyWord } from "../../lib/broadcastList.js";
 import { ConfirmPublic } from "./ConfirmPublic.js";
 import { makesPublic } from "../../lib/presetLibrary.js";
 
 const INHERIT = "__inherit__";
+/** Privacy and key: leave the broadcast's own as it is. Neither is sent. */
+const KEEP = "__keep__";
 
-/** Where an ad-hoc write lands, stated first and never promising a write it cannot make (spec 4.13). */
+/**
+ * Where an ad-hoc write lands, stated first and never promising a write it cannot make (spec 4.13):
+ * the broadcast by its title, and how the app chose it — on air, pinned, or its best guess, which
+ * may not be the broadcast the operator means to start.
+ */
 export function adHocLanding(state: DashboardState): string {
   const t = describeTarget(state.status);
   if (t.kind === "none") return t.meaning;
-  return `Will update ${t.label.charAt(0).toLowerCase()}${t.label.slice(1)}`;
+  const title = state.target?.title ?? state.status.title;
+  if (!title) return `Will update ${t.label.charAt(0).toLowerCase()}${t.label.slice(1)}`;
+  const named = `Will update “${isolate(title)}”`;
+  if (t.kind === "live") return `${named} (the broadcast on air)`;
+  if (state.target?.state === "pinned") return `${named} (pinned)`;
+  if (state.target?.state === "guessed") return `${named} (the app's best guess: pin it on Broadcasts to be sure)`;
+  return named;
+}
+
+/**
+ * "Keep as it is (Private)", or without the brackets while the privacy is not known: none read,
+ * or a cached one that may be stale because the connection is not live.
+ */
+export function keepPrivacyLabel(current: string | null | undefined, fresh = true): string {
+  return fresh && (current === "public" || current === "unlisted" || current === "private")
+    ? `Keep as it is (${privacyWord(current)})`
+    : "Keep as it is";
 }
 
 /** A one-off metadata write without a preset (spec 4.13). */
@@ -36,18 +59,22 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const id = useId();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [privacy, setPrivacy] = useState<PrivacyStatus>("public");
+  // Privacy and key open on the broadcast's own, so a title-only push leaves them as they are (the
+  // default category from Settings still applies: the server has no "keep the category"). Opening
+  // on Public asked "Make public?" of a private broadcast, and opening on the default key moved the
+  // broadcast to the encoder's key without a word.
+  const [privacy, setPrivacy] = useState<PrivacyStatus | typeof KEEP>(KEEP);
   const [category, setCategory] = useState(INHERIT);
-  const [stream, setStream] = useState(INHERIT);
+  const [stream, setStream] = useState(KEEP);
   const [pushing, setPushing] = useState(false);
 
   useEffect(() => {
     if (open) {
       setTitle("");
       setDescription("");
-      setPrivacy("public");
+      setPrivacy(KEEP);
       setCategory(INHERIT);
-      setStream(INHERIT);
+      setStream(KEEP);
     }
   }, [open]);
 
@@ -62,7 +89,8 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   // push carries its id, so a target that moves meanwhile is refused rather than written to.
   const [decided, setDecided] = useState<DecidedTarget>({ id: null, title: null });
   // Pushing "public" asks first, by the same rule as Apply now (lib/presetLibrary.ts).
-  const asks = makesPublic(privacy, d.state, d.liveness);
+  const chosenPrivacy = privacy === KEEP ? undefined : privacy;
+  const asks = makesPublic(chosenPrivacy, d.state, d.liveness);
 
   // No broadcast (known, or not read yet): nothing to push to, so Push is off and says why. The
   // dialog can be open when the target goes away; it stays, values kept, without offering a write.
@@ -87,9 +115,10 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
       {
         title: title.trim(),
         description: description || undefined,
-        privacyStatus: privacy,
+        ...(chosenPrivacy ? { privacyStatus: chosenPrivacy } : {}),
         ...(category !== INHERIT ? { category } : {}),
-        ...(stream !== INHERIT ? { streamBoundId: stream } : {}),
+        // Keep: the server leaves the key alone. Default: nothing named, so it binds the default key.
+        ...(stream === KEEP ? { keepStream: true } : stream !== INHERIT ? { streamBoundId: stream } : {}),
       },
       target.id,
     );
@@ -131,7 +160,12 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
             <div className="grid gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel htmlFor={`${id}-privacy`}>Privacy</FieldLabel>
-                <NativeSelect id={`${id}-privacy`} value={privacy} onChange={(e) => setPrivacy(e.target.value as PrivacyStatus)}>
+                <NativeSelect
+                  id={`${id}-privacy`}
+                  value={privacy}
+                  onChange={(e) => setPrivacy(e.target.value as PrivacyStatus | typeof KEEP)}
+                >
+                  <NativeSelectOption value={KEEP}>{keepPrivacyLabel(d.state?.status.privacyStatus, d.liveness.kind === "live")}</NativeSelectOption>
                   <NativeSelectOption value="public">Public</NativeSelectOption>
                   <NativeSelectOption value="unlisted">Unlisted</NativeSelectOption>
                   <NativeSelectOption value="private">Private</NativeSelectOption>
@@ -158,8 +192,9 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                 value={stream}
                 onChange={(e) => setStream(e.target.value)}
                 aria-invalid={stream === INHERIT && staleDefault ? true : undefined}
-                aria-describedby={staleDefault ? `${id}-stale` : undefined}
+                aria-describedby={stream === INHERIT && staleDefault ? `${id}-stale` : undefined}
               >
+                <NativeSelectOption value={KEEP}>Keep current key</NativeSelectOption>
                 <NativeSelectOption value={INHERIT}>
                   Default{defaultStream ? ` (${streamOptionLabel(defaultStream)})` : defaultStreamId ? ` (id ${defaultStreamId})` : " (none set)"}
                 </NativeSelectOption>
@@ -169,10 +204,10 @@ export function AdHocDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
-              {staleDefault && (
+              {stream === INHERIT && staleDefault && (
                 <FieldDescription id={`${id}-stale`} className="text-destructive">
-                  The default key (id {defaultStreamId}) isn't on this channel. Pick one here, or fix the default in
-                  Settings.
+                  The default key (id {defaultStreamId}) isn't on this channel. Pick one here, or{" "}
+                  {d.admin ? "fix the default in Settings." : "ask an admin to fix the default in Settings."}
                 </FieldDescription>
               )}
             </Field>

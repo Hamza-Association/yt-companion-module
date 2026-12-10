@@ -90,14 +90,60 @@ describe("Signal in (ported)", () => {
     expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
   });
 
+  // LIV-08 (QA 2026-12-10): spec 4.8 states the cost in these words, always, whatever the card shows.
+  // Review of #107: a waiting title is re-read only in the latch's first 30 minutes (isFastWindow).
+  it.each([
+    ["with no reading", () => withPush(null)],
+    ["with a reading", () => withPush(readout())],
+    ["while paused", () => withPush(readout(), { apiEnabled: false })],
+  ])("always states what checking costs, %s", (_, value) => {
+    show(value());
+    expect(
+      screen.getByText(
+        "Checking costs 1 quota unit. The app re-reads this on its own about once a minute while a broadcast is live, and for the first 30 minutes while a title is waiting to land; otherwise it spends nothing.",
+      ),
+    ).toBeTruthy();
+  });
+
   it("checks on demand and says what the check asks", async () => {
     show(withPush(null));
     const hint = document.getElementById(checkNow().getAttribute("aria-describedby") ?? "");
-    expect(hint?.textContent).toMatch(/default stream key/);
+    // No key in play at all: the hint says so rather than naming one.
+    expect(hint?.textContent).toMatch(/no key/i);
     expect(screen.getByText(SIGNAL_COST_NOTE)).toBeTruthy();
     fireEvent.click(checkNow());
     await waitFor(() => expect(screen.getByText("Receiving video")).toBeTruthy());
     expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  // The hint said "the default stream key" whatever key was being read: the server reads the key
+  // the target broadcast is bound to when it has one. It now names the key, and says why that one.
+  it("names the target broadcast's key in the hint, not the default", () => {
+    show(
+      fakeDashboard({
+        state: fakeState({ ingestion: null, signalKey: { streamId: "S2", source: "target" } }),
+        streams: [
+          { id: "S1", title: "Main hall", keyHint: null },
+          { id: "S2", title: "Vertical", keyHint: null },
+        ] as Dashboard["streams"],
+      }),
+    );
+    const hint = document.getElementById(checkNow().getAttribute("aria-describedby") ?? "");
+    expect(hint?.textContent).toContain("Vertical");
+    expect(hint?.textContent).toMatch(/target broadcast/);
+    expect(hint?.textContent).not.toMatch(/default/);
+  });
+
+  it("names the default key when that is the one in play", () => {
+    show(
+      fakeDashboard({
+        state: fakeState({ ingestion: null, signalKey: { streamId: "S1", source: "default" } }),
+        streams: [{ id: "S1", title: "Main hall", keyHint: null }] as Dashboard["streams"],
+      }),
+    );
+    const hint = document.getElementById(checkNow().getAttribute("aria-describedby") ?? "");
+    expect(hint?.textContent).toContain("Main hall");
+    expect(hint?.textContent).toMatch(/default stream key/);
   });
 
   it("prints the server's explanation when there is no key to ask about", async () => {

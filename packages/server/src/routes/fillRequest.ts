@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
@@ -6,6 +6,7 @@ import { notifySchema, type NotifyState } from "../storage/schema.js";
 import { patchRecord } from "./patchRecord.js";
 import { pushFillNotification } from "../core/ntfy.js";
 import { phoneBaseUrl } from "../core/baseUrl.js";
+import { maskTopic } from "../core/mask.js";
 import { isolate } from "@app/shared";
 import { requiredText } from "./fields.js";
 
@@ -40,9 +41,11 @@ export function fillRequestRouter(ctx: AppContext): Router {
       });
       const notify = ctx.store.get().notify;
       if (notify.ntfyTopic.trim()) {
-        // The link has to be openable on the phone, not just on this box — see phoneBaseUrl.
+        // The link has to be openable on the phone, not just on this box — see phoneBaseUrl. The
+        // configured address wins; the host Companion called is only the fallback.
         const base = phoneBaseUrl({
           publicBaseUrl: notify.publicBaseUrl,
+          publicOrigin: ctx.publicOrigin ?? "",
           protocol: req.protocol,
           host: req.get("host"),
         });
@@ -52,8 +55,9 @@ export function fillRequestRouter(ctx: AppContext): Router {
             category: "action",
             code: null,
             message:
-              "Phone push skipped: this host is only reachable over localhost, so the link would " +
-              "point at the phone itself. Set a Public base URL in the dashboard.",
+              "Phone push skipped: Companion called this app over localhost or a container-only name, " +
+              "and no other address of this machine was found, so a phone could not open the link. " +
+              "Set a Public base URL under Settings → Companion & phones.",
           });
         } else {
           const delivered = await pushFillNotification(notify, preset, base);
@@ -105,13 +109,34 @@ const notifyBody = z.object(notifyFields);
  */
 const notifyPatchBody = z.strictObject(notifyFields).partial();
 
-/** Phone-push (ntfy) config for the fill flow — same GET/PUT shape as the webhook route. */
+/**
+ * Phone-push (ntfy) config for the fill flow, and the Public base URL that decides this app's
+ * reachable address (spec 7.1) — same split as the webhook route. Read by any session
+ * ({@link notifyReadHandler}): the dashboard shows the address it decides. Changed by an admin only
+ * ({@link notifyRouter}, listed in `ADMIN_ONLY`): the base URL is what every fill link and invite
+ * link is built from, and the topic decides whose phone a fill request reaches.
+ */
+
+/**
+ * `GET /api/dashboard/notify` — any session. The topic is masked for anyone but an admin (see
+ * core/mask.ts): whoever has it receives every fill link.
+ */
+export function notifyReadHandler(ctx: AppContext): RequestHandler {
+  return (req, res, next) => {
+    void (async () => {
+      const notify = ctx.store.get().notify;
+      if (await ctx.auth.isAdmin(req)) {
+        res.json(notify);
+        return;
+      }
+      res.json({ ...notify, ntfyTopic: maskTopic(notify.ntfyTopic) });
+    })().catch(next);
+  };
+}
+
+/** `PUT` and `PATCH /api/dashboard/notify` — admin only, by the mount. */
 export function notifyRouter(ctx: AppContext): Router {
   const router = Router();
-
-  router.get("/", (_req, res) => {
-    res.json(ctx.store.get().notify);
-  });
 
   /**
    * Replaces the whole record, so every field is required. Kept as it is for the callers that

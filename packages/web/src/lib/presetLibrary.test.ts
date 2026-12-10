@@ -44,6 +44,10 @@ const streams: StreamInfo[] = [
 const settings = (over: Partial<DefaultSettings> = {}): DefaultSettings => ({
   defaultCategory: null,
   defaultStreamBoundId: null,
+  defaultPrivacy: "public",
+  tieWindowMinutes: 30,
+  sharedKeyPolicy: "soonest",
+  latencyPreference: null,
   ...over,
 });
 
@@ -198,9 +202,11 @@ describe("streamLine", () => {
 });
 
 describe("the editor form", () => {
-  it("opens a new preset on public, inheriting category and key", () => {
+  // The operator starts a stream private and presses the public key once live, so a new preset
+  // never puts a broadcast out public unless someone chose that.
+  it("opens a new preset on private, inheriting category and key", () => {
     const form = editorFormOf(null);
-    expect(form).toMatchObject({ title: "", privacyStatus: "public", category: INHERIT, streamBoundId: INHERIT });
+    expect(form).toMatchObject({ title: "", privacyStatus: "private", category: INHERIT, streamBoundId: INHERIT });
   });
 
   it("round-trips an existing preset", () => {

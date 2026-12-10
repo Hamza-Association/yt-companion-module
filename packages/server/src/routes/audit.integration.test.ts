@@ -113,6 +113,27 @@ beforeEach(async () => {
   app.post("/api/action/preset", auth.requireCompanion(), (_req, res) => {
     res.json({ ok: true });
   });
+  // The action bus answers 200 whatever happened, with success or the error in the body (PRD §7).
+  // These answer the way the real handlers do for a refusal and for a write that landed.
+  app.post("/api/action/privacy", auth.requireCompanion(), (_req, res) => {
+    res.json({
+      success: false,
+      error: { code: "SERVICE_DISABLED", message: "The YouTube API is switched off from the dashboard — re-enable it to run actions" },
+    });
+  });
+  app.post("/api/action/undo", auth.requireCompanion(), (_req, res) => {
+    res.json({ success: false, error: { code: "YOUTUBE_ERROR", message: "YouTube API request failed" } });
+  });
+  app.post("/api/action/update", auth.requireCompanion(), (_req, res) => {
+    res.json({
+      success: true,
+      status: { broadcastId: "bc-42", title: "Friday khutbah", privacyStatus: "unlisted", isLive: false, noTarget: false },
+      target: { id: "bc-42", isLive: false },
+    });
+  });
+  app.patch("/api/dashboard/broadcasts/:id", auth.requireSession(), (req, res) => {
+    res.json({ id: req.params.id, title: "Renamed show", quotaUnits: 2 });
+  });
   app.put("/api/dashboard/settings", auth.requireSession(), (_req, res) => {
     res.json({ ok: true });
   });
@@ -254,6 +275,44 @@ describe("what gets recorded", () => {
     const [entry] = await entries();
     expect(entry.outcome).toBe("refused");
     expect(entry.actor.name).toBe(USER.name);
+  });
+
+  // A tester's report: a press refused because the API was off was logged "ok, 200", and no entry
+  // ever said which broadcast an action changed.
+  it("records a refused action as refused, with its code, though the bus answers 200", async () => {
+    const res = await call("/api/action/privacy", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: await cookieFor(ADMIN) },
+      body: JSON.stringify({ status: "public" }),
+    });
+    expect(res.status).toBe(200);
+    const [entry] = await entries();
+    expect(entry).toMatchObject({ action: "changed the privacy", outcome: "refused", code: "SERVICE_DISABLED" });
+  });
+
+  it("records a YouTube failure as failed, with its code", async () => {
+    await call("/api/action/undo", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: await cookieFor(ADMIN) },
+    });
+    const [entry] = await entries();
+    expect(entry).toMatchObject({ outcome: "failed", code: "YOUTUBE_ERROR" });
+  });
+
+  it("records which broadcast an action changed, by id and title", async () => {
+    await call("/api/action/update", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: await cookieFor(ADMIN) },
+      body: JSON.stringify({ title: "Friday khutbah" }),
+    });
+    const [entry] = await entries();
+    expect(entry).toMatchObject({ outcome: "ok", code: null, target: "bc-42", targetTitle: "Friday khutbah" });
+  });
+
+  it("names an edited broadcast by its id and its new title", async () => {
+    await asAdmin("/api/dashboard/broadcasts/bc-7", { method: "PATCH", body: JSON.stringify({ title: "Renamed show" }) });
+    const [entry] = await entries();
+    expect(entry).toMatchObject({ action: "edited a broadcast", target: "bc-7", targetTitle: "Renamed show" });
   });
 
   it("names the account somebody signed in as, on a route with no actor yet", async () => {

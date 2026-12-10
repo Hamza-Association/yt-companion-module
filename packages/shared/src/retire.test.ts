@@ -14,6 +14,7 @@ const RECORD: PreparedBroadcast = {
   airedAt: null,
   retiredAt: null,
   retiredReason: null,
+  intendedStreamId: null,
 };
 
 describe("deleteConfirmation", () => {

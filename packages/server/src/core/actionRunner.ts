@@ -2,12 +2,13 @@ import type { youtube_v3 } from "googleapis";
 import type { JsonStore } from "../storage/jsonStore.js";
 import type {
   PendingMetadata,
+  Preset,
   PrivacyStatus,
   TargetConflict,
   UndoSnapshot,
 } from "../storage/schema.js";
 import { AppError } from "./errors.js";
-import { applyPlan, getBroadcast, resolveTarget, toStatus } from "../youtube/broadcasts.js";
+import { applyPlan, autoStartOffIn, getBroadcast, resolveTarget, toStatus } from "../youtube/broadcasts.js";
 import { resolve, presetToPayload, type BroadcastResource, type MetadataPayload } from "./resolve.js";
 import { resolvePresetText, type ResolvedVar } from "./template.js";
 import { hasReplayableField, ReplayRefused, replayablePayload, type StateCache } from "./stateCache.js";
@@ -15,7 +16,8 @@ import type { StateEvents } from "./events.js";
 import { categoryForCode, isRefusal, levelForCode, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
 import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
-import { isolate } from "@app/shared";
+import { isolate, sharedKeyPolicyOf, tieWindowMs } from "@app/shared";
+import { privacyStatusSchema } from "../storage/schema.js";
 import { makesPublic, namedBy, publicNeedsNamedTarget } from "./publicNeedsNamed.js";
 
 /**
@@ -81,6 +83,39 @@ function undoTargetChanged(targetTitle: string | null | undefined): AppError {
   return new AppError(
     "UNDO_TARGET_CHANGED",
     `Undo was for ${which}, which is no longer the target — nothing changed.`,
+  );
+}
+
+/** What a preset is called on the activity feed and in its refusals: its key label, else its title. */
+function presetName(preset: Preset): string {
+  return `“${isolate(preset.slug.trim() || preset.title)}”`;
+}
+
+/** "lessonNum" / "lessonNum and room" / "a, b and c" */
+function listNames(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * The refusal for a preset whose title needs values nobody sent and that has no fallback title.
+ * Said so an operator reading it off a key, mid-show, knows both what happened and the two ways
+ * out — the code alone (MISSING_TEMPLATE_VARS) is a developer's word.
+ */
+export function missingTitleVars(preset: Preset, missing: readonly string[]): AppError {
+  const values = missing.length === 1 ? "a value" : "values";
+  return new AppError(
+    "MISSING_TEMPLATE_VARS",
+    `${presetName(preset)} was not applied, so nothing changed: its title needs ${values} for ${listNames(missing)} ` +
+      `and the preset has no fallback title. Send ${missing.length === 1 ? "it" : "them"} with the press, or give the preset a fallback title.`,
+  );
+}
+
+/** What the activity feed says when a preset landed but its description could not be built. */
+export function descriptionLeftAlone(preset: Preset, missing: readonly string[]): string {
+  const values = missing.length === 1 ? "a value" : "values";
+  return (
+    `${presetName(preset)} applied, but its description needs ${values} for ${listNames(missing)} and the preset has ` +
+    "no fallback description, so the broadcast kept the description it had."
   );
 }
 
@@ -242,16 +277,54 @@ export interface ActionResult {
   target: { id: string; isLive: boolean };
   /** Present on preset actions: how each template variable resolved (PRD §4). */
   resolvedVars?: ResolvedVar[];
+  /**
+   * Present when the press landed but not all of it: a preset whose description could not be
+   * built, so the broadcast kept the one it had. One plain-English line, as the activity feed says it.
+   */
+  warning?: string;
 }
 
 /**
- * Serializes actions with a single global busy flag and a depth-1 queue (PRD §5.5).
- * At most one action runs at a time; at most one may wait. A third concurrent request
- * is rejected with BUSY_TRY_AGAIN.
+ * The owned fields a Broadcasts-page edit (PATCH /api/dashboard/broadcasts/:id) changes — the ones
+ * an undo point restores. The edit's other fields (times, the setup flags) are not this app's
+ * metadata, and Undo never put them back.
+ */
+export interface ManualEdit {
+  title?: string;
+  description?: string;
+  privacyStatus?: PrivacyStatus;
+  category?: string;
+  streamId?: string;
+}
+
+/**
+ * Called by a Broadcasts-page edit once it has read the broadcast, before it writes: `before` is
+ * that read. Returns the hooks its broadcast write must carry, so the undo point is built as the
+ * write lands (see undoPointHooks). A rebind-only edit, which writes no broadcast, calls
+ * `onBroadcastWritten(false)` itself once its bind has landed.
+ */
+export type EditRecorder = (before: BroadcastResource, edit: ManualEdit) => CategoryWriteHooks;
+
+/** One task waiting for the queue: `go` starts it. `capped` is false for a Broadcasts-page edit. */
+interface Waiter {
+  go: () => void;
+  capped: boolean;
+}
+
+/**
+ * Serializes actions with a single global busy flag and a queue, first come first served (PRD
+ * §5.5). At most one task runs at a time. At most one action may wait: a third concurrent action
+ * is rejected with BUSY_TRY_AGAIN. A Broadcasts-page edit or delete is not capped: a person typed
+ * it, so it waits its turn however many wait, and never meets BUSY_TRY_AGAIN. Nor is a go-live
+ * replay counted, so it never takes the place of the operator's next press.
  */
 export class ActionRunner {
   private busy = false;
-  private queued: (() => void) | null = null;
+  private waiters: Waiter[] = [];
+  /** The action waiting for the queue, if one is: the one the cap counts. Edits are not counted. */
+  private get queued(): (() => void) | null {
+    return this.waiters.find((w) => w.capped)?.go ?? null;
+  }
   /**
    * When an operator action last landed metadata on YouTube. Read only by replayPending, to tell
    * "my latched payload is still the newest thing the operator asked for" from "they have edited
@@ -269,6 +342,12 @@ export class ActionRunner {
   private refusalRefresh: Promise<void> | null = null;
   /** The Undo running or queued, which a second press joins (see joinUndo). */
   private undo: UndoInFlight | null = null;
+  /**
+   * Broadcasts deleted from YouTube while this process runs (noteDeleted). A go-live latch or undo
+   * point naming one is never applied, even when the store write that should have cleared it
+   * failed — a full or read-only disk leaves both on disk, and memory with them.
+   */
+  private deleted = new Set<string>();
 
   constructor(
     private readonly yt: youtube_v3.Youtube,
@@ -299,9 +378,15 @@ export class ActionRunner {
 
   /**
    * Applies a preset by id (PRD §5.3 /action/preset). Optional `vars` fill in `{name}`
-   * template variables in the preset title/description (PRD §1-2). Rejects with
-   * MISSING_TEMPLATE_VARS — before any YouTube call — when a field has an unresolved
-   * variable and no fallback text.
+   * template variables in the preset title/description (PRD §1-2).
+   *
+   * Each field resolves on its own, falling back to its whole-sentence fallback when a value is
+   * missing (PRD §2). A title that still cannot be built is the press failing: it rejects with
+   * MISSING_TEMPLATE_VARS before any YouTube call, in words an operator can act on, and says so on
+   * the activity feed — a Companion press has no other screen, and the only trace used to be
+   * `last_error`. A description that cannot be built does not take the title down with it: the
+   * press lands, the broadcast keeps the description it had, and the feed says so. Refusing the
+   * whole press for the description is what kept a preset's fallback title from ever landing.
    */
   async runPreset(
     presetId: string,
@@ -312,16 +397,12 @@ export class ActionRunner {
     const preset = this.store.get().presets.find((p) => p.id === presetId);
     if (!preset) throw new AppError("INVALID_PRESET", `Preset '${presetId}' not found`);
     const resolved = resolvePresetText(preset, vars);
-    if (resolved.missing.length > 0) {
-      throw new AppError(
-        "MISSING_TEMPLATE_VARS",
-        `Unresolved template variables: ${resolved.missing.join(", ")}`,
-      );
-    }
+    if (resolved.titleMissing.length > 0) throw this.refused(missingTitleVars(preset, resolved.titleMissing));
     return this.enqueue(async () => {
       const payload = presetToPayload(preset);
       payload.title = resolved.title;
-      payload.description = resolved.description;
+      // Left out, the write keeps the description the broadcast has (resolve.ts).
+      payload.description = resolved.descriptionMissing.length > 0 ? undefined : resolved.description;
       const result = await this.applyPayload(payload, {
         onlyOnto: this.expected(opts),
         unnamed: unnamed(opts),
@@ -338,15 +419,30 @@ export class ActionRunner {
         result.status.title ?? resolved.title,
         result.target.id,
       );
+      if (resolved.descriptionMissing.length > 0) {
+        const warning = descriptionLeftAlone(preset, resolved.descriptionMissing);
+        this.logger?.push({ level: "warn", category: "action", code: null, message: warning });
+        return { ...result, resolvedVars: resolved.resolvedVars, warning };
+      }
       return { ...result, resolvedVars: resolved.resolvedVars };
     });
   }
 
-  /** Applies an ad-hoc payload (PRD §5.3 /action/update). Clears active preset. */
-  async runUpdate(payload: MetadataPayload, opts: ActionOptions = {}): Promise<ActionResult> {
+  /**
+   * Applies an ad-hoc payload (PRD §5.3 /action/update). Clears active preset.
+   *
+   * `keepStream` leaves the bound stream alone: the app's default key is not bound in, the way
+   * runPrivacy skips it. Only the key — the default category still applies. Absent, a payload with
+   * no `streamBoundId` binds the default key, as it always has.
+   */
+  async runUpdate(
+    payload: MetadataPayload,
+    opts: ActionOptions & { keepStream?: boolean } = {},
+  ): Promise<ActionResult> {
     this.assertEnabled();
     return this.enqueue(async () => {
       const result = await this.applyPayload(payload, {
+        skipDefaults: opts.keepStream === true ? "stream" : false,
         onlyOnto: this.expected(opts),
         unnamed: unnamed(opts),
       });
@@ -381,7 +477,9 @@ export class ActionRunner {
    * Restores the metadata captured before the most recent change (PRD feature: undo): title,
    * description, privacy, stream binding, and the category when that change replaced it.
    * Recovers a misfired ad-hoc update or preset on a live stream. Throws NO_UNDO_AVAILABLE
-   * if nothing has been changed yet. Clears the active preset since state now diverges.
+   * if nothing has been changed yet, or since the last Undo: Undo is one-shot, and a landed Undo
+   * spends its point rather than saving the misfire it took back (see applyPayload). Puts back the active preset the point recorded, so the
+   * preset key that was lit before the undone change lights again; none recorded, none is lit.
    *
    * Only ever onto the broadcast the point was saved on. When another broadcast is the target
    * now it refuses with UNDO_TARGET_CHANGED and writes nothing — the point holds that broadcast's
@@ -409,9 +507,8 @@ export class ActionRunner {
    * the dashboard re-reads, sees the new target, and its Undo readout goes null on its own, which
    * says the rest. The point's refusal would name a broadcast the dashboard was not showing.
    *
-   * Pressed again while an Undo is running or queued, it joins that one and returns its result.
-   * Queued as a second Undo it would read the point the first one saves — the misfire just taken
-   * back — and put it on again; a double press on a Companion key did exactly that. Not when a
+   * Pressed again while an Undo is running or queued, it joins that one and returns its result,
+   * so a double press on a Companion key undoes once and answers as one. Not when a
    * newer action already waits behind the running Undo: that press is for the newer action, so it
    * is told the queue is full like any other. A press naming its point is exempt: it says which
    * change it is for.
@@ -444,7 +541,8 @@ export class ActionRunner {
         return await this.undoNow(opts, found, undo);
       } catch (err) {
         // Still inside the queue slot, so no later change has saved a point yet.
-        undo.pointWhenRefused = this.store.get().cache.undoSnapshot?.capturedAt ?? null;
+        const saved = this.store.get().cache.undoSnapshot;
+        undo.pointWhenRefused = saved && !saved.spent ? saved.capturedAt : null;
         throw err;
       }
     });
@@ -480,7 +578,14 @@ export class ActionRunner {
       undoing: point,
       unnamed: unnamed(opts),
     });
-    await this.cache.setActivePreset(null);
+    // The preset that was lit before the undone change lights again — unless it has been deleted
+    // since, when there is nothing for a key to name.
+    const lit = point.activePreset;
+    if (lit && this.store.get().presets.some((p) => p.id === lit.id)) {
+      await this.cache.setActivePreset(lit.id, lit.title, point.targetId);
+    } else {
+      await this.cache.setActivePreset(null);
+    }
     if (point.categoryUnknown) {
       this.logger?.push({
         level: "warn",
@@ -535,7 +640,9 @@ export class ActionRunner {
    * it must also be the point the caller saw, else UNDO_CHANGED (see {@link UndoOptions}).
    */
   private undoablePoint(expectUndoAt?: string): UndoablePoint {
-    const point = this.store.get().cache.undoSnapshot;
+    const saved = this.store.get().cache.undoSnapshot;
+    // A spent point is no point: Undo has already used it (see spendUndoPoint).
+    const point = saved?.spent ? null : saved;
     if (expectUndoAt !== undefined && point?.capturedAt !== expectUndoAt) {
       throw this.refused(
         point
@@ -550,7 +657,125 @@ export class ActionRunner {
         "Nothing to undo — the last change was saved by an earlier version that did not record which broadcast it was made to, so it cannot be undone safely.",
       );
     }
+    if (this.deleted.has(point.targetId)) {
+      throw new AppError(
+        "NO_UNDO_AVAILABLE",
+        "Nothing to undo — the broadcast the last change was made to has been deleted.",
+      );
+    }
     return { ...point, targetId: point.targetId };
+  }
+
+  /**
+   * Marks the saved undo point used, keeping which broadcast it names (see recordEdit). Undo is
+   * one-shot: the next Undo answers NO_UNDO_AVAILABLE until something new is changed.
+   */
+  private async spendUndoPoint(): Promise<void> {
+    const point = this.store.get().cache.undoSnapshot;
+    await this.cache.setUndoSnapshot(point ? { ...point, spent: true } : null);
+  }
+
+  /**
+   * Runs a Broadcasts-page edit of broadcast `id` in the action queue, and records it as the newest
+   * change this app made to that broadcast (spec 4.14: "Undo reverts the last change this app
+   * made").
+   *
+   * Without this, an ad-hoc update, then an edit, then Undo put back the title from before the
+   * update: the edit was lost, privacy included, because the undo point still held the state the
+   * update had replaced. So once the edit's write lands, on the broadcast the undo point names:
+   * - **The undo point is replaced** by the broadcast as the edit read it, just before it wrote:
+   *   Undo then reverts the edit. Only for an edit of an owned field (title, description, privacy,
+   *   category, key) — a retime leaves the point, and with it the undo of the change before.
+   * - **The edit is the newest write** (`lastAppliedAt`), so a replay queued behind it does not
+   *   put an older latched title over it.
+   * - **The go-live latch for it goes** — whether or not the point names it: it holds intent the
+   *   edit has just overtaken, and replayed onto the broadcast YouTube starts, it would undo the
+   *   edit there.
+   * - **Never back to public**: an edit that hides a public broadcast saves a point without its
+   *   privacy, so Undo leaves it hidden.
+   * An edit of any other broadcast changes none of these: the point, and the latch, are another
+   * broadcast's, so it records nothing.
+   *
+   * Every edit runs in the queue, from the read to the write, whatever it records. An action on
+   * the same broadcast PUTs the whole resource from its own earlier read, so an edit landing
+   * between that read and that write is overwritten, and the other way round the edit puts back
+   * what the action just wrote: someone hiding a public broadcast mid-press got it put back to
+   * public. In the queue, the point it saves is also what the broadcast was just before the edit,
+   * and an Undo pressed meanwhile waits for it. An edit is never refused for a full queue: it waits
+   * its turn behind whatever is there (enqueue's `capped`).
+   */
+  async runBroadcastEdit<T>(id: string, task: (record: EditRecorder) => Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      let point: { landed: () => boolean; save: () => Promise<void> } | null = null;
+      let editsMetadata = false;
+      const record: EditRecorder = (before, edit) => {
+        const owned = (["title", "description", "privacyStatus", "category", "streamId"] as const).some(
+          (k) => edit[k] !== undefined,
+        );
+        if (!owned) return {};
+        editsMetadata = edit.title !== undefined || edit.description !== undefined ||
+          edit.privacyStatus !== undefined || edit.category !== undefined;
+        // An edit that hides a public broadcast must never be undone back to public: someone just
+        // took it off the air for a reason, and Undo on a Companion key asks nobody. So the point
+        // keeps everything else and leaves privacy as the edit set it.
+        const hidesPublic =
+          before.status?.privacyStatus === "public" &&
+          edit.privacyStatus !== undefined &&
+          edit.privacyStatus !== "public";
+        const built = this.undoPointHooks(
+          before,
+          edit.category ?? null,
+          edit.category !== undefined ? { category: edit.category } : {},
+          edit.title ?? (before.snippet?.title as string | null | undefined) ?? null,
+          { keepPrivacy: hidesPublic },
+        );
+        point = built;
+        return built.hooks;
+      };
+      try {
+        return await task(record);
+      } finally {
+        // Whatever landed is on YouTube, even when a later step (the rebind) failed.
+        const landed = point as { landed: () => boolean; save: () => Promise<void> } | null;
+        if (landed?.landed()) {
+          await this.recordEdit(id, landed.save, editsMetadata).catch((e: unknown) => this.unrecorded(e));
+        }
+      }
+    }, { capped: false });
+  }
+
+  /**
+   * Runs a Broadcasts-page delete of a broadcast in the queue, as an edit is (runBroadcastEdit):
+   * never refused for a full queue, and never between an action's read and its write. So a press
+   * on the broadcast lands before the delete reads it, and a go-live latch or undo point that press
+   * saves is there for the delete to forget, rather than armed just after it looked.
+   */
+  async runBroadcastDelete<T>(task: () => Promise<T>): Promise<T> {
+    return this.enqueue(task, { capped: false });
+  }
+
+  /**
+   * Records that YouTube has deleted broadcast `id`, the moment it has: from then on a go-live
+   * latch or an undo point naming it is refused (replayPending, undoablePoint). The delete route
+   * also clears both from the store, but that write can fail, and the broadcast is gone either way.
+   */
+  noteDeleted(id: string): void {
+    this.deleted.add(id);
+  }
+
+  /**
+   * The bookkeeping of an edit of broadcast `id` that landed (see runBroadcastEdit). The point is
+   * replaced only when it names `id`; the latch for `id` goes whether or not it does, since it
+   * holds intent for that broadcast the edit has overtaken.
+   */
+  private async recordEdit(id: string, save: () => Promise<void>, editsMetadata: boolean): Promise<void> {
+    const onPoint = this.store.get().cache.undoSnapshot?.targetId === id;
+    if (onPoint) await save();
+    if (!editsMetadata) return;
+    const existing = this.store.get().cache.pendingMetadata ?? null;
+    const next = latchAfterUndo(existing, id);
+    if (onPoint || next !== existing) this.lastAppliedAt = Date.now();
+    if (next !== existing) await this.cache.setPendingMetadata(next);
   }
 
   /**
@@ -575,7 +800,13 @@ export class ActionRunner {
     this.assertEnabled();
     const { payload } = replayablePayload(pending.payload);
     if (!hasReplayableField(payload)) return null;
+    // A latch for a deleted broadcast is never applied, wherever it was meant to land.
+    const forDeleted = () => this.deleted.has(pending.targetId) || this.deleted.has(targetId);
+    if (forDeleted()) return null;
+    // Not counted toward the one waiting action: it is the app's own catch-up, and the operator's
+    // press once live (going public) must still be let wait behind it, not refused.
     return this.enqueue(async () => {
+      if (forDeleted()) return null;
       // The replay queues behind operator actions, so by the time it runs an action that started
       // moments earlier may already have written newer metadata to the broadcast that aired.
       // Writing the older latched payload on top would silently revert that edit — precisely when
@@ -586,7 +817,7 @@ export class ActionRunner {
       }
       const replay = { targetId, boundStreamId: pending.boundStreamId ?? null };
       return this.applyPayload(payload, { skipDefaults: true, replay });
-    });
+    }, { capped: false });
   }
 
   /**
@@ -612,6 +843,7 @@ export class ActionRunner {
     categoryId: string | null,
     payload: MetadataPayload,
     targetTitle: string | null,
+    opts: { keepPrivacy?: boolean } = {},
   ): { hooks: CategoryWriteHooks; landed: () => boolean; save: () => Promise<void> } {
     const reported = categoryOf(current);
     const asked = typeof payload.category === "string";
@@ -621,7 +853,10 @@ export class ActionRunner {
         categoryId === null || reported === null ? undefined : replacedBy(reported, categoryId),
       ),
       targetTitle,
+      activePreset: this.activePresetOn(current.id ?? null),
     };
+    // `keepPrivacy`: the point restores everything but privacy (see runBroadcastEdit).
+    if (opts.keepPrivacy) delete base.payload.privacyStatus;
     const { category: _fromGet, ...withoutCategory } = base.payload;
     const landed: { point: UndoSnapshot | null; unknown: boolean } = { point: null, unknown: false };
     const unknown = (): UndoSnapshot => {
@@ -667,6 +902,18 @@ export class ActionRunner {
   }
 
   /**
+   * The preset active on broadcast `id` right now, as an undo point keeps it (see
+   * UndoSnapshot.activePreset). Null when none is, or the one recorded was written to another
+   * broadcast: lighting it again after an undo here would claim a preset this broadcast never had.
+   */
+  private activePresetOn(id: string | null): UndoSnapshot["activePreset"] {
+    const c = this.store.get().cache;
+    if (!c.activePresetId) return null;
+    if (c.activePresetTargetId !== null && c.activePresetTargetId !== id) return null;
+    return { id: c.activePresetId, title: c.activePresetTitle };
+  }
+
+  /**
    * The caller's `expectTargetId` as a guard, or none when it sent none (Companion never does).
    *
    * Its refusal is TARGET_CHANGED, and it starts a forced refresh: the caller's picture is stale,
@@ -702,7 +949,11 @@ export class ActionRunner {
   private async applyPayload(
     input: PayloadInput,
     opts: {
-      skipDefaults?: boolean;
+      /**
+       * Suppresses the app-default fallback: `true` for both category and stream binding, `"stream"`
+       * for the binding only (runUpdate's keepStream). An explicit payload value still wins.
+       */
+      skipDefaults?: boolean | "stream";
       /** The broadcast and key a replay was checked against; it writes only if both still hold. */
       replay?: { targetId: string; boundStreamId: string | null };
       /**
@@ -732,10 +983,19 @@ export class ActionRunner {
     try {
       // autoStartMint is a refresh-time signal (see stateCache.driftConflict); dropped here so
       // the action result stays the {id, isLive} pair the API contract promises.
+      // The default key ranks as the refresh ranks it, so a press lands where the dashboard said.
+      // The upcoming list this resolution reads, for the auto-start facts namedBy ranks with below.
+      let upcoming: youtube_v3.Schema$LiveBroadcast[] | null = null;
       const { conflict, autoStartMint: _mint, ...target } = await resolveTarget(
         this.yt,
         Date.now(),
         this.store.get().targetPin?.id ?? null,
+        (status, items) => {
+          if (status === "upcoming") upcoming = items;
+        },
+        this.store.get().defaults?.defaultStreamBoundId ?? null,
+        tieWindowMs(this.store.get().defaults),
+        sharedKeyPolicyOf(this.store.get().defaults),
       );
       // The one place a press is compared with the broadcast it was meant for: the caller's
       // (review item 2), then an undo point's own (#87). This fresh resolution naming another — an
@@ -751,8 +1011,21 @@ export class ActionRunner {
       const missed = guards.find((guard) => guard.id !== target.id);
       if (missed) throw missed.refusal();
       if (opts.replay && target.id !== opts.replay.targetId) throw new ReplayRefused();
-      const guessed = opts.unnamed === true && namedBy(target, this.store.get(), Date.now()) === "inferred";
       const current = await getBroadcast(this.yt, target.id);
+      // After the GET: whether a prepared broadcast is past its start is read off YouTube's start
+      // now, not the one recorded at prepare time (Studio can move it).
+      const guessed =
+        opts.unnamed === true &&
+        namedBy(
+          { ...target, scheduledStartTime: current.snippet?.scheduledStartTime ?? null },
+          {
+            ...this.store.get(),
+            // The facts this press's own target was ranked with; the last refresh's when the
+            // upcoming list was not read (something is live, and then the target is that).
+            autoStartOff: upcoming ? autoStartOffIn(upcoming) : this.store.get().cache.autoStartOff,
+          },
+          Date.now(),
+        ) === "inferred";
       const currentKey = current.contentDetails?.boundStreamId ?? null;
       if (opts.replay && !(toStatus(current).isLive && currentKey && currentKey === opts.replay.boundStreamId)) {
         throw new ReplayRefused();
@@ -764,9 +1037,12 @@ export class ActionRunner {
       // skipDefaults suppresses the app-default fallback for category/stream binding (an
       // explicit payload value still wins) — so a targeted action like privacy-toggle or
       // undo doesn't drag in the default category/stream it never meant to touch.
-      const defaults = opts.skipDefaults
-        ? { defaultCategory: null, defaultStreamBoundId: null }
-        : this.store.get().defaults;
+      const defaults =
+        opts.skipDefaults === true
+          ? { defaultCategory: null, defaultStreamBoundId: null }
+          : opts.skipDefaults === "stream"
+            ? { ...this.store.get().defaults, defaultStreamBoundId: null }
+            : this.store.get().defaults;
       const plan = resolve(current as BroadcastResource, payload, defaults);
       // The undo point (PRD feature: undo): the owned fields as the GET returned them, and the
       // title the write gives the broadcast, finished by the write as it lands — see
@@ -791,6 +1067,8 @@ export class ActionRunner {
         // landed is only said.
         if (undo.landed()) {
           await this.recordPartial(undo.save, target, editsMetadata, opts).catch((e: unknown) => this.unrecorded(e));
+          // The broadcast write is on YouTube, so the "Made here" record says what it says now.
+          await this.syncPrepared(target.id, plan.broadcast).catch((e: unknown) => this.unsynced(e));
         }
         throw err;
       }
@@ -798,8 +1076,17 @@ export class ActionRunner {
       // carries the later timestamp and is never mistaken for superseded by its own action.
       if (!opts.replay && editsMetadata) this.lastAppliedAt = Date.now();
       // Saved before the latch step, so a store failure there cannot cost the point of a write
-      // that is already on YouTube.
-      await undo.save();
+      // that is already on YouTube. Undo is one-shot: a landed Undo spends its point instead of
+      // saving the state it just took back. Saved, that state was the misfire, and the next Undo
+      // put it back on, public included, without a question (QA 2026-12-10, LIV-03). Spent, not
+      // cleared: it still names the broadcast, so a Broadcasts-page edit of it records a new point.
+      if (opts.undoing) await this.spendUndoPoint();
+      else await undo.save();
+      // Before the cache write below, so the state push it sends names the broadcast by the title
+      // it has now (`prepared`), not the one it was prepared with. The whole plan landed, so a
+      // re-bind did too: the record's key follows it (only here, not after a partial failure,
+      // where the bind is the step that may not have landed).
+      await this.syncPrepared(target.id, plan.broadcast, plan.streamBoundId).catch((e: unknown) => this.unsynced(e));
 
       // Applying while idle writes to a broadcast that may not be the one YouTube ends up
       // airing, so remember the intent — but only once the write actually landed. Arming ahead
@@ -904,6 +1191,48 @@ export class ActionRunner {
     });
   }
 
+  /**
+   * Keeps the "Made here" record of broadcast `id`, when this app made it, in step with a write that
+   * landed: its title and privacy, as the Broadcasts-page edit does (routes/broadcasts.ts,
+   * syncPreparedAfterEdit). The record names the broadcast in the Made-here list, in the delete
+   * question and in the state push's `prepared`, and without this they kept the title the broadcast
+   * was prepared with after a preset, an ad-hoc update, a privacy change or an Undo renamed it.
+   * A broadcast this app did not make has no record, and none is created.
+   */
+  private async syncPrepared(
+    id: string,
+    written: BroadcastResource,
+    /**
+     * The key a landed re-bind put it on, or null when the press bound nothing. Only `streamId`
+     * follows it: `intendedStreamId` is the key it was prepared for, so a press that moved it off
+     * that key reads "Prepared, on another key". An Edit sets both (syncPreparedAfterEdit).
+     */
+    boundKey: string | null = null,
+  ): Promise<void> {
+    const record = this.store.get().preparedBroadcasts.find((p) => p.id === id);
+    if (!record) return;
+    const title = written.snippet?.title ?? record.title;
+    const privacy = privacyStatusSchema.safeParse(written.status?.privacyStatus);
+    const privacyStatus = privacy.success ? privacy.data : record.privacyStatus;
+    const streamId = boundKey ?? record.streamId;
+    if (title === record.title && privacyStatus === record.privacyStatus && streamId === record.streamId) return;
+    await this.store.update((s) => {
+      s.preparedBroadcasts = s.preparedBroadcasts.map((p) =>
+        p.id === id ? { ...p, title, privacyStatus, streamId } : p,
+      );
+    });
+  }
+
+  /** The write landed; only the "Made here" record could not be brought up to date. */
+  private unsynced(err: unknown): void {
+    this.logger?.push({
+      level: "warn",
+      category: "action",
+      code: null,
+      message: `The change landed, but the "Made here" list could not be updated: ${(err as Error).message}`,
+    });
+  }
+
   /** Says that part of a failed press landed but could not be recorded (see recordPartial). */
   private unrecorded(err: unknown): void {
     this.logger?.push({
@@ -915,19 +1244,21 @@ export class ActionRunner {
   }
 
   /**
-   * Runs `task` under the busy flag. If busy and the queue slot is free, waits for the
-   * current task to finish then runs. If busy and already queued, rejects immediately.
+   * Runs `task` under the busy flag. If busy, waits its turn: waiters run in the order they came.
+   * An action (`capped`, the default) is rejected immediately when another action already waits;
+   * an edit or delete is not (see the class note).
    *
-   * The busy flag is *held across the handoff* to the queued waiter — it is only
+   * The busy flag is *held across the handoff* to the next waiter — it is only
    * cleared when there is no waiter. This prevents a fresh request from slipping into
-   * the gap while the queued continuation is still a pending microtask.
+   * the gap while the waiter's continuation is still a pending microtask.
    */
-  private async enqueue<T>(task: () => Promise<T>): Promise<T> {
+  private async enqueue<T>(task: () => Promise<T>, opts: { capped?: boolean } = {}): Promise<T> {
+    const capped = opts.capped ?? true;
     if (this.busy) {
-      if (this.queued) throw new AppError("BUSY_TRY_AGAIN");
-      // Wait for the in-flight task to signal us. busy remains true throughout.
+      if (capped && this.queued) throw new AppError("BUSY_TRY_AGAIN");
+      // Wait for the tasks ahead to signal us. busy remains true throughout.
       await new Promise<void>((resolve) => {
-        this.queued = resolve;
+        this.waiters.push({ go: resolve, capped });
       });
     } else {
       this.setBusy(true);
@@ -935,11 +1266,10 @@ export class ActionRunner {
     try {
       return await task();
     } finally {
-      const next = this.queued;
-      this.queued = null;
+      const next = this.waiters.shift();
       if (next) {
         // Hand the (still-held) busy flag to the waiter.
-        next();
+        next.go();
       } else {
         this.setBusy(false);
       }

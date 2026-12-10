@@ -3,6 +3,7 @@ import { cn } from "cn"
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
+import { useReturnFocus, type ReturnFocusTo } from "@/lib/returnFocus"
 
 function AlertDialog({
   ...props
@@ -45,10 +46,16 @@ function AlertDialogOverlay({
 function AlertDialogContent({
   className,
   size = "default",
+  children,
+  onCloseAutoFocus,
+  returnFocus = "opener",
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
+  /** Where focus goes on close (lib/returnFocus.tsx). "list" once the opener's row is being removed. */
+  returnFocus?: ReturnFocusTo
   size?: "default" | "sm"
 }) {
+  const focusBack = useReturnFocus(onCloseAutoFocus, returnFocus)
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
@@ -60,7 +67,11 @@ function AlertDialogContent({
           className
         )}
         {...props}
-      />
+        onCloseAutoFocus={focusBack.onCloseAutoFocus}
+      >
+        {focusBack.opener}
+        {children}
+      </AlertDialogPrimitive.Content>
     </AlertDialogPortal>
   )
 }

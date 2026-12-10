@@ -1,7 +1,7 @@
 import { Router } from "express";
 import type { youtube_v3 } from "googleapis";
 import { z } from "zod";
-import { isolate, type AirLeftover } from "@app/shared";
+import { isolate, sharedKeyPolicyOf, tieWindowMs, type AirLeftover } from "@app/shared";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
 import { mapYouTubeError } from "../youtube/client.js";
@@ -12,7 +12,7 @@ import type { BroadcastResource } from "../core/resolve.js";
 import { prepareBroadcast, watchUrlFor, type PrepareInput } from "../youtube/prepare.js";
 import { decideGo, publicUnasked, shortStart, WAKE_WINDOW_MS, type GoBroadcast, type GoParked } from "../youtube/goLive.js";
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
-import { prepareBody, resolvePrepareInput, sweepQuietly } from "./broadcasts.js";
+import { askedPublic as pressAskedPublic, prepareBody, resolvePrepareInput, sweepQuietly } from "./broadcasts.js";
 import { nonEmptyText } from "./fields.js";
 import { noteAudit } from "../audit/middleware.js";
 
@@ -170,10 +170,10 @@ async function goLive(ctx: AppContext, rawBody: GoBody): Promise<Outcome> {
       ),
     );
   }
-  // Public counts as asked only when the button or its preset chose it. The app-wide fallback
-  // (issue 074) is a default for a deliberate Prepare on the dashboard, not a choice made here.
-  const askedPublic =
-    body.privacyStatus !== undefined ? body.privacyStatus === "public" : preset?.privacyStatus === "public";
+  // Public counts as asked only when the button or its preset chose it. The default privacy in
+  // Settings (public unless changed, issue 074) is a starting value, not a choice made here: a
+  // press that would create public only because of it is refused (insertAndBind).
+  const askedPublic = pressAskedPublic(body, state.presets);
 
   let decision;
   try {
@@ -190,8 +190,17 @@ async function goLive(ctx: AppContext, rawBody: GoBody): Promise<Outcome> {
       askedPublic,
       nowMs: Date.now(),
       presetId: body.presetId ?? null,
+      // The button's own Privacy, not the preset's: one that is not public never airs a public
+      // broadcast, whatever the preset (goLive.ts publicNotForThisPress).
+      requestedPrivacy: body.privacyStatus ?? null,
+      presets: state.presets,
       requestedStart: body.scheduledStartTime ?? null,
       riding: ctx.store.get().liveEligibility.mode === "riding",
+      // The target's own ranking, with the window it is read with (as the default key is).
+      tieWindow: tieWindowMs(ctx.store.get().defaults),
+      // Two or more of ours on the key: go with the soonest and warn, or refuse (Settings). Read as
+      // the target reads it, so under `soonest` both name the earliest on the key.
+      sharedKeyPolicy: sharedKeyPolicyOf(ctx.store.get().defaults),
     });
   } catch (err) {
     return failed(ctx, mapYouTubeError(err));
@@ -212,6 +221,7 @@ async function goLive(ctx: AppContext, rawBody: GoBody): Promise<Outcome> {
           true,
           decision.leftovers,
           `Going live on “${isolate(decision.broadcast.title)}”, prepared earlier. Starting OBS airs it.${decision.warning ? ` ${decision.warning}` : ""}${set.note}`,
+          Boolean(decision.warning),
         ),
         parked: set.parked,
       };
@@ -526,7 +536,7 @@ async function insertAndBind(
   }
 
   try {
-    const { broadcast: prepared, warning } = await prepareBroadcast(ctx.yt, input, {
+    const { broadcast: prepared, warning, notice } = await prepareBroadcast(ctx.yt, input, {
       now: new Date().toISOString(),
       // Ours from the moment the insert returns, exactly as the prepare route records it, so the
       // sweep can clean up a half-finished one and the next press can find it.
@@ -557,7 +567,9 @@ async function insertAndBind(
     const set = await setAside(ctx, park, streamId);
     if (!set.ok) return setAsideFailed(ctx, set.failure, made, await parkTonights(ctx, made));
     // Bound, with something smaller left undone (the category): still ready, and said so.
-    const note = warning ? ` ${warning}` : "";
+    // A notice (the latency YouTube would not take) is information about a whole preparation: it
+    // rides on the ready message, never as a failure.
+    const note = `${warning ? ` ${warning}` : ""}${notice ? ` ${notice}` : ""}`;
     return {
       ...ready(ctx, made, false, leftovers, `Prepared “${isolate(made.title)}” and attached it to the key. Starting OBS airs it.${note}${set.note}`),
       parked: set.parked,
@@ -610,15 +622,17 @@ function ready(
   reused: boolean,
   leftovers: AirLeftover[],
   message: string,
+  /** The message carries a warning of its own (another of ours waits on the key): logged as one. */
+  warned = false,
 ): Outcome {
   // Not a refusal: a private or unlisted broadcast not made here can still win the key, which
   // would air the wrong title but nothing public by accident. Said, so the operator can decide.
   const others =
     leftovers.length > 0
-      ? ` Also on this key, starting on its own: ${leftovers.map((l) => `“${isolate(l.title)}” (${l.privacyStatus ?? "unknown"})`).join(", ")}. YouTube decides which one airs. Delete it on the Broadcasts page to be sure.`
+      ? ` Also on this key, starting on its own: ${leftovers.map((l) => `“${isolate(l.title)}” (${l.privacyStatus ?? "unknown"})`).join(", ")}. YouTube decides which one airs. Delete ${leftovers.length === 1 ? "it" : "them"} on the Broadcasts page to be sure.`
       : "";
   const go: GoReply = { state: "ready", message: message + others, reused, broadcast, leftovers };
-  ctx.logger.push({ level: others ? "warn" : "info", category: "action", code: null, message: `Prepare and go: ${go.message}` });
+  ctx.logger.push({ level: others || warned ? "warn" : "info", category: "action", code: null, message: `Prepare and go: ${go.message}` });
   return { status: 200, go };
 }
 

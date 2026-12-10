@@ -81,4 +81,15 @@ describe("resolvePresetText (PRD §1-2)", () => {
     expect(r.resolvedVars).toContainEqual({ name: "host", value: "Ali", source: "default" });
     expect(r.missing).toEqual([]);
   });
+
+  it("says which field is missing what, so a press can tell a title it cannot build from a description", () => {
+    const r = resolvePresetText(
+      preset({ title: "Lesson {lessonNum}", titleFallback: "Weekly lesson", description: "Lesson {lessonNum} {room}" }),
+      {},
+    );
+    expect(r.title).toBe("Weekly lesson");
+    expect(r.titleMissing).toEqual([]);
+    expect(r.descriptionMissing).toEqual(["lessonNum", "room"]);
+    expect(r.missing).toEqual(["lessonNum", "room"]);
+  });
 });

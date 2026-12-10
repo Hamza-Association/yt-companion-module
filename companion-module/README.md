@@ -28,6 +28,7 @@ poll interval to configure. It auto-reconnects with backoff. **Actions** stay HT
   newer. The operators run 5.1.x, and the module is checked on 5.1.4.
 - **Node.js ≥ 22** on the machine where you build the package (only needed to run
   `npm run companion:package` from the repo root once).
+- **An app that matches the module.** Module 2.10.0 needs the app release that includes PR #101 (`keepStream` on `/api/action/update`, `presetsVersion` on the state push). An older app ignores `keepStream`, so **Keep current key** binds the default key from Settings there, exactly as the old choice did; and the preset dropdowns only follow the app on **Refresh lists**. Update the app first.
 
 ---
 
@@ -118,13 +119,13 @@ usual cause.
 3. Watch the connection's status pill. It goes **Connecting → OK** once the WebSocket is up. If it
    sits on **Connection failure**, the base URL is wrong or unreachable — fix it and the module
    reconnects on its own (or reopen the config to force a reconnect).
-4. Confirm variables populate: on any button set the text to `$(ytmeta:display_label)` and it
-   should show the active label within a second.
+4. Confirm variables populate: on any button set the text to `$(ytmeta:link)` and it should
+   read `connected` within a second.
 
-> **Editing presets later?** The preset / category / stream **dropdowns are snapshotted** when the
-> connection starts (and on config save). After you add or rename presets in the dashboard, run
-> the **Refresh preset/category/stream lists** action once (bind it to a spare key or press it
-> from the button editor) so the dropdowns pick up the change.
+> **Editing presets later?** Presets added, renamed or deleted in the dashboard reach the preset
+> dropdowns and the Presets tab on their own, with the next state push. The **Refresh
+> preset/category/stream lists** action is for the category and stream dropdowns (a stream key or
+> category that changed on YouTube).
 
 ---
 
@@ -134,7 +135,7 @@ usual cause.
 
 | Variable | Meaning |
 |---|---|
-| `display_label` | Button label: slug → preset id → `Custom`. Latin-safe. |
+| `display_label` | Button label: slug → preset id → `Custom`. An Arabic slug draws as boxes as key text: use the label image for it. |
 | `live_title` | The live broadcast title (may be Arabic — use the image feedback to render it). |
 | `active_preset_id` | Id of the currently applied preset. |
 | `active_preset_title` | Title of that preset (looked up in the fetched preset list). |
@@ -146,8 +147,9 @@ usual cause.
 | `busy` | `true` while an action is being applied. |
 | `api_enabled` | `false` when the middleware master switch (kill switch) is off. |
 | `quota_used` / `quota_limit` / `quota_remaining` | YouTube API quota counters. |
-| `undo_label` | Label of the change that **Undo** would revert. |
-| `last_error` | Code + message of the most recent **failed** action (e.g. `INVALID_PRESET: no such preset`). Blank until something fails; bind it to a key to see errors on-stream instead of only in the Log tab. Never cleared by a state update. |
+| `undo_label` | Label of the change that **Undo** would revert (often Arabic: boxes as key text). |
+| `undo_state` | What a press of **Undo** would do: `nothing` (it would be refused), `ready`, or `to public` (and so on) when it would also change the privacy. |
+| `last_error` | Code + message of the most recent **failed** action (e.g. `INVALID_PRESET: no such preset`). Blank until something fails; bind it to a key to see errors on-stream instead of only in the Log tab. Cleared by the next action that lands, or set to its warning when it carries one; never touched by a state update. |
 | `dashboard_url` | The configured base URL — handy for bookmarks and custom HTTP integrations. |
 | `link` | The state socket: `connected` / `connecting` / `disconnected`. |
 | `prepared_state` | The next broadcast **this app created**: `prepared` (made and bound to the ingestion key), `unbound` (made, but nothing the encoder sends reaches it), `none`. |
@@ -165,7 +167,7 @@ is fully editable afterwards.
 
 | Category | What drops |
 |---|---|
-| **Apply preset** | One button **per middleware preset** (regenerated on **Refresh lists**): its slug as the text, the **Apply preset** action bound to that preset, and the **Active preset is…** feedback pointed at it — so the key applies, self-labels, and lights violet when it’s the one on air. |
+| **Apply preset** | One button **per middleware preset** (kept in step with the app's presets on its own; a deleted preset's key shows **NO PRESET**): its slug as the text (its title when it has none; an Arabic label as a picture, through the **Image: a preset's label** feedback), the **Apply preset** action bound to that preset, and the **Active preset is…** feedback pointed at it — so the key applies, self-labels, and lights violet when it’s the one on air. |
 | **State & controls** | Fixed helpers: *Server link*, *Arabic-safe live title (image)*, *Arabic-safe button label (image)*, *On-air indicator*, *Busy indicator*, *Privacy toggle*, *Undo last change*, *Refresh from YouTube*, *Refresh lists*, *API kill switch (toggle)*, *Prepare tonight's broadcast*, *Prepared broadcast*. |
 
 > The state-showing presets (*Server link*, both images, *On-air indicator*, *Busy indicator*)
@@ -174,8 +176,9 @@ is fully editable afterwards.
 > wins — keep it last if you re-order them on your own keys.
 
 > Presets are authored by the module — you can't create new ones from the Companion UI, but you
-> can export your edited buttons as a custom library. Added presets in the dashboard? Run
-> **Refresh preset/category/stream lists** and the new **Apply preset** buttons appear.
+> can export your edited buttons as a custom library. Presets added in the dashboard appear as
+> new **Apply preset** buttons on their own; a deleted preset's key shows **NO PRESET** (drag keys
+> placed before 2.12.0 again to get this).
 
 ### Feedbacks
 
@@ -201,14 +204,14 @@ so you never need to add a manual refresh after an action.
 
 | Action | Options | Effect |
 |---|---|---|
-| **Apply preset** | `Preset` (dropdown), `Template vars` (JSON, optional; supports `$(...)`) | Applies the preset. If the preset has template placeholders, pass a JSON object of values. |
-| **Request fill (popup on dashboard / phone push)** | `Preset` (dropdown) | Asks the middleware to surface the fill page for the preset (`POST /api/dashboard/fill-request`): any open dashboard pops the fill dialog instantly, and with an ntfy topic configured (dashboard → *Phone push*) the operator's phone gets a tap-to-open notification. Unclaimed requests expire after 60 s. |
-| **Update live metadata** | `Title` (required, supports `$(...)`), `Description`, `Privacy`, `Category`, `Bound stream` | Ad-hoc edit of the live metadata. Empty/"unchanged" fields are omitted; `Title` is always sent. |
+| **Apply preset** | `Preset` (dropdown), `Template vars` (JSON, optional; supports `$(...)`) | Applies the preset. If the preset has template placeholders, pass a JSON object of values. A new action starts on no preset: pressed before one is chosen, it is refused and sends nothing. |
+| **Request fill (popup on dashboard / phone push)** | `Preset` (dropdown) | Asks the middleware to surface the fill page for the preset (`POST /api/dashboard/fill-request`): any open dashboard pops the fill dialog instantly, and with an ntfy topic configured (dashboard → *Settings → Notifications → Phone push*) the operator's phone gets a tap-to-open notification. Unclaimed requests expire after 30 s. A new action starts on no preset, like Apply preset. |
+| **Update live metadata** | `Title` (required, supports `$(...)`), `Description`, `Privacy`, `Category`, `Stream key` | Ad-hoc edit of the live metadata. Empty/"unchanged" fields are omitted; `Title` is always sent. `Stream key`: **Keep current key** (the default for new actions) leaves the broadcast on the key it has; **Default key from Settings** binds the app's default key, moving the broadcast to it (what buttons added before 2.10.0 do); or pick a key. Needs the app release with `keepStream` (PR #101): an older app binds the default key for every choice but a picked key. |
 | **Privacy: toggle private ↔ public** | — | Flips privacy. |
-| **Privacy: set** | `Status` dropdown | Sets `public` / `unlisted` / `private`. |
+| **Privacy: set** | `Status` dropdown | Sets `public` / `unlisted` / `private`. A newly added action starts on `private`; keys already on the deck keep the status they were saved with. |
 | **Undo last change** | — | Reverts the last change (`$(ytmeta:undo_label)` shows what). |
 | **Refresh from YouTube** | — | Forces the middleware to refresh its cached state. |
-| **Refresh preset/category/stream lists** | — | Re-fetches the dropdown choices after you edit presets in the dashboard. |
+| **Refresh preset/category/stream lists** | — | Re-fetches the category and stream dropdowns (a stream key or category that changed on YouTube). Presets need no press: they follow the app on their own. |
 | **Prepare tonight's broadcast** | `Preset`, `Start time` (`19:30` / `+45m` / `+2h` / `now` / full date-time; supports `$(...)`), `Template vars` (JSON), `Title`, `Privacy`, `Category`, `Ingestion key to bind` | Creates the broadcast on YouTube from the preset with its metadata set at insert, binds it to the **existing** key OBS already holds, and puts its share link on `$(ytmeta:prepared_url)` (`POST /api/dashboard/broadcasts/prepare`). ~100 quota units, ~150 with a category. A clock time means tonight in this machine's time zone — past by under an hour it stays today, past by more it rolls to tomorrow. A deliberate press that puts a public link into the world; applying a preset never creates anything. A refusal from YouTube (including *riding along*, when it will not let the channel create broadcasts) lands on `$(ytmeta:last_error)`. |
 | **API master switch (kill switch): set** | `API` (enabled / disabled) | Turns the middleware's master switch on/off (`PUT /api/dashboard/service`). While off, the middleware makes no YouTube calls and rejects actions — stops quota burn on an idle service. |
 | **API master switch (kill switch): toggle** | — | Flips the switch based on current state. Pair with the **API disabled** feedback so the key shows on/off. |
@@ -256,8 +259,8 @@ Add **On Air** feedback to a key (default red). Optionally set the key text to
 ### Ad-hoc metadata edit
 
 Bind **Update live metadata** to a key. Set **Title** (required — you can reference a variable
-like `$(internal:custom_myTitle)`), and leave Privacy/Category/Bound stream on "unchanged" to keep
-the current values.
+like `$(internal:custom_myTitle)`), leave Privacy/Category on "unchanged" and Stream key on
+**Keep current key** to keep the current values.
 
 ### Template-var presets (Request fill — Companion has no Open URL action)
 
@@ -266,7 +269,7 @@ cannot open a browser anywhere. Bind the **Request fill** action to a key instea
 
 - Any **open dashboard** (desktop app, or the dashboard open on a phone over LAN/Tailscale) pops
   the fill dialog for that preset within a second.
-- With an **ntfy topic** configured in the dashboard's *Phone push* panel, the phone also gets a
+- With an **ntfy topic** configured in the dashboard's *Settings → Notifications → Phone push*, the phone also gets a
   notification; tapping it opens `/fill?preset=<id>` in the phone's browser — works even with no
   dashboard tab open.
 
@@ -283,9 +286,9 @@ plain http on the LAN (`$(ytmeta:dashboard_url)`).
 | Keys turn **magenta** | The **Server unreachable** feedback: the state socket is down. The stream itself is unaffected — the *control link* is gone, readings are stale and presses land nowhere. Check the network to the middleware host. |
 | Connection worked, now **401 / refused** after an upgrade | The server started enforcing device tokens. Paste this machine's token into the **Device token** field (dashboard → **Settings → Machines** → create one). |
 | Variables blank | Connection not **OK** yet, or the middleware hasn't pushed a state frame — check the status pill and the Log tab. |
-| Dropdowns missing new presets | Snapshot is stale — run **Refresh preset/category/stream lists**. |
+| Dropdowns missing new presets | They follow the app with each state push; check `$(ytmeta:link)` reads `connected`. Against an app older than PR #101, run **Refresh preset/category/stream lists**. |
 | Arabic still shows as boxes | You bound the *text* variable, not an *image feedback*. Use **Image: full live title** / **Image: button label**. |
-| Action seems ignored | Check the Log tab for a `rejected`/`failed` line (e.g. `update` with an empty title, or a deleted preset) — the latest one is also on the `last_error` variable. |
+| Action seems ignored | Check the Log tab for a `rejected`/`failed` line (e.g. `update` with an empty title, or a deleted preset) — the latest one is also on the `last_error` variable. A press the app refused is logged by Companion as a failed action. |
 
 ---
 

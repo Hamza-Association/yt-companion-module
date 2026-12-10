@@ -145,6 +145,12 @@ export interface SweepOptions {
   now: number;
   /** Persists a changed ownership record. Called once per record the sweep actually touched. */
   onUpdate?: (record: PreparedBroadcast) => Promise<void>;
+  /**
+   * Hears each broadcast that is no longer on YouTube — deleted by this sweep, or found gone —
+   * before `onUpdate` writes its record. A write that fails (a full disk) stops the sweep, and what
+   * was waiting for that broadcast must be dropped all the same.
+   */
+  onDeleted?: (id: string) => void;
 }
 
 export interface SweepResult {
@@ -198,6 +204,7 @@ export async function sweepBroadcasts(
 
   for (const { record, reason } of plan.gone) {
     const stamped = { ...record, retiredAt: stamp, retiredReason: reason };
+    opts.onDeleted?.(record.id);
     await opts.onUpdate?.(stamped);
     result.gone.push(stamped);
   }
@@ -211,6 +218,7 @@ export async function sweepBroadcasts(
       continue;
     }
     const stamped = { ...record, retiredAt: stamp, retiredReason: reason };
+    opts.onDeleted?.(record.id);
     await opts.onUpdate?.(stamped);
     result.retired.push(stamped);
   }

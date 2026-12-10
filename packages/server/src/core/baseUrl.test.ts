@@ -3,8 +3,8 @@ import type os from "node:os";
 import { lanIPv4, phoneBaseUrl, reachableBaseUrl } from "./baseUrl.js";
 
 /** A minimal NetworkInterfaceInfo — only the fields lanIPv4 reads. */
-const nic = (address: string, internal = false) =>
-  ({ address, internal, family: "IPv4" }) as os.NetworkInterfaceInfo;
+const nic = (address: string, internal = false, name = "eth0") =>
+  ({ address, internal, family: "IPv4", name }) as os.NetworkInterfaceInfo & { name: string };
 
 describe("lanIPv4", () => {
   it("prefers a 192.168.x address over a container/VPN one", () => {
@@ -16,6 +16,17 @@ describe("lanIPv4", () => {
     expect(lanIPv4([nic("100.64.0.3")])).toBe("100.64.0.3");
   });
 
+  it("skips container and VM bridges, whatever their range (review of #108)", () => {
+    expect(lanIPv4([nic("10.88.0.1", false, "podman0"), nic("10.0.0.23", false, "enp3s0")])).toBe("10.0.0.23");
+    expect(lanIPv4([nic("10.0.0.23", false, "wlan0"), nic("192.168.122.1", false, "virbr0")])).toBe("10.0.0.23");
+    expect(lanIPv4([nic("172.18.0.1", false, "br-3f2a"), nic("172.17.0.1", false, "docker0")])).toBeNull();
+  });
+
+  it("uses a VPN address only when there is no real interface", () => {
+    expect(lanIPv4([nic("100.64.0.3", false, "tailscale0"), nic("10.0.0.23", false, "eth0")])).toBe("10.0.0.23");
+    expect(lanIPv4([nic("100.64.0.3", false, "tailscale0")])).toBe("100.64.0.3");
+  });
+
   it("ignores loopback interfaces and reports none when that is all there is", () => {
     expect(lanIPv4([nic("127.0.0.1", true)])).toBeNull();
   });
@@ -23,6 +34,28 @@ describe("lanIPv4", () => {
 
 describe("phoneBaseUrl", () => {
   const lan = () => "192.168.1.50";
+
+  it("never builds a phone link from a host name Companion sent: only a reachable IP literal is kept (review of #108)", () => {
+    const at = (host: string) => phoneBaseUrl({ publicBaseUrl: "", protocol: "http", host }, lan);
+    // companion.hamzacami.org resolves to 127.0.0.1: the phone would open itself.
+    expect(at("companion.hamzacami.org:8080")).toBe("http://192.168.1.50:8080");
+    // A forged Host header cannot steer the link somewhere else.
+    expect(at("evil.example")).toBe("http://192.168.1.50");
+    for (const loop of ["127.1.2.3:8080", "[::ffff:127.0.0.1]:8080", "localhost.:8080", "[fe80::1]:8080", "169.254.10.2:8080", "0.0.0.0:8080"]) {
+      expect(at(loop)).toBe("http://192.168.1.50:8080");
+    }
+    expect(at("10.0.0.23:8080")).toBe("http://10.0.0.23:8080");
+    expect(at("[2001:db8::5]:8080")).toBe("http://[2001:db8::5]:8080");
+  });
+
+  it("puts PUBLIC_ORIGIN above the Public base URL, which any operator may set (review of #108)", () => {
+    expect(
+      phoneBaseUrl(
+        { publicBaseUrl: "https://elsewhere.example", publicOrigin: "https://live.example.org", protocol: "http", host: "10.0.0.2" },
+        lan,
+      ),
+    ).toBe("https://live.example.org");
+  });
 
   it("uses an explicit public base URL above everything, trimming a trailing slash", () => {
     const base = phoneBaseUrl(
@@ -58,6 +91,34 @@ describe("phoneBaseUrl", () => {
     ).toBeNull();
   });
 
+  it("uses PUBLIC_ORIGIN when no Public base URL is set, above the host Companion called (QA CMP-07)", () => {
+    expect(
+      phoneBaseUrl(
+        { publicBaseUrl: "", publicOrigin: "https://yt.example.org", protocol: "http", host: "host.containers.internal:18281" },
+        lan,
+      ),
+    ).toBe("https://yt.example.org");
+    expect(
+      phoneBaseUrl(
+        { publicBaseUrl: "http://studio.ts.net:8080", publicOrigin: "https://yt.example.org", protocol: "http", host: "x" },
+        lan,
+      ),
+    ).toBe("https://yt.example.org");
+  });
+
+  it("never hands a phone a container-only host name: Companion in podman or docker gets the LAN IP (QA CMP-07)", () => {
+    // Companion in a container calls the app on a name only containers resolve. The push link was
+    // http://host.containers.internal:18281/fill?..., which no phone can open.
+    for (const name of ["host.containers.internal", "host.docker.internal", "gateway.docker.internal", "HOST.CONTAINERS.INTERNAL"]) {
+      expect(phoneBaseUrl({ publicBaseUrl: "", protocol: "http", host: `${name}:18281` }, lan)).toBe(
+        "http://192.168.1.50:18281",
+      );
+    }
+    expect(
+      phoneBaseUrl({ publicBaseUrl: "", protocol: "http", host: "host.containers.internal:18281" }, () => null),
+    ).toBeNull();
+  });
+
   it("handles a host with no port", () => {
     expect(phoneBaseUrl({ publicBaseUrl: "", protocol: "http", host: "localhost" }, lan)).toBe(
       "http://192.168.1.50",
@@ -74,12 +135,15 @@ describe("reachableBaseUrl", () => {
   const lan = () => "192.168.1.50";
   const base = { publicBaseUrl: "", publicOrigin: "", protocol: "http" };
 
-  it("puts the Public base URL first, then PUBLIC_ORIGIN", () => {
+  it("puts PUBLIC_ORIGIN first, then the Public base URL", () => {
     expect(
       reachableBaseUrl(
         { ...base, publicBaseUrl: "https://studio.ts.net/", publicOrigin: "https://live.example.org", host: "x" },
         lan,
       ),
+    ).toMatchObject({ url: "https://live.example.org", source: "public-origin" });
+    expect(
+      reachableBaseUrl({ ...base, publicBaseUrl: "https://studio.ts.net/", host: "x" }, lan),
     ).toMatchObject({ url: "https://studio.ts.net", source: "public-base-url" });
     expect(
       reachableBaseUrl({ ...base, publicOrigin: "https://live.example.org", host: "10.0.0.2:8080" }, lan),

@@ -14,6 +14,10 @@ import {
 	COMPANION_COLORS,
 	formatLastError,
 	GO_WORKING,
+	GO_IDLE,
+	goAfterReconnect,
+	presetMissingStyle,
+	untilRead,
 	goBody,
 	goVariables,
 	hasStudioLeftover,
@@ -27,13 +31,26 @@ import {
 	nothingWillAir,
 	plainVariables,
 	offAirRefusal,
+	prepareAnswer,
 	prepareBody,
+	LIST_FEEDBACK_IDS,
+	PRESET_TEXT_SIZE,
 	presetButtons,
+	presetLabelStyle,
 	presetChoices,
 	STATE_FEEDBACK_IDS,
 	streamChoices,
 	wsHandshakeOptions,
 	wsUrl,
+	answerRejection,
+	lastErrorAfter,
+	NO_PRESET_CHOSEN,
+	presetChoicesOrNone,
+	presetsChanged,
+	KEEP_CURRENT_KEY,
+	PRIVACY_SET_DEFAULT,
+	updateStreamChoices,
+	updateStreamFields,
 } from './src/transform.js'
 import { UpgradeScripts } from './src/upgrades.js'
 
@@ -89,6 +106,9 @@ function errText(err) {
  * @typedef {{ id: string, title?: string }} NamedItem
  */
 
+/** A refusal from the prepare route: already logged, said on last_error by the catch. */
+class PrepareRefused extends Error {}
+
 /**
  * Companion module for the YouTube Live Metadata Control middleware.
  *
@@ -129,6 +149,18 @@ class YtMiddlewareInstance extends InstanceBase {
 	authError = undefined
 	/** @type {string} the last prepare-and-go answer (PRD-18): ''/working/ready/refused/failed */
 	goState = ''
+	/** Whether the preset list was read from the app: until then a key's preset is not known missing. */
+	presetsKnown = false
+	/** How long a prepare-and-go press waits for Companion to show its `go_state` (see `commitGo`). */
+	goCommitTimeoutMs = 2000
+	/**
+	 * The prepare-and-go presses, one after another. Two presses at once let one's Logic: If read the
+	 * other's answer; queued, each press's callback returns with its own answer shown (review of #108).
+	 * @type {Promise<unknown>}
+	 */
+	goQueue = Promise.resolve()
+	/** Prepare-and-go presses running or queued: what `onLinkUp` asks before it resets the GO key. */
+	goPresses = 0
 
 	/**
 	 * Every variable this module sets passes through here, so the server's bidi isolates come out
@@ -145,6 +177,8 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.config = config
 		this.latest = {}
 		this.presets = []
+		/** @type {Record<string, string>} preset id → its label as a base64 PNG, for the apply keys */
+		this.presetLabels = {}
 		this.categories = []
 		this.streams = []
 		this.reconnectDelay = 1000
@@ -155,8 +189,8 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.defineFeedbacks()
 		this.defineActions()
 		this.definePresets()
-		// last_error starts blank and is only ever set by a failed action — state frames never clear it,
-		// so a key bound to it stays empty until something actually fails (issue 029).
+		// last_error starts blank. A failed action sets it and the next action that lands clears it (or
+		// puts its warning there); state frames never touch it (issue 029).
 		this.setVariableValues({ dashboard_url: this.config.url, last_error: '', ...linkVariables(this.link) })
 		await this.refreshLists()
 		this.connectWs()
@@ -254,32 +288,59 @@ class YtMiddlewareInstance extends InstanceBase {
 	}
 
 	/**
-	 * POSTs to the middleware action bus and logs a warning if the server rejects the request.
+	 * POSTs to the middleware action bus. A press the server refused, or that never reached it, is
+	 * reported as a failed action: logged, put on `$(ytmeta:last_error)`, and thrown, so Companion
+	 * logs the action as failed instead of counting it a success. The bus answers HTTP 200 with
+	 * `success:false` in the body, so without the throw a refused press looked like one that worked.
 	 * @param {string} path
 	 * @param {Record<string, any>} [body]
 	 */
 	async postAction(path, body) {
+		/** @type {any} */
+		let json
+		/** @type {{ ok: boolean, status: number, path: string }} */
+		let http
 		try {
 			const res = await fetch(joinUrl(this.config.url, path), {
 				method: 'POST',
 				headers: this.headers(),
 				body: JSON.stringify(body ?? {}),
 			})
-			const json = /** @type {any} */ (await res.json().catch(() => ({})))
+			json = await res.json().catch(() => ({}))
+			http = { ok: res.ok, status: res.status, path }
 			if (!res.ok) this.noteAuthFailure(res.status)
-			if (json && json.success === false) {
-				this.log('warn', `${path} rejected: ${json.error?.code ?? 'unknown'} ${json.error?.message ?? ''}`)
-				// Surface the rejection on the `last_error` variable so an operator can bind it to a key
-				// for on-stream debugging (e.g. INVALID_PRESET, MISSING_TEMPLATE_VARS) — issue 029.
-				this.setVariableValues({ last_error: formatLastError(json.error) })
-			}
 			// No poll here: the server pushes a fresh state frame over the WS after every mutation.
 		} catch (err) {
 			const message = errText(err)
 			this.log('error', `${path} failed: ${message}`)
 			// A transport failure is still a failed action: record it on `last_error` too.
-			this.setVariableValues({ last_error: formatLastError({ message: `${path} failed: ${message}` }) })
+			const lastError = formatLastError({ message: `${path} failed: ${message}` })
+			this.setVariableValues({ last_error: lastError })
+			throw new Error(lastError)
 		}
+		// The refusal (e.g. INVALID_PRESET, MISSING_TEMPLATE_VARS — issue 029), the warning of a press
+		// that landed with part of it left undone, or blank once a press lands cleanly.
+		this.setVariableValues({ last_error: lastErrorAfter(json, http) })
+		const rejection = answerRejection(json, http)
+		if (rejection) {
+			this.log('warn', `${path} rejected: ${rejection}`)
+			throw new Error(rejection)
+		}
+		if (json?.warning) this.log('warn', `${path}: ${json.warning}`)
+	}
+
+	/**
+	 * Refuses a preset press whose key names no preset — a newly added action, never configured.
+	 * Nothing is sent; the reason goes on `$(ytmeta:last_error)` and the action fails.
+	 * @param {string} actionId
+	 * @param {unknown} presetId
+	 */
+	refuseNoPreset(actionId, presetId) {
+		if (presetId) return
+		this.log('warn', `${actionId}: ${NO_PRESET_CHOSEN}`)
+		const lastError = formatLastError({ code: 'INVALID_REQUEST', message: NO_PRESET_CHOSEN })
+		this.setVariableValues({ last_error: lastError })
+		throw new Error(lastError)
 	}
 
 	/**
@@ -311,22 +372,20 @@ class YtMiddlewareInstance extends InstanceBase {
 				this.noteAuthFailure(res.status)
 				const error = json?.error ?? { message: `HTTP ${res.status}` }
 				this.log('warn', `${path} rejected: ${error.code ?? 'unknown'} ${error.message ?? ''}`)
-				this.setVariableValues({ last_error: formatLastError(error) })
-				return
+				// A refusal fails the action, as on the action bus, so Companion does not count it done.
+				throw new PrepareRefused(formatLastError(error))
 			}
-			const prepared = json?.prepared
-			this.log('info', `Prepared \u201c${prepared?.title ?? 'broadcast'}\u201d \u2014 ${prepared?.watchUrl ?? 'no link returned'}`)
-			if (json?.warning) {
-				// The broadcast is on the channel either way, so this is a warning and not an error \u2014
-				// but it is the one an operator must not press through, and pressing again makes a second
-				// public link rather than fixing the first.
-				this.log('warn', `${path}: ${json.warning}`)
-				this.setVariableValues({ last_error: formatLastError({ code: 'PREPARE_INCOMPLETE', message: json.warning }) })
-			}
+			// A half-made preparation goes on last_error (pressing again makes a second public link
+			// rather than fixing the first); a notice about a whole one is only logged (prepareAnswer).
+			const answer = prepareAnswer(json)
+			for (const line of answer.logs) this.log(line.level, line.level === 'warn' ? `${path}: ${line.text}` : line.text)
+			this.setVariableValues({ last_error: answer.lastError })
 		} catch (err) {
-			const message = errText(err)
-			this.log('error', `${path} failed: ${message}`)
-			this.setVariableValues({ last_error: formatLastError({ message: `${path} failed: ${message}` }) })
+			const lastError =
+				err instanceof PrepareRefused ? err.message : formatLastError({ message: `${path} failed: ${errText(err)}` })
+			if (!(err instanceof PrepareRefused)) this.log('error', lastError)
+			this.setVariableValues({ last_error: lastError })
+			throw new Error(lastError)
 		}
 	}
 
@@ -352,17 +411,17 @@ class YtMiddlewareInstance extends InstanceBase {
 			if (!res.ok) this.noteAuthFailure(res.status)
 			const go = goVariables(res.status, json)
 			this.log(go.go_state === 'ready' ? 'info' : 'warn', `prepare_and_go: ${go.go_state} — ${go.go_message}`)
-			this.setGo(go)
-			if (go.go_state !== 'ready') {
-				this.setVariableValues({
-					last_error: formatLastError(json?.error ?? { code: 'GO_REFUSED', message: go.go_message }),
-				})
-			}
+			// A ready press clears the last error, as every action that lands does (issue 029).
+			this.setVariableValues({
+				last_error:
+					go.go_state === 'ready' ? '' : formatLastError(json?.error ?? { code: 'GO_REFUSED', message: go.go_message }),
+			})
+			await this.commitGo(go)
 		} catch (err) {
 			const message = errText(err)
 			this.log('error', `${path} failed: ${message}`)
-			this.setGo({ go_state: 'failed', go_message: `Not going live: the app could not be reached (${message}).` })
 			this.setVariableValues({ last_error: formatLastError({ message: `${path} failed: ${message}` }) })
+			await this.commitGo({ go_state: 'failed', go_message: `Not going live: the app could not be reached (${message}).` })
 		}
 	}
 
@@ -374,6 +433,84 @@ class YtMiddlewareInstance extends InstanceBase {
 	}
 
 	/**
+	 * Sets the prepare-and-go answer and waits until Companion itself reads it back, so the Action
+	 * Group's next step (Logic: If `go_state` = ready) sees this press's answer and never the last
+	 * one's. Companion applies a module's variable values up to 20 ms after they arrive, and runs
+	 * the next step as soon as this callback resolves (see `untilRead`). Answers whether Companion
+	 * showed it in time.
+	 * @param {{ go_state: string, go_message: string }} go
+	 */
+	async commitGo(go) {
+		this.setGo(go)
+		const replaced = () => this.goState !== go.go_state
+		const shown = await untilRead(() => this.parseVariablesInString(`$(${this.label}:go_state)`), go.go_state, {
+			timeoutMs: this.goCommitTimeoutMs,
+			intervalMs: 5,
+			stop: replaced,
+		})
+		if (!shown && replaced()) {
+			this.log('warn', `prepare_and_go: stopped waiting for go_state = ${go.go_state}: it was replaced by "${this.goState}"`)
+		} else if (!shown) {
+			this.log('warn', `prepare_and_go: Companion did not show go_state = ${go.go_state} within ${this.goCommitTimeoutMs} ms`)
+		}
+		return shown
+	}
+
+	/**
+	 * Runs one prepare-and-go press after any still running (see `goQueue`).
+	 * @param {Record<string, any>} options
+	 */
+	pressGo(options) {
+		this.goPresses++
+		const run = this.goQueue.then(() => this.runGo(options)).finally(() => {
+			this.goPresses--
+		})
+		this.goQueue = run.catch(() => {})
+		return run
+	}
+
+	/**
+	 * One prepare-and-go press, from `working` to its answer.
+	 * @param {Record<string, any>} options
+	 */
+	async runGo(options) {
+		// First, before anything can fail: a `ready` left over from the last press must never
+		// be what the next step of the group reads. So nothing is sent until Companion itself
+		// reads `working`: a press it cannot confirm that for creates nothing and fails.
+		if (!(await this.commitGo(GO_WORKING))) {
+			const message = `Companion did not show go_state = working within ${this.goCommitTimeoutMs} ms, so nothing was sent.`
+			this.setGo({ go_state: 'failed', go_message: `Not going live: ${message}` })
+			const lastError = formatLastError({ code: 'GO_NOT_CONFIRMED', message })
+			this.setVariableValues({ last_error: lastError })
+			throw new Error(lastError)
+		}
+		// From here on `working` is what Companion shows, so every way out ends on an answer: a throw
+		// that skipped this left the GO key on `working` for good (review of #108).
+		try {
+			const { body, error } = goBody(
+				{
+					presetId: options.presetId,
+					privacyStatus: options.privacyStatus,
+					streamId: options.streamId,
+					start: await this.parseVariablesInString(String(options.start ?? '')),
+				},
+				Date.now(),
+			)
+			if (error || !body) {
+				await this.commitGo({ go_state: 'refused', go_message: error ?? 'Nothing to send.' })
+				return
+			}
+			await this.prepareAndGo(body)
+		} catch (err) {
+			const message = errText(err)
+			this.log('error', `prepare_and_go failed: ${message}`)
+			this.setVariableValues({ last_error: formatLastError({ message: `prepare_and_go failed: ${message}` }) })
+			await this.commitGo({ go_state: 'failed', go_message: `Not going live: ${message}` })
+			throw err
+		}
+	}
+
+	/**
 	 * Fetches the preset/category/stream lists over HTTP (each independently, tolerating failure)
 	 * and re-defines the actions so the dropdowns repopulate. Called on init, configUpdated and the
 	 * refresh_lists action — never on a timer.
@@ -382,11 +519,21 @@ class YtMiddlewareInstance extends InstanceBase {
 		// Cleared up front so a fixed token clears the status on the next refresh, and re-set by
 		// `noteAuthFailure` if the server refuses us again.
 		this.authError = undefined
-		this.presets = await this.getJson('/api/dashboard/presets', [])
+		const presets = await this.getJson('/api/dashboard/presets', null)
+		// A failed read keeps the last list: it says nothing about which presets exist.
+		if (Array.isArray(presets)) {
+			this.presets = presets
+			this.presetsKnown = true
+		}
+		this.presetLabels = await this.getJson('/api/feedback/preset-labels', {})
 		this.categories = await this.getJson('/api/dashboard/categories', [])
 		this.streams = await this.getJson('/api/dashboard/streams', [])
 		this.defineActions()
 		this.definePresets()
+		this.checkFeedbacks(...LIST_FEEDBACK_IDS)
+		// The variables that read the preset list (active_preset_title) were last set from the old
+		// one: a rename would otherwise show only on the next state frame.
+		this.setVariableValues(mapVariables(this.latest, this.presets))
 		if (this.authError) this.updateStatus(InstanceStatus.AuthenticationFailure, this.authError)
 	}
 
@@ -481,6 +628,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			if (this.authError) this.updateStatus(InstanceStatus.AuthenticationFailure, this.authError)
 			else this.updateStatus(InstanceStatus.Ok)
 			this.setLink('connected')
+			this.onLinkUp()
 			this.reconnectDelay = 1000
 			// Any inbound frame forces the server to resend current state — belt-and-suspenders resync.
 			try {
@@ -498,16 +646,39 @@ class YtMiddlewareInstance extends InstanceBase {
 				return
 			}
 			if (msg?.event !== 'state') return
-			const next = msg.state ?? {}
-			const images = changedImageFeedbacks(this.latest, next)
-			const imageVariables = changedImageVariables(this.latest, next)
-			this.latest = next
-			this.setVariableValues({ ...mapVariables(this.latest, this.presets), ...imageVariables })
-			this.checkFeedbacks(...STATE_FEEDBACK_IDS, ...images)
+			this.onState(msg.state ?? {})
 		})
 
 		ws.on('close', () => this.onWsDown('WebSocket closed'))
 		ws.on('error', (err) => this.onWsDown(errText(err)))
+	}
+
+	/**
+	 * Takes in one state frame from the socket. A frame saying the app's preset list changed also
+	 * re-reads the lists, so a preset saved in the dashboard reaches the dropdowns without anyone
+	 * pressing Refresh lists.
+	 * @param {Record<string, any>} next
+	 */
+	onState(next) {
+		const presetsMoved = presetsChanged(this.latest, next)
+		const images = changedImageFeedbacks(this.latest, next)
+		const imageVariables = changedImageVariables(this.latest, next)
+		this.latest = next
+		this.setVariableValues({ ...mapVariables(this.latest, this.presets), ...imageVariables })
+		this.checkFeedbacks(...STATE_FEEDBACK_IDS, ...images)
+		if (presetsMoved) {
+			this.refreshLists().catch((err) => this.log('warn', `refreshing the preset list failed: ${errText(err)}`))
+		}
+	}
+
+	/**
+	 * The link to the app came up: on start, after a drop, after the app restarted. The GO key goes
+	 * back to idle (see goAfterReconnect), so it never shows a `ready` the app may no longer stand
+	 * behind.
+	 */
+	onLinkUp() {
+		const go = goAfterReconnect(this.goPresses > 0)
+		if (go) this.setGo({ ...go })
 	}
 
 	/** @param {string} message */
@@ -575,6 +746,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'quota_limit', name: 'YouTube quota limit' },
 			{ variableId: 'quota_remaining', name: 'YouTube quota remaining' },
 			{ variableId: 'undo_label', name: 'Undo target label' },
+			{ variableId: 'undo_state', name: 'What Undo would do: nothing, ready, or to public (a privacy it would change)' },
 			{ variableId: 'target_conflict', name: 'Target conflict code (blank when unambiguous)' },
 			{ variableId: 'target_conflict_message', name: 'Target conflict explanation' },
 			{
@@ -587,7 +759,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'ingestion_label', name: 'Signal in, in words ("Receiving video")' },
 			{ variableId: 'ingestion_key', name: 'Ingestion key the reading is about' },
 			{ variableId: 'ingestion_checked_at', name: 'When the signal was last read (ISO)' },
-			{ variableId: 'prepared_state', name: 'Prepared broadcast (prepared/unbound/none)' },
+			{ variableId: 'prepared_state', name: 'Prepared broadcast (prepared/otherKey/unbound/none)' },
 			{ variableId: 'prepared_label', name: 'Prepared, in words ("Prepared and bound")' },
 			{ variableId: 'prepared_title', name: 'Prepared broadcast title' },
 			{ variableId: 'prepared_url', name: 'Prepared broadcast share link' },
@@ -633,6 +805,39 @@ class YtMiddlewareInstance extends InstanceBase {
 					const png64 = imageFeedbackPng('title_image', this.latest)
 					return png64 ? { png64 } : {}
 				},
+			},
+			preset_label_image: {
+				type: 'advanced',
+				name: 'Image: a preset\u2019s label',
+				description:
+					'Draws the chosen preset\u2019s label (its slug, or its title when it has none) as a PNG, Arabic-safe. The apply keys of presets with an Arabic label use it. Read with the preset list, which follows the app on its own when a preset is saved or renamed.',
+				options: [
+					{
+						type: 'dropdown',
+						id: 'presetId',
+						label: 'Preset',
+						default: '',
+						choices: presetChoices(this.presets),
+					},
+				],
+				callback: (fb) =>
+					presetLabelStyle(this.presetLabels, String(fb.options.presetId ?? ''), this.presetsKnown ? this.presets : null),
+			},
+			preset_missing: {
+				type: 'advanced',
+				name: 'Preset deleted: show NO PRESET',
+				description:
+					'Shows NO PRESET on the key once the chosen preset is no longer in the app, instead of the deleted preset\u2019s label. The ready-made apply keys end with it.',
+				options: [
+					{
+						type: 'dropdown',
+						id: 'presetId',
+						label: 'Preset',
+						default: '',
+						choices: presetChoices(this.presets),
+					},
+				],
+				callback: (fb) => presetMissingStyle(this.presetsKnown ? this.presets : null, String(fb.options.presetId ?? '')),
 			},
 			on_air: {
 				type: 'boolean',
@@ -754,6 +959,7 @@ class YtMiddlewareInstance extends InstanceBase {
 						default: 'unbound',
 						choices: [
 							{ id: 'prepared', label: 'Prepared and bound' },
+							{ id: 'otherKey', label: 'Prepared, on another key' },
 							{ id: 'unbound', label: 'Prepared, not bound' },
 							{ id: 'none', label: 'Nothing prepared' },
 						],
@@ -761,12 +967,35 @@ class YtMiddlewareInstance extends InstanceBase {
 				],
 				callback: (fb) => this.latest?.prepared?.state === fb.options.which,
 			},
+			air_state: {
+				type: 'boolean',
+				name: 'Will anything air? is… (PRD-18)',
+				description:
+					'True when the air readout is in the selected state. "Two could air" is the one worth a colour of its own: two broadcasts are on the OBS key and YouTube, not this app, picks which one airs. Amber by default, because that needs the operator now.',
+				defaultStyle: { bgcolor: COMPANION_COLORS.apiOff, color: combineRgb(0, 0, 0) },
+				options: [
+					{
+						type: 'dropdown',
+						id: 'which',
+						label: 'Air',
+						default: 'contested',
+						choices: [
+							{ id: 'on-air', label: 'On air' },
+							{ id: 'will-air', label: 'Will air' },
+							{ id: 'contested', label: 'Two could air' },
+							{ id: 'nothing', label: 'Nothing will air' },
+							{ id: 'unknown', label: 'Not known' },
+						],
+					},
+				],
+				callback: (fb) => (this.latest?.air?.state ?? 'unknown') === fb.options.which,
+			},
 			nothing_will_air: {
 				type: 'boolean',
 				name: 'Nothing will air (PRD-18)',
 				description:
-					'True when no upcoming broadcast is both on the key OBS pushes to and set to start on its own, so starting OBS sends video that YouTube puts on nothing. That is what happened in Test 4 with Studio closed. False while the app has not read the channel yet: not known is not nothing. Red, because a show that thinks it is live and is not is the failure this key exists for.',
-				defaultStyle: { bgcolor: COMPANION_COLORS.onAir, color: combineRgb(255, 255, 255) },
+					'True when no upcoming broadcast is both on the key OBS pushes to and set to start on its own, so starting OBS sends video that YouTube puts on nothing. That is what happened in Test 4 with Studio closed. False while the app has not read the channel yet: not known is not nothing. Amber, the colour for "needs you now": red means on air on every key.',
+				defaultStyle: { bgcolor: COMPANION_COLORS.apiOff, color: combineRgb(0, 0, 0) },
 				options: [],
 				callback: () => nothingWillAir(this.latest),
 			},
@@ -784,7 +1013,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				name: 'Prepare-and-go answer is… (PRD-18)',
 				description:
 					'True when the last prepare-and-go press ended in the selected state. "Ready" means a broadcast of this app’s is on the OBS key and starting OBS airs it; anything else means OBS must not start. $(ytmeta:go_message) says why.',
-				defaultStyle: { bgcolor: COMPANION_COLORS.onAir, color: combineRgb(255, 255, 255) },
+				defaultStyle: { bgcolor: COMPANION_COLORS.apiOff, color: combineRgb(0, 0, 0) },
 				options: [
 					{
 						type: 'dropdown',
@@ -829,8 +1058,9 @@ class YtMiddlewareInstance extends InstanceBase {
 						type: 'dropdown',
 						id: 'presetId',
 						label: 'Preset',
-						default: this.presets[0]?.id ?? '',
-						choices: presetChoices(this.presets),
+						// None until chosen: a new key must not apply whichever preset sorts first.
+						default: '',
+						choices: presetChoicesOrNone(this.presets),
 					},
 					{
 						type: 'textinput',
@@ -842,6 +1072,7 @@ class YtMiddlewareInstance extends InstanceBase {
 					ON_AIR_ONLY_OPTION,
 				],
 				callback: async (a) => {
+					this.refuseNoPreset('apply_preset', a.options.presetId)
 					if (this.refusedOffAir('apply_preset', a.options)) return
 					/** @type {Record<string, any>} */
 					const body = { presetId: a.options.presetId }
@@ -863,14 +1094,17 @@ class YtMiddlewareInstance extends InstanceBase {
 						type: 'dropdown',
 						id: 'presetId',
 						label: 'Preset',
-						default: this.presets[0]?.id ?? '',
-						choices: presetChoices(this.presets),
+						default: '',
+						choices: presetChoicesOrNone(this.presets),
 					},
 				],
 				// A key can't prompt for input (Companion has no open-URL action either), so this asks the
 				// middleware to surface the fill page instead: any open dashboard pops the fill dialog, and
 				// with ntfy configured server-side the operator's phone gets a tap-to-open notification.
-				callback: (a) => this.postAction('/api/dashboard/fill-request', { presetId: a.options.presetId }),
+				callback: (a) => {
+					this.refuseNoPreset('request_fill', a.options.presetId)
+					return this.postAction('/api/dashboard/fill-request', { presetId: a.options.presetId })
+				},
 			},
 			prepare_broadcast: {
 				name: 'Prepare tonight\u2019s broadcast',
@@ -916,7 +1150,7 @@ class YtMiddlewareInstance extends InstanceBase {
 						label: 'Privacy',
 						default: '',
 						choices: [
-							{ id: '', label: '\u2014 inherit preset \u2014' },
+							{ id: '', label: '\u2014 the preset\u2019s, else Settings (Privacy for new broadcasts); refused if that is Public \u2014' },
 							{ id: 'public', label: 'public' },
 							{ id: 'unlisted', label: 'unlisted' },
 							{ id: 'private', label: 'private' },
@@ -944,8 +1178,9 @@ class YtMiddlewareInstance extends InstanceBase {
 						// into the world, so a press that could not have worked never becomes one.
 						const message = error ?? 'Nothing to prepare.'
 						this.log('warn', `prepare_broadcast: ${message}`)
-						this.setVariableValues({ last_error: formatLastError({ code: 'INVALID_REQUEST', message }) })
-						return
+						const lastError = formatLastError({ code: 'INVALID_REQUEST', message })
+						this.setVariableValues({ last_error: lastError })
+						throw new Error(lastError)
 					}
 					return this.prepareBroadcast(body)
 				},
@@ -958,7 +1193,7 @@ class YtMiddlewareInstance extends InstanceBase {
 					{
 						type: 'dropdown',
 						id: 'presetId',
-						label: 'Preset (used only when nothing is prepared yet)',
+						label: 'Preset (makes one if none is prepared, and tells which prepared broadcast is this show’s)',
 						default: '',
 						choices: [{ id: '', label: '— none (reuse only) —' }, ...presetChoices(this.presets)],
 					},
@@ -975,7 +1210,7 @@ class YtMiddlewareInstance extends InstanceBase {
 						label: 'Privacy if one is made',
 						default: '',
 						choices: [
-							{ id: '', label: '— inherit preset —' },
+							{ id: '', label: '— the preset’s, else Settings (Privacy for new broadcasts); refused if that is Public —' },
 							{ id: 'public', label: 'public' },
 							{ id: 'unlisted', label: 'unlisted' },
 							{ id: 'private', label: 'private' },
@@ -983,25 +1218,7 @@ class YtMiddlewareInstance extends InstanceBase {
 					},
 					{ type: 'dropdown', id: 'streamId', label: 'Ingestion key OBS pushes to', default: '', choices: streamChoices(this.streams) },
 				],
-				callback: async (a) => {
-					// First, before anything can fail: a `ready` left over from the last press must never
-					// be what the next step of the group reads.
-					this.setGo(GO_WORKING)
-					const { body, error } = goBody(
-						{
-							presetId: a.options.presetId,
-							privacyStatus: a.options.privacyStatus,
-							streamId: a.options.streamId,
-							start: await this.parseVariablesInString(String(a.options.start ?? '')),
-						},
-						Date.now(),
-					)
-					if (error || !body) {
-						this.setGo({ go_state: 'refused', go_message: error ?? 'Nothing to send.' })
-						return
-					}
-					await this.prepareAndGo(body)
-				},
+				callback: (a) => this.pressGo(a.options),
 			},
 			update: {
 				name: 'Update live metadata',
@@ -1021,7 +1238,15 @@ class YtMiddlewareInstance extends InstanceBase {
 						],
 					},
 					{ type: 'dropdown', id: 'category', label: 'Category', default: '', choices: categoryChoices(this.categories) },
-					{ type: 'dropdown', id: 'streamBoundId', label: 'Bound stream', default: '', choices: streamChoices(this.streams) },
+					{
+						type: 'dropdown',
+						id: 'streamBoundId',
+						label: 'Stream key',
+						// New actions keep the key the broadcast has. '' (the default key from Settings) is what
+						// buttons saved before this hold, and they keep doing what they did.
+						default: KEEP_CURRENT_KEY,
+						choices: updateStreamChoices(this.streams),
+					},
 					ON_AIR_ONLY_OPTION,
 				],
 				callback: async (a) => {
@@ -1037,7 +1262,7 @@ class YtMiddlewareInstance extends InstanceBase {
 					if (description) body.description = description
 					if (a.options.privacyStatus) body.privacyStatus = a.options.privacyStatus
 					if (a.options.category) body.category = a.options.category
-					if (a.options.streamBoundId) body.streamBoundId = a.options.streamBoundId
+					Object.assign(body, updateStreamFields(a.options.streamBoundId))
 					return this.postAction('/api/action/update', body)
 				},
 			},
@@ -1056,7 +1281,8 @@ class YtMiddlewareInstance extends InstanceBase {
 						type: 'dropdown',
 						id: 'status',
 						label: 'Status',
-						default: 'public',
+						// Only for newly added actions: keys already on the deck keep the status they were saved with.
+						default: PRIVACY_SET_DEFAULT,
 						choices: [
 							{ id: 'public', label: 'public' },
 							{ id: 'unlisted', label: 'unlisted' },
@@ -1118,10 +1344,15 @@ class YtMiddlewareInstance extends InstanceBase {
 	definePresets() {
 		const white = combineRgb(255, 255, 255)
 		const black = combineRgb(0, 0, 0)
+		// Every key has one look at rest: the same dark surface, white text at PRESET_TEXT_SIZE, a
+		// label line and then a value line. Colour is kept for state, one colour per meaning: red on
+		// air, amber needs attention (black text), green ready, blue working, violet the active
+		// preset, magenta no link to the app.
+		const idle = COMPANION_COLORS.presetIdle
+		const size = PRESET_TEXT_SIZE
+		const attention = { bgcolor: COMPANION_COLORS.apiOff, color: black }
 		/**
-		 * Builds a single "State & controls" preset button. Static labels get a fixed size 14 —
-		 * 'auto' renders every key at a different size, which reads ragged across a deck; 'auto'
-		 * is reserved for keys carrying dynamic long text (the live title, the display label).
+		 * Builds a single "State & controls" preset button.
 		 * @param {string} name
 		 * @param {string} text
 		 * @param {number} bgcolor
@@ -1133,9 +1364,9 @@ class YtMiddlewareInstance extends InstanceBase {
 			type: 'button',
 			category: 'State & controls',
 			name,
-			style: { text, size: '14', color: white, bgcolor },
+			style: { text, size, color: white, bgcolor },
 			steps: [{ down: actionId ? [{ actionId, options: {} }] : [], up: [] }],
-			feedbacks: feedback ? [feedback] : [],
+			feedbacks: feedback ? [feedback, linkDownOverlay] : [linkDownOverlay],
 		})
 		// Overlaid *last* on every key that shows middleware state. Companion 5 turns these preset
 		// feedbacks into style overrides and applies them from the top of the list down, so the
@@ -1153,12 +1384,13 @@ class YtMiddlewareInstance extends InstanceBase {
 			style: { bgcolor: COMPANION_COLORS.linkDown, color: white },
 		}
 		this.setPresetDefinitions({
-			...presetButtons(this.presets),
+			// The preset keys show which preset is active, so they carry the overlay too
+			...withOverlay(presetButtons(this.presets), linkDownOverlay),
 			link_indicator: {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Server link',
-				style: { text: 'LINK\\n$(ytmeta:link)', size: '14', color: white, bgcolor: COMPANION_COLORS.indicator },
+				style: { text: 'LINK\\n$(ytmeta:link)', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [linkDownOverlay],
 			},
@@ -1166,7 +1398,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Arabic-safe live title (image)',
-				style: { text: '', size: 'auto', color: white, bgcolor: COMPANION_COLORS.imageCanvas },
+				style: { text: '', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [{ feedbackId: 'title_image', options: {} }, linkDownOverlay],
 			},
@@ -1174,7 +1406,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Arabic-safe button label (image)',
-				style: { text: '', size: 'auto', color: white, bgcolor: COMPANION_COLORS.imageCanvas },
+				style: { text: '', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [{ feedbackId: 'slug_image', options: {} }, linkDownOverlay],
 			},
@@ -1182,14 +1414,11 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'On-air indicator',
-				style: {
-					text: '$(ytmeta:live_title)',
-					size: 'auto',
-					color: white,
-					bgcolor: COMPANION_COLORS.indicator,
-				},
+				// The title as the Arabic-safe image: as text, an Arabic title is a row of boxes
+				style: { text: '', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [
+					{ feedbackId: 'title_image', options: {} },
 					{ feedbackId: 'on_air', options: {}, style: { bgcolor: COMPANION_COLORS.onAir, color: white } },
 					linkDownOverlay,
 				],
@@ -1197,36 +1426,34 @@ class YtMiddlewareInstance extends InstanceBase {
 			privacy_toggle_btn: util(
 				'Privacy toggle',
 				'PRIVACY\\n$(ytmeta:privacy)',
-				COMPANION_COLORS.privacy,
+				idle,
 				'privacy_toggle',
 			),
 			undo_btn: {
-				...util('Undo last change', 'UNDO\\n$(ytmeta:undo_label)', COMPANION_COLORS.caution, 'undo'),
+				// What a press would do, not the title it would put back: an Arabic title is a row of
+				// boxes on a key. "nothing" when it would be refused, "to public" when it changes privacy
+				...util('Undo last change', 'UNDO\\n$(ytmeta:undo_state)', idle, 'undo'),
 			},
-			refresh_cache_btn: util('Refresh from YouTube', 'REFRESH', COMPANION_COLORS.utility, 'refresh'),
-			refresh_lists_btn: util('Refresh lists', 'REFRESH\\nLISTS', COMPANION_COLORS.utility, 'refresh_lists'),
+			refresh_cache_btn: util('Refresh from YouTube', 'REFRESH', idle, 'refresh'),
+			refresh_lists_btn: util('Refresh lists', 'REFRESH\\nLISTS', idle, 'refresh_lists'),
 			api_switch_btn: {
-				...util('API kill switch (toggle)', 'API\\nON/OFF', COMPANION_COLORS.danger, 'api_switch_toggle', {
+				...util('API kill switch (toggle)', 'API\\nON/OFF', idle, 'api_switch_toggle', {
 					feedbackId: 'api_disabled',
 					options: {},
-					style: { bgcolor: COMPANION_COLORS.apiOff, color: black },
+					style: attention,
 				}),
 			},
 			prepare_btn: {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Prepare tonight\u2019s broadcast',
-				style: { text: 'PREPARE\\n$(ytmeta:prepared_state)', size: '14', color: white, bgcolor: COMPANION_COLORS.privacy },
+				style: { text: 'PREPARE\\n$(ytmeta:prepared_state)', size, color: white, bgcolor: idle },
 				// Options left at their defaults on purpose: the preset and the start time are the two
 				// things the operator has to choose, and a button that guessed them would create a
 				// public broadcast from a guess.
 				steps: [{ down: [{ actionId: 'prepare_broadcast', options: {} }], up: [] }],
 				feedbacks: [
-					{
-						feedbackId: 'prepared_state',
-						options: { which: 'unbound' },
-						style: { bgcolor: COMPANION_COLORS.apiOff, color: black },
-					},
+					{ feedbackId: 'prepared_state', options: { which: 'unbound' }, style: attention },
 					linkDownOverlay,
 				],
 			},
@@ -1234,21 +1461,18 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Prepared broadcast',
-				style: { text: '$(ytmeta:prepared_label)', size: 'auto', color: white, bgcolor: COMPANION_COLORS.indicator },
+				style: { text: 'NEXT SHOW\\n$(ytmeta:prepared_label)', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [
-					// Green only when the encoder will actually reach it; amber for the half-finished
-					// preparation, which is the reading this key exists for.
+					// Green only when it is bound to the key it was prepared for; amber for the half-finished
+					// preparation and for a bind that landed on another key, the readings this key exists for.
 					{
 						feedbackId: 'prepared_state',
 						options: { which: 'prepared' },
 						style: { bgcolor: healthColor('ok'), color: white },
 					},
-					{
-						feedbackId: 'prepared_state',
-						options: { which: 'unbound' },
-						style: { bgcolor: COMPANION_COLORS.apiOff, color: black },
-					},
+					{ feedbackId: 'prepared_state', options: { which: 'otherKey' }, style: attention },
+					{ feedbackId: 'prepared_state', options: { which: 'unbound' }, style: attention },
 					linkDownOverlay,
 				],
 			},
@@ -1256,12 +1480,13 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Will anything air? (PRD-18)',
-				style: { text: '$(ytmeta:air_label)', size: 'auto', color: white, bgcolor: COMPANION_COLORS.indicator },
+				style: { text: 'AIR\\n$(ytmeta:air_label)', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [
-					// Amber for a leftover first, so the red for "nothing" (listed after it) wins when both hold.
-					{ feedbackId: 'studio_leftover', options: {}, style: { bgcolor: COMPANION_COLORS.apiOff, color: black } },
-					{ feedbackId: 'nothing_will_air', options: {}, style: { bgcolor: COMPANION_COLORS.onAir, color: white } },
+					// Amber, not red: red is on air on every key, and "nothing will air" is the opposite
+					{ feedbackId: 'studio_leftover', options: {}, style: attention },
+					{ feedbackId: 'nothing_will_air', options: {}, style: attention },
+					{ feedbackId: 'air_state', options: { which: 'contested' }, style: attention },
 					linkDownOverlay,
 				],
 			},
@@ -1269,7 +1494,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Prepare and go (does not start OBS)',
-				style: { text: 'GO\\n$(ytmeta:go_state)', size: '14', color: white, bgcolor: COMPANION_COLORS.privacy },
+				style: { text: 'GO\\n$(ytmeta:go_state)', size, color: white, bgcolor: idle },
 				// Options left at their defaults, as on the prepare key: which preset a new broadcast is
 				// made from, and its privacy, are the operator's to choose. Starting OBS is not in here:
 				// a module preset cannot carry another connection's action. The help shows how to add it.
@@ -1277,8 +1502,8 @@ class YtMiddlewareInstance extends InstanceBase {
 				feedbacks: [
 					{ feedbackId: 'go_state', options: { which: 'working' }, style: { bgcolor: COMPANION_COLORS.busy, color: white } },
 					{ feedbackId: 'go_state', options: { which: 'ready' }, style: { bgcolor: healthColor('ok'), color: white } },
-					{ feedbackId: 'go_state', options: { which: 'refused' }, style: { bgcolor: COMPANION_COLORS.onAir, color: white } },
-					{ feedbackId: 'go_state', options: { which: 'failed' }, style: { bgcolor: COMPANION_COLORS.onAir, color: white } },
+					{ feedbackId: 'go_state', options: { which: 'refused' }, style: attention },
+					{ feedbackId: 'go_state', options: { which: 'failed' }, style: attention },
 					linkDownOverlay,
 				],
 			},
@@ -1286,20 +1511,28 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'button',
 				category: 'State & controls',
 				name: 'Busy indicator',
-				style: {
-					text: '$(ytmeta:display_label)',
-					size: 'auto',
-					color: white,
-					bgcolor: COMPANION_COLORS.indicator,
-				},
+				// The active preset's label as the Arabic-safe image, lit blue while the app is working
+				style: { text: '', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [
+					{ feedbackId: 'slug_image', options: {} },
 					{ feedbackId: 'busy', options: {}, style: { bgcolor: COMPANION_COLORS.busy, color: white } },
 					linkDownOverlay,
 				],
 			},
 		})
 	}
+}
+
+/**
+ * The same presets, each with `overlay` added as its last feedback.
+ * @param {Record<string, any>} presets
+ * @param {any} overlay
+ */
+function withOverlay(presets, overlay) {
+	return Object.fromEntries(
+		Object.entries(presets).map(([id, p]) => [id, { ...p, feedbacks: [...(p.feedbacks ?? []), overlay] }]),
+	)
 }
 
 runEntrypoint(YtMiddlewareInstance, UpgradeScripts)

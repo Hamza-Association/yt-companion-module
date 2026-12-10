@@ -108,7 +108,12 @@
                   </tr>
                   <tr>
                     <td>Prepared</td>
-                    <td>Whether this app has a broadcast ready for the show ahead.</td>
+                    <td>
+                      Whether this app has a broadcast ready for the show ahead, and whether it is
+                      bound to the key it was prepared for. <em>Prepared, on another key</em>
+                      means the bind landed on a different key, so the encoder meant for it may
+                      not reach it.
+                    </td>
                   </tr>
                   <tr>
                     <td>Health</td>
@@ -183,19 +188,30 @@
                   <li>
                     <strong>Undo last change</strong> puts back what this app's last change
                     replaced: title, description, privacy, stream binding and category. It only
-                    ever undoes on the broadcast that change was made to.
+                    ever undoes on the broadcast that change was made to. An edit you save on the
+                    Broadcasts page to that broadcast is the last change too, so Undo takes back the
+                    edit, except that it never makes public again a broadcast the edit hid. Deleting
+                    a broadcast also forgets the change waiting to be re-applied to it and its Undo. The preset key that was lit before the change lights again.
+                    Undo works once: after it lands there is nothing to undo until the next change,
+                    so pressing it again never puts back what it just took back.
                   </li>
                   <li>
                     <strong>Toggle privacy</strong> flips the target between private and public.
                   </li>
                   <li>
                     <strong>Ad-hoc update…</strong> sets a title and description now. It says first
-                    which broadcast it will update, then <strong>Push update</strong> sends it.
+                    which broadcast it will update, by its title, and whether you pinned it or it
+                    is the app's best guess. Privacy and stream key start on <em>keep as it
+                    is</em>, so a title-only change leaves them alone; a default category from
+                    Settings still applies unless you choose another. Then
+                    <strong>Push update</strong> sends it.
                   </li>
                 </ul>
               </li>
               <li>
                 <strong>Signal in</strong>: is the encoder's video reaching YouTube on the key?
+                The key is the one the target broadcast is bound to, or the default stream key
+                from Settings when it has none; the button's hint names it.
                 <strong>Check now</strong> costs 1 quota unit. While a broadcast is live the app
                 also checks once a minute by itself.
               </li>
@@ -221,8 +237,8 @@
             <ul>
               <li>
                 <strong>New preset</strong> opens the editor: title, description, a fallback for
-                each (see <a href="#templates">Templates &amp; fallback</a>), privacy, category,
-                stream key, and a <strong>Button label</strong> for the Companion key, since
+                each (see <a href="#templates">Templates &amp; fallback</a>), privacy (private
+                for a new preset), category, stream key, and a <strong>Button label</strong> for the Companion key, since
                 Companion cannot draw an Arabic title. Leave category or stream key on the default
                 and the one in Settings is used. <strong>Save preset</strong> stores it.
               </li>
@@ -260,7 +276,9 @@
             <p>
               <strong>Prepare a broadcast</strong> starts from a preset, or from a title you type.
               Set when it starts (on your own clock), its privacy, category and ingestion key.
-              Privacy is public unless you choose otherwise, and public asks first.
+              Privacy starts on <em>Privacy for new broadcasts</em> in Settings (public unless
+              changed) unless you or the preset choose otherwise, and the hint under it says so.
+              Public asks first. A privacy you choose stays when you pick or clear a preset.
               <strong>Create broadcast</strong> makes it on YouTube (2 quota units), bound to the key
               OBS already holds: it starts when OBS starts and ends when OBS stops. Its link works
               the moment it exists.
@@ -312,43 +330,82 @@
           <section id="settings">
             <h2>Settings</h2>
             <p class="lede">
-              The wiring you set once. <em>Jump to</em> at the top goes to each card. Each field
-              saves when you leave it.
+              The wiring you set once, in ten sections. <em>Jump to</em> at the top goes to each.
+              Changes save when you leave a field; the stream key asks first. The
+              <strong>(i)</strong> beside each setting says what it does and its default: tap it,
+              or press Enter on it, and Esc closes it.
+            </p>
+            <p>
+              On an install with accounts, only an admin changes the app's settings: Stream key, New
+              broadcasts, Targeting, Going live, the Public base URL, Phone push and the State
+              webhook. A user sees them read-only, with <em>Only an admin can change this.</em>, and
+              the phone push topic and webhook address only in part. <em>Fill pop-ups on this
+              device</em> stays theirs.
+              On the desktop app or a LAN server without accounts, whoever runs it changes them.
             </p>
             <ul>
               <li>
-                <strong>YouTube connection</strong>: whether the channel is connected and how, and
-                what YouTube allows it. Connecting and reconnecting are for an admin.
+                <strong>YouTube</strong>: whether the channel is connected and how, and what
+                YouTube allows it. Connecting and reconnecting are for an admin.
               </li>
               <li>
-                <strong>People</strong>, <strong>Machines</strong> and <strong>Audit log</strong>:
-                on a hosted install with accounts only, for an admin. Machines holds Companion's
-                device keys.
+                <strong>Stream key</strong>: the default stream key, the one OBS sends video to.
+                Every preset and press without its own key uses it, and it helps pick the broadcast
+                a press changes. Changing it asks first.
               </li>
               <li>
-                <strong>Cross-site protection</strong>: refuses changes that come from another
+                <strong>New broadcasts</strong>: <em>Privacy for new broadcasts</em>, where the
+                Schedule form starts (it asks before Public). A Companion button whose own privacy
+                and preset's are blank uses it too, but is refused rather than made public by this
+                setting alone. It never changes a broadcast that exists. Then the
+                <em>Default category</em>. Under <em>More YouTube options</em>,
+                <em>Latency</em>: YouTube's default unless you choose Normal, Low or Ultra-low.
+                It is sent only when this app makes a broadcast. Ultra-low has no captions and
+                nothing above 1080p.
+              </li>
+              <li>
+                <strong>Targeting</strong>: the <em>Same-slot window</em> (15 to 60 minutes, 30 by
+                default). A broadcast counts as the same slot as the closest one when its start is
+                no more than this many minutes further from now, early or late counted alike.
+                Inside a slot, one attached to a stream key wins, then one on the default key. A
+                broadcast pinned on the Broadcasts page wins unless something is already live.
+              </li>
+              <li>
+                <strong>Going live</strong>: <em>Two or more prepared broadcasts on one key</em>:
+                whether Companion's Prepare and go uses the soonest (default) or refuses. Under the
+                soonest, the target is the first by start among the broadcasts on one key too (one
+                more than 90 minutes overdue aside), since that is the one OBS starting airs.
+              </li>
+              <li>
+                <strong>Companion &amp; phones</strong>: the three addresses in one place.
+                <em>This app's address</em> to paste into Companion; the <em>Public base URL</em>,
+                only if phones can't open that address; and the <em>Companion address</em>
+                (admin), your Companion's own web address, so the fill page may send you back
+                there (see <a href="./fill-flow.html#companion-address">Where the fill page may
+                return</a>). Then whether the module needs a device token, and each preset's fill
+                URL and API body.
+              </li>
+              <li>
+                <strong>Notifications</strong>: <em>Phone push</em>, a topic that sends a
+                <em>Request fill</em> key press to your phone (see
+                <a href="./fill-flow.html">Redirect / fill flow</a>), and <em>Fill pop-ups on this
+                device</em>: turn it off on the stream computer so it stops showing the fill form.
+                It changes only that browser.
+              </li>
+              <li>
+                <strong>People &amp; access</strong>, for an admin: <em>People</em> and
+                <em>Machines</em> (Companion's device keys) on a hosted install with accounts, and
+                <em>Cross-site protection</em>, which refuses changes that come from another
                 website open in a browser on this network. Leave it on.
               </li>
               <li>
-                <strong>App defaults</strong>: the category and stream binding a preset or ad-hoc
-                update uses when it leaves them blank.
+                <strong>Records</strong>: the <em>Audit log</em>, for an admin on an install with
+                accounts.
               </li>
               <li>
-                <strong>State webhook</strong>: an address the app POSTs every state change to.
-                Clear it to stop.
-              </li>
-              <li>
-                <strong>Phone push (ntfy)</strong>: a topic that sends a <em>Request fill</em> key
-                press to your phone. See <a href="./fill-flow.html">Redirect / fill flow</a>.
-              </li>
-              <li>
-                <strong>Companion setup</strong>: what to type into Companion: this app's address,
-                and whether it needs a device token.
-              </li>
-              <li>
-                <strong>Companion address</strong>: your Companion's own web address, so the fill
-                page may send you back there. See
-                <a href="./fill-flow.html#companion-address">Where the fill page may return</a>.
+                <strong>Advanced</strong>: the <em>State webhook</em>, an address the app POSTs
+                every state change to, for other tools (Companion doesn't need it), and the values
+                set on the server, read-only.
               </li>
             </ul>
           </section>
@@ -417,8 +474,10 @@
                 <strong>fallback</strong>. Those variables report <code>source: "fallback"</code>.
               </li>
               <li>
-                Something has no value <em>and</em> there is no fallback: refused with
-                <code>MISSING_TEMPLATE_VARS</code>, naming what is missing.
+                Something has no value <em>and</em> there is no fallback: for the title, the press
+                is refused with <code>MISSING_TEMPLATE_VARS</code>, naming what is missing, and
+                nothing changes. For the description, the press still applies and the broadcast
+                keeps the description it had. Either way the activity feed says so.
               </li>
             </ol>
             <p>Title and description are decided separately: one falling back never drags the other.</p>

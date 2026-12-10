@@ -32,7 +32,18 @@ describe("guide pages render", () => {
   it("adds a pager so the split reads as one document", () => {
     const { doc } = render("guide/setup.html");
     const pager = [...doc.querySelectorAll("nav.pager a")].map((a) => a.getAttribute("href"));
-    expect(pager).toEqual(["./index.html", "./dashboard.html"]);
+    expect(pager).toEqual(["./index.html", "./how-youtube-live-works.html"]);
+  });
+
+  it("lists every section of the YouTube explainer, and each one exists on it", () => {
+    const { doc, errors } = render("guide/how-youtube-live-works.html");
+    expect(errors).toEqual([]);
+    const sections = [...doc.querySelectorAll("nav.toc a[data-section]")].map((a) => a.getAttribute("data-section"));
+    expect(sections.length).toBeGreaterThan(5);
+    for (const id of sections) expect([id, Boolean(doc.getElementById(String(id)))]).toEqual([id, true]);
+    // Every section on the page is in the sidebar, so none is left unreachable from the nav.
+    const onPage = [...doc.querySelectorAll("main section[id]")].map((s) => s.id);
+    expect(onPage).toEqual(sections);
   });
 });
 
@@ -59,6 +70,7 @@ describe("docs console pages render", () => {
       "./action.html",
       "./presets.html",
       "./config.html",
+      "./broadcasts.html",
     ]);
     expect(doc.querySelector(".rail__bus.is-on")?.getAttribute("href")).toBe("./action.html");
   });
@@ -110,6 +122,25 @@ describe("docs console pages render", () => {
     expect(sent.at(-1)?.body).toEqual({ presetId: "p1", vars: { lesson: "41" } });
   });
 
+  it("draws the Broadcasts page, with the dashboard's action base and the routes that were missing", () => {
+    const { doc, errors } = render("docs/broadcasts.html");
+    expect(errors).toEqual([]);
+    expect([...doc.querySelectorAll("#buses section.bus")].map((s) => s.id)).toEqual(["broadcasts"]);
+    const strips = [...doc.querySelectorAll("#buses .strip")].map((s) => s.id);
+    for (const id of [
+      "get-api-dashboard-broadcasts",
+      "patch-api-dashboard-broadcasts-id",
+      "delete-api-dashboard-broadcasts-id",
+      "put-api-dashboard-target",
+      "get-api-dashboard-ingestion",
+      "get-api-dashboard-logs",
+      "post-api-dashboard-action-update",
+    ]) {
+      expect([id, strips.includes(id)]).toEqual([id, true]);
+    }
+    expect(new Set(strips).size).toBe(strips.length);
+  });
+
   it("makes the index a router: one card per bus", () => {
     const { doc, errors } = render("docs/index.html");
     expect(errors).toEqual([]);
@@ -119,6 +150,7 @@ describe("docs console pages render", () => {
       "./action.html",
       "./presets.html",
       "./config.html",
+      "./broadcasts.html",
     ]);
     expect(doc.querySelectorAll("#buses section.bus").length).toBe(0);
   });

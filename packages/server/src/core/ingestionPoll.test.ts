@@ -36,7 +36,8 @@ function client(opts: { live: boolean; streamStatus?: string; boundStreamId?: st
   const yt = {
     liveBroadcasts: {
       list: vi.fn(async (params: { broadcastStatus?: string; id?: string[] }) => {
-        if (params.id) return { data: { items: [broadcast] } };
+        // Every id asked about exists — B1, and the B0 a latch names — as YouTube would answer.
+        if (params.id) return { data: { items: params.id.map((id) => ({ ...broadcast, id })) } };
         const wanted = params.broadcastStatus === "active" ? opts.live : !opts.live;
         return { data: { items: wanted ? [broadcast] : [] } };
       }),
@@ -125,6 +126,22 @@ describe("ingestion reading on the poll loop (issue 059)", () => {
     await cacheFor(yt).refresh();
     expect(streams).toHaveBeenCalledWith(expect.objectContaining({ id: ["BOUND"] }));
     expect(store.get().cache.ingestion?.streamId).toBe("BOUND");
+  });
+
+  it("names the key it reads: the target's bound key, said as the target's", async () => {
+    const { yt } = client({ live: false, boundStreamId: "BOUND" });
+    const cache = cacheFor(yt);
+    // Before any refresh there is no target, so the default is the key in play.
+    expect(cache.signalKey()).toEqual({ streamId: "S1", source: "default" });
+    await cache.refresh();
+    expect(cache.signalKey()).toEqual({ streamId: "BOUND", source: "target" });
+  });
+
+  it("names the default key when the target broadcast has none", async () => {
+    const { yt } = client({ live: false, boundStreamId: null });
+    const cache = cacheFor(yt);
+    await cache.refresh();
+    expect(cache.signalKey()).toEqual({ streamId: "S1", source: "default" });
   });
 
   it("falls back to the default key when nothing is bound — the pre-show case", async () => {

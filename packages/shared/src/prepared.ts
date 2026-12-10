@@ -12,6 +12,7 @@
  * the channel; the sweep (issue 064) is what reconciles the record with reality.
  */
 import type { PreparedBroadcast } from "./schema.js";
+import { isAutoStartMint, orderForAir, type SharedKeyPolicy } from "./airOrder.js";
 import { PREPARED_GLOSSARY, type PreparedState, type PreparedTerm } from "./glossary.js";
 
 /**
@@ -50,16 +51,62 @@ export interface PreparedReadout extends PreparedTerm {
  * the question has moved on — the on-air lamp answers it from then, and a "prepared" key still lit
  * through the service is one more surface showing yesterday's news.
  *
- * "Next" is the soonest scheduled start, and being bound never promotes a broadcast over a sooner
- * one. The unbound broadcast an hour from now is the one that will fail, and reporting the tidy
- * one behind it would hide exactly the fault this readout exists to show.
+ * "Next" is the broadcast going to air, in the target's own order (airOrder.ts), so the readout and
+ * the next Companion press name the same one. Being bound decides only between starts about as close
+ * to now (within the tie window in Settings, airOrder's cluster):
+ * the unbound broadcast an hour from now is the one that will fail, and reporting the tidy one
+ * behind it would hide exactly the fault this readout exists to show.
  */
-export function summarizePrepared(records: PreparedBroadcast[], nowMs: number): PreparedReadout {
+export function summarizePrepared(
+  records: PreparedBroadcast[],
+  nowMs: number,
+  /**
+   * The default stream key in Settings: between two bound shows about as close to now, the one on
+   * this key is the one the encoder feeds. Null or absent skips that preference.
+   */
+  defaultStreamId?: string | null,
+  /** The tie window in Settings, in ms (`tieWindowMs`), as the target ranks with it. */
+  tieWindow?: number,
+  /** The shared-key policy in Settings (`sharedKeyPolicyOf`), as the target ranks with it. */
+  policy?: SharedKeyPolicy,
+  /**
+   * The ids YouTube last reported with auto-start off (the cache's `autoStartOff`), as the target
+   * reads them: a set-aside record ranks behind the ones that start with OBS. Absent: none.
+   */
+  autoStartOff?: Iterable<string> | null,
+): PreparedReadout {
   const standing = (records ?? []).filter((r) => isStanding(r, nowMs));
-  standing.sort((a, b) => dueAt(a) - dueAt(b));
-  const next = standing[0];
+  const off = new Set(autoStartOff ?? []);
+  const next = orderForAir(
+    standing,
+    (r) => {
+      const startMs = Date.parse(r.scheduledStartTime ?? "");
+      const createdMs = Date.parse(r.createdAt);
+      // The target's own mint test, from the record's creation time: a broadcast prepared moments
+      // before its start is the one YouTube is about to air, here as in pickUpcoming.
+      return {
+        startMs,
+        createdMs,
+        key: r.streamId,
+        bound: r.streamId !== null,
+        mint: isAutoStartMint(startMs, createdMs, nowMs),
+        autoStart: off.has(r.id) ? false : undefined,
+      };
+    },
+    nowMs,
+    defaultStreamId ?? null,
+    tieWindow,
+    policy,
+  )[0];
   if (!next) return { state: "none", ...PREPARED_GLOSSARY.none, ...empty() };
-  const state: PreparedState = next.streamId ? "prepared" : "unbound";
+  // Against the key the press asked for, not the default key: a broadcast made for the Vertical
+  // key on purpose is prepared. A record from before the intended key was kept has nothing to
+  // compare with, so its bind is trusted.
+  const state: PreparedState = !next.streamId
+    ? "unbound"
+    : next.intendedStreamId && next.streamId !== next.intendedStreamId
+      ? "otherKey"
+      : "prepared";
   return {
     state,
     ...PREPARED_GLOSSARY[state],
@@ -90,13 +137,4 @@ function isStanding(record: PreparedBroadcast, nowMs: number): boolean {
   // instant it exists, and it is precisely the one the operator just pressed for.
   const created = Date.parse(record.createdAt ?? "");
   return !Number.isNaN(created) && nowMs - created < RETIRE_GRACE_MS;
-}
-
-/** When this broadcast is due, in ms — its slot, or failing that when it was made. Ordering only:
- * whether a record has aged out is `isStanding`'s question, and it asks the sweep's way. */
-function dueAt(record: PreparedBroadcast): number {
-  const scheduled = record.scheduledStartTime ? Date.parse(record.scheduledStartTime) : NaN;
-  if (!Number.isNaN(scheduled)) return scheduled;
-  const created = Date.parse(record.createdAt);
-  return Number.isNaN(created) ? Number.POSITIVE_INFINITY : created;
 }

@@ -4,9 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { api, type FillRequest, type Preset } from "../../api.js";
 import { fakeDashboard, fakeState, WithDashboard } from "../../app/dashboard-fixture.js";
-import { openFill, resetFill } from "../../lib/presetFill.js";
+import { setFillPopups } from "../../lib/fillPopups.js";
+import { closeFill, getFillSession, openFill, resetFill } from "../../lib/presetFill.js";
 import { resetPresets, setPresets } from "../../lib/presetStore.js";
 import { PresetFillHost } from "./PresetFillHost.js";
+import { isolate } from "@app/shared";
+import { templateLabel } from "../../lib/template.js";
 
 /**
  * Fill requests from Companion (spec 4.12, 6.1): every open dashboard opens the step once per
@@ -164,6 +167,109 @@ describe("closing a step Companion opened", () => {
     await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(await screen.findByLabelText("topic")).toBeTruthy();
+  });
+});
+
+describe("with fill pop-ups off on this device", () => {
+  it("lets Companion's request pass without opening the step", async () => {
+    setFillPopups(false);
+    library([lesson]);
+    host(request("r1"));
+    await act(async () => {});
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // Off must not mean nobody hears it (review of #114): a toast says so, without taking the
+  // screen, and Open still opens the step for this request.
+  it("says the request came, without opening anything, and Open opens it", async () => {
+    setFillPopups(false);
+    library([lesson]);
+    const info = vi.spyOn(toast, "info");
+    host(request("r1"));
+    await waitFor(() => expect(info).toHaveBeenCalled());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const [message, options] = info.mock.calls[0]!;
+    expect(message).toBe(`Companion asked to fill “${isolate(templateLabel(lesson.title))}”. Pop-ups are off here.`);
+    const action = (options as { action: { label: string; onClick: (e: unknown) => void } }).action;
+    expect(action.label).toBe("Open");
+    act(() => action.onClick({ preventDefault() {} }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+  });
+
+  it("takes the toast away when the request ends", async () => {
+    setFillPopups(false);
+    library([lesson]);
+    vi.spyOn(toast, "info");
+    const dismiss = vi.spyOn(toast, "dismiss");
+    const { push } = host(request("r1"));
+    await waitFor(() => expect(toast.info).toHaveBeenCalled());
+    push(null);
+    await waitFor(() => expect(dismiss).toHaveBeenCalledWith("fill-request-r1"));
+  });
+
+  it("lasts as long as the request, counted from the press, not from when it shows", async () => {
+    setFillPopups(false);
+    library([lesson]);
+    const info = vi.spyOn(toast, "info");
+    const pressed = new Date(Date.now() - 10_000).toISOString();
+    host({ ...request("r1"), requestedAt: pressed });
+    await waitFor(() => expect(info).toHaveBeenCalled());
+    const duration = (info.mock.calls[0]![1] as { duration: number }).duration;
+    expect(duration).toBeGreaterThan(18_000);
+    expect(duration).toBeLessThanOrEqual(20_000);
+  });
+
+  it("says the request has ended when Open is pressed after it, and opens nothing", async () => {
+    setFillPopups(false);
+    library([lesson]);
+    const info = vi.spyOn(toast, "info");
+    const said = vi.spyOn(toast, "success");
+    const { push } = host(request("r1"));
+    await waitFor(() => expect(info).toHaveBeenCalled());
+    const action = (info.mock.calls[0]![1] as { action: { onClick: (e: unknown) => void } }).action;
+    push(null);
+    await act(async () => {});
+    act(() => action.onClick({ preventDefault() {} }));
+    expect(said).toHaveBeenCalledWith("That request has ended", expect.anything());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("never replaces a fill the operator is typing in: Open waits, as the pop-up does", async () => {
+    setFillPopups(false);
+    library([lesson]);
+    const info = vi.spyOn(toast, "info");
+    const said = vi.spyOn(toast, "success");
+    host(request("r1"));
+    await waitFor(() => expect(info).toHaveBeenCalled());
+    act(() => openFill(lesson));
+    const field = await screen.findByLabelText("lesson");
+    fireEvent.change(field, { target: { value: "12" } });
+    const action = (info.mock.calls[0]![1] as { action: { onClick: (e: unknown) => void } }).action;
+    act(() => action.onClick({ preventDefault() {} }));
+    expect((screen.getByLabelText("lesson") as HTMLInputElement).value).toBe("12");
+    expect(said).toHaveBeenCalledWith(expect.stringMatching(/It opens when you close this one\./), expect.anything());
+    // Chosen with Open, it opens when that step closes, even with pop-ups off.
+    act(() => closeFill());
+    await waitFor(() => expect(getFillSession()?.origin).toEqual({ kind: "request", requestId: "r1" }));
+  });
+
+  it("still opens the step the operator opens", async () => {
+    setFillPopups(false);
+    library([lesson]);
+    host(null);
+    act(() => openFill(lesson));
+    expect(await screen.findByLabelText("lesson")).toBeTruthy();
+  });
+
+  it("opens the next request once they are turned back on", async () => {
+    setFillPopups(false);
+    library([lesson]);
+    const { push } = host(request("r1"));
+    await act(async () => {});
+    expect(screen.queryByRole("dialog")).toBeNull();
+    setFillPopups(true);
+    push(request("r2"));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
   });
 });
 

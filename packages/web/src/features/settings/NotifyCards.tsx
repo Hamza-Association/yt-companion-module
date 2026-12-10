@@ -1,20 +1,197 @@
-import { useCallback, useEffect, useState } from "react";
-import type { NotifyState } from "@app/shared";
-import { FieldGroup } from "@/components/ui/field";
+import { useCallback, useEffect, useId, useState } from "react";
+import type { NotifyState, ServerValues } from "@app/shared";
+import { Field, FieldDescription, FieldGroup } from "@/components/ui/field";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { api } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
+import { setFillPopups, useFillPopups } from "../../lib/fillPopups.js";
 import { flash, messageOf } from "../../lib/flash.js";
-import { fieldCommit } from "../../lib/settings.js";
-import { SectionCard } from "./parts.js";
+import { SETTING_HELP, fieldCommit } from "../../lib/settings.js";
+import { AdminOnlyNote, InlineError, SectionCard, SettingBlock, SubHeading, useCanChange } from "./parts.js";
 import { SaveOnLeaveField, type CommitResult } from "./SaveOnLeaveField.js";
+import { SettingHelp, SettingLabel } from "./SettingHelp.js";
+
+const NTFY_DEFAULT = "https://ntfy.sh";
+
+export interface NotifySettings {
+  current: NotifyState;
+  /** Saves one field when it is left. Only that field is sent. */
+  commit: (field: keyof NotifyState) => (draft: string) => Promise<CommitResult>;
+}
 
 /**
- * State webhook (spec 4.16.7), for everyone: an address every meaningful state change is posted
- * to. Saved when the operator leaves the field; empty clears it; the server refuses anything that
- * is not an http(s) URL, and its words are shown.
+ * The phone push record (spec 4.16.8), read once for the two sections that show parts of it: the
+ * topic and server under Notifications, the Public base URL under Companion & phones. What is
+ * saved or read here is the record the rest of the dashboard holds too. The Public base URL also
+ * decides this app's reachable address, so a save of it re-reads that (`onAddressChanged`).
  */
-export function WebhookCard() {
+export function useNotify(onAddressChanged: () => void): NotifySettings {
   const d = useDashboard();
+  const { applyNotify } = d;
+  const [saved, setSavedHere] = useState<NotifyState | null>(d.notify);
+  const setSaved = useCallback(
+    (next: NotifyState) => {
+      setSavedHere(next);
+      applyNotify(next);
+    },
+    [applyNotify],
+  );
+
+  useEffect(() => {
+    api.notify.get().then(setSaved, () => {});
+  }, [setSaved]);
+
+  const current: NotifyState = saved ?? { ntfyServer: NTFY_DEFAULT, ntfyTopic: "", publicBaseUrl: "" };
+
+  const commit =
+    (field: keyof NotifyState) =>
+    async (draft: string): Promise<CommitResult> => {
+      const c = fieldCommit(draft, current[field] || null);
+      if (!c.changed) return { ok: true, saved: current[field] };
+      try {
+        // Only the field left: one whose read failed is never blanked by a stale copy.
+        const next = await api.notify.patch({ [field]: c.value ?? "" });
+        setSaved(next);
+        if (field === "publicBaseUrl") {
+          flash(next.publicBaseUrl ? "Public base URL saved" : "Public base URL cleared");
+          onAddressChanged();
+        } else {
+          flash(next.ntfyTopic ? "Phone push saved" : "Phone push disabled");
+        }
+        return { ok: true, saved: next[field] };
+      } catch (err) {
+        flash(messageOf(err), "err");
+        return { ok: false, error: messageOf(err) };
+      }
+    };
+
+  return { current, commit };
+}
+
+/**
+ * The Public base URL (spec 7.1): the address phones open fill links on, when this computer's
+ * own is not reachable from them. Shown under Companion & phones, beside the address it decides.
+ */
+export function PublicBaseUrlField({ notify }: { notify: NotifySettings }) {
+  const readOnly = !useCanChange("public-base-url");
+  return (
+    <SaveOnLeaveField
+      disabled={readOnly}
+      label="Public base URL"
+      help={SETTING_HELP.publicBaseUrl}
+      type="url"
+      inputMode="url"
+      saved={notify.current.publicBaseUrl}
+      placeholder="http://100.64.0.7:8080"
+      description={
+        readOnly
+          ? "Only an admin can change this. Blank uses this computer's network address."
+          : "Only if phones can't open the address above. Blank uses this computer's network address."
+      }
+      onCommit={notify.commit("publicBaseUrl")}
+    />
+  );
+}
+
+/**
+ * Notifications, for everyone: phone push (spec 4.16.8), an ntfy topic a Companion "Request fill"
+ * key also notifies, and whether this device pops the fill form at all (kept in this browser).
+ */
+export function NotificationsCard({ notify }: { notify: NotifySettings }) {
+  const readOnly = !useCanChange("phone-push");
+  return (
+    <SectionCard id="notifications" description="How a Companion “Request fill” key reaches you.">
+      <SettingBlock
+        id="phone-push"
+        description="Your phone gets a notification, and tapping it opens the fill page. Subscribe to the same topic in the ntfy app."
+      >
+        {readOnly && <AdminOnlyNote />}
+        <FieldGroup className="gap-5">
+          <SaveOnLeaveField
+            disabled={readOnly}
+            label="Topic"
+            help={SETTING_HELP.ntfyTopic}
+            saved={notify.current.ntfyTopic}
+            placeholder="masjid-fill-8k2j"
+            description={
+              readOnly && notify.current.ntfyTopic
+                ? "Hidden. Only an admin sees the topic."
+                : "Keep it secret. Empty turns phone push off."
+            }
+            onCommit={notify.commit("ntfyTopic")}
+          />
+          <SaveOnLeaveField
+            disabled={readOnly}
+            label="ntfy server"
+            help={SETTING_HELP.ntfyServer}
+            type="url"
+            inputMode="url"
+            saved={notify.current.ntfyServer}
+            placeholder={NTFY_DEFAULT}
+            description="Empty uses ntfy.sh."
+            onCommit={notify.commit("ntfyServer")}
+          />
+        </FieldGroup>
+      </SettingBlock>
+      <Separator />
+      <FillPopupsField />
+    </SectionCard>
+  );
+}
+
+/** "Fill pop-ups on this device": a switch kept in this browser, so it applies the moment it moves. */
+function FillPopupsField() {
+  const id = useId();
+  const on = useFillPopups();
+  return (
+    <Field>
+      <SettingLabel htmlFor={id} help={SETTING_HELP.fillPopups}>
+        Fill pop-ups on this device
+      </SettingLabel>
+      <div className="flex items-center gap-2.5">
+        <Switch
+          id={id}
+          checked={on}
+          aria-describedby={`${id}-desc`}
+          onCheckedChange={(next) => {
+            setFillPopups(next);
+            flash(next ? "Fill pop-ups on for this device" : "Fill pop-ups off for this device");
+          }}
+        />
+        <span aria-hidden className="text-sm">
+          {on ? "On" : "Off"}
+        </span>
+      </div>
+      <FieldDescription id={`${id}-desc`}>This browser only: other screens and phone push are not affected. With it off, if no other screen is open and phone push is off, a Request fill press reaches nobody.</FieldDescription>
+    </Field>
+  );
+}
+
+/**
+ * Advanced, for everyone: the state webhook (spec 4.16.7), for other tools, and the values set on
+ * the server, read-only (settings proposal 2.14).
+ */
+export function AdvancedCard() {
+  return (
+    <SectionCard id="advanced" description="For other tools, and the values set on the server.">
+      <WebhookBlock />
+      <Separator />
+      <ServerValuesPart />
+    </SectionCard>
+  );
+}
+
+/**
+ * State webhook (spec 4.16.7): an address every meaningful state change is posted to. Saved when
+ * the operator leaves the field; empty clears it; the server refuses anything that is not an
+ * http(s) URL, and its words are shown. Companion does not need it: the module hears changes over
+ * the app's WebSocket push.
+ */
+function WebhookBlock() {
+  const d = useDashboard();
+  const readOnly = !useCanChange("state-webhook");
   const [saved, setSaved] = useState<string | null>(d.webhookUrl);
 
   // Read fresh on arrival: the copy loaded with the dashboard may predate a save made here.
@@ -40,107 +217,77 @@ export function WebhookCard() {
   };
 
   return (
-    <SectionCard
+    <SettingBlock
       id="state-webhook"
       description={
         <>
-          Optional. Each state change is POSTed here as{" "}
+          Optional, for other tools. Each change is POSTed as{" "}
           <code dir="ltr" className="font-mono text-xs">
             {'{ "event": "state", "state": {…} }'}
           </code>
-          , so Companion reacts at once.
+          . Companion doesn't need it.
         </>
       }
     >
+      {readOnly && <AdminOnlyNote />}
       <SaveOnLeaveField
+        disabled={readOnly}
         label="Webhook URL"
+        help={SETTING_HELP.webhook}
         type="url"
         inputMode="url"
         saved={saved ?? ""}
         placeholder="http://192.168.1.20:8000/webhook"
-        description="Saves when you leave the field. Clear it to turn it off."
+        description={readOnly ? (saved ? "Only an admin sees the full address." : undefined) : "Clear it to turn it off."}
         onCommit={commit}
       />
-    </SectionCard>
+    </SettingBlock>
   );
 }
 
-const NTFY_DEFAULT = "https://ntfy.sh";
-
-/**
- * Phone push (spec 4.16.8), for everyone: an ntfy topic that a Companion "Request fill" key also
- * notifies, so a phone can open the fill page with no dashboard open. Each field saves when left.
- * The Public base URL also decides this app's reachable address, so a save re-reads it.
- */
-export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
-  const d = useDashboard();
-  const { applyNotify } = d;
-  const [saved, setSavedHere] = useState<NotifyState | null>(d.notify);
-  // What is saved or read here is the record the rest of the dashboard holds too.
-  const setSaved = useCallback(
-    (next: NotifyState) => {
-      setSavedHere(next);
-      applyNotify(next);
-    },
-    [applyNotify],
-  );
+/** The values set on the server's environment, read-only: what an operator can see without a shell. */
+function ServerValuesPart() {
+  const id = useId();
+  const [values, setValues] = useState<ServerValues | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.notify.get().then(setSaved, () => {});
-  }, [setSaved]);
+    api.serverValues().then(setValues, (err: unknown) => setError(messageOf(err)));
+  }, []);
 
-  const current: NotifyState = saved ?? { ntfyServer: NTFY_DEFAULT, ntfyTopic: "", publicBaseUrl: "" };
-
-  const commitField =
-    (field: keyof NotifyState) =>
-    async (draft: string): Promise<CommitResult> => {
-      const c = fieldCommit(draft, current[field] || null);
-      if (!c.changed) return { ok: true, saved: current[field] };
-      try {
-        // Only the field left: one whose read failed is never blanked by a stale copy.
-        const next = await api.notify.patch({ [field]: c.value ?? "" });
-        setSaved(next);
-        flash(next.ntfyTopic ? "Phone push saved" : "Phone push disabled");
-        onSaved();
-        return { ok: true, saved: next[field] };
-      } catch (err) {
-        flash(messageOf(err), "err");
-        return { ok: false, error: messageOf(err) };
-      }
-    };
+  const n = (v: number) => v.toLocaleString("en-US");
+  const rows: Array<[string, string]> = values
+    ? [
+        ["Background check", `every ${n(values.refreshIntervalSeconds)} s`],
+        ["Daily YouTube budget", `${n(values.quotaLimit)} units (today: ${n(values.quotaUsed)} used)`],
+        ["Category region", values.regionCode],
+        ["Health warning after", `${n(values.healthFailureThreshold)} failed ${values.healthFailureThreshold === 1 ? "check" : "checks"}`],
+      ]
+    : [];
 
   return (
-    <SectionCard
-      id="phone-push"
-      description="Optional. When a Companion “Request fill” key is pressed, your phone gets a notification. Tap it to open the fill page. Subscribe to the same topic in the ntfy app, and keep the topic secret."
-    >
-      <FieldGroup className="gap-5">
-        <SaveOnLeaveField
-          label="Topic"
-          saved={current.ntfyTopic}
-          placeholder="masjid-fill-8k2j"
-          description="Empty turns phone push off."
-          onCommit={commitField("ntfyTopic")}
-        />
-        <SaveOnLeaveField
-          label="ntfy server"
-          type="url"
-          inputMode="url"
-          saved={current.ntfyServer}
-          placeholder={NTFY_DEFAULT}
-          description="Empty uses ntfy.sh."
-          onCommit={commitField("ntfyServer")}
-        />
-        <SaveOnLeaveField
-          label="Public base URL"
-          type="url"
-          inputMode="url"
-          saved={current.publicBaseUrl}
-          description="Leave blank if the phone is on the same network. Set it only if the phone can't reach this computer's local address (Tailscale, another subnet, a reverse proxy)."
-          onCommit={commitField("publicBaseUrl")}
-        />
-      </FieldGroup>
-      <p className="text-xs text-muted-foreground">Each field saves when you leave it.</p>
-    </SectionCard>
+    <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-3">
+      <div className="grid gap-1">
+        <div className="-my-1.5 flex items-center gap-0.5">
+          <SubHeading id={`${id}-heading`}>Set on the server</SubHeading>
+          <SettingHelp help={SETTING_HELP.serverValues} />
+        </div>
+        <p className="text-muted-foreground">Read-only. Whoever installed the app can change these.</p>
+      </div>
+      {error && !values ? (
+        <InlineError>Couldn't read the server's values. {error}</InlineError>
+      ) : !values ? (
+        <Skeleton aria-hidden className="h-24 w-full sm:max-w-md" />
+      ) : (
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 sm:max-w-md">
+          {rows.map(([term, value]) => (
+            <div key={term} className="contents">
+              <dt className="text-muted-foreground">{term}</dt>
+              <dd className="min-w-0 break-words">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
   );
 }

@@ -54,6 +54,7 @@ export type {
 
 import type {
   BaseUrlInfo,
+  ServerValues,
   PreparedBroadcast,
   PrepareInput,
   Preset,
@@ -370,7 +371,8 @@ export const api = {
     save: (s: DefaultSettings) =>
       req<DefaultSettings>("/api/dashboard/settings", { method: "PUT", body: JSON.stringify(s) }),
     /**
-     * Changes only the fields given (`null` clears one) and answers with the full record. Send
+     * Changes only the fields given (`null` clears the category or the stream key; the other three
+     * always hold a value) and answers with the full record. Send
      * just what the operator edited: a field left out keeps its value, so another tab's save is
      * never written over with this tab's stale copy.
      */
@@ -390,7 +392,7 @@ export const api = {
     prepared: () => req<PreparedBroadcast[]>("/api/dashboard/broadcasts/prepared"),
     /** Creates tonight's broadcast and binds it to the existing key — 2 quota units (issue 062, PRD-18). */
     prepare: (input: PrepareInput) =>
-      req<{ prepared: PreparedBroadcast; quotaUnits: number; warning: string | null }>(
+      req<{ prepared: PreparedBroadcast; quotaUnits: number; warning: string | null; notice?: string | null }>(
         "/api/dashboard/broadcasts/prepare",
         { method: "POST", body: JSON.stringify(input) },
       ),
@@ -439,12 +441,18 @@ export const api = {
         /** True when this broadcast was the edit target, and the pin has just been cleared. */
         pinCleared: boolean;
         quotaUnits: number;
+        /**
+         * Present only when YouTube deleted the broadcast but the app's own bookkeeping after it
+         * failed (the record not stamped removed, or a waiting title or Undo not cleared). The
+         * delete itself worked; this says what did not, in the server's words.
+         */
+        warning?: string;
       }>(`/api/dashboard/broadcasts/${encodeURIComponent(id)}`, {
         method: "DELETE",
         body: JSON.stringify({ confirm: true }),
       }),
   },
-  /** What YouTube is seeing on the default ingestion key, read live — 1 quota unit (issue 059). */
+  /** What YouTube is seeing on the signal key (the target broadcast's bound key, else the default), read live — 1 quota unit (issue 059). */
   ingestion: {
     read: () => req<IngestionReport>("/api/dashboard/ingestion"),
   },
@@ -462,6 +470,8 @@ export const api = {
    * links are built from, never `location.origin`: in the desktop window that is localhost.
    */
   baseUrl: () => req<BaseUrlInfo>("/api/dashboard/base-url"),
+  /** The values set on the server's environment, read-only in Settings → Advanced. */
+  serverValues: () => req<ServerValues>("/api/dashboard/server-values"),
   /** The activity ring buffer (newest-first) for the dashboard Activity panel (PRD-06 §3). */
   logs: () => req<LogEntry[]>("/api/dashboard/logs"),
   /**
@@ -580,6 +590,8 @@ export const api = {
       privacyStatus?: PrivacyStatus;
       category?: string | null;
       streamBoundId?: string | null;
+      /** Leave the broadcast on the key it has, instead of binding the default key. */
+      keepStream?: boolean;
       expectTargetId?: string;
     }) =>
       req<{ success: boolean; error?: { message: string } }>("/api/dashboard/action/update", {

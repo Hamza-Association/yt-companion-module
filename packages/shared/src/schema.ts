@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { airSnapshotSchema } from "./air.js";
+import { DEFAULT_SHARED_KEY_POLICY, DEFAULT_TIE_WINDOW_MINUTES, SHARED_KEY_POLICIES, TIE_WINDOW_MINUTES } from "./airOrder.js";
 
 export const privacyStatusSchema = z.enum(["public", "unlisted", "private"]);
 export type PrivacyStatus = z.infer<typeof privacyStatusSchema>;
@@ -27,12 +28,96 @@ export const presetSchema = z.object({
 });
 export type Preset = z.infer<typeof presetSchema>;
 
+/** Prepare-and-go with two or more of this app's broadcasts on one key: use the soonest, or refuse. */
+export const sharedKeyPolicySchema = z.enum(SHARED_KEY_POLICIES);
+
+/**
+ * YouTube's latency modes for a live broadcast (`liveBroadcast.contentDetails.latencyPreference`,
+ * developers.google.com/youtube/v3/live/docs/liveBroadcasts): `normal` (best for highest-quality
+ * playback and higher resolutions), `low` (near real-time, minimal buffering), `ultraLow` (real-time;
+ * no closed captions, no resolutions above 1080p). It "can't be modified once testing or live
+ * starts", so this app only ever sends it when it creates a broadcast.
+ */
+export const LATENCY_PREFERENCES = ["normal", "low", "ultraLow"] as const;
+export const latencyPreferenceSchema = z.enum(LATENCY_PREFERENCES);
+export type LatencyPreference = z.infer<typeof latencyPreferenceSchema>;
+
 /** App-level default settings — the baseline fallback for every update (PRD §3.1). */
 export const defaultSettingsSchema = z.object({
   defaultCategory: z.string().min(1).nullable().default(null),
   defaultStreamBoundId: z.string().min(1).nullable().default(null),
+  /**
+   * The privacy a new broadcast starts on when no preset gives one: the Schedule form's opening
+   * value, and the server's fallback for a prepare or prepare-and-go press that names none. Only
+   * ever a starting value for something new: it never changes an existing broadcast, and public
+   * still asks first (prepare-and-go still refuses a public it was not asked for). Public by
+   * default, which is how the app behaved before the setting (issue 074). Strict here: a saved
+   * value it cannot read is repaired only when the store loads (`repairUnreadableSettings`), to
+   * private, not public, and said so.
+   */
+  defaultPrivacy: privacyStatusSchema.default("public"),
+  /**
+   * The tie window for picking the target, in minutes (airOrder.ts): broadcasts whose start is
+   * this close to the closest one's count as the same slot. Defaulted, so a store from before the
+   * setting loads with it.
+   */
+  tieWindowMinutes: z.literal(TIE_WINDOW_MINUTES).default(DEFAULT_TIE_WINDOW_MINUTES),
+  /**
+   * What prepare-and-go does when two or more broadcasts this app prepared wait on the key with
+   * auto-start on, all near their start (goLive.ts `judgeContest`): `soonest` goes ahead with the
+   * one that starts first and warns about the rest, `refuse` refuses as every build before the
+   * setting did. Under `soonest` the target ranks the broadcasts on one key the same way
+   * (airOrder.ts), so the press and the target name the same one. Defaulted, so a store from
+   * before the setting loads with it.
+   */
+  sharedKeyPolicy: sharedKeyPolicySchema.default(DEFAULT_SHARED_KEY_POLICY),
+  /**
+   * The latency a broadcast this app creates asks YouTube for (prepare and prepare-and-go, at
+   * insert only). Null, the default, sends nothing, so YouTube's own default applies, as it did
+   * before the setting. Never written to a broadcast that already exists: YouTube refuses the
+   * change once a broadcast is testing or live, and an existing one is not this setting's to change.
+   */
+  latencyPreference: latencyPreferenceSchema.nullable().default(null),
 });
 export type DefaultSettings = z.infer<typeof defaultSettingsSchema>;
+
+/**
+ * The fallback for a saved setting the store cannot read, when it loads: never the less safe
+ * value. An unreadable privacy becomes private (a missing one is still public, the owner's
+ * default), an unreadable shared-key policy becomes refuse, an unreadable window the default, and
+ * an unreadable latency none (YouTube's own, as before the setting).
+ */
+const UNREADABLE_FALLBACK = {
+  defaultPrivacy: "private",
+  tieWindowMinutes: DEFAULT_TIE_WINDOW_MINUTES,
+  sharedKeyPolicy: "refuse",
+  latencyPreference: null,
+} as const;
+
+/**
+ * Repairs, in a store just read from disk, each of the newer settings that is present but
+ * unreadable (a hand edit, a backup from a later build), so one bad value does not stop the whole
+ * store loading. Returns the repaired copy and a line per repair, for the caller to log. A field
+ * that is missing is left for the schema's default. Load time only: every write still validates
+ * strictly.
+ */
+export function repairUnreadableSettings(raw: unknown): { value: unknown; repaired: string[] } {
+  if (typeof raw !== "object" || raw === null) return { value: raw, repaired: [] };
+  const defaults = (raw as { defaults?: unknown }).defaults;
+  if (typeof defaults !== "object" || defaults === null) return { value: raw, repaired: [] };
+  const shape = defaultSettingsSchema.shape;
+  const fixed: Record<string, unknown> = { ...(defaults as Record<string, unknown>) };
+  const repaired: string[] = [];
+  for (const field of Object.keys(UNREADABLE_FALLBACK) as (keyof typeof UNREADABLE_FALLBACK)[]) {
+    if (!(field in fixed) || fixed[field] === undefined) continue;
+    if (shape[field].safeParse(fixed[field]).success) continue;
+    repaired.push(
+      `Settings: the saved ${field} (${JSON.stringify(fixed[field])}) could not be read, so it is ${UNREADABLE_FALLBACK[field] ?? "YouTube's own default"} until changed in Settings.`,
+    );
+    fixed[field] = UNREADABLE_FALLBACK[field];
+  }
+  return repaired.length === 0 ? { value: raw, repaired } : { value: { ...raw, defaults: fixed }, repaired };
+}
 
 export const healthStatusSchema = z.enum(["ok", "degraded", "offline", "auth_error"]);
 export type HealthStatus = z.infer<typeof healthStatusSchema>;
@@ -76,6 +161,23 @@ export const undoSnapshotSchema = z.object({
    * activity feed that the category stayed, instead of leaving it standing without a word.
    */
   categoryUnknown: z.boolean().optional(),
+  /**
+   * The preset that was active on that broadcast before the change: what lights its key, so Undo
+   * can light it again. `title` is the text that preset wrote, which the active-preset check
+   * compares with the broadcast's title. Null when no preset was active; absent on a point saved
+   * before this field, which Undo treats the same.
+   */
+  activePreset: z
+    .object({ id: z.string(), title: z.string().nullable() })
+    .nullable()
+    .optional(),
+  /**
+   * Set once an Undo has used this point: Undo is one-shot, so a spent point is "nothing to undo"
+   * everywhere (undoablePoint, undoReadout). It is kept rather than cleared because it still names
+   * the broadcast, and an edit of that broadcast on the Broadcasts page replaces a point that names
+   * it — cleared, the edit after an Undo could not be undone (review of #108).
+   */
+  spent: z.boolean().optional(),
 });
 export type UndoSnapshot = z.infer<typeof undoSnapshotSchema>;
 
@@ -215,7 +317,7 @@ export const cacheSchema = z.object({
   /** Id of the last resolved target, so a change while idle can be spotted as drift. */
   lastTargetId: z.string().nullable().default(null),
   /**
-   * The last ingestion reading for the default ingestion key (issue 059), or null when none has
+   * The last ingestion reading for the signal key (issue 059), or null when none has
    * been taken. Cached rather than read per request so the Companion feedback keeps the zero-quota
    * promise every other feedback makes — the poll loop refreshes it, and only when it can matter.
    */
@@ -226,6 +328,15 @@ export const cacheSchema = z.object({
    * the first one, which is also what a store written before this field loads as.
    */
   air: airSnapshotSchema.nullable().default(null),
+  /**
+   * The upcoming broadcasts YouTube last reported with auto-start off (set aside), by id, from the
+   * last refresh that read the upcoming list. The target ranks those behind the ones with
+   * auto-start on (airOrder.ts); the Prepared readout and the off-air public-press check read the
+   * same facts from here, so the three cannot split on a broadcast the operator unticked. Kept
+   * from YouTube's own list rather than on each ownership record, so an untick made in Studio
+   * counts as much as one made here. Empty in a store from before the field.
+   */
+  autoStartOff: z.array(z.string()).default([]),
 });
 export type CacheState = z.infer<typeof cacheSchema>;
 
@@ -531,6 +642,13 @@ export const preparedBroadcastSchema = z.object({
   retiredAt: z.string().nullable().default(null),
   /** Why it was retired, in the operator's words. Null until it is. */
   retiredReason: z.string().nullable().default(null),
+  /**
+   * The key the press asked for (the form's, else the preset's, else the default stream key), or
+   * null on a record from before it was kept. `streamId` is the key that landed; the two differ
+   * only when the bind went elsewhere, which is the one case the prepared readout calls
+   * "on another key". A broadcast made on purpose for the Vertical key is prepared, not yellow.
+   */
+  intendedStreamId: z.string().nullable().default(null),
 });
 export type PreparedBroadcast = z.infer<typeof preparedBroadcastSchema>;
 
@@ -546,6 +664,10 @@ export const storeSchema = z.object({
   defaults: defaultSettingsSchema.prefault({
     defaultCategory: null,
     defaultStreamBoundId: null,
+    defaultPrivacy: "public",
+    tieWindowMinutes: DEFAULT_TIE_WINDOW_MINUTES,
+    sharedKeyPolicy: "soonest",
+    latencyPreference: null,
   }),
   accounts: z.array(accountSchema).prefault([]),
   sessions: z.array(sessionSchema).prefault([]),

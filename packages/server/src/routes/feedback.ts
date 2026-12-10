@@ -58,6 +58,18 @@ export function feedbackRouter(ctx: AppContext): Router {
     sendPng(res, png);
   });
 
+  // Each preset's label as a base64 PNG, keyed by preset id: its slug, or its title when it has no
+  // slug. The Companion module puts these on the apply keys whose label Companion's fonts would
+  // draw as boxes (Arabic), and reads them once with the preset list, not on every state frame.
+  router.get("/preset-labels", (_req, res) => {
+    const labels: Record<string, string> = {};
+    for (const p of ctx.store.get().presets) {
+      const png = renderTextPng(p.slug.trim() || p.title, "slug");
+      if (png) labels[p.id] = png;
+    }
+    res.json(labels);
+  });
+
   router.get("/title.png", (_req, res) => {
     const { title } = ctx.cache.snapshot().status;
     sendPng(res, title ? renderTextPng(title, "title") : null);

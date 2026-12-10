@@ -79,6 +79,8 @@ async function mount(state: FakeState, over: Partial<AppContext> = {}) {
     cache: { refresh: vi.fn(async () => {}) },
     audit: { record: vi.fn(async () => {}) },
     quota: { snapshot: () => ({ used: 0 }) },
+    // The sweep before a preparation runs in the action queue; a pass-through queue here.
+    runner: { runBroadcastDelete: (task: () => Promise<unknown>) => task(), noteDeleted: () => {} },
     ...over,
   } as unknown as AppContext;
   const app = express();
@@ -104,7 +106,7 @@ beforeEach(async () => {
   await store.init();
   await store.update((s) => {
     s.presets = [preset()];
-    s.defaults = { defaultCategory: null, defaultStreamBoundId: "stream-default" };
+    s.defaults = { ...s.defaults, defaultCategory: null, defaultStreamBoundId: "stream-default" };
   });
 });
 
@@ -158,6 +160,7 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
       id: "new-1",
       title: "Friday night",
       streamId: "stream-9",
+      intendedStreamId: "stream-9",
       presetId: "friday",
       watchUrl: "https://www.youtube.com/watch?v=new-1",
     });
@@ -171,12 +174,13 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     const url = await mount(state);
     await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
     expect(state.binds[0].streamId).toBe("stream-default");
+    expect(store.get().preparedBroadcasts[0].intendedStreamId).toBe("stream-default");
   });
 
   it("refuses when no existing key can be resolved, rather than creating one", async () => {
     await store.update((s) => {
       s.presets = [preset({ streamBoundId: null })];
-      s.defaults = { defaultCategory: null, defaultStreamBoundId: null };
+      s.defaults = { ...s.defaults, defaultCategory: null, defaultStreamBoundId: null };
     });
     const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
     const url = await mount(state);
@@ -202,22 +206,143 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     expect(res.status).toBe(200);
     expect(state.inserts[0].requestBody.snippet.title).toBe("One-off");
     expect(state.binds[0].streamId).toBe("stream-x");
+    // The form's key, kept as the one asked for: a broadcast made for another key on purpose.
+    expect(store.get().preparedBroadcasts[0].intendedStreamId).toBe("stream-x");
     expect(state.inserts[0].requestBody.snippet.categoryId).toBe("24");
     expect(store.get().preparedBroadcasts[0].presetId).toBeNull();
   });
 
-  it("creates a public broadcast when nothing names a privacy (issue 074)", async () => {
-    // The channel exists to broadcast publicly. An unlisted fallback means a show goes out
-    // unlisted every time nobody touched the field, which is the wrong way for this to fail.
-    const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
-    const url = await mount(state);
-    const res = await post(url, {
-      title: "One-off",
-      streamId: "stream-x",
-      scheduledStartTime: "2026-09-04T18:00:00.000Z",
+  // The owner's hard rule: a test stream is never public. Public by default in Settings is a
+  // starting value for the dashboard's Schedule form, which asks first. A press that names no
+  // privacy (a Companion Prepare button left blank, a preset with none) must not make a public
+  // broadcast on the strength of the setting alone (review of #114, mirroring prepare-and-go).
+  describe("public only because of the setting", () => {
+    it("refuses a press that names no privacy while Settings says Public, before any YouTube call", async () => {
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const pushes: any[] = [];
+      const url = await mount(state, { logger: { push: (e: unknown) => pushes.push(e) } } as unknown as Partial<AppContext>);
+      const res = await post(url, { title: "One-off", streamId: "stream-x", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(409);
+      const body = (await res.json()) as any;
+      expect(body.error.code).toBe("INVALID_REQUEST");
+      expect(body.error.message).toMatch(/would create a public broadcast/);
+      expect(body.error.message).toMatch(/Choose a privacy on the button or the preset/);
+      expect(state.inserts).toHaveLength(0);
+      expect(store.get().preparedBroadcasts).toHaveLength(0);
+      // Said on the activity feed too: a Companion press has no other screen.
+      expect(pushes.some((p) => p.level === "warn" && /would create a public broadcast/.test(p.message))).toBe(true);
     });
-    expect(res.status).toBe(200);
-    expect(state.inserts[0].requestBody.status.privacyStatus).toBe("public");
+
+    it("makes it public when the button chose public", async () => {
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      const res = await post(url, { title: "One-off", privacyStatus: "public", streamId: "stream-x", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      expect(state.inserts[0].requestBody.status.privacyStatus).toBe("public");
+    });
+
+    it("makes it public when the preset chose public", async () => {
+      await store.update((s) => {
+        s.presets = [preset({ privacyStatus: "public" })];
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      expect(state.inserts[0].requestBody.status.privacyStatus).toBe("public");
+    });
+
+    it("makes the button's own privacy when it names one, over a public preset", async () => {
+      await store.update((s) => {
+        s.presets = [preset({ privacyStatus: "public" })];
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      const res = await post(url, { presetId: "friday", privacyStatus: "unlisted", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      expect(state.inserts[0].requestBody.status.privacyStatus).toBe("unlisted");
+    });
+  });
+
+  // The default privacy in Settings is the fallback: the request's privacy, then the preset's, win.
+  describe("with the default privacy in Settings set", () => {
+    it.each(["unlisted", "private"] as const)("creates a broadcast with no privacy named as %s", async (privacy) => {
+      await store.update((s) => {
+        s.defaults.defaultPrivacy = privacy;
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      const res = await post(url, { title: "One-off", streamId: "stream-x", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      expect(state.inserts[0].requestBody.status.privacyStatus).toBe(privacy);
+      expect(store.get().preparedBroadcasts[0].privacyStatus).toBe(privacy);
+    });
+
+    it("keeps the privacy the request names, public included", async () => {
+      await store.update((s) => {
+        s.defaults.defaultPrivacy = "private";
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      await post(url, { title: "One-off", privacyStatus: "public", streamId: "stream-x", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(state.inserts[0].requestBody.status.privacyStatus).toBe("public");
+    });
+
+    it("keeps the preset's privacy: a preset is a recorded decision", async () => {
+      await store.update((s) => {
+        s.defaults.defaultPrivacy = "private";
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(state.inserts[0].requestBody.status.privacyStatus).toBe("unlisted");
+    });
+  });
+
+  // Settings → New broadcasts → Latency: sent at insert, and only when one is set.
+  describe("with a latency in Settings", () => {
+    it("sends none while Settings leaves it to YouTube", async () => {
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(state.inserts[0].requestBody.contentDetails).not.toHaveProperty("latencyPreference");
+    });
+
+    it.each(["normal", "low", "ultraLow"] as const)("asks for %s when the broadcast is made", async (latency) => {
+      await store.update((s) => {
+        s.defaults.latencyPreference = latency;
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      expect(state.inserts[0].requestBody.contentDetails.latencyPreference).toBe(latency);
+    });
+
+    it("answers a refused latency as a notice beside a whole preparation, not as a warning", async () => {
+      await store.update((s) => {
+        s.defaults.latencyPreference = "ultraLow";
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const yt = fakeYt(state);
+      const insert = yt.liveBroadcasts.insert.bind(yt.liveBroadcasts);
+      (yt.liveBroadcasts as any).insert = async (params: any) => {
+        if (params.requestBody.contentDetails.latencyPreference) {
+          state.inserts.push(params);
+          throw Object.assign(new Error("Bad request"), {
+            response: { status: 400, data: { error: { errors: [{ reason: "invalidLatencyPreferenceOptions" }] } } },
+          });
+        }
+        return insert(params);
+      };
+      const url = await mount(state, { yt } as Partial<AppContext>);
+      const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { warning: string | null; notice: string | null };
+      expect(body.warning).toBeNull();
+      expect(body.notice).toMatch(/Ultra-low/);
+      expect(state.binds).toHaveLength(1);
+    });
   });
 
   it("resolves the preset's template variables before the insert, never after", async () => {
@@ -248,6 +373,50 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     expect(res.status).toBe(400);
     expect(((await res.json()) as any).error.code).toBe("MISSING_TEMPLATE_VARS");
     expect(state.inserts).toHaveLength(0);
+  });
+
+  it("refuses a title it cannot build in plain words, and says so on the activity feed", async () => {
+    await store.update((s) => {
+      s.presets = [preset({ title: "Lesson {lessonNum}" })];
+    });
+    const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+    const logger = { push: vi.fn() };
+    const url = await mount(state, { logger } as unknown as Partial<AppContext>);
+    const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as any;
+    expect(body.error.code).toBe("MISSING_TEMPLATE_VARS");
+    expect(body.error.message).toMatch(/needs a value for lessonNum and the preset has no fallback title/);
+    expect(body.error.message).toMatch(/nothing changed/i);
+    expect(logger.push).toHaveBeenCalledWith(
+      expect.objectContaining({ level: "warn", code: "MISSING_TEMPLATE_VARS", message: body.error.message }),
+    );
+    expect(state.inserts).toHaveLength(0);
+  });
+
+  it("creates the broadcast with the fallback title and no description when only the description is missing a value", async () => {
+    await store.update((s) => {
+      s.presets = [
+        preset({ title: "Lesson {lessonNum}", titleFallback: "Weekly lesson", description: "Lesson {lessonNum} tonight" }),
+      ];
+    });
+    const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+    const url = await mount(state);
+    const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+    expect(res.status).toBe(200);
+    expect(state.inserts[0].requestBody.snippet.title).toBe("Weekly lesson");
+    expect(state.inserts[0].requestBody.snippet.description).toBe("");
+  });
+
+  it("does not ask for the preset's title values when the request brings its own title", async () => {
+    await store.update((s) => {
+      s.presets = [preset({ title: "Lesson {lessonNum}" })];
+    });
+    const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+    const url = await mount(state);
+    const res = await post(url, { presetId: "friday", title: "Tonight", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+    expect(res.status).toBe(200);
+    expect(state.inserts[0].requestBody.snippet.title).toBe("Tonight");
   });
 
   it("spends nothing while the YouTube API is paused", async () => {
@@ -308,14 +477,15 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     const body = (await res.json()) as { prepared: any; warning: string | null };
     expect(body.prepared.watchUrl).toBe("https://www.youtube.com/watch?v=new-1");
     expect(body.warning).toContain("could not be bound");
-    // The record does not claim a key it never bound.
+    // The record does not claim a key it never bound, but keeps the one it asked for.
     expect(store.get().preparedBroadcasts).toHaveLength(1);
     expect(store.get().preparedBroadcasts[0].streamId).toBeNull();
+    expect(store.get().preparedBroadcasts[0].intendedStreamId).toBe("stream-9");
   });
 
   it("honours an explicit `category: null` instead of falling back to the app default", async () => {
     await store.update((s) => {
-      s.defaults = { defaultCategory: "24", defaultStreamBoundId: "stream-default" };
+      s.defaults = { ...s.defaults, defaultCategory: "24", defaultStreamBoundId: "stream-default" };
     });
     const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
     const url = await mount(state);
@@ -333,7 +503,7 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
 
   it("inherits the app default category when the request says nothing about one, and sets it at insert", async () => {
     await store.update((s) => {
-      s.defaults = { defaultCategory: "24", defaultStreamBoundId: "stream-default" };
+      s.defaults = { ...s.defaults, defaultCategory: "24", defaultStreamBoundId: "stream-default" };
     });
     const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
     const url = await mount(state);
@@ -345,7 +515,7 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
 
   it("reports the video write it fell back to when YouTube's answer did not carry the category", async () => {
     await store.update((s) => {
-      s.defaults = { defaultCategory: "24", defaultStreamBoundId: "stream-default" };
+      s.defaults = { ...s.defaults, defaultCategory: "24", defaultStreamBoundId: "stream-default" };
     });
     const state: FakeState = { inserts: [], binds: [], categoryUpdates: [], bareInsertAnswer: true };
     const url = await mount(state);
@@ -382,6 +552,7 @@ describe("GET /api/dashboard/broadcasts/prepared", () => {
           airedAt: null,
           retiredAt: null,
           retiredReason: null,
+          intendedStreamId: null,
         },
         {
           id: "new",
@@ -395,6 +566,7 @@ describe("GET /api/dashboard/broadcasts/prepared", () => {
           airedAt: null,
           retiredAt: null,
           retiredReason: null,
+          intendedStreamId: null,
         },
       ];
     });

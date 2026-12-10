@@ -43,6 +43,14 @@ single line under the link. Two gaps:
 - [ ] The existing warning path — a partial preparation — still takes precedence over the details
       line rather than sitting beside it.
 
+> **Note (2026-12-10, PR #114):** the second bullet above — "a prepare request that names no
+> privacy and uses no preset creates a public broadcast" — is superseded by the rule that test
+> streams are never public, approved by the owner on 2026-12-10. Such a request now takes the
+> privacy in Settings → New broadcasts, and when that is Public it is refused (409
+> `INVALID_REQUEST`, nothing made) rather than made public by the setting alone. Public has to be
+> chosen in the request or the preset. The form still opens on the Settings default and asks
+> before Public.
+
 ## Blocked by
 
 Nothing.

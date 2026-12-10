@@ -137,10 +137,16 @@
                 <code>source</code> is one of <span class="pill">provided</span>
                 <span class="pill">default</span>
                 <span class="pill">fallback</span>. A variable in a field that
-                fell back reports <code>fallback</code>. If a required variable
-                is unresolved and its field has no fallback, you get
+                fell back reports <code>fallback</code>. Title and description
+                resolve separately. If the title has an unresolved variable and
+                no fallback title, nothing is written and you get
                 <code>success:false</code> with
-                <code>MISSING_TEMPLATE_VARS</code>.
+                <code>MISSING_TEMPLATE_VARS</code> and a message naming the
+                missing values; the refusal is also on the activity feed. If
+                only the description cannot be built, the press still applies
+                the title, privacy and the rest, the broadcast keeps the
+                description it had, and the answer carries a plain-English
+                <code>warning</code> saying so (as does the activity feed).
               </p>
             </div>
           </div>
@@ -154,7 +160,14 @@
               <p>
                 Ad-hoc override, bypassing presets. All fields except
                 <code>title</code> optional; omitted category / stream binding
-                fall back to app defaults.
+                fall back to app defaults. That means an update with no
+                <code>streamBoundId</code> binds the default key from Settings,
+                moving the broadcast off the key it is on. Send
+                <code>"keepStream": true</code> to leave the broadcast on its
+                current key; the default category still applies. Sending
+                <code>keepStream</code> together with a
+                <code>streamBoundId</code> is refused with
+                <code>INVALID_REQUEST</code>.
               </p>
               <pre>{
   <span class="p">"title"</span>: <span class="s">"Custom Input Title"</span>,
@@ -163,6 +176,7 @@
   <span class="p">"category"</span>: <span class="s">"20"</span>,
   <span class="p">"streamBoundId"</span>: <span class="s">"abcd-1234-streamkey"</span>
 }</pre>
+              <pre>{ <span class="p">"title"</span>: <span class="s">"Custom Input Title"</span>, <span class="p">"keepStream"</span>: <span class="k">true</span> }  <span class="c">// keep the key it has</span></pre>
             </div>
           </div>
 
@@ -197,7 +211,11 @@
                 <code>expectTargetId</code> is not the target either, the answer
                 is <code>TARGET_CHANGED</code>. A change YouTube refused changed
                 nothing, so it is not the one Undo reverts: Undo reverts the
-                change before it. Before anything is live, Undo also forgets the
+                change before it. An edit made on the Broadcasts page to that
+                same broadcast counts as the last change, so Undo reverts the
+                edit — except that Undo never makes public again a broadcast the
+                edit hid. Undo also lights the preset that was active before the
+                change it reverts (or none, if none was). Before anything is live, Undo also forgets the
                 change waiting to be re-applied for that broadcast (see
                 <a href="#before-live">Changes made before going live</a>), and
                 adds nothing of its own. Pressed again while an Undo is still
@@ -241,6 +259,18 @@
             one that arrives while the slot is full is rejected with
             <code>BUSY_TRY_AGAIN</code>. This covers the realistic "click, then
             a catch-up click" without a full queue.
+          </p>
+          <p>
+            Edits and deletes from the Broadcasts page
+            (<code>PATCH</code> and confirmed <code>DELETE</code> on
+            <code>/api/dashboard/broadcasts/:id</code>) take their turn in the
+            same queue, so an action never lands between an edit's read and its
+            write, and an edit never lands between an action's. They are never
+            refused for a full queue: they wait, and they do not count toward
+            the one waiting action. Neither does the app re-applying a change
+            when a broadcast goes live, so it never takes the place of the
+            operator's next press. The dashboard shows "Processing" while one
+            runs.
           </p>
 
           <h3 id="before-live">Changes made before going live</h3>
@@ -609,7 +639,8 @@
                   <td><code>/api/dashboard/settings</code></td>
                   <td>
                     Read / write app-level defaults. PUT replaces the whole record; prefer PATCH,
-                    which changes only the fields sent.
+                    which changes only the fields sent. Any session reads them; only an admin
+                    writes them (a user or a device token gets 403 <code>FORBIDDEN</code>).
                   </td>
                 </tr>
                 <tr>
@@ -620,8 +651,10 @@
                   </td>
                   <td><code>/api/dashboard/notify</code></td>
                   <td>
-                    Read / write the phone push (ntfy) config. PUT replaces the whole record;
-                    prefer PATCH, which changes only the fields sent.
+                    Read / write the phone push (ntfy) config and the Public base URL. PUT
+                    replaces the whole record; prefer PATCH, which changes only the fields sent.
+                    Any session reads it; only an admin writes it. Anyone but an admin reads the
+                    topic masked (<code>ma•••</code>).
                   </td>
                 </tr>
                 <tr>
@@ -630,7 +663,8 @@
                   <td>
                     Full current state snapshot. <code>status.broadcastId</code> is the
                     value for <code>expectTargetId</code>; <code>undo.capturedAt</code> is
-                    the value for <code>expectUndoAt</code>.
+                    the value for <code>expectUndoAt</code>. <code>presetsVersion</code>
+                    changes whenever a preset is added, edited or removed.
                   </td>
                 </tr>
                 <tr>
@@ -675,7 +709,10 @@
                     <span class="m put">PUT</span>
                   </td>
                   <td><code>/api/dashboard/webhook</code></td>
-                  <td>Read / set the change webhook URL.</td>
+                  <td>
+                    Read / set the change webhook URL. Any session reads it; only an admin sets
+                    it. Anyone but an admin reads only its origin (<code>https://host/•••</code>).
+                  </td>
                 </tr>
                 <tr>
                   <td>
@@ -840,7 +877,8 @@
                   <td>
                     The press would make a broadcast public, nothing is on air,
                     and the target is only the app's guess (not pinned, not the
-                    one prepared here). Nothing was written. Pin the broadcast on
+                    one prepared here, or prepared here but 5 minutes or more past
+                    its start). Nothing was written. Pin the broadcast on
                     Broadcasts, or go live first.
                   </td>
                 </tr>

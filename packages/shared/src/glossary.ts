@@ -465,14 +465,14 @@ export function canCreateBroadcasts(eligibility: LiveEligibility): boolean {
  * The prepared-broadcast slice of the glossary: is tonight's broadcast made, and will the encoder
  * actually reach it? (PRD-16 §2, issue 063.)
  *
- * Three states, because two would hide the one that matters. "Prepared" and "nothing prepared" are
+ * Four states, because fewer would hide the ones that matter. "Prepared" and "nothing prepared" are
  * the obvious pair; the third — prepared but not bound — is the half-finished preparation issue
  * 062 deliberately leaves on the channel when the bind fails after the insert. That broadcast has
  * a public link the audience may already hold, and nothing the encoder pushes will ever arrive on
  * it. Folding it into "prepared" would light a green key over exactly the fault the operator has
  * until the show starts to fix.
  */
-export type PreparedState = "prepared" | "unbound" | "none";
+export type PreparedState = "prepared" | "otherKey" | "unbound" | "none";
 
 export interface PreparedTerm {
   /** Display name for the state ("Prepared and bound"). */
@@ -488,9 +488,17 @@ export interface PreparedTerm {
 export const PREPARED_GLOSSARY: Record<PreparedState, PreparedTerm> = {
   prepared: {
     label: "Prepared and bound",
-    meaning: "Tonight's broadcast is ready, with its title and link, on the key the encoder uses.",
+    meaning: "The next broadcast this app prepared is ready, with its title and link, bound to the stream key it was prepared for.",
     keyColor: "Green",
     remedy: "Nothing to do. Start the encoder when it is time.",
+  },
+  // Bound, but not to the key the press asked for. Compared with the key it was prepared for, not
+  // the default stream key: a broadcast made on purpose for the Vertical key is prepared.
+  otherKey: {
+    label: "Prepared, on another key",
+    meaning: "The next broadcast this app prepared has its title and link, but it is bound to a different stream key from the one it was prepared for, so the encoder meant for it may not reach it.",
+    keyColor: "Yellow",
+    remedy: "Check its key with Edit on the Broadcasts page and set the one the encoder uses.",
   },
   unbound: {
     label: "Prepared, not bound",

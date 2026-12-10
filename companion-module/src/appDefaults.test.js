@@ -23,7 +23,9 @@ describe('the Companion module never writes the app defaults (issue 051)', () =>
   });
 
   it('still offers the per-action binding, which is not the app default', () => {
-    expect(main).toMatch(/body\.streamBoundId = a\.options\.streamBoundId/);
+    // The key choice becomes `streamBoundId` (or `keepStream`) through updateStreamFields, tested
+    // in transform.test.js and actions.test.js.
+    expect(main).toMatch(/Object\.assign\(body, updateStreamFields\(a\.options\.streamBoundId\)\)/);
     expect(main).toMatch(/'\/api\/action\/update'/);
   });
 });

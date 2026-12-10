@@ -25,8 +25,9 @@ import {
   newerReading,
   quietDays,
   requireKeyConsequence,
+  SETTING_HELP,
 } from "../../lib/settings.js";
-import { ConfirmDialog, CopyValue, InlineError, SectionCard, SubHeading } from "./parts.js";
+import { ConfirmDialog, CopyValue, InlineError, SettingBlock, SubHeading } from "./parts.js";
 
 /**
  * Machines and the key requirement (spec 4.16.3). Companion signs in with a key; this card hands
@@ -35,14 +36,15 @@ import { ConfirmDialog, CopyValue, InlineError, SectionCard, SubHeading } from "
  */
 export function MachinesCard() {
   return (
-    <SectionCard
+    <SettingBlock
       id="machines"
+      help={SETTING_HELP.machines}
       description="Companion signs in with a key, not a password. A key can run the show, but can't manage people or the YouTube connection."
     >
       <KeyRequirement />
       <Separator />
       <Keys />
-    </SectionCard>
+    </SettingBlock>
   );
 }
 
@@ -105,7 +107,7 @@ function KeyRequirement() {
   return (
     <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-4">
       <div className="grid gap-1">
-        <SubHeading id={`${id}-heading`}>Key requirement</SubHeading>
+        <SubHeading level={4} id={`${id}-heading`}>Key requirement</SubHeading>
         <p className="font-medium">{graceLead(g)}</p>
       </div>
 
@@ -244,7 +246,7 @@ function Keys() {
 
   return (
     <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-4">
-      <SubHeading id={`${id}-heading`}>Keys</SubHeading>
+      <SubHeading level={4} id={`${id}-heading`}>Keys</SubHeading>
       <form
         className="flex flex-col gap-2"
         onSubmit={(e) => {

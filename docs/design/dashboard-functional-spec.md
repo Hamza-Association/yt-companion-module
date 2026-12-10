@@ -165,7 +165,8 @@ never see admin controls, not even for an instant while the dashboard is still a
 |---|---|---|---|
 | Sign in | not asked | yes | yes |
 | Run the show: presets, on-air actions, target, prepare, edit, delete broadcasts, signal check, audience view | yes | yes | yes |
-| App defaults, state webhook, phone push | yes | yes | yes |
+| See app defaults, state webhook, phone push | yes | yes | yes |
+| Change app defaults, state webhook, phone push (the Public base URL included) | yes | yes | no. Sees the values read-only with "Only an admin can change this." The server refuses the save (403 `FORBIDDEN`), and refuses a device key too. |
 | See connection status | yes | yes | yes |
 | Connect, reconnect, disconnect YouTube, paste credentials | yes | yes | no. Told "Only an admin can change the YouTube connection." |
 | First-time setup | yes | yes | no. Sees "setup pending" instead. |
@@ -434,7 +435,8 @@ This is available on every dashboard page. It holds:
   - Re-reads the title, status and privacy from YouTube (`POST /api/dashboard/action/refresh`) and
     applies the returned state.
   - While running: "Refreshing…", and the action is locked against a second press.
-  - Unavailable while paused, with the reason "Enable the YouTube API to refresh". Otherwise its
+  - Unavailable while paused, with the reason "Turn the YouTube API on to refresh"; the server
+    refuses it then too (`SERVICE_DISABLED`), since a refresh is YouTube reads. Otherwise its
     hint is "Re-fetch the current title, status and privacy live from YouTube".
   - Message: "Session refreshed from YouTube".
   - Distinct from "Refresh list" (4.2). The two refreshes must never be merged or share a name
@@ -764,12 +766,19 @@ It is the afternoon's job, done once, at a keyboard (issue 062).
   - The inputs reset when the preset changes.
 - **Starts.** The date-and-time input (4.22). Required.
 - **Privacy.** Public, unlisted or private.
-  - Defaults to public.
-  - Follows the chosen preset's privacy.
-  - Goes back to public when the preset is cleared.
+  - Defaults to **Privacy for new broadcasts** in Settings (4.16.6), which is public unless the
+    owner changed it; public until Settings are read. An untouched privacy with no preset follows
+    the setting when it is read or changes.
+  - Follows the chosen preset's privacy, and goes back to the Settings default when the preset is
+    cleared, only while the operator has not chosen a privacy here. A privacy they chose stays.
+  - Hint: "From the preset." while it is the untouched preset value, "{Public|Unlisted|Private} by
+    default (Settings)." while it is the untouched Settings default, "Chosen for this broadcast."
+    once chosen here.
+  - Public, wherever it came from, asks before creating.
 - **Category.** A blank choice "— the preset's, then the app default —".
 - **Ingestion key.** The same blank choice, with the hint "The key OBS already holds. Preparing
-  never makes a new one."
+  never makes a new one." "The key OBS uses." only when the key is the app default; a key chosen
+  here that is not says "Chosen for this broadcast."
 
 **Before the press.**
 - Terms **(exact)**: "It starts when OBS starts, and ends when OBS stops. Nothing else has to be
@@ -829,8 +838,9 @@ The server:
 **Refusals (exact, from the server).**
 - `“{x}” is not a date and time YouTube can schedule against.`
 - "A broadcast needs a title before it is created."
-- "No ingestion key to bind — set one on the preset or as the app default. Preparing never creates
-  a key, because OBS already holds one."
+- "No stream key to use. Set one on the preset or in Settings." (`routes/broadcasts.ts`; the code
+  is the truth here, QA 2026-12-10 SCH-03. Preparing never creates a key, because OBS already
+  holds one.)
 - "Unresolved template variables: …"
 - An unknown preset.
 - YouTube refused creation for eligibility: the app records riding mode (5.5).
@@ -876,6 +886,102 @@ starts" and the made-here record show, and its answers appear in Activity.
        the press did not ask for public: **refused** **(exact)**: `Not going live: “{title}” is
        public on YouTube, but it was prepared as {privacy} and this press did not ask for public.
        Change it back on the Broadcasts page, or choose public on the button, then press again.`
+     - **Two or more of ours** on the key with auto-start on, after the far-off ones are set aside:
+       the setting **Two or more prepared broadcasts on one key** (4.16.6, `sharedKeyPolicy`,
+       `judgeContest`) decides.
+       - *Use the soonest* (default): reuse the one with the earliest scheduled start, and add
+         **(exact)**: ` It is the soonest of {n} broadcasts this app prepared on this key
+         ({start}). “{title}” ({start}) also waits on this key and will start on its own when OBS
+         starts after this one ends.` (for three or more: ` Also waiting on this key, in order:
+         “{title}” ({start}), …. Each will start on its own at a later OBS start, after the one
+         before it ends.`). The answer is logged to Activity as a warning. Only while every one of
+         them is within 3 hours of its start; otherwise it refuses as under *Refuse*.
+       - Under *Use the soonest* it still **refuses**, naming them, when going ahead could air the
+         wrong broadcast or a public one nobody asked for:
+         (a) the first by start is more than 90 minutes past it and never aired (a 7:00 left on the
+         key beside the 10:00 prayer): it may still be what YouTube airs **(exact)**: `Not going
+         live: “{title}” (starts {start}) is more than 90 minutes past its start and never went
+         live, but it is still attached to the same key and starts on its own when OBS does. It
+         starts sooner than the rest, so starting OBS could air it instead. On the Broadcasts page,
+         delete it, or edit it and untick Start when the encoder starts. Then press again.` (plural
+         wording for two or more);
+         (b) **any** of them is public and the press did not ask for public, the soonest or not
+         **(exact start)**: `Not going live: {n} broadcasts this app prepared are attached to the
+         same key, and each starts on its own when OBS does: …. “{title}” (starts {start}) is
+         public, and this press did not ask for public, so starting OBS could put it on air
+         publicly.`;
+         (c) the press names another of them, by its start (to the minute) or else its preset
+         **(exact start)**: `Not going live: this press is for “{title}” (starts {start}), but
+         “{soonest}” (starts {start}) is attached to the same key, starts on its own when OBS does,
+         and starts sooner, so starting OBS would air it instead.` The owner's observation, not
+         documented YouTube behaviour: Studio flags every broadcast sharing the key except the one
+         that goes live next, the next in time.
+       - *Refuse*: refused, naming each with its start, as before the setting.
+       - The public refusals above and the set-aside of far-off ones apply under both.
+       - The target agrees: under *Use the soonest* the target's ranking (`orderForAir`, the same-slot window of 4.16.6) puts
+         the broadcasts on one key in start order too, leaving out one more than 90 minutes
+         overdue. So the broadcast the press goes ahead with is the target, the Prepared readout's
+         and the one a Companion edit lands on (a lecture 20 minutes late beside a prayer due in
+         10: the lecture, everywhere), and where the target is a broadcast after a stale one the
+         press refuses (a). Under *Refuse* the target keeps plain closeness and the press never
+         goes ahead.
+       - Under either policy a broadcast set aside (auto-start off) ranks behind its key's
+         broadcasts with auto-start on, whatever its start, in the target, the Prepared readout
+         and the off-air public-press check alike: the readout and the check read the auto-start
+         facts of the last upcoming list (the cache's `autoStartOff`; a press reads its own fresh
+         list). So once the operator unticks the one a refusal named, all of them move to the
+         broadcast the press goes ahead with.
+     - **A broadcast this app did not make starts first on the key** (*Use the soonest* only): one
+       with auto-start on, bound to the key, starting before the broadcast the press would reuse,
+       wake or make (now, or the press's start), and not more than 90 minutes past its start. The
+       target ranks it first, so the press **refuses** rather than air it under our press
+       **(exact)**: `Not going live: “{title}” (starts {start}), not made by this app, starts first
+       on this key and would air when OBS starts. Delete it on the Broadcasts page, or edit it
+       there and untick Start when the encoder starts, then press again.` (riding mode: in YouTube
+       Studio). Under *Refuse* such a broadcast is named in the ready answer, as before.
+     - **What a press names** (resolved once, for the contest, the reuse, a fresh record and the
+       wake): the one of ours on the key with the press's start, to the minute, among those with
+       auto-start on, those set aside (auto-start off) and fresh records; else, with a preset, one
+       made from it among those within 3 hours of their start, either way: auto-start on first,
+       then set aside in the target's order, then fresh records. A far-off one is never named by
+       its preset (next week's, made early from the same weekly preset, or last week's never
+       aired). A start that matches none names nothing, and the preset decides.
+     - **The press names another of ours** (either policy, riding mode too, on reuse or a fresh
+       record): the named one is set aside, or a fresh record the list does not show yet, and one
+       or more others of ours on the key have auto-start on. Going ahead would air one of those,
+       so it is **refused** (`named-set-aside`). First come the refusals the named one itself would
+       meet once woken (public, not made here first), so the advice holds on the next press.
+       **(exact, one other, outside riding mode)**: `Not going live: this press is for “{named}”
+       (starts {start}), which is set aside on this key with its auto-start off (or: which this
+       app made moments ago and YouTube's list does not show yet), but “{other}” (starts {start})
+       is attached to the same key with its auto-start on, so starting OBS would (fresh: could)
+       air it instead. If this press is for “{named}” (starts {start}): on the Broadcasts page,
+       edit “{other}” (starts {start}) and untick Start when the encoder starts (its link stays
+       the same, and a press within 3 hours of its start turns it back on), then press again. If
+       “{other}” (starts {start}) is what should air, press for it instead: its start time or its
+       preset.` With two or more others: `… “{a}” (starts …) and “{b}” (starts …) are attached to
+       the same key with their auto-start on, so starting OBS would air one of them instead. …
+       edit each of …`, and the one to press for is the soonest. Riding mode: `in YouTube Studio
+       under Content (Live tab), untick auto-start on “{other}” (starts {start}), then press
+       again`. Following the advice, the next press wakes (or, fresh, uses) the named one. A press
+       that names nothing, or names the one it would go ahead on, goes ahead as before.
+     - **Wake.** One of ours on the key with auto-start off is woken (auto-start turned back on)
+       when nothing of ours there has auto-start on: the one the press names, and no other (named
+       by its start, to the minute, whatever its distance, as one with auto-start on named by its
+       start is never set aside); for a press that names none, nothing if it has a preset, else
+       the target's pick among those within 3 hours of their start.
+     - **A public broadcast this press did not ask for** (either policy), on reuse, a fresh record
+       or a wake:
+       - the press sent a Privacy of its own that is not public, whatever its preset: **refused**
+         **(exact start)**: `Not going live: “{title}” is public and starts on its own when OBS
+         starts on this key, but this press asked for {privacy}.` (on a wake: `… is public and set
+         aside on this key, and this press would turn its auto-start back on, but the press asked
+         for {privacy}.`);
+       - the press names a preset other than the one it was prepared from and did not ask for
+         public: **refused** **(exact start)**: `Not going live: “{title}” is public and is the
+         broadcast on this key, but it was prepared from the preset “{preset}” (or: without a
+         preset), and this press is for the preset “{preset}”, which did not ask for public.` A
+         press that names no preset, or names the one it was prepared from, reuses it as before.
   4. **A recent unbound one** (made in the last 10 minutes, key not attached): **refused** rather
      than making a second link **(exact)**: `Not going live: “{title}”, made a few minutes ago, is
      not attached to the key. Pressing again would make a second one. Delete it on the Broadcasts
@@ -885,7 +991,8 @@ starts" and the made-here record show, and its answers appear in Activity.
      - Before inserting, a press that would create a **public** broadcast nobody asked for is
        **refused** **(exact)**: "Not going live: this press would create a public broadcast, and
        neither the button nor its preset chose public. Choose a privacy on the button, then press
-       again." The app-wide public default (issue 074) does not count as asking.
+       again." A privacy left blank takes the preset's, else **Privacy for new broadcasts** in
+       Settings (4.16.6); a public that comes only from that setting does not count as asking.
      - Created and bound: `Prepared “{title}” and attached it to the key. Starting OBS airs it.`,
        plus any smaller warning such as a category that did not land.
      - Created but not bound: **failed**, `Not going live: {reason}`.
@@ -910,7 +1017,8 @@ starts" and the made-here record show, and its answers appear in Activity.
 - **Starting OBS** is Companion's next step. The documented recipe (owner's choice (a), issue 083)
   is a sequential Action Group:
   1. *Prepare and go*;
-  2. **Logic: If** `$(ytmeta:go_state)` = `ready`;
+  2. **Logic: If**, condition the internal *Variable: Check value* `$(ytmeta:go_state)` = `ready`
+     (not the module's feedback, which the module cannot confirm has reached Companion);
   3. **OBS: Start Streaming**.
 
   No OBS credentials are held by this app.
@@ -944,8 +1052,9 @@ ownership record, not a YouTube read. Newest first.
 different question from health (can the app reach YouTube) and from the audience view (what viewers
 see).
 
-**Source.** Pushed `ingestion`. The server re-reads it once a minute while a broadcast is live, or
-while a title is waiting to land. When idle it spends nothing.
+**Source.** Pushed `ingestion`. The server re-reads it with each refresh, about once a minute, while
+a broadcast is live, and while a title is waiting to land for at most the first 30 minutes (the fast
+window, `isFastWindow`). Otherwise it spends nothing.
 - "Check now" (`GET /api/dashboard/ingestion`) has the hint "Asks YouTube what it is seeing on the
   default ingestion key — 1 quota unit."
 - When a pushed reading and an on-demand reading disagree, the newer one wins.
@@ -976,8 +1085,9 @@ while a title is waiting to land. When idle it spends nothing.
   | "Not known" | "YouTube has not said what it is seeing on this key — nothing has been read yet, or it answered with something this app does not recognise." | "Re-check, and if it persists open YouTube Studio for the authoritative answer." |
 
   The first three must be told apart at a glance, not only by reading the sentence.
-- Always stated: "Checking costs 1 quota unit. While a broadcast is live or a title is waiting to
-  land, the app re-reads this once a minute on its own; idle, it spends nothing."
+- Always stated: "Checking costs 1 quota unit. The app re-reads this on its own about once a minute
+  while a broadcast is live, and for the first 30 minutes while a title is waiting to land;
+  otherwise it spends nothing."
 
 ### 4.9 Audience view
 
@@ -1078,7 +1188,8 @@ Logic in `lib/watch.ts` (`describeWatch`).
   required".
 - **Description**, with the same live variable list.
 - **Description fallback.**
-- **Privacy status**: public, unlisted or private. Default public.
+- **Privacy status**: public, unlisted or private. Default private: the operator starts a stream
+  private or unlisted and presses the public key once live.
 - **Category.** A blank choice "— inherit default: {label | none} —".
 - **Stream binding.** The same inherit choice. A key id that no live stream on the channel carries
   is warned about, but not blocked: "No live stream on this channel has that ID — the binding will
@@ -1142,16 +1253,22 @@ outside cancels.
 
 **Purpose.** A one-off metadata write without a preset.
 
-- **Where it lands**, stated first **(exact, `describeTarget`)**:
-  - "Will update the broadcast on air"; or
-  - "Will update the next upcoming broadcast"; or, with no target, the meaning: "This channel has
-    nothing on air and nothing scheduled, so there is nothing to edit — create a broadcast or go
-    live on YouTube first." It never promises a write it cannot make.
+- **Where it lands**, stated first, by title and by how the target was chosen (`state.target`):
+  - "Will update “{title}” (the broadcast on air)"; or
+  - "Will update “{title}” (pinned)"; or
+  - "Will update “{title}” (the app's best guess: pin it on Broadcasts to be sure)"; or, with no
+    target, the meaning: "This channel has nothing on air and nothing scheduled, so there is
+    nothing to edit — create a broadcast or go live on YouTube first." It never promises a write it
+    cannot make.
 - **Inputs:**
   - Title: required, has focus, direction from content;
   - Description;
-  - Privacy: default public;
-  - Category and Stream binding: inherit the default; a stale key id is warned about.
+  - Privacy: default "Keep as it is ({current})", which sends no privacy; "({current})" is left
+    out while the connection is not live, as the cached value may be stale;
+  - Category: inherits the default (a default category from Settings applies even when privacy
+    and key are kept: the server has no "keep the category");
+  - Stream key: default "Keep current key" (`keepStream: true`); the default key or a key chosen
+    here can still be picked; a stale default key id is warned about.
 - **Push.** "Push update" ("Pushing…") calls `POST /api/dashboard/action/update`.
   - Success: message "Ad-hoc update pushed", and the form closes.
   - Failure: the error message.
@@ -1169,7 +1286,10 @@ These are on Live.
   - Unavailable while busy, while paused, or with nothing to undo.
   - Its explanation: "Revert the last change (was “{label}”)" or "Nothing to undo yet".
   - Message: "Reverted to previous state".
-  - Server: "No previous state to undo — no change has been made yet".
+  - Server: "Nothing to undo" (neutral: the same words on a fresh install and after an Undo has been used).
+  - Undo is one-shot: a landed Undo spends its point, so a second press answers NO_UNDO_AVAILABLE
+    and `undo_state` reads `nothing`. It never puts back the change it took back (QA 2026-12-10,
+    LIV-03). An Undo that only partly landed keeps its point, so pressing again retries the restore.
   - Today Undo restores title, description, privacy and key binding, but not the category.
     `actionRunner.ts` documents this as deliberate, because the category lived on the video.
   - **[REDESIGN]** (owner's decision, being built on `feat/undo-category-and-fill-redirect`) Undo
@@ -1212,7 +1332,23 @@ fresh when the server restarts. It is separate from the audit log (4.16.5).
 
 ### 4.16 Settings (`/settings`)
 
-Heading: "Connection & defaults". Sections in this order. Each section notes who sees it.
+Heading: "Connection & defaults". Each part below notes who sees it.
+
+**Layout (settings proposal, built in the Settings page PR).** The parts below are grouped into ten
+sections, in this order, each with its anchor: YouTube (`#youtube-connection`, 4.16.1); Stream key
+(`#stream-key`, the default stream key from 4.16.6); New broadcasts (`#new-broadcasts`: privacy and
+category from 4.16.6, and Latency under "More YouTube options"); Targeting (`#targeting`: the
+same-slot window); Going live (`#going-live`: two or more prepared broadcasts on one key); Companion
+& phones (`#companion`: this app's address, the Public base URL from 4.16.8, the Companion address
+4.16.9, the device token note, fill URLs); Notifications (`#notifications`: phone push 4.16.8, and
+"Fill pop-ups on this device", kept in the browser only); People & access (`#access`: 4.16.2–4.16.4);
+Records (`#records`: the audit log 4.16.5); Advanced (`#advanced`: the state webhook 4.16.7, and the
+server's environment values read-only from `GET /api/dashboard/server-values`). The old anchors
+still land: `#people`, `#machines`, `#cross-site`, `#audit-log`, `#phone-push`, `#state-webhook` and
+`#companion-address` on their part, `#app-defaults` on New broadcasts and `#companion-setup` on
+Companion & phones. The save rule is said once, under the jump list: "Changes save when you leave a
+field. The stream key asks first." Each setting has an (i) button beside its label (a popover, so a
+tap opens it) with what it does and its default; a safety fact stays visible under the field too.
 
 #### 4.16.1 YouTube connection (everyone sees the status; changes are admin only)
 
@@ -1374,9 +1510,16 @@ Shown only when the server answers the readout, so an older server shows nothing
 - Empty: "No account or role changes recorded yet." or "Nothing recorded yet."
 - Read-only. There is no way to clear it.
 
-#### 4.16.6 App defaults (everyone)
+#### 4.16.6 App defaults (everyone sees; admin, or anyone on an install without accounts, changes)
 
-- Intro: "Baseline used whenever a preset or ad-hoc update leaves category or stream binding blank."
+Owner's decision, 2026-12-10. A user sees every value with the fields disabled, no stream-key
+picker and no save note, and the line "Only an admin can change this." The stream key's hint reads
+"Ask an admin to set this to the key OBS uses." The server refuses a user's
+or a device key's `PUT`/`PATCH /api/dashboard/settings` with 403 `FORBIDDEN` ("Only an admin can
+change the app's settings."); `GET` stays open to any session and to device keys.
+
+- Intro: "Used when a preset, an ad-hoc update or a new broadcast leaves these blank, and to pick
+  the broadcast a press lands on."
 - **Default category.** A blank choice "— none (leave untouched) —". Saved as soon as it changes
   (`PUT /api/dashboard/settings`). Message: "Defaults saved".
 - **Default stream binding** (`StreamBindingField`). A key id, typed or chosen from the channel's keys.
@@ -1397,10 +1540,47 @@ Shown only when the server answers the readout, so an older server shows nothing
     rely on the default binding will fail."
   - If the save fails, the saved value shows again.
   - If the saved value changes elsewhere (another tab, another operator), the input follows it.
-- Note: "The category saves when you leave the field; the stream binding asks first."
+- **Privacy for new broadcasts.** Public (default), Unlisted, Private. Saves when the field is left
+  (`PATCH`, `defaultPrivacy`). The privacy a new broadcast starts on when no preset gives one: the
+  Schedule form's starting value (4.6), and the server's fallback for Prepare and Prepare and go
+  (Companion's, with Privacy left blank). It never changes an existing broadcast and never skips
+  the public question; Prepare and Prepare and go both refuse a public that neither the button
+  nor its preset chose (review of #114). Described as: "Where the Schedule form starts, and it asks
+  before Public. A Companion button whose own privacy and preset's are blank uses it too, but is
+  refused rather than made public by this setting alone. It never changes a broadcast that already
+  exists."
+- **Same-slot window.** 15, 30 (default), 45 or 60 minutes. Before the setting the window was a
+  fixed 15 minutes; the default widens it to 30. Saves when left (`tieWindowMinutes`).
+  The tie window of the target's ranking (`orderForAir`): broadcasts whose start is this much
+  further from now than the closest one's count as the same slot, and among them bound beats
+  unbound, then the default key, then the closer. Under *Use the soonest* (below), the broadcasts
+  on one key then go in start order, leaving out one more than 90 minutes overdue. The target, the
+  Prepared readout, the off-air public-press check and the prepare-and-go press and wake all read
+  the window and the policy. A wider window also widens which prepared broadcast counts as the
+  one named for an off-air public press: at 60 minutes, a test prepared on the default key an hour
+  out can be the readout's broadcast ahead of a show running late on another key. Described as: "Broadcasts this close
+  together count as the same slot. The one attached to a stream key wins, then the one on the
+  default key. Pinning a broadcast on the Broadcasts page overrides all of this."
+- **Two or more prepared broadcasts on one key.** "Use the soonest (default)" or "Refuse". Saves
+  when left (`sharedKeyPolicy`). What Prepare and go does then (4.6.1). Described as: "What
+  Companion's Prepare and go does when two or more broadcasts this app prepared wait on the key OBS
+  uses. Use the soonest: go live on the one that starts first, and name the others in its answer;
+  the target is that one too. Refuse: stop and ask you to choose. Anything public nobody chose is
+  still refused." Under Use the soonest the target ranks the broadcasts on one key by start as well
+  (4.6.1).
+- A store saved before these three loads with Public, 30 minutes and Use the soonest. A saved value
+  the store cannot read (a hand edit, a later build's backup) is repaired when it loads, to the
+  safer value, with a warning on the console: privacy Private, window 30 minutes, policy Refuse.
+  Every save is still validated strictly.
+- Note: "The category and the three choices above save when you leave them. The stream key asks
+  first."
 - **[PR #70]** If defaults cannot be read at load, they read as "none" rather than failing.
 
-#### 4.16.7 State webhook (everyone)
+#### 4.16.7 State webhook (everyone sees; admin, or anyone on an install without accounts, changes)
+
+A user sees it read-only, as 4.16.6. `PUT /api/dashboard/webhook` is admin only; `GET` stays open,
+but answers anyone other than an admin with the origin only (`https://host/•••`), since a webhook's
+path often carries its token. The field then says "Only an admin sees the full address."
 
 - Intro: "Optional. When set, every meaningful state change (live/idle, privacy, health, busy) is
   POSTed here as { "event": "state", "state": {…} } — so Companion reacts instantly instead of
@@ -1411,7 +1591,12 @@ Shown only when the server answers the readout, so an older server shows nothing
 - Messages: "Webhook saved" / "Webhook cleared".
 - Note: "Saves when you leave the field. Clear it to disable."
 
-#### 4.16.8 Phone push (ntfy) (everyone)
+#### 4.16.8 Phone push (ntfy) (everyone sees; admin, or anyone on an install without accounts, changes)
+
+A user sees it read-only, as 4.16.6. `PUT`/`PATCH /api/dashboard/notify`, which also carries the
+Public base URL, is admin only; `GET` stays open, but answers anyone other than an admin with the
+topic masked to its first two characters (`ma•••`), since anyone with the topic receives every fill
+link. The Topic field then says "Hidden. Only an admin sees the topic."
 
 - Intro: "Optional. A Companion “Request fill” key pops the fill dialog in any open dashboard. With
   a topic set here it also sends an ntfy notification — tap it on your phone to open the fill page,
@@ -1662,6 +1847,17 @@ The server detected that where a press would land is ambiguous or has moved.
   | Code | Title | Remedy (in the glossary) |
   |---|---|---|
   | SHARED_STREAM_KEY | "Two broadcasts share your stream key" | "Delete the one you are not starting, then refresh." |
+
+  Under *Use the soonest* the SHARED_STREAM_KEY message names the one that airs first, the
+  earliest with auto-start on not more than 90 minutes past its start, and where edits go
+  **(exact)**: `{n} upcoming broadcasts share one stream key. “{title}” ({hh:mm} UTC, {m} min past
+  its start) airs first when OBS starts; edits go to it. Delete it or untick its auto-start if it
+  is not tonight's.` (not yet started: `… ({hh:mm} UTC) airs first when OBS starts; edits go to it.
+  The others start on their own at later OBS starts: delete any you will not use.`). One more than
+  90 minutes past its start that still has auto-start on stays named after the target moves past
+  it: `“{title}” ({hh:mm} UTC, {m} min past its start) never aired and still starts on its own on
+  this key, so OBS may still air it before “{next}”. Delete it or untick its auto-start.
+  “{next}” (…) is next after it; edits go to it.` Under *Refuse* the plain words stay.
   | MULTIPLE_UPCOMING | "More than one broadcast is waiting" | "Delete the strays in YouTube Studio, then refresh." |
   | TARGET_DRIFT | "The broadcast being edited changed on its own" | "Close Studio's stream page so it stops creating broadcasts, then refresh." |
   | PINNED_TARGET_GONE | "The broadcast you pinned no longer exists" | "Pick the broadcast to edit again, or clear the pin to go back to automatic." |
@@ -1756,8 +1952,8 @@ list is read. No notice escalates.
   - It cannot be dismissed while both hold, because a dismissed warning is how the show starts
     into nothing.
 - **Support needed.**
-  - Trigger 1 uses pushed `ingestion`. The server refreshes it once a minute only while live or
-    armed. Otherwise it is fresh only after "Check now". The urgent warning must use the reading
+  - Trigger 1 uses pushed `ingestion`. The server refreshes it about once a minute only while live
+    or in the first 30 minutes of an armed latch. Otherwise it is fresh only after "Check now". The urgent warning must use the reading
     only when it is recent (under 2 minutes old).
   - Trigger 2 uses `prepared.scheduledStartTime`, which is pushed.
   - Trigger 3 needs a server change: the armed latch is not in pushed state today. Add it (for
@@ -1875,7 +2071,14 @@ from a person. Companion cannot show a prompt (issues 002, 003).
    - If a phone push topic is set, the server also sends an ntfy notification:
      - title `Fill “{title}”`, message "Tap to fill and apply on this phone.";
      - tapping it opens `{base}/fill?preset={id}`, with no redirect;
-     - `{base}` is the public base URL if set, otherwise this machine's LAN address.
+     - `{base}` is `PUBLIC_ORIGIN` if set (the server's owner sets it; the Public base URL any
+       operator may write, so it comes second), else the public base URL, else the host Companion
+       called only when it is an IP literal a phone can open (not loopback, link-local or
+       unspecified), else this machine's LAN address with the port kept. A host *name* is never
+       used: `host.containers.internal` cannot be opened by a phone, a name such as
+       companion.hamzacami.org resolves to 127.0.0.1, and a Host header can be forged (QA
+       2026-12-10, CMP-07; review of #108). The LAN address skips container and VM bridges
+       (podman0, docker0, virbr0, …) and uses a VPN interface only when there is no other.
    - The Activity feed gets a warning if only `localhost` is reachable ("Set a Public base URL in
      the dashboard.") or if the push fails.
 
@@ -1923,13 +2126,17 @@ from a person. Companion cannot show a prompt (issues 002, 003).
   - on Presets, beside the fill links.
 - **Where the address comes from**, in the same priority the server already uses for ntfy links
   (`phoneBaseUrl` in `packages/server/src/core/baseUrl.ts`):
-  1. the "Public base URL" set under Phone push (4.16.8), or `PUBLIC_ORIGIN` on a hosted install;
-  2. the host the request reached the server on, when it is not loopback;
-  3. when that host is loopback (the desktop window), the machine's LAN IPv4 (`lanIPv4`), keeping
-     the port.
-- **When none is reachable** (loopback only, and no LAN address detected), say so plainly: "This
-  app has no address other machines can reach. Set a Public base URL under Phone push." Do not show
-  a `localhost` link as if it would work elsewhere.
+  1. `PUBLIC_ORIGIN` on a hosted install, then the "Public base URL" set under Companion & phones
+     (4.16.8);
+  2. the host the request reached the server on, when it is an IP literal a phone can open (the
+     Companion-facing address keeps a host name; the phone's never does, see 6.1);
+  3. otherwise (loopback such as the desktop window, a container-only name, or for the phone any
+     name) the machine's LAN IPv4 (`lanIPv4`), keeping the port.
+- **When none is reachable** (loopback only, and no LAN address detected), say so plainly
+  **(exact)**: "Other machines can't reach this app. Set a Public base URL under Companion &
+  phones." A session that cannot change the Public base URL (a user, on an install with accounts)
+  is told instead **(exact)**: "Other machines can't reach this app. Ask an admin to set a Public
+  base URL under Companion & phones." Do not show a `localhost` link as if it would work elsewhere.
 - **Plain HTTP.** On a LAN install the address is `http://`. The dashboard must not rewrite it to
   `https://`.
 
@@ -1973,6 +2180,11 @@ from a person. Companion cannot show a prompt (issues 002, 003).
   calls `POST /api/dashboard/broadcasts/prepare-and-go` (4.6.1).
   - It sets `go_state`: `working`, then `ready` only on an explicit ready answer. Anything else,
     including an unreachable app, sets `failed` or `refused`.
+  - Each value is confirmed before the action goes on: the module reads `go_state` back through
+    Companion (`parseVariablesInString`) until it shows the value, because Companion 5.1.4 commits a
+    module's variables up to 20 ms late and runs the group's next step as soon as the action
+    resolves. Nothing is sent until `working` is confirmed, and the action resolves only once the
+    answer is. So the Logic: If never reads the previous press's `ready` (QA 2026-12-10, CMP-09).
   - It sets `go_message` to the answer's words.
   - A `go_state` feedback reflects it. The module's ready-made key is "Prepare and go (does not
     start OBS)". Starting OBS is the operator's own Action Group step (4.6.1).
@@ -2075,7 +2287,7 @@ call; 50 only for a video write.
 | PUT/DELETE | `/api/dashboard/presets/:id` | Update and delete a preset | session | – |
 | GET | `/api/dashboard/presets/export` | Backup file | session | – |
 | POST | `/api/dashboard/presets/import` | `{presets, mode: replace or merge}` | session | – |
-| GET/PUT | `/api/dashboard/settings` | Default category and default binding | session | – |
+| GET/PUT/PATCH | `/api/dashboard/settings` | Default category, default binding, privacy for new broadcasts, same-slot window, shared-key policy | session | – |
 | GET/PUT | `/api/dashboard/webhook` | State webhook URL | session | – |
 | GET/PUT | `/api/dashboard/notify` | ntfy topic, server, public base URL | session | – |
 | GET | `/api/dashboard/categories` | YouTube categories (cached per process) | session | 1 |
@@ -2095,7 +2307,7 @@ call; 50 only for a video write.
 | POST | `/api/dashboard/action/update` | Ad-hoc update | session or device key | write |
 | POST | `/api/dashboard/action/privacy` | `{mode:"toggle"}` | session or device key | write |
 | POST | `/api/dashboard/action/undo` | Revert the last change. **[REDESIGN]** Includes the category (4.14). | session or device key | write; the video fallback adds its cost |
-| POST | `/api/dashboard/action/refresh` | Refresh from YouTube; works while paused | session or device key | read |
+| POST | `/api/dashboard/action/refresh` | Refresh from YouTube; refused while paused (`SERVICE_DISABLED`), as 4.1 says and the code does (QA 2026-12-10, SET-02) | session or device key | read |
 | POST | `/api/dashboard/fill-request` | Companion asks for a fill `{presetId}` | session or device key | – |
 | GET | `/api/dashboard/people` | People and roles | admin | – |
 | PUT | `/api/dashboard/people/:id/role` | Change role | admin | – |
@@ -2375,7 +2587,9 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 130. One input per template variable; required ones marked; reset on preset change. [T]
 131. The variable values are sent, so the broadcast is not made under fallback text. [T]
 132. Start time is required (date and time input). [T]
-133. Privacy opens on public, follows the preset, and returns to public when the preset clears. [T]
+133. Privacy opens on the Settings default (public unless changed), follows the preset, and returns
+   to the Settings default when the preset clears, while the operator has not chosen one; a chosen
+   privacy stays; the hint names Settings; public still asks. [T]
 134. Category and key, each with "the preset's, then the app default".
 135. Hint that preparing never makes a new key.
 136. The terms are stated before the press: starts and ends with OBS. [T]
@@ -2410,12 +2624,28 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
    minutes that the list does not show bound yet; creates only when there is none. [PR #76]
 156. Refuses when a public auto-start leftover stands on the key and public was not asked for.
    [PR #76]
-157. Refuses to create a public broadcast that neither the button nor its preset chose; the app-wide
-   public default does not count. [PR #76]
+157. Refuses to create a public broadcast that neither the button nor its preset chose; the
+   Settings default privacy does not count. [PR #76]
 158. Refuses a reused broadcast that turned public on YouTube when public was not asked for, and a
    recent one not attached to the key. [PR #76]
 159. Names other leftovers on the key in a ready answer. [PR #76]
 160. Concurrent presses join the one in flight; never two inserts. [PR #76]
+160a. Two or more of ours near their start on the key: the soonest with a warning naming the others
+   (default), or a refusal, by the Settings choice; public refusals and set-aside unchanged. Under
+   the soonest: refused when any of them is public and not asked for, when the first by start is
+   more than 90 minutes overdue, or when the press names another; the target ranks one key's
+   broadcasts by start too, so the two agree. [T]
+160b. Refuses to reuse or wake a public broadcast for a press that did not ask for public, when
+   it was prepared from another preset or the press set its own Privacy to private or unlisted. [T]
+160c. Under the soonest, refuses when a broadcast this app did not make starts first on the key
+   (auto-start on, not more than 90 minutes overdue), naming it. A set-aside broadcast ranks
+   behind its key's auto-start ones in the target, the readout and the public-press check. [T]
+160d. A press that names one of ours (by its start among all of ours on the key, else by its
+   preset among those within 3 hours of their start) never goes ahead on another: refused, naming
+   each with its start, when the named one is set aside or a fresh record and others of ours on
+   the key have auto-start on, under either policy and in riding mode; woken when nothing else is
+   on, by its start whatever its distance. Each refusal's advice, followed, makes the next press
+   do what it said. [T]
 161. Never starts OBS. Answers `go: {state, message, reused, broadcast, leftovers}` with ready,
    refused or failed, and logs each to Activity. [PR #76]
 
@@ -2482,7 +2712,7 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 205. Live list of detected variables with defaults.
 206. Button label (slug) with its reason (Arabic renders as boxes on buttons).
 207. Title fallback and description fallback.
-208. Privacy default public.
+208. Privacy default private.
 209. Category and key inherit the default when blank.
 210. A stale key id is warned about but not blocked.
 211. Save, Cancel, Escape and a press outside. A named dialog with focus kept inside. [PR #70]
@@ -2512,8 +2742,9 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 
 ### Ad-hoc update
 
-231. States where it lands: on air, next upcoming, or nothing to edit. [T]
-232. Title required, description, privacy, category and key with stale warning.
+231. States where it lands, by title: on air, pinned, the app's best guess, or nothing to edit. [T]
+232. Title required, description, privacy (keeps the broadcast's by default), category and key
+   (keeps the broadcast's by default) with stale warning. [T]
 233. Push update; success closes; failure reports.
 234. A named dialog with focus kept inside. [PR #70]
 
@@ -2557,8 +2788,11 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 264. Cross-site protection: state, evidence, off asks first, on is one press. [PR #71]
 265. Audit log: admin only, "Account changes" default, widen to "Everything", empty text,
    read-only. [T]
-266. App defaults for both roles. [T]
+266. App defaults, state webhook and phone push: both roles see them; only an admin (or anyone
+   without accounts) changes them, and a user sees them read-only. [T]
 267. Default category saves on change.
+267a. Privacy for new broadcasts, the same-slot window and the shared-key policy each save when
+   left, and a store from before them loads with Public, 30 minutes and Use the soonest. [T]
 268. Default binding asks before saving, with From and To and the reason. [T]
 269. Clearing and first-time setting the binding are confirmed too. [T]
 270. Stale key id warning on the binding. [T]

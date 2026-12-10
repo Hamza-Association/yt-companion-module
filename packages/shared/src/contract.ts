@@ -31,6 +31,8 @@ export interface ResolvedVar {
 export interface PresetActionResult {
   success: boolean;
   resolvedVars?: ResolvedVar[];
+  /** The press landed, but the preset's description could not be built, so the broadcast kept its own. */
+  warning?: string;
   error?: { code: string; message: string };
 }
 
@@ -89,6 +91,13 @@ export interface IngestionReadout extends IngestionSnapshot {
  * a 4xx for them would put a red banner on a correctly-configured install that simply has not
  * been told which key OBS pushes to yet.
  */
+/** Which key "Signal in" reads, and why that one (see DashboardState.signalKey). */
+export interface SignalKey {
+  streamId: string;
+  /** `target`: the target broadcast's bound key. `default`: the default stream key in Settings. */
+  source: "target" | "default";
+}
+
 export interface IngestionReport {
   readout: IngestionReadout | null;
   /** Why there is nothing to report, in words the operator can act on. Null when there is. */
@@ -126,6 +135,10 @@ export interface FillRequest {
   /** ISO-8601 timestamp of the key press. */
   requestedAt: string;
 }
+
+/** How long a fill request lasts from its key press. The server expires it then; a dashboard
+ *  with pop-ups off keeps its notice up no longer than that. */
+export const FILL_REQUEST_TTL_MS = 30_000;
 
 /** The full operational state pushed to the dashboard, the SSE stream, and outbound webhooks. */
 export interface DashboardState {
@@ -189,12 +202,19 @@ export interface DashboardState {
    */
   target: TargetReadout;
   /**
-   * What YouTube is seeing on the default ingestion key, or null when nothing has been read —
+   * What YouTube is seeing on the signal key (`signalKey`), or null when nothing has been read —
    * no key is set, the switch is off, or the app has been idle and deliberately spent nothing
    * (issue 059). `checkedAt` is what makes a stale reading safe to show: an old answer labelled
    * as old is useful, an old answer presented as current is the reason Studio gets opened.
    */
   ingestion: IngestionReadout | null;
+  /**
+   * The one key "Signal in" asks YouTube about, on the poll loop and on Check now alike: the key
+   * the target broadcast is bound to, or the default stream key from Settings when the target has
+   * none (or there is no target). Null when neither exists. A surface names this key rather than
+   * saying "the default stream key", which was wrong whenever the target was on another key.
+   */
+  signalKey: SignalKey | null;
   /**
    * Riding mode, carried on the same push as everything else so the dashboard can disable
    * creation and say why without a second fetch (issue 061). Not secret — it says what YouTube
@@ -227,13 +247,33 @@ export interface DashboardState {
    * (spec 5.6, trigger 3) — the latch otherwise lived only inside the server.
    */
   armed: boolean;
+  /**
+   * A short fingerprint of the preset list. It moves whenever a preset is added, edited or
+   * removed, so a client keeping its own copy (Companion's preset dropdowns) knows to read
+   * `GET /api/dashboard/presets` again. Opaque: compare it, never parse it.
+   */
+  presetsVersion: string;
+  /**
+   * The pinned broadcast was deleted a moment ago, so edits now go to the broadcast the app picks
+   * (LIV-10). The delete clears the pin, so `PINNED_TARGET_GONE` never fires for it; this is how
+   * every tab hears it, not only the one that pressed Delete. Null once a broadcast is pinned or
+   * automatic is chosen, after about ten minutes, or once the target moves on its own.
+   */
+  pinGone: PinGoneReadout | null;
+}
+
+/** The deleted pinned broadcast (see DashboardState.pinGone). `at` is the server's time of the delete. */
+export interface PinGoneReadout {
+  id: string;
+  title: string;
+  at: string;
 }
 
 /**
  * Where other machines reach this app: Companion's "Middleware base URL", and the phone that opens
  * a fill link (spec 7.1). `GET /api/dashboard/base-url`.
  *
- * - `public-base-url`: the Public base URL set under Phone push.
+ * - `public-base-url`: the Public base URL set under Settings → Companion & phones.
  * - `public-origin`: `PUBLIC_ORIGIN` on a hosted install.
  * - `request-host`: the address this request reached the server on, when it is not loopback.
  * - `lan-address`: the request came over loopback (the desktop window), so the machine's LAN IPv4
@@ -257,6 +297,25 @@ export interface BaseUrlInfo {
    * answers.
    */
   companion: { url: string | null; source: BaseUrlSource | null };
+}
+
+/**
+ * The values set on the server by whoever installed it, shown read-only in Settings → Advanced
+ * (settings proposal 2.14). `GET /api/dashboard/server-values`. None is a setting: the poll
+ * interval is quota arithmetic, the budget belongs to the Google project, and changing either from
+ * a page a stolen session can reach would weaken them.
+ */
+export interface ServerValues {
+  /** `REFRESH_INTERVAL_SECONDS`: how often YouTube is checked when nothing is about to happen. */
+  refreshIntervalSeconds: number;
+  /** `YT_QUOTA_LIMIT`: YouTube API units a day. */
+  quotaLimit: number;
+  /** Units spent today (Pacific time, as YouTube counts them). */
+  quotaUsed: number;
+  /** `YT_REGION_CODE`: whose YouTube categories the category list offers. */
+  regionCode: string;
+  /** `HEALTH_FAILURE_THRESHOLD`: failed checks in a row before the connection is called degraded. */
+  healthFailureThreshold: number;
 }
 
 /**
@@ -587,6 +646,10 @@ export interface AuditActor {
 }
 
 /** What happened to the request the entry records. */
+/**
+ * `ok`: it happened. `refused`: the guard or the app declined it (a sign-in, a role, the API switch,
+ * a precondition) and nothing changed. `failed`: the app tried and YouTube or the server failed it.
+ */
 export type AuditOutcome = "ok" | "refused" | "failed";
 
 /**
@@ -610,6 +673,17 @@ export interface AuditEntry {
   target: string | null;
   outcome: AuditOutcome;
   status: number;
+  /**
+   * The error code the server answered with (`SERVICE_DISABLED`, `TARGET_CHANGED`, `YOUTUBE_ERROR`…),
+   * or null when it succeeded. The action bus answers HTTP 200 with `success: false` in the body,
+   * so the status alone recorded a refused press as "ok, 200". Absent on lines written before it.
+   */
+  code?: string | null;
+  /**
+   * The title of the broadcast `target` names, when the route acted on a broadcast and the answer
+   * said which (the action bus's `target`, a prepared or edited broadcast). Absent on older lines.
+   */
+  targetTitle?: string | null;
   /**
    * The request body, with every secret-shaped value replaced by `[redacted]`. Null when there
    * was none. A log is the thing most likely to be copied around, so no token, secret or

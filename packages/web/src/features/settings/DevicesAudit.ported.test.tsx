@@ -127,4 +127,19 @@ describe("the audit log (ported)", () => {
     const buttons = screen.getAllByRole("button").map((b) => b.textContent?.trim());
     expect(buttons).toEqual(["Read again"]);
   });
+
+  // A refused press used to read as a success, and no entry said which broadcast changed.
+  it("says a press was refused, with the reason code, and names the broadcast it changed", async () => {
+    api.audit.mockResolvedValue({
+      entries: [
+        entry({ id: "r1", action: "changed the privacy", outcome: "refused", code: "SERVICE_DISABLED", target: null, notable: false }),
+        entry({ id: "r2", action: "changed the broadcast details", target: "bc-42", targetTitle: "Friday khutbah", code: null, notable: false }),
+      ],
+    });
+    showAudit();
+    expect(await screen.findByText("changed the privacy")).toBeTruthy();
+    expect(screen.getByText(/Refused/)).toBeTruthy();
+    expect(screen.getByText(/SERVICE_DISABLED/)).toBeTruthy();
+    expect(screen.getByText("Friday khutbah")).toBeTruthy();
+  });
 });

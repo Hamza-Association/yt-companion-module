@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Copy, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,8 +17,10 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { copyText } from "../../lib/clipboard.js";
 import { flash } from "../../lib/flash.js";
-import { sectionTitle, type SettingsSectionId } from "../../lib/settings.js";
+import { ADMIN_ONLY_CHANGE, blockTitle, canChange, sectionTitle, type SettingHelpText, type SettingsBlockId, type SettingsFieldId, type SettingsSectionId } from "../../lib/settings.js";
+import { useDashboard } from "../../app/dashboard.js";
 import { useCopied } from "../../lib/useCopied.js";
+import { SettingHelp } from "./SettingHelp.js";
 
 /**
  * The pieces every Settings card shares: the card itself (with the anchor other screens link to),
@@ -32,12 +34,15 @@ const SCROLL_MARGIN = "scroll-mt-32 lg:scroll-mt-20";
 export function SectionCard({
   id,
   description,
+  help,
   action,
   children,
   className,
 }: {
   id: SettingsSectionId;
-  description: ReactNode;
+  description?: ReactNode;
+  /** An (i) beside the heading, for a section that is one setting (YouTube's connection). */
+  help?: SettingHelpText;
   action?: ReactNode;
   children?: ReactNode;
   className?: string;
@@ -46,7 +51,7 @@ export function SectionCard({
   return (
     <Card id={id} role="region" aria-labelledby={headingId} className={cn(SCROLL_MARGIN, className)}>
       <CardHeader>
-        <CardTitle>
+        <CardTitle className={help ? "-my-1.5 flex items-center gap-0.5" : undefined}>
           {/* Focusable by script only: arriving at /settings#id moves focus here. */}
           <h2
             id={headingId}
@@ -56,8 +61,9 @@ export function SectionCard({
           >
             {sectionTitle(id)}
           </h2>
+          {help && <SettingHelp help={help} />}
         </CardTitle>
-        <CardDescription>{description}</CardDescription>
+        {description && <CardDescription>{description}</CardDescription>}
         {action && <CardAction>{action}</CardAction>}
       </CardHeader>
       {children && <CardContent className="flex flex-col gap-5">{children}</CardContent>}
@@ -65,12 +71,72 @@ export function SectionCard({
   );
 }
 
-/** A small heading inside a card, for its second part (Invites, Keys, Create a key). */
-export function SubHeading({ children, id }: { children: ReactNode; id?: string }) {
+/** True when this session may change the part; false shows it read-only. */
+export function useCanChange(id: SettingsSectionId | SettingsBlockId | SettingsFieldId): boolean {
+  const d = useDashboard();
+  return canChange(id, { admin: d.admin, accounts: d.session.authRequired });
+}
+
+/**
+ * The line a non-admin sees on a part they can read but not change, as the YouTube connection
+ * says it. The fields under it are disabled; the server refuses the save too.
+ */
+export function AdminOnlyNote() {
+  return <p className="text-muted-foreground">{ADMIN_ONLY_CHANGE}</p>;
+}
+
+/**
+ * A part of a section that other screens link to by its own anchor (`#companion-address`,
+ * `#machines`, …): what was a card of its own before the page was grouped into sections. Its
+ * heading takes focus when the page is opened at its anchor, as a section's does. The (i), when
+ * there is one, sits beside the heading.
+ */
+export function SettingBlock({
+  id,
+  description,
+  help,
+  action,
+  children,
+  className,
+}: {
+  id: SettingsBlockId;
+  description?: ReactNode;
+  help?: SettingHelpText;
+  /** A control for the whole block, at the end of its heading row (the audit log's Read again). */
+  action?: ReactNode;
+  children?: ReactNode;
+  className?: string;
+}) {
+  const headingId = `${id}-heading`;
   return (
-    <h3 id={id} className="text-sm font-semibold">
+    <section id={id} aria-labelledby={headingId} className={cn(SCROLL_MARGIN, "flex flex-col gap-5", className)}>
+      <div className={cn("grid gap-1", action && "grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3")}>
+        <div className="-my-1.5 flex items-center gap-0.5">
+          <h3
+            id={headingId}
+            tabIndex={-1}
+            data-section-heading
+            className="w-fit rounded-sm text-[0.9375rem] leading-snug font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            {blockTitle(id)}
+          </h3>
+          {help && <SettingHelp help={help} />}
+        </div>
+        {action && <div className="row-span-2 self-start">{action}</div>}
+        {description && <div className="text-muted-foreground">{description}</div>}
+      </div>
       {children}
-    </h3>
+    </section>
+  );
+}
+
+/** A small heading inside a card or block, for its second part (Invites, Keys, Create a key). */
+export function SubHeading({ children, id, level = 3 }: { children: ReactNode; id?: string; level?: 3 | 4 }) {
+  const Tag = level === 4 ? "h4" : "h3";
+  return (
+    <Tag id={id} className={level === 4 ? "text-sm font-medium" : "text-[0.9375rem] leading-snug font-semibold"}>
+      {children}
+    </Tag>
   );
 }
 
@@ -188,16 +254,46 @@ export function ConfirmDialog({
 }
 
 /** Something most people never need, folded away behind a named button. */
-export function Disclosure({ label, children, defaultOpen = false }: { label: string; children: ReactNode; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen);
+export function Disclosure({
+  label,
+  children,
+  defaultOpen = false,
+  openWhen = false,
+  help,
+}: {
+  label: string;
+  children: ReactNode;
+  defaultOpen?: boolean;
+  /**
+   * Opens it when this turns true (a saved value arrived on a hard load), and never closes it: an
+   * operator who closed it, or is changing what is inside, keeps it as they left it.
+   */
+  openWhen?: boolean;
+  /** An (i) beside the button, never inside it. */
+  help?: SettingHelpText;
+}) {
+  const [open, setOpen] = useState(defaultOpen || openWhen);
+  useEffect(() => {
+    if (openWhen) setOpen(true);
+  }, [openWhen]);
+  const trigger = (
+    <CollapsibleTrigger asChild>
+      <Button variant="ghost" size="sm" className="-ml-2.5 h-auto min-h-8 w-fit max-w-full text-left whitespace-normal">
+        <ChevronDown aria-hidden data-icon="inline-start" className={cn("transition-transform motion-reduce:transition-none", !open && "-rotate-90")} />
+        {label}
+      </Button>
+    </CollapsibleTrigger>
+  );
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger asChild>
-        <Button variant="ghost" size="sm" className="-ml-2.5 h-auto min-h-8 w-fit max-w-full text-left whitespace-normal">
-          <ChevronDown aria-hidden data-icon="inline-start" className={cn("transition-transform motion-reduce:transition-none", !open && "-rotate-90")} />
-          {label}
-        </Button>
-      </CollapsibleTrigger>
+      {help ? (
+        <div className="flex items-center">
+          {trigger}
+          <SettingHelp help={help} />
+        </div>
+      ) : (
+        trigger
+      )}
       <CollapsibleContent>
         <div className="mt-2 flex flex-col gap-4 rounded-lg border bg-muted/30 p-4">{children}</div>
       </CollapsibleContent>

@@ -5,7 +5,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
-import { AIR_GLOSSARY, LIVE_ELIGIBILITY_GLOSSARY, TARGET_GLOSSARY } from "@app/shared";
+import { AIR_GLOSSARY, LIVE_ELIGIBILITY_GLOSSARY, TARGET_GLOSSARY, isolate } from "@app/shared";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { api } from "../../api.js";
@@ -188,9 +188,17 @@ describe("Ad-hoc update (ported from AdHocModal)", () => {
   const status = (over: Record<string, unknown> = {}) =>
     panelState({ status: { broadcastId: "b1", title: "Friday service", privacyStatus: "unlisted", isLive: false, noTarget: false, ...over } });
 
-  it("names the next upcoming broadcast when nothing is on air, and the airing one when live", () => {
-    expect(adHocLanding(status())).toBe(`Will update ${TARGET_GLOSSARY.upcoming.label.toLowerCase()}`);
-    expect(adHocLanding(status({ isLive: true }))).toBe(`Will update ${TARGET_GLOSSARY.live.label.toLowerCase()}`);
+  it("names the broadcast by its title, pinned when nothing is on air, and the airing one when live", () => {
+    expect(adHocLanding(status())).toBe(`Will update “${isolate("Friday khutbah")}” (pinned)`);
+    expect(adHocLanding(status({ isLive: true }))).toBe(`Will update “${isolate("Friday khutbah")}” (the broadcast on air)`);
+  });
+
+  it("falls back to the kind of broadcast while it has no title", () => {
+    const untitled = panelState({
+      status: { broadcastId: "b1", title: null, privacyStatus: "unlisted", isLive: false, noTarget: false },
+      target: { state: "guessed", label: "Best guess", meaning: "", title: null },
+    });
+    expect(adHocLanding(untitled)).toBe(`Will update ${TARGET_GLOSSARY.upcoming.label.toLowerCase()}`);
   });
 
   it("does not promise an update when the channel has no target at all", () => {

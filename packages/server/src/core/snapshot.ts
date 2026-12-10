@@ -1,13 +1,15 @@
+import { createHash } from "node:crypto";
 import type { JsonStore } from "../storage/jsonStore.js";
 import { latchArmed, type StateCache } from "./stateCache.js";
 import type { ActionRunner } from "./actionRunner.js";
 import type { QuotaTracker } from "./quota.js";
 import type { FillRequests } from "./fillRequests.js";
 import { renderTextPng } from "./titleImage.js";
+import { pinGoneFor } from "./pinGone.js";
 // DashboardState is the shared API contract for the dashboard state / SSE / webhook payloads.
 export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
-import { summarizePrepared, type IngestionSnapshot } from "@app/shared";
+import { sharedKeyPolicyOf, summarizePrepared, tieWindowMs, type IngestionSnapshot } from "@app/shared";
 import { describeAir, type AirReadout, type AirSnapshot, type CacheState } from "@app/shared";
 
 /** Assembles the current state from its sources — the single source of truth for the state
@@ -42,10 +44,21 @@ export function buildDashboardState(
     // key can read where a press will land on every push without spending quota (issue 076).
     target: describeTargetState(c.status, store.get().targetPin),
     ingestion: toIngestionReadout(c.ingestion),
+    signalKey: cache.signalKey(),
     liveEligibility: store.get().liveEligibility,
     // Read from the ownership record, not from YouTube: it is free, so the answer to "is tonight
     // ready?" can ride every push instead of being a button somebody has to remember to press.
-    prepared: summarizePrepared(store.get().preparedBroadcasts, Date.now()),
+    // Checked against the default stream key, the operator's statement of the key OBS pushes to:
+    // a broadcast bound to some other key is prepared, but not "on the key the encoder uses".
+    prepared: summarizePrepared(
+      store.get().preparedBroadcasts,
+      Date.now(),
+      store.get().defaults?.defaultStreamBoundId ?? null,
+      tieWindowMs(store.get().defaults),
+      sharedKeyPolicyOf(store.get().defaults),
+      // Ranked with the auto-start facts the target was ranked with (the last upcoming list).
+      c.autoStartOff,
+    ),
     air: airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt),
     // The latch, read with the replay's own lifetime, so "a title is waiting to land" means
     // exactly what would land it: applied while idle, still fresh enough to replay (six hours),
@@ -56,7 +69,18 @@ export function buildDashboardState(
       apiEnabled: store.get().service.apiEnabled,
       now: Date.now(),
     }),
+    presetsVersion: presetsVersion(store.get().presets),
+    pinGone: pinGoneFor(store).read({ targetId: c.status.broadcastId, pinnedId: store.get().targetPin?.id ?? null }),
   };
+}
+
+/**
+ * A short fingerprint of the preset list, so a client holding its own copy (Companion's preset
+ * dropdowns) knows from the push alone when to read the list again. Any change to any preset moves
+ * it — added, removed, renamed, reordered — and nothing else does.
+ */
+export function presetsVersion(presets: readonly unknown[]): string {
+  return createHash("sha256").update(JSON.stringify(presets)).digest("base64url").slice(0, 16);
 }
 
 /**
@@ -104,7 +128,8 @@ export function undoReadout(
   c: Pick<CacheState, "undoSnapshot" | "status">,
 ): DashboardState["undo"] {
   const point = c.undoSnapshot;
-  if (!point?.targetId || point.targetId !== c.status.broadcastId) return null;
+  // A spent point (Undo already used it) offers nothing to undo.
+  if (!point?.targetId || point.spent || point.targetId !== c.status.broadcastId) return null;
   return { label: point.label, capturedAt: point.capturedAt, privacy: point.payload.privacyStatus ?? null };
 }
 
@@ -184,7 +209,12 @@ export function changeSignature(s: DashboardState): string {
     // The state and the broadcast it is about. Both, because preparing a second broadcast while
     // one already stands leaves the state unchanged while the link on the key — and the thing the
     // operator is about to send the audience — is a different one.
-    [s.prepared.state, s.prepared.id],
+    // The meaning too: with no default key set, "prepared" says the key could not be checked, and
+    // setting the default changes those words without moving the state.
+    [s.prepared.state, s.prepared.id, s.prepared.meaning],
+    // Which key "Signal in" names. The target moving to a broadcast on another key changes the key
+    // the panel and Check now are about before any reading of it arrives.
+    s.signalKey ? [s.signalKey.streamId, s.signalKey.source] : null,
     // The state, the broadcast and its title, and which leftovers sit on the key with theirs. A
     // leftover appearing under an unchanged state (still "contested") is exactly what the deck must
     // hear about, and so is a retitle: the key shows the title.
@@ -194,5 +224,9 @@ export function changeSignature(s: DashboardState): string {
     // Arming and disarming change whether "Nothing will air" is urgent on the dashboard, so they
     // push on their own rather than waiting for something else to move.
     s.armed,
+    // A preset saved, renamed or deleted has to reach Companion's dropdowns without a keypress.
+    s.presetsVersion,
+    // Every tab says the pinned broadcast was deleted, and stops saying it, together.
+    s.pinGone?.id ?? null,
   ]);
 }

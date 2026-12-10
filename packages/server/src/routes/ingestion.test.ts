@@ -34,17 +34,24 @@ function ctxFor(over: {
   apiEnabled?: boolean;
   write?: ReturnType<typeof writeCache>;
   held?: { streamId: string } | null;
+  /** What the cache says "Signal in" is about. Absent: the default key, as with no target. */
+  signal?: { streamId: string; source: "target" | "default" } | null;
 }): Partial<AppContext> {
+  const defaultId = over.streamId === undefined ? "S1" : over.streamId;
   return {
     yt: over.yt,
     store: {
       get: () => ({
-        defaults: { defaultStreamBoundId: over.streamId === undefined ? "S1" : over.streamId },
+        defaults: { defaultStreamBoundId: defaultId },
         service: { apiEnabled: over.apiEnabled ?? true },
         cache: { ingestion: over.held === undefined ? null : over.held },
       }),
     },
-    cache: { writeCache: over.write ?? writeCache() },
+    cache: {
+      writeCache: over.write ?? writeCache(),
+      signalKey: () =>
+        over.signal !== undefined ? over.signal : defaultId ? { streamId: defaultId, source: "default" } : null,
+    },
   } as unknown as Partial<AppContext>;
 }
 
@@ -76,6 +83,30 @@ describe("GET /api/dashboard/ingestion", () => {
     expect(body.unavailable).toBeNull();
     // One `liveStreams.list` by id — the cheapest question that answers this.
     expect(body.quotaUnits).toBe(1);
+  });
+
+  // "Signal in" checked different keys at different times while always saying "the default stream
+  // key": the poll loop read the key the target broadcast is bound to, and this route read the
+  // default. Both now ask the cache which key is in play.
+  it("asks about the target broadcast's bound key, the one the poll loop reads, not the default", async () => {
+    const yt = fakeYt([{ id: "BOUND", snippet: { title: "Vertical" }, status: { streamStatus: "active" } }]);
+    const m = await mount(ctxFor({ yt, signal: { streamId: "BOUND", source: "target" } }));
+    close = m.close;
+
+    const body = (await (await fetch(m.url)).json()) as IngestionReport;
+    const list = yt.liveStreams.list as unknown as ReturnType<typeof vi.fn>;
+    expect(list.mock.calls[0]?.[0]).toMatchObject({ id: ["BOUND"] });
+    expect(body.readout?.streamId).toBe("BOUND");
+  });
+
+  it("names the target's key, not the default, when the target's key is gone", async () => {
+    const m = await mount(ctxFor({ yt: fakeYt([]), signal: { streamId: "BOUND", source: "target" } }));
+    close = m.close;
+
+    const body = (await (await fetch(m.url)).json()) as IngestionReport;
+    expect(body.unavailable).toMatch(/BOUND/);
+    expect(body.unavailable).toMatch(/target broadcast/i);
+    expect(body.unavailable).not.toMatch(/default/i);
   });
 
   it("caches what it read, so a Companion key sees the same answer without its own call", async () => {

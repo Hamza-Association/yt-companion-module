@@ -6,6 +6,7 @@ import {
   Download,
   KeyRound,
   OctagonAlert,
+  PinOff,
   RefreshCw,
   ShieldAlert,
   Ship,
@@ -45,6 +46,7 @@ import { describeConnection } from "../../lib/connection.js";
 import { FIREWALL_GUIDANCE, OFFLINE_EXPLANATION, OFFLINE_TITLE } from "../../lib/firewallGuidance.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { lastReceivedLine, livenessHeadline } from "../../lib/liveness.js";
+import { pinGoneKey, pinGoneLine } from "../../lib/pinGone.js";
 import { expiryNotice } from "../../lib/session.js";
 import { TRIGGER_SENTENCE, nothingWillAirUrgent } from "../../lib/statusSummary.js";
 import { STRAYS_IN_STUDIO, changesRefused } from "../../lib/studioCopy.js";
@@ -69,6 +71,7 @@ export function Notices() {
       {s?.health === "auth_error" && <ConnectionLostNotice />}
       {s?.health === "offline" && <OfflineNotice />}
       {s?.targetConflict && <TargetConflictNotice conflict={s.targetConflict} />}
+      <PinGoneNotice gone={s?.pinGone} />
       {s?.liveEligibility.mode === "riding" && <RidingNotice state={s} />}
       {d.listsRefused && <ListsRefusedNotice message={d.listsRefused} />}
     </div>
@@ -419,12 +422,12 @@ function TargetConflictNotice({ conflict }: { conflict: NonNullable<DashboardSta
         <p className="font-medium text-foreground">{deletesRefused ? STRAYS_IN_STUDIO : term.remedy}</p>
         {involved.length > 0 && (
           <div className="grid gap-1">
-            <p className="text-muted-foreground">Broadcasts:</p>
+            <p>Broadcasts:</p>
             <ul className="grid gap-0.5">
               {involved.map((b) => (
                 <li key={b.id} className="flex flex-wrap items-baseline gap-x-2">
                   {b.title ? <Quoted className="text-foreground">{b.title}</Quoted> : null}
-                  <span className="font-mono text-xs text-muted-foreground">{b.id}</span>
+                  <span className="font-mono text-xs">{b.id}</span>
                 </li>
               ))}
             </ul>
@@ -439,6 +442,35 @@ function TargetConflictNotice({ conflict }: { conflict: NonNullable<DashboardSta
           <Button size="sm" variant="outline" onClick={() => void refreshFromYouTube()} disabled={refreshing}>
             {refreshing ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" aria-hidden />}
             {refreshing ? "Checking…" : "Re-check"}
+          </Button>
+        </div>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/**
+ * LIV-10: the pinned broadcast was deleted, from this tab or any other. The same sentence the
+ * deleting tab shows beside the list, so every tab knows its pin became the app's pick. A status,
+ * never an alert: nothing is wrong, the target moved. Dismissed for this tab only.
+ */
+function PinGoneNotice({ gone }: { gone: DashboardState["pinGone"] | undefined }) {
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const line = pinGoneLine(gone, dismissed);
+  useAnnouncement(line, "polite");
+  if (!line || !gone) return null;
+  return (
+    <Alert role={undefined}>
+      <PinOff aria-hidden />
+      <AlertTitle>The pinned broadcast was deleted</AlertTitle>
+      <AlertDescription className="grid gap-2">
+        <p>{line}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" asChild>
+            <Link to="/broadcasts">Choose on Broadcasts</Link>
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setDismissed(pinGoneKey(gone))}>
+            Dismiss
           </Button>
         </div>
       </AlertDescription>

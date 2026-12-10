@@ -26,6 +26,7 @@ import {
   verdictTone,
   whenLabel,
   whereActionsLand,
+  type DeleteAftermath,
 } from "../../lib/broadcastList.js";
 import { ensureBroadcasts, readBroadcasts, useBroadcasts } from "../../lib/broadcastStore.js";
 import { messageOf } from "../../lib/flash.js";
@@ -40,6 +41,7 @@ import {
   leftoverExplanation,
 } from "../../lib/studioCopy.js";
 import { LastKnownIcon } from "../status/tone.js";
+import { DeleteAftermathNote } from "./DeleteWarning.js";
 import { RowActions } from "./RowActions.js";
 
 
@@ -66,6 +68,8 @@ function useBroadcastList() {
   const pin = d.state?.targetPin ?? null;
   return {
     store,
+    /** The target's title as the state push has it now: newer than the pin's saved label. */
+    current: d.state ? { id: d.state.status.broadcastId, title: d.state.status.title } : null,
     listing: store.listing,
     entries: store.listing?.entries ?? [],
     pin,
@@ -169,10 +173,11 @@ export function BroadcastList() {
   const headingId = useId();
   useAnnouncement(m.firstRead ? "Reading the channel…" : null, "polite");
   return (
-    <Card aria-labelledby={headingId}>
+    // A confirmed Delete removes the row whose button asked, so focus comes back to the heading.
+    <Card aria-labelledby={headingId} data-return-focus={headingId}>
       <CardHeader>
         <CardTitle>
-          <h2 id={headingId} className="text-base font-semibold">
+          <h2 id={headingId} tabIndex={-1} className="text-base font-semibold">
             Broadcasts
           </h2>
         </CardTitle>
@@ -205,7 +210,7 @@ function ListState({ m, manage, skeleton }: { m: ListModel; manage: boolean; ske
   if (!m.apiOn)
     return (
       <div className="grid gap-1 text-sm">
-        {pausedLines(m.pin, manage).map((line) => (
+        {pausedLines(m.pin, manage, m.current).map((line) => (
           <p key={line} className="text-muted-foreground first:text-foreground">
             {line}
           </p>
@@ -225,7 +230,7 @@ function ListState({ m, manage, skeleton }: { m: ListModel; manage: boolean; ske
 function Verdict({ m }: { m: ListModel }) {
   const listing = m.listing;
   const tone = listing ? verdictTone(listing) : null;
-  const landing = listing ? whereActionsLand(m.entries, m.pin) : null;
+  const landing = listing ? whereActionsLand(m.entries, m.pin, m.current) : null;
   // Kept through lost contact, the verdict keeps its words but not its green or amber; so does a
   // verdict the live readout has moved on from.
   const asOf = m.verdictAt;
@@ -274,7 +279,7 @@ function Rows({ m, manage }: { m: ListModel; manage: boolean }) {
   const now = useNow(30_000);
   const [pinning, setPinning] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
-  const [aftermath, setAftermath] = useState<string | null>(null);
+  const [aftermath, setAftermath] = useState<DeleteAftermath | null>(null);
   const { listing, entries, pin } = m;
   const liveCount = entries.filter((e) => e.isLive).length;
 
@@ -301,9 +306,9 @@ function Rows({ m, manage }: { m: ListModel; manage: boolean }) {
   return (
     <>
       {aftermath && (
-        <p role="status" className="text-sm font-medium">
-          {aftermath}
-        </p>
+        <div role="status" className="grid gap-1">
+          <DeleteAftermathNote aftermath={aftermath} />
+        </div>
       )}
       {pinError && (
         <p className="text-sm text-destructive" role="alert">
@@ -336,7 +341,7 @@ function Rows({ m, manage }: { m: ListModel; manage: boolean }) {
       {listing && entries.length === 0 && <EmptyList riding={m.riding} />}
       {pin && listing && !entries.some((e) => e.id === pin.id) && (
         <p className="text-xs text-muted-foreground">
-          Target: <Bidi>{pinName(pin)}</Bidi>, not in this list.
+          Target: <Bidi>{pinName(pin, m.current)}</Bidi>, not in this list.
         </p>
       )}
     </>
@@ -386,7 +391,7 @@ function BroadcastRow({
   now: number;
   manage: boolean;
   locked: boolean;
-  onDeleted: (aftermath: string | null) => void;
+  onDeleted: (aftermath: DeleteAftermath | null) => void;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);

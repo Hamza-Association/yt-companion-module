@@ -26,8 +26,10 @@ import {
 } from "@app/shared";
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
 import { resolvePresetText } from "../core/template.js";
+import { missingTitleVars, type EditRecorder } from "../core/actionRunner.js";
 import { privacyStatusSchema, type PreparedBroadcast } from "../storage/schema.js";
 import { isolate, type BroadcastListing } from "@app/shared";
+import { pinGoneFor } from "../core/pinGone.js";
 import { nonEmptyText, privacy, requiredText, templateVars, text } from "./fields.js";
 
 // BroadcastListing is part of the shared API contract (the dashboard's broadcast list).
@@ -123,10 +125,24 @@ export function broadcastsRouter(ctx: AppContext): Router {
     }
 
     let input: PrepareInput;
+    let body: z.infer<typeof prepareBody>;
     try {
-      input = resolvePrepareInput(ctx, prepareBody.parse(req.body));
+      body = prepareBody.parse(req.body);
+      input = resolvePrepareInput(ctx, body);
     } catch (err) {
       res.status(400).json(toErrorBody(asAppError(err)));
+      return;
+    }
+
+    // Test streams are never public (owner's rule). Public in Settings is where the dashboard's
+    // Schedule form starts, and that form always names its privacy, after asking about public. A
+    // press that names none (a Companion Prepare button with Privacy blank) would otherwise make
+    // a public broadcast on the strength of the setting alone: refused, before anything is spent,
+    // as prepare-and-go refuses it.
+    if (input.privacyStatus === "public" && !askedPublic(body, ctx.store.get().presets)) {
+      const refusal = new AppError("INVALID_REQUEST", PUBLIC_ONLY_BY_DEFAULT);
+      ctx.logger.push({ level: "warn", category: "action", code: refusal.code, message: refusal.message });
+      res.status(409).json(toErrorBody(refusal));
       return;
     }
 
@@ -138,7 +154,7 @@ export function broadcastsRouter(ctx: AppContext): Router {
     const sweepUnits = await sweepQuietly(ctx);
 
     try {
-      const { broadcast: prepared, warning, quotaUnits } = await prepareBroadcast(ctx.yt, input, {
+      const { broadcast: prepared, warning, notice, quotaUnits } = await prepareBroadcast(ctx.yt, input, {
         now: new Date().toISOString(),
         // Persisted between the insert and the bind, on purpose: from the moment the broadcast
         // exists it is ours to clean up (issue 064), and a bind that fails afterwards must not
@@ -159,9 +175,10 @@ export function broadcastsRouter(ctx: AppContext): Router {
         level: warning ? "warn" : "info",
         category: "action",
         code: null,
-        message: warning
-          ? `Prepared “${isolate(prepared.title)}” — ${prepared.watchUrl} — ${warning}`
-          : `Prepared “${isolate(prepared.title)}” — ${prepared.watchUrl}`,
+        message:
+          `Prepared “${isolate(prepared.title)}” — ${prepared.watchUrl}` +
+          (warning ? ` — ${warning}` : "") +
+          (notice ? ` (${notice})` : ""),
       });
       // A prepared broadcast is usually the next thing to air, so the rail should not wait up to
       // 60s to say so.
@@ -169,7 +186,9 @@ export function broadcastsRouter(ctx: AppContext): Router {
       // 200 even for a half-finished preparation: the broadcast is on the channel with a public
       // link, and an error body would hide the id the operator needs to fix or delete it — and
       // would have them press create again, putting a second public broadcast out there.
-      res.json({ prepared, quotaUnits: quotaUnits + sweepUnits, warning });
+      // `warning`: the preparation only half landed. `notice`: it landed whole, with something
+      // worth knowing (the latency YouTube would not take) — information, never a failure.
+      res.json({ prepared, quotaUnits: quotaUnits + sweepUnits, warning, notice });
     } catch (err) {
       const mapped = mapYouTubeError(err);
       if (isEligibilityError(mapped)) {
@@ -253,126 +272,19 @@ export function broadcastsRouter(ctx: AppContext): Router {
       return;
     }
     const id = req.params.id;
-    const record = ctx.store.get().preparedBroadcasts.find((p) => p.id === id) ?? null;
     const confirmed = (req.body as { confirm?: unknown } | undefined)?.confirm === true;
-
-    // One read, charged to the caller, whatever the store already knows. See the note above: the
-    // store cannot say whether the broadcast is on air, and that is the only guard here that
-    // protects something irreplaceable.
-    let found: youtube_v3.Schema$LiveBroadcast | undefined;
+    // Only the confirmed press writes, so only it waits for the queue: asking for the
+    // confirmation is a read, and flashing busy for it would say something was being changed.
+    let answer: RouteReply;
     try {
-      const answer = await ctx.yt.liveBroadcasts.list({
-        part: ["id", "snippet", "status"],
-        id: [id],
-        maxResults: 1,
-      });
-      found = (answer.data.items ?? [])[0];
+      answer = confirmed
+        ? await ctx.runner.runBroadcastDelete(() => deleteBroadcast(ctx, id, true))
+        : await deleteBroadcast(ctx, id, false);
     } catch (err) {
-      res.status(502).json(toErrorBody(mapYouTubeError(err)));
+      res.status(500).json(toErrorBody(err));
       return;
     }
-    const readUnits = QUOTA_COST["liveBroadcasts.list"];
-
-    if (!found?.id) {
-      // A record already stamped retired explains the absence in the operator's own terms; any
-      // other absence is simply an id this channel does not have.
-      res.status(record?.retiredAt ? 409 : 404).json(
-        toErrorBody(
-          record?.retiredAt
-            ? new AppError(
-                "INVALID_REQUEST",
-                `“${isolate(record.title)}” has already been removed from YouTube.`,
-              )
-            : new AppError(
-                "NO_TARGET_FOUND",
-                `Broadcast ${id} is not on this channel, so there is nothing here to delete.`,
-              ),
-        ),
-      );
-      return;
-    }
-
-    // `airedAtOf` is the sweep's own reading of "has been on air", asked of the resource so that
-    // one definition refuses a live, testing or completed broadcast for every caller alike. The
-    // record's own stamp is honoured alongside it and never instead of it: nothing un-airs, so a
-    // record that says it aired settles the question even if the resource has since stopped
-    // saying so — but a record that says nothing settles nothing.
-    if (record?.airedAt || airedAtOf(found) !== null) {
-      res.status(409).json(toErrorBody(airedRefusal(record?.title ?? found.snippet?.title ?? id)));
-      return;
-    }
-
-    // The record is the better source for what it covers — it is what the "Made here" list and
-    // the share link were written from — and the resource fills in for a broadcast it never made.
-    const subject: DeleteSubject = record
-      ? subjectOf(record)
-      : {
-          title: found.snippet?.title ?? id,
-          watchUrl: watchUrlFor(found.id),
-          privacyStatus: found.status?.privacyStatus ?? null,
-          appCreated: false,
-        };
-
-    const confirmation = deleteConfirmation(subject);
-    if (!confirmed) {
-      res
-        .status(409)
-        .json({ ...toErrorBody(new AppError("CONFIRMATION_REQUIRED", confirmation.warning)), confirmation });
-      return;
-    }
-
-    const reason = "Deleted by hand from the dashboard.";
-    try {
-      if (record) {
-        // Still recorded as retired, so the "Made here" list keeps the row and its history rather
-        // than losing it — a cleanup the operator cannot see afterwards is indistinguishable from
-        // a broadcast that went missing.
-        await upsertPrepared(ctx, await retireOne(ctx.yt, record, { now: Date.now(), reason }));
-      } else {
-        await deleteUnowned(ctx.yt, id);
-      }
-    } catch (err) {
-      res.status(502).json(toErrorBody(mapYouTubeError(err)));
-      return;
-    }
-
-    // The pin is an answer to "where do my actions land", and the broadcast it named is gone. It
-    // is cleared rather than left dangling — but the operator is told, because falling back to
-    // "choose automatically" without a word is the app quietly picking a different broadcast to
-    // write to (issue 071).
-    const pinCleared = ctx.store.get().targetPin?.id === id;
-    // `lastTargetId` is cleared alongside it, and for the same reason `PUT /api/dashboard/target`
-    // clears it: the forced refresh below is about to resolve a different broadcast, and comparing
-    // that against the id we just deleted would report the operator's own press as TARGET_DRIFT —
-    // "something else is creating broadcasts" — seconds after they pressed Delete. Cleared
-    // whether or not a pin named it, because drift compares against the resolved target, pin or
-    // no pin.
-    const wasLastTarget = ctx.store.get().cache.lastTargetId === id;
-    if (pinCleared || wasLastTarget) {
-      await ctx.store.update((s) => {
-        if (pinCleared) s.targetPin = null;
-        if (wasLastTarget) s.cache.lastTargetId = null;
-      });
-    }
-
-    ctx.logger.push({
-      level: "info",
-      category: "action",
-      code: null,
-      message:
-        `Deleted “${isolate(subject.title)}” from YouTube — ${reason} Its link no longer works.` +
-        (pinCleared ? " It was the edit target, so actions now choose automatically." : ""),
-    });
-    void ctx.cache.refresh({ force: true });
-    res.json({
-      // Present only for a broadcast this app created — there is no ownership record to return
-      // for one it did not, and inventing one would put a row in "Made here" that was never made
-      // here.
-      retired: record ? (ctx.store.get().preparedBroadcasts.find((p) => p.id === id) ?? null) : null,
-      appCreated: subject.appCreated,
-      pinCleared,
-      quotaUnits: readUnits + QUOTA_COST["liveBroadcasts.delete"],
-    });
+    res.status(answer.status).json(answer.body);
   });
 
 
@@ -423,103 +335,25 @@ export function broadcastsRouter(ctx: AppContext): Router {
     }
 
     const id = req.params.id;
-    let current;
+    // Every edit runs in the action queue, read to write, so no action on the broadcast lands
+    // between them and overwrites it, or is overwritten by it (runBroadcastEdit). It waits its
+    // turn rather than being refused for a full queue. An edit of the broadcast the undo point or
+    // the go-live latch names is also recorded there, so Undo reverts this edit, not the change
+    // before it.
+    let reply: EditReply;
     try {
-      current = await getBroadcast(ctx.yt, id);
+      reply = await ctx.runner.runBroadcastEdit(id, (record) => editBroadcast(ctx, id, edit, record));
     } catch (err) {
-      const mapped = mapYouTubeError(err);
-      res.status(mapped.code === "NO_TARGET_FOUND" ? 404 : 502).json(toErrorBody(mapped));
+      // editBroadcast answers every YouTube failure itself, and an edit is never refused for a full
+      // queue, so what reaches here is a fault of this app.
+      res.status(500).json(toErrorBody(err));
       return;
     }
-    let units = QUOTA_COST["liveBroadcasts.list"];
-
-    // Refused before anything is written, and named field by field: "the setup is locked" is
-    // only useful if the operator can tell which of the controls they touched is the locked one.
-    // Cast as everywhere else this repo hands a googleapis resource to the read-modify-write
-    // path: `BroadcastResource` is the deliberately-loose shape those functions traverse.
-    const resource = current as BroadcastResource;
-    const lock = lockOf(resource);
-    const attempted = setupFieldsIn(edit);
-    if (lock.locked && attempted.length > 0) {
-      res.status(409).json(
-        toErrorBody(
-          new AppError(
-            "BROADCAST_STATE_LOCKED",
-            `“${isolate(current.snippet?.title ?? id)}” cannot have ${attempted.join(", ")} changed. ${lock.reason}`,
-          ),
-        ),
-      );
-      return;
+    if (reply.refresh) {
+      // Retiming reorders the will-air ranking, so the rail's answer may have just changed.
+      void ctx.cache.refresh({ force: true });
     }
-
-    // The broadcast body only when the edit actually touches it — category included, since it
-    // rides in the same write now (PRD-18). A rebind-only press re-sends nothing.
-    const touchesBroadcast = Object.keys(edit).some((k) => k !== "streamId");
-    // Separate calls, and nothing rolls the earlier ones back: a failure on the rebind leaves the
-    // broadcast write in place. So what landed is tracked and said in the refusal, because
-    // "could not save" over a title that *was* saved is what gets an operator to press again and
-    // change something twice.
-    // Units are counted per attempt, the way the quota tracker counts them, so a refusal still
-    // states what the press spent.
-    const landed: string[] = [];
-    try {
-      if (touchesBroadcast) {
-        await writeBroadcastWithCategory(
-          ctx.yt,
-          resource,
-          applyBroadcastEdit(resource, edit),
-          edit.category ?? null,
-          {
-            spend: (method) => {
-              units += QUOTA_COST[method];
-            },
-            // The category is the one field that can still fail after this point, on its video
-            // fallback, so it is only called saved once the whole write has returned.
-            onBroadcastWritten: () => {
-              landed.push(...Object.keys(edit).filter((k) => k !== "streamId" && k !== "category"));
-            },
-          },
-        );
-        if (edit.category !== undefined) landed.push("category");
-      }
-      if (edit.streamId !== undefined) {
-        units += QUOTA_COST["liveBroadcasts.bind"];
-        await rebind(ctx.yt, id, edit.streamId);
-        landed.push("streamId");
-      }
-    } catch (err) {
-      // Whatever landed before the failure is what the channel now has, and the ownership record
-      // has to say so — a half-applied edit that leaves a stale record is the same sweep hazard
-      // as an unrecorded one.
-      await syncPreparedAfterEdit(ctx, id, pick(edit, landed));
-      const mapped = mapYouTubeError(err);
-      const message =
-        landed.length > 0
-          ? `${mapped.message} Already saved: ${landed.join(", ")}.`
-          : mapped.message;
-      // A refusal the operator can act on is not a 502: 502 files it with the outages nobody can
-      // do anything about, and this one has a next step in its own message.
-      res
-        .status(mapped.code === "BROADCAST_STATE_LOCKED" || mapped.code === "BROADCAST_WRITE_UNSAFE" ? 409 : 502)
-        .json({ ...toErrorBody(new AppError(mapped.code, message)), quotaUnits: units });
-      return;
-    }
-
-    // The ownership record carries its own copy of the title, the privacy and the scheduled
-    // start — the "Made here" list, the delete confirmation and, above all, the sweep read from
-    // it rather than from YouTube. Left stale, retiming a broadcast into the future leaves a
-    // past start on the record and the next sweep deletes the broadcast just retimed.
-    await syncPreparedAfterEdit(ctx, id, edit);
-
-    ctx.logger.push({
-      level: "info",
-      category: "action",
-      code: null,
-      message: `Edited “${isolate(edit.title ?? current.snippet?.title ?? id)}” — changed ${Object.keys(edit).join(", ")}.`,
-    });
-    // Retiming reorders the will-air ranking, so the rail's answer may have just changed.
-    void ctx.cache.refresh({ force: true });
-    res.json({ id, quotaUnits: units });
+    res.status(reply.status).json(reply.body);
   });
 
 
@@ -637,6 +471,9 @@ async function syncPreparedAfterEdit(ctx: AppContext, id: string, edit: Broadcas
     privacyStatus: edit.privacyStatus ?? record.privacyStatus,
     scheduledStartTime: edit.scheduledStartTime ?? record.scheduledStartTime,
     streamId: edit.streamId ?? record.streamId,
+    // A key chosen in Edit is a deliberate choice, so it becomes the key this broadcast is meant
+    // for; otherwise the Prepared readout would call the operator's own move "on another key".
+    intendedStreamId: edit.streamId ?? record.intendedStreamId,
   });
 }
 
@@ -652,9 +489,43 @@ async function upsertPrepared(ctx: AppContext, record: PreparedBroadcast): Promi
  * "recorded where the operator can see what was removed and why".
  */
 async function runSweep(ctx: AppContext): Promise<SweepResult> {
-  const result = await sweepBroadcasts(ctx.yt, ctx.store.get().preparedBroadcasts, {
-    now: Date.now(),
-    onUpdate: (record) => upsertPrepared(ctx, record),
+  // In the action queue, as a Delete press is (runBroadcastDelete): a press on one of these
+  // broadcasts lands before the sweep reads it, so a latch or undo point that press saves is there
+  // for the sweep to forget below, rather than armed just after it looked.
+  const result = await ctx.runner.runBroadcastDelete(async () => {
+    // Deleted now, or found already gone from YouTube: either way nothing can be written to it
+    // again, and what was waiting for it must not be applied to anything else. The runner hears
+    // each one as YouTube confirms it, before the record write, so a write that fails (a full
+    // disk) cannot leave a latch for a deleted broadcast armed while this process runs.
+    const deleted: string[] = [];
+    try {
+      return await sweepBroadcasts(ctx.yt, ctx.store.get().preparedBroadcasts, {
+        now: Date.now(),
+        onDeleted: (id) => {
+          deleted.push(id);
+          ctx.runner.noteDeleted(id);
+        },
+        onUpdate: (record) => upsertPrepared(ctx, record),
+      });
+    } catch (err) {
+      // The sweep stopped part way. Say what it did before it stopped: those broadcasts are gone
+      // from YouTube whatever the error was, and the operator should not go looking for them.
+      if (deleted.length > 0) {
+        ctx.logger.push({
+          level: "error",
+          category: "action",
+          code: null,
+          message: `Deleted ${deleted.length} broadcast${deleted.length === 1 ? "" : "s"} from YouTube, then stopped: ${(err as Error).message}. ${deleted.length === 1 ? "Its" : "Their"} waiting title and Undo will not be applied.`,
+        });
+      }
+      throw err;
+    } finally {
+      // Its own failure is only said: a throw from a `finally` would replace the sweep's error,
+      // which is the one the operator has to act on.
+      await forgetWaitingFor(ctx, deleted).catch((err: unknown) => {
+        console.error(`[sweep] could not clear what waited for the deleted broadcasts: ${(err as Error).message}`);
+      });
+    }
   });
   for (const r of result.retired) {
     ctx.logger.push({
@@ -681,6 +552,42 @@ async function runSweep(ctx: AppContext): Promise<SweepResult> {
     });
   }
   return result;
+}
+
+/**
+ * Forgets what was waiting for broadcasts the sweep removed (or found gone), as a Delete press does
+ * for its one: a go-live latch naming one would put its title on the next broadcast YouTube starts
+ * on its key — a deleted "TEST … delete me" renaming the real show — and an undo point naming one
+ * can only ever be refused. The runner has already been told (noteDeleted, as each one went), so a
+ * store write that fails here still cannot leave either to be applied while this process runs.
+ * `lastTargetId` goes too, so the
+ * next refresh does not report the sweep's own work as drift. The pin is left: a pin whose
+ * broadcast is gone raises PINNED_TARGET_GONE, which only the operator clears.
+ */
+async function forgetWaitingFor(ctx: AppContext, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const gone = new Set(ids);
+  const c = ctx.store.get().cache;
+  const touches =
+    gone.has(c.pendingMetadata?.targetId ?? "") ||
+    gone.has(c.undoSnapshot?.targetId ?? "") ||
+    gone.has(c.lastTargetId ?? "");
+  if (!touches) return;
+  try {
+    await ctx.store.update((s) => {
+      if (gone.has(s.cache.pendingMetadata?.targetId ?? "")) s.cache.pendingMetadata = null;
+      if (gone.has(s.cache.undoSnapshot?.targetId ?? "")) s.cache.undoSnapshot = null;
+      if (gone.has(s.cache.lastTargetId ?? "")) s.cache.lastTargetId = null;
+    });
+  } catch (err) {
+    // The runner already refuses both for these ids; the feed says the rest.
+    ctx.logger.push({
+      level: "error",
+      category: "action",
+      code: null,
+      message: `Cleared old broadcasts, but could not clear what was waiting for them from disk (${(err as Error).message}). Their waiting title and Undo will not be applied. Free up disk space before restarting the app.`,
+    });
+  }
 }
 
 /**
@@ -721,6 +628,24 @@ export const prepareBody = z.object({
 });
 
 /**
+ * Whether the press itself chose public: the button's own Privacy when it names one, else its
+ * preset's. The default privacy in Settings is not a choice made by the press (see the prepare
+ * route and prepare-and-go): a broadcast that would be public only because of it is refused.
+ */
+export function askedPublic(
+  body: { presetId?: string | null; privacyStatus?: string },
+  presets: ReadonlyArray<{ id: string; privacyStatus: string }>,
+): boolean {
+  if (body.privacyStatus !== undefined) return body.privacyStatus === "public";
+  const preset = body.presetId ? presets.find((p) => p.id === body.presetId) : undefined;
+  return preset?.privacyStatus === "public";
+}
+
+/** Said when a prepare press would make a public broadcast only because Settings says Public. */
+export const PUBLIC_ONLY_BY_DEFAULT =
+  "Not prepared: this would create a public broadcast only because Settings → New broadcasts says Public, and neither the button nor its preset chose public. Choose a privacy on the button or the preset, then press again.";
+
+/**
  * Turns the request into the fully-resolved insert, or throws the AppError that says why it
  * cannot be one. Preset text is resolved here rather than inside the YouTube call so a missing
  * variable costs nothing.
@@ -749,14 +674,17 @@ export function resolvePrepareInput(
   let description = body.description ?? "";
   if (preset) {
     const resolved = resolvePresetText(preset, body.vars);
-    if (resolved.missing.length > 0) {
-      throw new AppError(
-        "MISSING_TEMPLATE_VARS",
-        `Unresolved template variables: ${resolved.missing.join(", ")}`,
-      );
+    // Refused only for a title nobody can build — the request's own title stands in for the
+    // preset's. Said in the action path's words, and on the activity feed, since a Companion
+    // press has no other screen. A description that cannot be built is left empty: a new
+    // broadcast has none to keep.
+    if (body.title === undefined && resolved.titleMissing.length > 0) {
+      const refusal = missingTitleVars(preset, resolved.titleMissing);
+      ctx.logger.push({ level: "warn", category: "action", code: refusal.code, message: refusal.message });
+      throw refusal;
     }
     title = body.title ?? resolved.title;
-    description = body.description ?? resolved.description;
+    description = body.description ?? (resolved.descriptionMissing.length > 0 ? "" : resolved.description);
   }
   if (!title) {
     throw new AppError("INVALID_REQUEST", "A broadcast needs a title before it is created.");
@@ -783,15 +711,18 @@ export function resolvePrepareInput(
   return {
     title,
     description,
-    // Public is the fallback, because that is what this channel's broadcasts are for (issue 074).
-    // A safe-looking `unlisted` default is the one that fails quietly: nobody notices a service
-    // went out unlisted until it is over. A preset's own privacy still wins — it is a recorded
-    // decision, and a default only applies where none was recorded.
-    privacyStatus: body.privacyStatus ?? preset?.privacyStatus ?? "public",
+    // The request's privacy, else the preset's (a recorded decision), else the default privacy in
+    // Settings: public unless the owner changed it, because that is what this channel's broadcasts
+    // are for (issue 074). Only ever the starting value of the broadcast about to be made, never a
+    // change to one that exists. A press that would be public only because of the setting is
+    // refused, by the prepare route and prepare-and-go alike (see `askedPublic`).
+    privacyStatus: body.privacyStatus ?? preset?.privacyStatus ?? state.defaults.defaultPrivacy,
     scheduledStartTime: scheduled.toISOString(),
     streamId,
     categoryId,
     presetId: preset?.id ?? null,
+    // Settings → New broadcasts → Latency. Only ever sent when a broadcast is made; null sends none.
+    latencyPreference: state.defaults.latencyPreference ?? null,
   };
 }
 
@@ -895,4 +826,322 @@ function editViewOf(b: youtube_v3.Schema$LiveBroadcast): Omit<BroadcastEditView,
     // YouTube's own default when the object is absent (see broadcastWrite.ts).
     enableMonitorStream: details.monitorStream?.enableMonitorStream ?? true,
   };
+}
+
+/** What the edit route answers, decided inside the action queue and sent once it is left. */
+interface EditReply {
+  status: number;
+  body: unknown;
+  /** The edit landed: look at the channel again, outside the queue. */
+  refresh: boolean;
+}
+
+/**
+ * The body of `PATCH /:id` (issue 070), run inside the action queue by runBroadcastEdit. `record`
+ * gives the hooks that build the undo point as the broadcast write lands. See the route for the
+ * rules this follows.
+ */
+async function editBroadcast(
+  ctx: AppContext,
+  id: string,
+  edit: BroadcastEdit,
+  record: EditRecorder,
+): Promise<EditReply> {
+  let current;
+  try {
+    current = await getBroadcast(ctx.yt, id);
+  } catch (err) {
+    const mapped = mapYouTubeError(err);
+    return { status: mapped.code === "NO_TARGET_FOUND" ? 404 : 502, body: toErrorBody(mapped), refresh: false };
+  }
+  let units = QUOTA_COST["liveBroadcasts.list"];
+
+  // Refused before anything is written, and named field by field: "the setup is locked" is
+  // only useful if the operator can tell which of the controls they touched is the locked one.
+  // Cast as everywhere else this repo hands a googleapis resource to the read-modify-write
+  // path: `BroadcastResource` is the deliberately-loose shape those functions traverse.
+  const resource = current as BroadcastResource;
+  const lock = lockOf(resource);
+  const attempted = setupFieldsIn(edit);
+  if (lock.locked && attempted.length > 0) {
+    return {
+      status: 409,
+      body: toErrorBody(
+        new AppError(
+          "BROADCAST_STATE_LOCKED",
+          `“${isolate(current.snippet?.title ?? id)}” cannot have ${attempted.join(", ")} changed. ${lock.reason}`,
+        ),
+      ),
+      refresh: false,
+    };
+  }
+
+  // The undo point of this edit, built from the read above as the write lands.
+  const undoHooks = record(resource, edit);
+  // The broadcast body only when the edit actually touches it — category included, since it
+  // rides in the same write now (PRD-18). A rebind-only press re-sends nothing.
+  const touchesBroadcast = Object.keys(edit).some((k) => k !== "streamId");
+  // Separate calls, and nothing rolls the earlier ones back: a failure on the rebind leaves the
+  // broadcast write in place. So what landed is tracked and said in the refusal, because
+  // "could not save" over a title that *was* saved is what gets an operator to press again and
+  // change something twice.
+  // Units are counted per attempt, the way the quota tracker counts them, so a refusal still
+  // states what the press spent.
+  const landed: string[] = [];
+  try {
+    if (touchesBroadcast) {
+      await writeBroadcastWithCategory(
+        ctx.yt,
+        resource,
+        applyBroadcastEdit(resource, edit),
+        edit.category ?? null,
+        {
+          spend: (method) => {
+            units += QUOTA_COST[method];
+          },
+          // The category is the one field that can still fail after this point, on its video
+          // fallback, so it is only called saved once the whole write has returned.
+          onBroadcastWritten: (categoryOnBroadcast) => {
+            landed.push(...Object.keys(edit).filter((k) => k !== "streamId" && k !== "category"));
+            undoHooks.onBroadcastWritten?.(categoryOnBroadcast);
+          },
+          onVideoCategoryReplaced: undoHooks.onVideoCategoryReplaced,
+        },
+      );
+      if (edit.category !== undefined) landed.push("category");
+    }
+    if (edit.streamId !== undefined) {
+      units += QUOTA_COST["liveBroadcasts.bind"];
+      await rebind(ctx.yt, id, edit.streamId);
+      landed.push("streamId");
+      // A rebind-only edit wrote no broadcast, so nothing above said it landed.
+      if (!touchesBroadcast) undoHooks.onBroadcastWritten?.(false);
+    }
+  } catch (err) {
+    // Whatever landed before the failure is what the channel now has, and the ownership record
+    // has to say so — a half-applied edit that leaves a stale record is the same sweep hazard
+    // as an unrecorded one.
+    await syncPreparedAfterEdit(ctx, id, pick(edit, landed));
+    const mapped = mapYouTubeError(err);
+    const message =
+      landed.length > 0
+        ? `${mapped.message} Already saved: ${landed.join(", ")}.`
+        : mapped.message;
+    // A refusal the operator can act on is not a 502: 502 files it with the outages nobody can
+    // do anything about, and this one has a next step in its own message.
+    return {
+      status: mapped.code === "BROADCAST_STATE_LOCKED" || mapped.code === "BROADCAST_WRITE_UNSAFE" ? 409 : 502,
+      body: { ...toErrorBody(new AppError(mapped.code, message)), quotaUnits: units },
+      refresh: false,
+    };
+  }
+
+  // The ownership record carries its own copy of the title, the privacy and the scheduled
+  // start — the "Made here" list, the delete confirmation and, above all, the sweep read from
+  // it rather than from YouTube. Left stale, retiming a broadcast into the future leaves a
+  // past start on the record and the next sweep deletes the broadcast just retimed.
+  await syncPreparedAfterEdit(ctx, id, edit);
+
+  ctx.logger.push({
+    level: "info",
+    category: "action",
+    code: null,
+    message: `Edited “${isolate(edit.title ?? current.snippet?.title ?? id)}” — changed ${Object.keys(edit).join(", ")}.`,
+  });
+  return { status: 200, body: { id, quotaUnits: units }, refresh: true };
+}
+
+/** A route's answer, built inside the queue and sent once out of it. */
+interface RouteReply {
+  status: number;
+  body: unknown;
+}
+const reply = (status: number, body: unknown): RouteReply => ({ status, body });
+
+/**
+ * The body of `DELETE /:id`. A confirmed delete runs in the action queue (runBroadcastDelete), so
+ * no press on the broadcast is between its read and its write while this reads, deletes and
+ * forgets what was waiting for it.
+ */
+async function deleteBroadcast(ctx: AppContext, id: string, confirmed: boolean): Promise<RouteReply> {
+  const record = ctx.store.get().preparedBroadcasts.find((p) => p.id === id) ?? null;
+
+  // One read, charged to the caller, whatever the store already knows. See the route's note: the
+  // store cannot say whether the broadcast is on air, and that is the only guard here that
+  // protects something irreplaceable.
+  let found: youtube_v3.Schema$LiveBroadcast | undefined;
+  try {
+    const answer = await ctx.yt.liveBroadcasts.list({
+      part: ["id", "snippet", "status"],
+      id: [id],
+      maxResults: 1,
+    });
+    found = (answer.data.items ?? [])[0];
+  } catch (err) {
+    return reply(502, toErrorBody(mapYouTubeError(err)));
+  }
+  const readUnits = QUOTA_COST["liveBroadcasts.list"];
+
+  if (!found?.id) {
+    // A record already stamped retired explains the absence in the operator's own terms; any
+    // other absence is simply an id this channel does not have.
+    return reply(
+      record?.retiredAt ? 409 : 404,
+      toErrorBody(
+        record?.retiredAt
+          ? new AppError(
+              "INVALID_REQUEST",
+              `“${isolate(record.title)}” has already been removed from YouTube.`,
+            )
+          : new AppError(
+              "NO_TARGET_FOUND",
+              `Broadcast ${id} is not on this channel, so there is nothing here to delete.`,
+            ),
+      ),
+    );
+  }
+
+  // `airedAtOf` is the sweep's own reading of "has been on air", asked of the resource so that
+  // one definition refuses a live, testing or completed broadcast for every caller alike. The
+  // record's own stamp is honoured alongside it and never instead of it: nothing un-airs, so a
+  // record that says it aired settles the question even if the resource has since stopped
+  // saying so — but a record that says nothing settles nothing.
+  if (record?.airedAt || airedAtOf(found) !== null) {
+    return reply(409, toErrorBody(airedRefusal(record?.title ?? found.snippet?.title ?? id)));
+  }
+
+  // The record is the better source for what it covers — it is what the "Made here" list and
+  // the share link were written from — and the resource fills in for a broadcast it never made.
+  const subject: DeleteSubject = record
+    ? subjectOf(record)
+    : {
+        title: found.snippet?.title ?? id,
+        watchUrl: watchUrlFor(found.id),
+        privacyStatus: found.status?.privacyStatus ?? null,
+        appCreated: false,
+      };
+
+  const confirmation = deleteConfirmation(subject);
+  if (!confirmed) {
+    return reply(409, { ...toErrorBody(new AppError("CONFIRMATION_REQUIRED", confirmation.warning)), confirmation });
+  }
+
+  const reason = "Deleted by hand from the dashboard.";
+  let retired: PreparedBroadcast | null = null;
+  try {
+    if (record) retired = await retireOne(ctx.yt, record, { now: Date.now(), reason });
+    else await deleteUnowned(ctx.yt, id);
+  } catch (err) {
+    return reply(502, toErrorBody(mapYouTubeError(err)));
+  }
+  // From here the broadcast is gone from YouTube, whatever fails next: what follows is this app's
+  // own bookkeeping, and a failure in it is reported as that, never as a failed delete. First the
+  // one step that cannot fail: the runner refuses any latch or undo point for it from now on, so
+  // a store write below that fails (a full disk) cannot leave one to be applied.
+  ctx.runner.noteDeleted(id);
+  let unrecorded: string | null = null;
+  if (retired) {
+    try {
+      // Still recorded as retired, so the "Made here" list keeps the row and its history rather
+      // than losing it — a cleanup the operator cannot see afterwards is indistinguishable from
+      // a broadcast that went missing.
+      await upsertPrepared(ctx, retired);
+    } catch (err) {
+      unrecorded = (err as Error).message;
+    }
+  }
+
+  // The pin is an answer to "where do my actions land", and the broadcast it named is gone. It
+  // is cleared rather than left dangling — but the operator is told, because falling back to
+  // "choose automatically" without a word is the app quietly picking a different broadcast to
+  // write to (issue 071).
+  const pinCleared = ctx.store.get().targetPin?.id === id;
+  // `lastTargetId` is cleared alongside it, and for the same reason `PUT /api/dashboard/target`
+  // clears it: the forced refresh below is about to resolve a different broadcast, and comparing
+  // that against the id we just deleted would report the operator's own press as TARGET_DRIFT —
+  // "something else is creating broadcasts" — seconds after they pressed Delete. Cleared
+  // whether or not a pin named it, because drift compares against the resolved target, pin or
+  // no pin.
+  const wasLastTarget = ctx.store.get().cache.lastTargetId === id;
+  // What was waiting for this broadcast goes with it. A go-live latch for it would put its title
+  // on the next broadcast YouTube starts on its key — a deleted "TEST QA … delete me" renaming
+  // the real show — and an undo point for it can only ever be refused.
+  const latched = ctx.store.get().cache.pendingMetadata?.targetId === id;
+  const undoPoint = ctx.store.get().cache.undoSnapshot?.targetId === id;
+  let uncleared: string | null = null;
+  if (pinCleared || wasLastTarget || latched || undoPoint) {
+    try {
+      await ctx.store.update((s) => {
+        if (pinCleared) s.targetPin = null;
+        if (wasLastTarget) s.cache.lastTargetId = null;
+        if (s.cache.pendingMetadata?.targetId === id) s.cache.pendingMetadata = null;
+        if (s.cache.undoSnapshot?.targetId === id) s.cache.undoSnapshot = null;
+      });
+      // Every open tab says the pin went with the broadcast, not only the one that pressed Delete
+      // (LIV-10). Noted only once the pin is cleared on disk, and pushed on its own: noted before,
+      // a snapshot built while the write persisted read the old pin. The push is not left to the
+      // write's own announcement, which may already have gone out.
+      if (pinCleared) {
+        pinGoneFor(ctx.store).note(id, subject.title);
+        ctx.events.emitChange();
+      }
+    } catch (err) {
+      // The store keeps memory and disk in step, so nothing was cleared. The runner already
+      // refuses both (noteDeleted); the operator is told the rest.
+      uncleared = (err as Error).message;
+    }
+  }
+
+  ctx.logger.push({
+    level: "info",
+    category: "action",
+    code: null,
+    message:
+      `Deleted “${isolate(subject.title)}” from YouTube — ${reason} Its link no longer works.` +
+      (pinCleared && uncleared === null ? " It was the edit target, so actions now choose automatically." : ""),
+  });
+  const warnings = [
+    unrecorded === null ? null : deletedUnrecorded(subject.title, unrecorded),
+    uncleared === null ? null : waitingUncleared(subject.title, uncleared, { pinned: pinCleared }),
+  ].filter((w): w is string => w !== null);
+  const warning = warnings.length > 0 ? warnings.join(" ") : undefined;
+  for (const w of warnings) ctx.logger.push({ level: "error", category: "action", code: null, message: w });
+  void ctx.cache.refresh({ force: true });
+  return reply(200, {
+    ...(warning ? { warning } : {}),
+    // Present only for a broadcast this app created — there is no ownership record to return
+    // for one it did not, and inventing one would put a row in "Made here" that was never made
+    // here.
+    // Null as well when the retired stamp could not be saved: the store does not say it is retired.
+    retired: record && unrecorded === null ? (ctx.store.get().preparedBroadcasts.find((p) => p.id === id) ?? null) : null,
+    appCreated: subject.appCreated,
+    pinCleared: pinCleared && uncleared === null,
+    quotaUnits: readUnits + QUOTA_COST["liveBroadcasts.delete"],
+  });
+}
+
+/**
+ * Said when YouTube deleted a broadcast but this app could not record it as retired: the delete
+ * happened, so it is not a failed delete, but "Made here" still shows the broadcast as there.
+ */
+function deletedUnrecorded(title: string, cause: string): string {
+  return (
+    `Deleted “${isolate(title)}” from YouTube, but the app could not record it as removed ` +
+    `(${cause}), so “Made here” may still list it. Nothing more needs deleting.`
+  );
+}
+
+/**
+ * Said when YouTube deleted a broadcast but the store write clearing what waited for it failed: a
+ * title latched for go-live, an undo point, perhaps the edit target. The app refuses to apply any
+ * of them for the deleted broadcast while it runs (ActionRunner.noteDeleted); they stay on disk
+ * until a write succeeds.
+ */
+function waitingUncleared(title: string, cause: string, opts: { pinned: boolean }): string {
+  return (
+    `Deleted “${isolate(title)}” from YouTube, but the app could not clear what was waiting for it ` +
+    `from disk (${cause}). Its waiting title and its Undo will not be applied to any broadcast. ` +
+    (opts.pinned ? "It is still the edit target: choose another on the Broadcasts page. " : "") +
+    "Free up disk space before restarting the app."
+  );
 }

@@ -6,7 +6,7 @@ Status: **Done**; **Done, tested** (a component or unit test asserts it); **Chan
 
 Items the old app tested (`[T]`) are tested here too, most by porting the old component tests' assertions (files named `*.ported.test.tsx`). Three are not: 115 and 272 rest on Radix dialog behaviour that jsdom does not model, and 339 is two separately labelled buttons.
 
-Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of scope 1 (342 in all).
+Totals: Done, tested 261, Done 49, Changed 15, Server 16, Superseded 4, Out of scope 1 (346 in all).
 
 ## Decisions that change the spec
 
@@ -198,7 +198,7 @@ Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of s
 | 130 | One input per template variable; required ones marked; reset on preset change. [T] | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` |  |
 | 131 | The variable values are sent, so the broadcast is not made under fallback text. [T] | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` |  |
 | 132 | Start time is required (date and time input). [T] | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` |  |
-| 133 | Privacy opens on public, follows the preset, and returns to public when the preset clears. [T] | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` | Making it public asks first (dashboard rule). |
+| 133 | Privacy opens on the Settings default (public unless changed), follows the preset, and returns to the Settings default when the preset clears, while the operator has not chosen one; a chosen privacy stays. [T] | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` | Making it public asks first (dashboard rule). |
 | 134 | Category and key, each with "the preset's, then the app default". | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` |  |
 | 135 | Hint that preparing never makes a new key. | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` |  |
 | 136 | The terms are stated before the press: starts and ends with OBS. [T] | Done, tested | `features/schedule/PrepareForm.tsx`, `ShareThis.tsx`, `lib/prepareForm.ts`; `PrepareForm.test.tsx`, `prepareForm.test.ts` |  |
@@ -231,6 +231,10 @@ Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of s
 | 158 | Refuses a reused broadcast that turned public on YouTube when public was not asked for, and a recent one not attached to the key. [PR #76] | Server | server (PR #76); no dashboard control, by the spec | Its effects show in the list, Made here and Activity. |
 | 159 | Names other leftovers on the key in a ready answer. [PR #76] | Server | server (PR #76); no dashboard control, by the spec | Its effects show in the list, Made here and Activity. |
 | 160 | Concurrent presses join the one in flight; never two inserts. [PR #76] | Server | server (PR #76); no dashboard control, by the spec | Its effects show in the list, Made here and Activity. |
+| 160a | Two or more of ours near their start on the key: the soonest with a warning (default) or a refusal, by Settings; under the soonest, refused when any is public and not asked for, when the first by start is more than 90 minutes overdue, or when the press names another; the target ranks one key by start too. [T] | Server | server (`goLive.ts` `judgeContest`, `airOrder.ts`); `goLive.test.ts`, `sharedKey.test.ts`; the choice is on Settings | Its effects show in the list, Made here and Activity. |
+| 160b | Refuses to reuse or wake a public broadcast for a press that did not ask for public, when it was prepared from another preset or the press set its own Privacy to private or unlisted. [T] | Server | server (`goLive.ts`); `goLive.test.ts`, `prepareAndGo.test.ts` | Its effects show in the list, Made here and Activity. |
+| 160c | Under the soonest, refuses when a broadcast this app did not make starts first on the key; a set-aside broadcast ranks behind its key's auto-start ones in the target, the readout and the public-press check. [T] | Server | server (`goLive.ts`, `airOrder.ts`, cache `autoStartOff`); `sharedKey.test.ts`, `stateCache.test.ts` | Its effects show in the list, the shared-key banner, Made here and Activity. |
+| 160d | A press that names one of ours (by its start among all of ours on the key, else by its preset among those within 3 hours of their start) never goes ahead on another: refused, naming each with its start, when the named one is set aside or a fresh record and others of ours on the key have auto-start on; woken when nothing else is on, by its start whatever its distance; each refusal's advice, followed, holds. [T] | Server | server (`goLive.ts`); `goLive.test.ts` | Its effects show in the list, Made here and Activity. |
 | 161 | Never starts OBS. Answers `go: {state, message, reused, broadcast, leftovers}` with ready, refused or failed, and logs each to Activity. [PR #76] | Server | server (PR #76); no dashboard control, by the spec | Its effects show in the list, Made here and Activity. |
 
 ## Made here
@@ -260,7 +264,7 @@ Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of s
 | 177 | Unknown API state: "Waiting for the connection…". [T] | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
 | 178 | The newer of pushed and on-demand readings wins. [T] | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
 | 179 | A placeholder shows only for the very first check; later checks keep the reading. [T] | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
-| 180 | The standing cost sentence about once-a-minute reads while live or armed. | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
+| 180 | The standing cost sentence about once-a-minute reads while live, or in the first 30 minutes of an armed latch. | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
 
 ## Audience view
 
@@ -303,7 +307,7 @@ Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of s
 | 205 | Live list of detected variables with defaults. | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
 | 206 | Button label (slug) with its reason (Arabic renders as boxes on buttons). | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
 | 207 | Title fallback and description fallback. | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
-| 208 | Privacy default public. | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
+| 208 | Privacy default private. | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
 | 209 | Category and key inherit the default when blank. | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
 | 210 | A stale key id is warned about but not blocked. | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
 | 211 | Save, Cancel, Escape and a press outside. A named dialog with focus kept inside. [PR #70] | Done, tested | `features/presets/PresetEditor.tsx`; `PresetEditor.test.tsx` |  |
@@ -336,8 +340,8 @@ Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of s
 
 | # | Item | Status | Where | Note |
 |---|---|---|---|---|
-| 231 | States where it lands: on air, next upcoming, or nothing to edit. [T] | Done, tested | `features/live/AdHocDialog.tsx`; `features/status/StatusShell.ported.test.tsx` (old AdHocModal assertions) | Making it public asks first (dashboard rule). |
-| 232 | Title required, description, privacy, category and key with stale warning. | Done | `features/live/AdHocDialog.tsx` | Making it public asks first (dashboard rule). |
+| 231 | States where it lands, by title: on air, pinned, the app's best guess, or nothing to edit. [T] | Done, tested | `features/live/AdHocDialog.tsx`; `AdHocDialog.test.tsx`, `features/status/StatusShell.ported.test.tsx` | Making it public asks first (dashboard rule). |
+| 232 | Title required, description, privacy (keeps the broadcast's by default), category and key (keeps the broadcast's by default) with stale warning. [T] | Done, tested | `features/live/AdHocDialog.tsx`; `AdHocDialog.test.tsx` | Making it public asks first (dashboard rule). |
 | 233 | Push update; success closes; failure reports. | Done, tested | `features/live/AdHocDialog.tsx`; `features/PublicOnce.test.tsx` | Pushes once while in flight, with the target it was decided on (review of #85). |
 | 234 | A named dialog with focus kept inside. [PR #70] | Done | Radix Dialog |  |
 
@@ -381,7 +385,7 @@ Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of s
 | 263 | Revoked keys stay listed; Revoke asks first and drops the live connection. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx` |  |
 | 264 | Cross-site protection: state, evidence, off asks first, on is one press. [PR #71] | Done, tested | `CrossSiteCard.tsx`; `CrossSiteCard.test.tsx` (#71's assertions) | Two counts (refused, let through while off), last one as refused or let through, read every 15 s and on focus with the read time; CROSS_SITE_GUARD=off disables the switch and says why. |
 | 265 | Audit log: admin only, "Account changes" default, widen to "Everything", empty text, read-only. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `features/settings/DevicesAudit.ported.test.tsx` (old SettingsPanel assertions) |  |
-| 266 | App defaults for both roles. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx` | A save sends only the field edited (PATCH, #86), and the saved or re-read record reaches every page at once (review of #85). |
+| 266 | App defaults, state webhook and phone push: both roles see them; only an admin changes them, read-only for a user. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx` | A save sends only the field edited (PATCH, #86), and the saved or re-read record reaches every page at once (review of #85). Changing them became admin only on 2026-12-10 (owner's decision): a user gets the fields disabled with "Only an admin can change this." (`SettingsPage.test.tsx`), and the server refuses the write (`guard.integration.test.ts`). |
 | 267 | Default category saves on change. | Changed | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts` | Saves when the field is left, not on each pick (review of #85, nit 20). |
 | 268 | Default binding asks before saving, with From and To and the reason. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx`; `features/settings/DefaultBindingField.ported.test.tsx` (old StreamBindingField assertions) |  |
 | 269 | Clearing and first-time setting the binding are confirmed too. [T] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx`; `features/settings/DefaultBindingField.ported.test.tsx` (old StreamBindingField assertions) |  |
@@ -392,7 +396,7 @@ Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of s
 | 274 | State webhook: saved on leaving, trimmed, empty clears; a non-http(s) URL is refused with its message. | Done | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts` |  |
 | 275 | This app's reachable address is shown with Copy in Settings, for Companion setup and phones; no `localhost` link is offered as if it worked elsewhere. [REDESIGN] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx` |  |
 | 276 | The same address is shown beside the fill links on Presets. [REDESIGN] | Done, tested | `features/presets/CompanionDetails.tsx`; `PresetsPage.test.tsx` | Companion's address and the phones' are shown apart when a Public base URL makes them differ (review of #85). |
-| 277 | Phone push: topic, server (default ntfy.sh), public base URL; each saved on leaving. | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts` | Each field sends only itself (PATCH, #86), so a field whose read failed is never blanked (review of #85). Companion setup gives Companion its own address; the Public base URL is for phones only. |
+| 277 | Phone push: topic, server (default ntfy.sh), public base URL; each saved on leaving. | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts` | Each field sends only itself (PATCH, #86), so a field whose read failed is never blanked (review of #85). Companion setup gives Companion its own address; the Public base URL is for phones only. Since the Settings page PR, the topic and server sit under Notifications and the Public base URL under Companion & phones, beside the other two addresses; old `#phone-push` links still land. |
 | 278 | Companion address (admin): optional `http(s)` origin only, trimmed, empty clears, refused otherwise with a reason; readable by any session. [REDESIGN] | Done, tested | `pages/SettingsPage.tsx`, `features/settings/*`, `lib/settings.ts`; `ConnectionCard.test.tsx`, `PeopleMachines.test.tsx`, `CrossSiteCard.test.tsx`, `SettingsPage.test.tsx` |  |
 
 ## What's New and updates

@@ -1,7 +1,7 @@
 import type { youtube_v3 } from "googleapis";
 import type { JsonStore } from "../storage/jsonStore.js";
 import type { CacheState, PendingMetadata, TargetConflict } from "../storage/schema.js";
-import { getBroadcast, listBroadcasts, resolveTarget, toStatus } from "../youtube/broadcasts.js";
+import { autoStartOffIn, getBroadcast, listBroadcasts, resolveTarget, toStatus } from "../youtube/broadcasts.js";
 import { isAuthError, isNetworkError, mapYouTubeError } from "../youtube/client.js";
 import { failurePersists, initialHealth, onFailure, onSuccess, type HealthState } from "./health.js";
 import type { StateEvents } from "./events.js";
@@ -10,12 +10,14 @@ import { isFastWindow, pollIntervalMs, type CadenceInput } from "./pollCadence.j
 import { readIngestion } from "../youtube/ingestion.js";
 import { eligibilityRefusal, isEligibilityError, noteRidingMode } from "../youtube/eligibility.js";
 import { listWhatWillAir } from "../youtube/willAir.js";
-import { isolate, type AirSnapshot } from "@app/shared";
+import { isolate, sharedKeyPolicyOf, tieWindowMs, type AirSnapshot, type SignalKey } from "@app/shared";
 
 /** The status lists one refresh read, as resolution hands them over. Null means "not read". */
 interface ListsRead {
   active: youtube_v3.Schema$LiveBroadcast[] | null;
   upcoming: youtube_v3.Schema$LiveBroadcast[] | null;
+  /** Whether each list was read to its end (not cut off at the page limit). */
+  complete: { active: boolean; upcoming: boolean };
 }
 
 /**
@@ -215,6 +217,11 @@ export class StateCache {
   private lastFullRefreshStartedAt = 0;
   /** The stream the last-seen target broadcast is bound to, if any. See refreshIngestion. */
   private boundStreamId: string | null = null;
+  /**
+   * Broadcasts a by-id read found that the status lists no longer show — completed ones. Asked
+   * about once, so a latch or undo point for a finished show does not cost a unit every refresh.
+   */
+  private stillOnYouTube = new Set<string>();
 
   /**
    * Bumped every time the active preset is set or cleared. A refresh samples it before its GET and
@@ -337,15 +344,19 @@ export class StateCache {
     // clear it the instant it was pressed. See reconcileActivePreset.
     const presetEpoch = this.presetEpoch;
     // Filled in by resolution as it reads, so the air readout costs no call of its own (PRD-18).
-    const lists: ListsRead = { active: null, upcoming: null };
+    const lists: ListsRead = { active: null, upcoming: null, complete: { active: false, upcoming: false } };
     try {
       const { conflict, ...target } = await resolveTarget(
         this.yt,
         Date.now(),
         this.store.get().targetPin?.id ?? null,
-        (status, items) => {
+        (status, items, complete) => {
           lists[status] = items;
+          lists.complete[status] = complete;
         },
+        this.store.get().defaults?.defaultStreamBoundId ?? null,
+        tieWindowMs(this.store.get().defaults),
+        sharedKeyPolicyOf(this.store.get().defaults),
       );
       const broadcast = await getBroadcast(this.yt, target.id);
       const status = toStatus(broadcast);
@@ -373,11 +384,15 @@ export class StateCache {
           (first ? null : driftConflict(previous, target, this.store.get().liveEligibility.mode === "riding")),
         lastTargetId: target.id,
         air: this.airFrom(lists),
+        // Only when the upcoming list was read: while something is live it is not, and the last
+        // facts stand until it is read again.
+        ...(lists.upcoming ? { autoStartOff: autoStartOffIn(lists.upcoming) } : {}),
         // Read before this write lands, so it compares against the preset recorded so far.
         ...(replaying
           ? {}
           : this.reconcileActivePreset(status.title ?? null, presetEpoch, target.id)),
       });
+      await this.forgetGone(lists);
       await this.followLatchedKey(onAir);
       // Ordered after the cache write so the dashboard reflects the live broadcast even if the
       // replay itself fails; the replay writes the cache again on success.
@@ -411,6 +426,7 @@ export class StateCache {
           lastTargetId: null,
           // Both lists were read and both were empty, which is exactly "nothing will air".
           air: this.airFrom(lists),
+          autoStartOff: [],
           // No broadcast at all, so no preset is on air either — unless the preset was written to
           // a broadcast this refresh simply could not see. An empty list is routinely transient
           // during the upcoming -> active handover, and clearing on it drops the preset for good
@@ -418,10 +434,27 @@ export class StateCache {
           // reconcileActivePreset hold on to a preset that names one.
           ...this.reconcileActivePreset(null, presetEpoch, null),
         });
+        await this.forgetGone(lists);
         return;
       }
       await this.recordFailure(mapped);
     }
+  }
+
+  /**
+   * The one key "Signal in" is about, for the poll loop, the Check now route and every surface
+   * that names it: the key the target broadcast is bound to, else the default stream key.
+   *
+   * The bound key first: the question is "is video arriving for tonight's show", and the show is
+   * the broadcast about to air. When it is bound to a key other than the named default — the
+   * mismatch willAir.ts models — reporting on the default answers the wrong question in both
+   * directions, green while nothing arrives and red while the show is fine. The route used to read
+   * the default while this loop read the bound key, and both said "the default stream key".
+   */
+  signalKey(): SignalKey | null {
+    if (this.boundStreamId) return { streamId: this.boundStreamId, source: "target" };
+    const fallback = this.store.get().defaults.defaultStreamBoundId;
+    return fallback ? { streamId: fallback, source: "default" } : null;
   }
 
   /**
@@ -440,11 +473,7 @@ export class StateCache {
    * letting a secondary read degrade health would report a working connection as broken.
    */
   private async refreshIngestion(): Promise<void> {
-    // The bound key first: the question is "is video arriving for tonight's show", and the show
-    // is the broadcast about to air. When it is bound to a key other than the named default —
-    // the mismatch willAir.ts models — reporting on the default answers the wrong question in
-    // both directions, green while nothing arrives and red while the show is fine.
-    const streamId = this.boundStreamId ?? this.store.get().defaults.defaultStreamBoundId;
+    const streamId = this.signalKey()?.streamId ?? null;
     // No key named, so there is nothing to ask about — and any reading still held is about a key
     // the operator has since stopped calling the default. Stale is tolerable, wrong is not.
     if (!streamId) {
@@ -687,6 +716,58 @@ export class StateCache {
     const count = this.refusals.capturedAt === capturedAt ? this.refusals.count + 1 : 1;
     this.refusals = { capturedAt, count };
     return count >= MAX_REPLAY_REFUSALS;
+  }
+
+  /**
+   * Drops a go-live latch or undo point whose broadcast YouTube no longer has (review item 6).
+   *
+   * The runner refuses both for a broadcast this process deleted (noteDeleted), but that set lives
+   * in memory: after a restart, a delete whose store write failed, or a broadcast deleted in
+   * Studio, leaves a latch that would put its title on the next broadcast YouTube starts on its
+   * key. So a refresh that read both lists *to the end* looks for the broadcasts they name; one in
+   * neither list is then asked about by id (one unit, and only when something is missing), because
+   * a completed broadcast is in neither list too, and the lists can briefly lose a broadcast at the
+   * go-live handover. Only one the by-id read does not return is gone. Nothing is dropped on a list
+   * cut short, a list not read (something live: the upcoming list is skipped) or a read that fails.
+   */
+  private async forgetGone(lists: ListsRead): Promise<void> {
+    if (lists.active === null || lists.upcoming === null) return;
+    if (!lists.complete.active || !lists.complete.upcoming) return;
+    const c = this.snapshot();
+    const listed = new Set([...lists.active, ...lists.upcoming].map((b) => b.id));
+    const missing = [
+      ...new Set(
+        // A spent undo point is not worth a YouTube read to check (see actionRunner.spendUndoPoint).
+        [c.pendingMetadata?.targetId, c.undoSnapshot?.spent ? undefined : c.undoSnapshot?.targetId].filter(
+          (id): id is string => !!id && !listed.has(id) && !this.stillOnYouTube.has(id),
+        ),
+      ),
+    ];
+    if (missing.length === 0) return;
+    let found: Set<string>;
+    try {
+      const res = await this.yt.liveBroadcasts.list({ part: ["id", "status"], id: missing, maxResults: missing.length });
+      found = new Set((res.data.items ?? []).map((b) => b.id ?? ""));
+    } catch (err) {
+      console.warn("[stateCache] could not check what the latch or undo point names:", err);
+      return;
+    }
+    for (const id of found) this.stillOnYouTube.add(id);
+    const gone = new Set(missing.filter((id) => !found.has(id)));
+    if (gone.size === 0) return;
+    const latched = gone.has(c.pendingMetadata?.targetId ?? "");
+    const undoPoint = !c.undoSnapshot?.spent && gone.has(c.undoSnapshot?.targetId ?? "");
+    await this.store.update((s) => {
+      if (gone.has(s.cache.pendingMetadata?.targetId ?? "")) s.cache.pendingMetadata = null;
+      if (gone.has(s.cache.undoSnapshot?.targetId ?? "")) s.cache.undoSnapshot = null;
+    });
+    const what = [latched ? "the title waiting to land" : null, undoPoint ? "Undo" : null].filter(Boolean).join(" and ");
+    this.logger?.push({
+      level: "info",
+      category: "system",
+      code: null,
+      message: `Cleared ${what}: the broadcast they were for is no longer on YouTube.`,
+    });
   }
 
   /**

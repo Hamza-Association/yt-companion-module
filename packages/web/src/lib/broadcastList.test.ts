@@ -8,6 +8,7 @@ import {
   onlyKeyNote,
   pausedLines,
   pinClearedLine,
+  pinName,
   rowAccessibleName,
   rowMarker,
   verdictTone,
@@ -141,6 +142,30 @@ describe("whereActionsLand", () => {
   it("names the pin by id when it has no label", () => {
     expect(whereActionsLand([], pin("abc123"))).toContain(`“${isolate("abc123")}”`);
   });
+  // A tester's report: the warning kept the title the broadcast had when it was pinned, after an
+  // ad-hoc update had renamed it.
+  it("names the pin by the title its row has now, not the label saved when it was pinned", () => {
+    const entries = [entry({ id: "p", title: "Renamed since" }), entry({ id: "l", title: ARABIC, isLive: true })];
+    expect(whereActionsLand(entries, pin("p", "Pinned"))).toBe(
+      `You chose “${isolate("Renamed since")}”, but “${isolate(ARABIC)}” is on air. Edits go to the live broadcast until it ends.`,
+    );
+  });
+});
+
+describe("whereActionsLand with the pushed state", () => {
+  it("prefers the title in the pushed state, which is newer than a list read before the rename", () => {
+    const entries = [entry({ id: "p", title: "As listed" }), entry({ id: "l", title: ARABIC, isLive: true })];
+    expect(whereActionsLand(entries, pin("p", "Pinned"), { id: "p", title: "Pushed" })).toContain(`“${isolate("Pushed")}”, but`);
+  });
+});
+
+describe("pinName", () => {
+  it("prefers the title the app knows now for the pinned broadcast, then the label, then the id", () => {
+    expect(pinName(pin("p", "Old label"), { id: "p", title: "New title" })).toBe("New title");
+    expect(pinName(pin("p", "Old label"), { id: "other", title: "Someone else" })).toBe("Old label");
+    expect(pinName(pin("p", "Old label"), { id: "p", title: null })).toBe("Old label");
+    expect(pinName(pin("p"))).toBe("p");
+  });
 });
 
 describe("privacyChangedMessage", () => {
@@ -180,6 +205,9 @@ describe("paused and aftermath lines", () => {
       "Once it's on, edits go to the broadcast the app picks.",
     ]);
     expect(pausedLines(pin("p", ARABIC), true)[1]).toBe(`Once it's on, edits go to “${isolate(ARABIC)}”.`);
+    expect(pausedLines(pin("p", "Old label"), true, { id: "p", title: ARABIC })[1]).toBe(
+      `Once it's on, edits go to “${isolate(ARABIC)}”.`,
+    );
   });
   it("says deleting the target cleared it, never picking another quietly", () => {
     expect(pinClearedLine(ARABIC)).toBe(

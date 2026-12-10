@@ -3,6 +3,9 @@
 Connects Companion to the middleware that drives YouTube Live metadata. It holds a **live
 WebSocket** to the cached feedback endpoint (zero YouTube quota) and never calls YouTube directly.
 
+How YouTube Live decides what airs, and why the app works the way it does:
+`http://<APP_IP>:8080/guide/how-youtube-live-works.html` in the app's operator manual.
+
 ## Why this module (vs. the Generic HTTP module)
 
 Companion's bundled fonts render Arabic button text as boxes (tofu), and the Generic HTTP
@@ -27,27 +30,41 @@ state, so there is nothing to poll.
    **yt-companion-middleware**, add it.
 3. Set **Middleware base URL** to that host, and paste the **Device token** if the deployment
    issues them. Save — the status pill goes **Connecting → OK**.
-4. Confirm it works: set any key's text to `$(ytmeta:display_label)`.
+4. Confirm it works: set any key's text to `$(ytmeta:link)`; it reads `connected`.
 5. On a key, add a **feedback** (image or boolean) and/or an **action** from the tables below.
 
-After editing presets in the dashboard, run the **Refresh preset/category/stream lists** action
-once so the dropdowns pick up the change.
+Presets you save, rename or delete in the dashboard reach the dropdowns and the Presets tab on their
+own, with the next state push. The **Refresh preset/category/stream lists** action is for the
+category and stream dropdowns (a stream key or category that changed on YouTube).
 
 ## Presets (drag-drop buttons)
 
 Open the **Presets** tab for ready-made buttons — the quickest way to build a page:
 
-- **Apply preset** category — one button *per middleware preset*, already labelled with its slug,
-  already wired to the apply action, and already carrying the *Active preset is…* highlight. Drag
-  one onto a key and it applies + self-labels + lights up when active, no config. After editing
-  presets in the dashboard, run **Refresh preset/category/stream lists** so new ones appear.
+- **Apply preset** category — one button *per middleware preset*, already labelled with its slug
+  (its title when it has none), already wired to the apply action, and already carrying the *Active preset is…* highlight. Drag
+  one onto a key and it applies + self-labels + lights up when active, no config. Presets added,
+  renamed or deleted in the dashboard reach this list on their own, with the next state push. An
+  Arabic label goes on the key as a picture, because Companion's fonts draw Arabic as boxes. A key
+  whose preset is deleted shows **NO PRESET** (module 2.12.0 and later; see the feedback below).
 - **State & controls** category — Arabic-safe title/label images, on-air & busy indicators,
   privacy toggle, undo, refresh, the API kill-switch toggle, and the *Prepare tonight's broadcast*
   key with its *Prepared broadcast* readout beside it. Set the preset and start time on the
   prepare key after dropping it: it ships with neither, because a button that guessed them would
-  create a public broadcast from a guess. Also here: *Will anything air?* (red when nothing will,
-  amber when a broadcast this app did not make is on the OBS key) and the *Prepare and go* key
-  (see **Going live from one key** below).
+  create a public broadcast from a guess. Also here: *Will anything air?* (amber when nothing will,
+  when two broadcasts could air, or when a broadcast this app did not make is on the OBS key; its
+  second line says which), *Undo* (its second line says what a press would do: `nothing`, `ready`,
+  or `to public` when it would also change the privacy) and the
+  *Prepare and go* key (see **Going live from one key** below).
+
+The presets share one look: the same text size, a dark key at rest with a label line then a value
+line, green when ready, blue while working, violet for the active preset, red only for on air, and
+amber when something needs you. Every preset turns magenta while the server can't be reached.
+The pictures (titles, Arabic labels) are white text with no outline, drawn for that dark key: on a
+light colour of your own they are hard to read.
+
+Buttons already on the deck keep the look they were dropped with: drag a key from the Presets tab
+again to get the current one. The pictures change by themselves, because the server draws them.
 
 Every dropped button stays fully editable afterwards.
 
@@ -69,9 +86,12 @@ standing dashboard warning, and that window closes on evidence.
 
 ## Variables
 
-`display_label` (slug → preset id → "Custom"), `live_title`, `active_preset_id`,
+`display_label` (slug → preset id → "Custom"; an Arabic slug draws as boxes as key text, so use
+the label picture for it), `live_title`, `active_preset_id`,
 `active_preset_title`, `is_live`, `no_target`, `privacy`, `health` (`ok`/`degraded`/`offline`/`auth_error`), `health_message`, `busy`,
-`api_enabled`, `quota_used`, `quota_limit`, `quota_remaining`, `undo_label`, `last_error`, `dashboard_url`,
+`api_enabled`, `quota_used`, `quota_limit`, `quota_remaining`, `undo_label`, `undo_state` (`nothing`,
+`ready`, or `to public` and so on when undo would change the privacy; Undo works once, so it reads
+`nothing` again after an Undo lands), `last_error`, `dashboard_url`,
 `link`, `link_up`, `slug_png`, `title_png`.
 
 `slug_png` and `title_png` are the two Arabic-safe pictures (the same ones the image feedbacks
@@ -88,7 +108,9 @@ live or a title is waiting to land, and go blank when the dashboard has read not
 
 `prepared_state` / `prepared_label` / `prepared_title` / `prepared_url` / `prepared_start` /
 `prepared_id` describe the next broadcast **this app created** — `prepared` (made and bound to the
-ingestion key), `unbound` (made, but nothing the encoder sends will reach it) or `none`.
+key it was prepared for), `otherKey` (made and bound, but to a different key from the one it was
+prepared for, so the encoder meant for it may not reach it), `unbound` (made, but nothing the
+encoder sends will reach it) or `none`.
 `prepared_url` is the share link, ready to read off a key the moment the broadcast exists.
 
 `target_state` / `target_title` / `target_label` say **where the next press will land, and how
@@ -110,19 +132,32 @@ previous show's title and often public. The app never deletes them for you; the 
 flags them and has the delete.
 
 `go_state` / `go_message` hold the last **Prepare and go** answer: `working`, `ready`, `refused`
-or `failed`, and why. Only `ready` means starting OBS airs this app's broadcast.
+or `failed`, and why. Only `ready` means starting OBS airs this app's broadcast. Both go back to
+blank (idle) whenever the module's link to the app comes up — on start, after a drop, after the
+app restarts — so the GO key never keeps a `ready` the app may no longer stand behind. A `ready`
+press also clears `last_error`.
 
 `last_error` holds the code + message of the most recent **failed** action (e.g.
-`INVALID_PRESET: no such preset`, `MISSING_TEMPLATE_VARS: …`). By default action errors surface
-only in Companion's **log panel**; bind `last_error` to a button's text to see the latest failure
-on a key for on-stream debugging. It starts blank and is never cleared by a state update — it only
-changes when another action fails, so the last failure stays visible.
+`INVALID_PRESET: no such preset`, `MISSING_TEMPLATE_VARS: …`). A press the app refused is also
+reported to Companion as a failed action. By default action errors surface only in Companion's
+**log panel**; bind `last_error` to a button's text to see the latest failure
+on a key for on-stream debugging. It starts blank. The next action that lands clears it again, or
+shows its warning there (for example a preset whose description was kept as it was). State updates
+never touch it.
 
 ## Feedbacks
 
 - **Image: button label (slug)** — draws the slug/label PNG onto the button.
 - **Image: full live title** — draws the full broadcast-title PNG onto the button.
   Add one as the button's feedback; a two-state button can toggle slug ↔ title.
+- **Image: a preset's label** — draws the chosen preset's label (its slug, or its title when it has
+  none) as a picture. The apply keys of presets with an Arabic label use it. It is read with the
+  preset list, which follows the app on its own when a preset is saved, renamed or deleted.
+- **Preset deleted: show NO PRESET** — shows **NO PRESET**, white on grey, once the chosen preset
+  is no longer in the app, instead of the deleted preset's label. The apply keys from the Presets
+  tab end with it (module 2.12.0 and later). **Keys placed before 2.12.0 do not have it: drag them
+  from the Presets tab again**, or add this feedback by hand and choose the preset. With no preset
+  chosen it does nothing.
 - **On air / Busy / API disabled / Health state is… / Active preset is…** — boolean feedbacks
   that recolor a key. *Active preset is…* highlights the key whose preset is currently applied.
 - **Server unreachable (no live link)** — magenta, and the one to add to any key you would
@@ -139,7 +174,10 @@ changes when another action fails, so the last failure stays visible.
   "receiving video" from twenty minutes ago is a fact about twenty minutes ago.
 - **Prepared broadcast is…** — the pre-show question, answered on a key: is tonight's broadcast
   made, and will the encoder reach it? The dropdown picks the state that lights: *Prepared and
-  bound*, *Prepared, not bound*, *Nothing prepared*. The middle one is the one worth a key —
+  bound*, *Prepared, on another key*, *Prepared, not bound*, *Nothing prepared*. *On another key*
+  means it is now bound to a key other than the one it was prepared for — usually because a press
+  bound it to the default stream key (a broadcast made on purpose for another key, such as a
+  Vertical one, reads *Prepared and bound* until something moves it). The middle one is the one worth a key —
   the broadcast exists and its link works, but no ingestion key is bound, so nothing arrives.
   Attach its key with Edit on the Broadcasts page, or in YouTube Studio if YouTube refused the
   bind or the app is riding along (Live Control Room, Manage tab, then the broadcast). Opening
@@ -153,11 +191,13 @@ changes when another action fails, so the last failure stays visible.
   on one stream key, a stray upcoming event), while this fires whenever the aim was inferred at
   all — usually correctly. Different colour for that reason: one colour for both would train you
   to ignore the one that matters. Pair it with `$(ytmeta:target_title)`.
-- **Nothing will air** — red, true when no upcoming broadcast is both on OBS's key and set to
+- **Nothing will air** — amber, true when no upcoming broadcast is both on OBS's key and set to
   auto-start, so starting OBS airs nothing. It stays off while the app has not read the channel:
   not known is not nothing.
 - **Studio leftover on the OBS key** — amber, true when a broadcast this app did not make is on
   OBS's key. Pair it with `$(ytmeta:studio_leftover_title)`.
+- **Will anything air? is…** — lights on the air state you pick. *Two could air* (the default) is
+  the one worth a colour: two broadcasts are on OBS's key and YouTube, not this app, picks which.
 - **Prepare-and-go answer is…** — lights on the last *Prepare and go* answer you pick: *Working*,
   *Ready*, *Refused*, *Failed*.
 - **Health color (auto)** — recolors a key to the current middleware health, no config:
@@ -190,13 +230,32 @@ long text; use the image feedbacks there.
 
 Apply preset (dropdown + optional template-vars JSON), Update live metadata (title required),
 Privacy toggle, Privacy set, Undo, Refresh from YouTube, Refresh lists — all hit the middleware's
-`/api/action/*` bus (Refresh lists re-fetches the preset/category/stream dropdowns).
+`/api/action/*` bus. The preset dropdowns and Presets tab follow the app on their own: a preset
+saved, renamed or deleted on the dashboard reaches them with the next state push. Refresh lists is
+for the category and stream dropdowns (a stream key added on YouTube, say), and re-reads the presets
+with them.
+
+Update live metadata's **Stream key** starts on **Keep current key** for a new action: the
+broadcast stays on the key it has. **Default key from Settings** moves it to the app's default key
+(what buttons added before 2.10.0 do). **Privacy set** starts on `private` for a new action; keys
+already on the deck keep the status they were saved with. **Apply preset** and **Request fill**
+start on no preset: a new key pressed before its preset is chosen is refused, and sends nothing.
+
+**Needs a matching app.** Module 2.10.0 needs the app release that includes PR #101 (`keepStream` on `/api/action/update`, `presetsVersion` on the state push). An older app ignores `keepStream`, so **Keep current key** binds the default key from Settings there, exactly as the old choice did; and the preset dropdowns only follow the app on **Refresh lists**. Update the app first.
+
+A press the app refuses fails the action in Companion's log, with the reason on `last_error`, and so does one that never reached it (a lost connection, or an HTTP error such as a proxy's 502). That
+holds for Apply preset, Request fill, Update live metadata, Privacy toggle, Privacy set, Undo,
+Refresh from YouTube and Prepare tonight's broadcast. **Prepare and go** is the exception: its
+refusal is an answer, not a fault. It lands on `$(ytmeta:go_state)` for the Logic step after it in
+the Action Group, which must run to see `refused` and keep OBS from starting.
 
 **Request fill (popup on dashboard / phone push)** — for a preset the operator must type values
 into. A key cannot prompt for input, so this asks the middleware to surface the fill page: any
 open dashboard instantly pops the fill dialog for the chosen preset, and if a **ntfy topic** is
-configured in the dashboard (*Phone push* panel) the operator's phone also gets a tap-to-open
-notification carrying the `/fill` deep link. Unclaimed requests expire after 60 s.
+configured in the dashboard (**Settings → Notifications → Phone push**) the operator's phone also
+gets a tap-to-open notification carrying the `/fill` deep link. Unclaimed requests expire after
+30 s. A dashboard whose **Fill pop-ups on this device** is off (same section, kept in that browser
+only, such as on the stream computer) does not pop the dialog; the others and the phone still do.
 
 There is no on-demand connection-check action: the module holds a live WebSocket, so health arrives
 in the pushed state frame (the `health` variable / *Health color* feedback) and a dropped link is
@@ -208,7 +267,17 @@ no screen. The *Start time* option takes `19:30` (tonight, in this machine's tim
 past by under an hour it stays today, past by more it rolls to tomorrow), `+45m`, `+2h`, `now`, or
 a full date and time; YouTube requires a start on every broadcast it creates. Costs 2 quota units
 (51 more if YouTube needs the category set on the video instead). It is a deliberate press that puts a public link into the world, and
-never a side effect of applying a preset. If YouTube refuses the channel — *riding along*, when it
+never a side effect of applying a preset. *Privacy* left on its blank choice takes the preset's
+privacy, else the dashboard's **Settings → New broadcasts → Privacy for new broadcasts** (Public
+unless changed). A press that would be public only because of that setting is refused, with
+nothing made (`last_error` says so): choose Public on the button or the preset to make one public.
+That setting only picks the privacy of the broadcast about to be made: it never changes one that
+exists. The latency in **Settings → New broadcasts → More YouTube options** (YouTube's default
+unless changed) is asked for the same way, only for a broadcast being made. If YouTube refuses it
+(a 400 naming the latency), the broadcast is made again with YouTube's own latency: that is a whole
+preparation, so `last_error` stays clear and the module's log says which latency was dropped.
+*Prepare and go* says the same in `$(ytmeta:go_message)` when it makes the broadcast: after "Prepared “…” and attached it to the key. Starting OBS airs it." and any warning, and before any note about the broadcasts it set aside. `PREPARE_INCOMPLETE` on
+`last_error` is kept for a preparation that only half landed, such as a key that would not bind. If YouTube refuses the channel — *riding along*, when it
 will not let this channel create broadcasts — the refusal lands on `last_error` in YouTube's own
 words rather than the press quietly doing nothing.
 
@@ -225,21 +294,75 @@ broadcast and YouTube will not let one be set aside, it refuses before making or
 broadcast (it may still tidy away this app's own old leftovers); when it reuses or wakes one, it
 reads `failed` instead. If setting aside fails after tonight's was made,
 `go_state` reads `failed`, tonight's is kept with its auto-start off, and nothing airs until you
-fix it and press again. One of its own on the key with
-auto-start off is used too when the press is within 3 hours of its start, and, if the button names
-a preset, was made from that preset: auto-start is turned back on, and the link stays the same.
-Only when there is none does it create one from the chosen preset
+fix it and press again.
+
+Which broadcast a button **names**: the one with its *Start time*, to the minute, among this app's
+broadcasts on the key; else, if it has a preset, one made from that preset that starts within 3
+hours (or started up to 3 hours ago). A broadcast further off is never named by its preset, so
+next week's, made early from the same weekly preset, never stands in for this week's. A *Start
+time* that matches none of them (`now`, or `+45m`) names nothing, and the preset, if any, decides.
+
+One of its own on the key with auto-start off is used too: auto-start is turned back on, and the
+link stays the same. If the button names one, that is the one, and no other: named by its *Start
+time* it is woken however far off its start is. If the button names none but has a preset, nothing
+is woken and a new one is made. With neither, the one with auto-start off that is within 3 hours
+of its start and next to air is woken.
+
+A button that names one never goes ahead on another. If the one it names has auto-start off (or
+was made moments ago and YouTube's list does not show it yet) while others this app made on the
+key still have auto-start on, it **refuses**, naming each with its start. Untick *Start when the
+encoder starts* on each of the others on the Broadcasts page and press again, and it uses the one
+it names; or press for the other one if that is what should air. (A 9:00 lecture set aside and a
+10:00 prayer still ticked: the lecture's button at 9:05 refuses rather than air the prayer. With
+the prayer unticked too, it wakes the lecture.)
+
+Only when there is nothing to reuse or wake does it create one from the chosen preset
 (start `now` by default) and attach it to the key. Pressing
 twice never makes two, and a press with different options while one is running waits for it and
 then gets its own answer. It **refuses**, and `go_state` reads `refused`, when something public
 that neither the button nor its preset chose could air: a public broadcast on the key that this
 app is not using (a Studio leftover, or one the app retired), or a broadcast that would be
-created public with no privacy chosen. It also refuses when two broadcasts this app prepared are
-both on the key with auto-start on and both start within 3 hours, because YouTube, not this app,
-picks which one airs. The refusal names both with their start
-times; choose the one to air, and on the Broadcasts page untick *Start when the encoder starts* on
-the other. Its link stays the same, and a press within 3 hours of its start turns auto-start back
-on. It **never starts OBS** itself.
+created public with no privacy chosen. *Privacy if one is made* left blank takes the preset's,
+else **Privacy for new broadcasts** in Settings; a public that comes only from that setting is not
+the button choosing public, so it is still refused.
+
+**Two or more broadcasts this app prepared on the key**, each with auto-start on and each within 3
+hours of its start (a lecture at 9:00 and a prayer at 10:00, say): what happens is the dashboard's
+**Settings → Going live → Two or more prepared broadcasts on one key**.
+
+- **Use the soonest** (the default): the press goes ahead with the one that starts first, and
+  `go_message` says so and names the others with their starts, since each of them starts on its
+  own at a later OBS start, after the one before it ends. This follows what the owner sees on their
+  channel: YouTube Studio marks every broadcast sharing the key except the one that goes live next,
+  and that is the next in time. YouTube does not document which one airs. It refuses instead,
+  naming them, when going ahead could air the wrong broadcast or a public one nobody chose:
+  - any of them is public and the button did not choose public, the soonest or a later one (an
+    unlisted 9:00 lecture and a public 10:00 prayer: if YouTube does not go by the start, the
+    prayer airs now);
+  - the first by start is more than 90 minutes past it and never aired (a 7:00 left on the key
+    beside the 10:00 prayer): delete it on the Broadcasts page, or untick its *Start when the
+    encoder starts*;
+  - the button names another of them, by its *Start time* or by its preset;
+  - one of them is more than 3 hours from its start (it may be another day's show).
+
+  - a broadcast this app did not make (a Studio leftover, say), with auto-start on, starts on the
+    key before the one this press would use and is not more than 90 minutes past its start: OBS
+    would air it first. Delete it or untick its auto-start.
+
+  The dashboard's target follows the same rule: under Use the soonest, the broadcast a button like
+  Set title changes, off air, is the first by start on the key (unless it is more than 90 minutes
+  overdue), the one this press goes ahead with and the one OBS airs. A broadcast whose auto-start
+  you turned off never counts as first, under either setting.
+- **Refuse**: the press refuses, naming each with its start time. Choose the one to air, and on
+  the Broadcasts page untick *Start when the encoder starts* on the other. Its link stays the same,
+  and a press within 3 hours of its start turns auto-start back on.
+
+Either way the public refusals above still apply first, and one far off is still set aside (outside
+riding mode). And under either, a press whose preset is not the one a **public** broadcast on the
+key was prepared from, and which did not choose public, is refused rather than air that broadcast
+for it (a test button finding only tonight's public show). So is a press whose own **Privacy** is
+private or unlisted, whatever its preset, rather than reuse or wake a public broadcast. It
+**never starts OBS** itself.
 
 ### Going live from one key
 
@@ -249,28 +372,56 @@ Companion 4.0 or later and the OBS module connected:
 1. Drop **Prepare and go** from the presets and set its preset and privacy.
 2. On that key, replace its press action with an internal **Action Group** set to **Sequential**.
    Put *Prepare and go* inside it first. A sequential group waits for each action to finish.
-3. Inside the group, after it, add an internal **Logic: If** whose condition checks that
-   `$(ytmeta:go_state)` equals `ready`, with **OBS: Start Streaming** as its action.
+3. Inside the group, after it, add an internal **Logic: If** whose condition is the internal
+   **Variable: Check value** feedback: `$(ytmeta:go_state)` equals `ready`, with **OBS: Start
+   Streaming** as its action. Use that variable check, not this module's *Prepare-and-go answer*
+   feedback: the module cannot hold the action open until a feedback has reached Companion, but it
+   can for a variable (below).
 
 Never put *Start Streaming* straight after *Prepare and go* without the *If*: a refusal would not
-stop it. Anything but `ready` (refused, failed, the app unreachable) leaves OBS alone.
+stop it (Companion 5.1 runs the next step of a sequential group even after an action fails).
+Anything but `ready` (refused, failed, the app unreachable) leaves OBS alone.
+
+**Why the If always reads this press's answer (module 2.11.1 and later).** Companion applies a
+module's variable values a few milliseconds after they arrive (5.1.4 batches them every 20 ms), and
+starts the group's next step as soon as the action finishes. So before 2.11.1 the *If* could read
+the **previous** press's `go_state`: a refused press after a `ready` one started OBS (11 of 30
+trials in Companion 5.1.4 while presets were being edited; 0 of 60 with 2.11.1). Now *Prepare and
+go* sets `working` and waits until Companion itself reads `working` back before it sends anything,
+then sets the answer and waits until Companion reads that back before the action finishes. A press
+Companion cannot confirm `working` for sends nothing and fails, and any error after `working` ends
+on `failed`, never stuck on `working`. Presses made while one is still running wait their turn, so
+each group's *If* reads its own press's answer. Companion
+waits at most 5 s for a module action: if the app takes longer, the *If* reads `working` and OBS
+stays off; press again once `go_state` shows the answer (a second press reuses the broadcast).
 
 ### Where a press lands
 
 **On air**, a press lands on the broadcast that is airing. That is not a heuristic: the encoder
 feeds exactly one broadcast, so there is nothing to disambiguate.
 
-**Off air**, it lands on the app's **best guess**. The middleware drops upcoming broadcasts left
-over from more than 12 hours ago, then ranks what remains — a broadcast YouTube just minted for
-this session first, then still-to-start over past-due, then encoder-bound over an empty stub, then
-soonest scheduled — and writes to the winner. That may not be the one you start, and from the deck
+**Off air**, it lands on the app's **best guess**. It ignores broadcasts more than 12 hours past
+their start. A broadcast YouTube just made for an auto-start session goes first. Otherwise the start
+closest to now wins, early or late counted the same, so a show running 20 minutes late beats
+tomorrow's. Broadcasts within the **same-slot window** of the closest count as equally close (30
+minutes unless changed on the dashboard's **Settings → Targeting**: 15, 30, 45 or 60; it was a
+fixed 15 minutes before the setting existed): among
+those, one with a stream key bound beats an empty stub, then the default stream key wins, then the
+closer start. Under **Two or more prepared broadcasts on one key → Use the soonest** (the default),
+the broadcasts attached to one key then go in start order, since OBS starting on the key airs the
+earliest (one more than 90 minutes past its start and never aired is left out of that); between
+keys nothing changes. Under either setting, a broadcast whose auto-start is off goes behind the
+ones on its key that start on their own: OBS starting never airs it. A pin overrides all of this. An empty stub more than 90 minutes past its start, or a broadcast with no start time, comes
+last. The press writes to the winner. That may not be the one you start, and from the deck
 the two presses look identical. The **Broadcasts page** on the dashboard shows the same evidence
 and is where the guess is settled: pin the right broadcast and `target_state` reads `pinned`.
 
 **Making a broadcast public off air needs a chosen broadcast.** A public preset, *Privacy set*
 public, a *Privacy toggle* from private, an *Update* that sets public, or an *Undo* that would put
 public back: off air, these go ahead only on the broadcast pinned on the Broadcasts page or the one
-this app prepared (Schedule, or *Prepare and go*). On a guess the whole press is refused, nothing is
+this app prepared (Schedule, or *Prepare and go*) while it has not passed its start by 5 minutes or
+more. A prepared broadcast that never aired (a test left behind) is still the target as a show
+running late, so once past its start it needs a pin too. On a guess the whole press is refused, nothing is
 written (not even the title), and `$(ytmeta:last_error)` reads `PUBLIC_NEEDS_NAMED_TARGET: Not made
 public: nothing is on air and no broadcast is chosen. Choose one on Broadcasts, or go live first.`
 On air they work as before, so starting unlisted and pressing public once live still works. When the

@@ -60,6 +60,7 @@ function record(over: Partial<PreparedBroadcast> = {}): PreparedBroadcast {
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    intendedStreamId: null,
     ...over,
   } as PreparedBroadcast;
 }
@@ -155,6 +156,73 @@ describe("from a preset", () => {
   });
 });
 
+describe("privacy and key follow the operator", () => {
+  const PUBLIC_PRESET: Preset = { ...KHUTBAH, id: "p3", title: "Public talk", privacyStatus: "public" };
+  const hintOf = (el: HTMLElement) => reasonOf(el);
+
+  it("keeps Private when a public preset is chosen after it, and says it was chosen here", () => {
+    show({}, [KHUTBAH, LESSON, PUBLIC_PRESET]);
+    expect(hintOf(privacySelect())).toContain("Public by default (Settings).");
+    fireEvent.change(privacySelect(), { target: { value: "private" } });
+    expect(hintOf(privacySelect())).toContain("Chosen for this broadcast.");
+    fireEvent.change(presetSelect(), { target: { value: "p3" } });
+    expect(privacySelect().value).toBe("private");
+    expect(hintOf(privacySelect())).toContain("Chosen for this broadcast.");
+    fireEvent.change(presetSelect(), { target: { value: "__one_off__" } });
+    expect(presetSelect().value).toBe("__one_off__");
+    expect(privacySelect().value).toBe("private");
+  });
+
+  it("takes the preset's privacy while untouched, and says where it came from", () => {
+    show();
+    fireEvent.change(presetSelect(), { target: { value: "p1" } });
+    expect(privacySelect().value).toBe("unlisted");
+    expect(hintOf(privacySelect())).toContain("From the preset.");
+    expect(hintOf(privacySelect())).not.toContain("by default");
+  });
+
+  // Review of #103: the hint says only what is true of the preset as it is now.
+  it("follows a preset edited after it was chosen, and says when it was deleted", () => {
+    const d = fakeDashboard({});
+    const form = (presets: Preset[]) => (
+      <WithDashboard value={d}>
+        <PrepareForm presets={presets} presetsError={null} onCreated={vi.fn()} onRecordChanged={vi.fn()} />
+      </WithDashboard>
+    );
+    const view = render(form([KHUTBAH, LESSON]));
+    fireEvent.change(presetSelect(), { target: { value: "p1" } });
+    expect(privacySelect().value).toBe("unlisted");
+    view.rerender(form([{ ...KHUTBAH, privacyStatus: "private" }, LESSON]));
+    expect(privacySelect().value).toBe("private");
+    expect(hintOf(privacySelect())).toContain("From the preset.");
+    view.rerender(form([LESSON]));
+    expect(privacySelect().value).toBe("private");
+    expect(hintOf(privacySelect())).toContain("From a preset that was deleted. Choose a privacy here.");
+  });
+
+  it("does not call a key that is not on the channel the one OBS uses", () => {
+    const streams = [{ id: "stream-main", title: "Main", keyHint: null }] as unknown as Dashboard["streams"];
+    show({ settings: { defaultCategory: null, defaultStreamBoundId: "stream-gone", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null }, streams });
+    const key = screen.getByLabelText("Stream key") as HTMLSelectElement;
+    expect(hintOf(key)).not.toContain("The key OBS uses.");
+  });
+
+  it("calls the key the one OBS uses only when it is the app default", () => {
+    const streams = [
+      { id: "stream-obs", title: "OBS laptop", keyHint: null },
+      { id: "stream-main", title: "Main", keyHint: null },
+    ] as unknown as Dashboard["streams"];
+    show({ settings: { defaultCategory: null, defaultStreamBoundId: "stream-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null }, streams });
+    const key = screen.getByLabelText("Stream key") as HTMLSelectElement;
+    expect(hintOf(key)).toContain("The key OBS uses.");
+    fireEvent.change(key, { target: { value: "stream-main" } });
+    expect(hintOf(key)).toContain("Chosen for this broadcast.");
+    expect(hintOf(key)).not.toContain("The key OBS uses.");
+    fireEvent.change(key, { target: { value: "stream-obs" } });
+    expect(hintOf(key)).toContain("The key OBS uses.");
+  });
+});
+
 describe("creating", () => {
   it("creates once from a double press", async () => {
     let settle!: (v: unknown) => void;
@@ -195,6 +263,56 @@ describe("creating", () => {
     });
   });
 
+  // The default privacy in Settings is only where the form starts: it is sent like any other value,
+  // and Public still asks first whether it came from Settings or from the operator.
+  it("starts on the default privacy in Settings, creates with it, and still asks before Public", async () => {
+    const prepare = vi.spyOn(api.broadcasts, "prepare").mockResolvedValue({ prepared: record(), quotaUnits: 2, warning: null });
+    show({ settings: { defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "unlisted", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null } });
+    expect(privacySelect().value).toBe("unlisted");
+    expect(reasonOf(privacySelect())).toContain("Unlisted by default (Settings).");
+    fireEvent.change(titleInput(), { target: { value: "Friday service" } });
+    chooseStart();
+    fireEvent.click(createButton());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+    expect(prepare.mock.calls[0]![0]).toMatchObject({ privacyStatus: "unlisted" });
+  });
+
+  it("asks before Public when Settings default to Public", async () => {
+    const prepare = vi.spyOn(api.broadcasts, "prepare").mockResolvedValue({ prepared: record(), quotaUnits: 2, warning: null });
+    show({ settings: { defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null } });
+    fireEvent.change(titleInput(), { target: { value: "Friday service" } });
+    chooseStart();
+    fireEvent.click(createButton());
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it("follows Settings read after the form opened, but not past a privacy the operator chose", () => {
+    const form = (d: Dashboard) => (
+      <WithDashboard value={d}>
+        <PrepareForm presets={[KHUTBAH, LESSON]} presetsError={null} onCreated={vi.fn()} onRecordChanged={vi.fn()} />
+      </WithDashboard>
+    );
+    const settings = (defaultPrivacy: "public" | "unlisted" | "private") => ({
+      defaultCategory: null,
+      defaultStreamBoundId: null,
+      defaultPrivacy,
+      tieWindowMinutes: 30 as const,
+      sharedKeyPolicy: "soonest" as const,
+      latencyPreference: null,
+    });
+    const view = render(form(fakeDashboard({ settings: null })));
+    expect(privacySelect().value).toBe("public");
+    view.rerender(form(fakeDashboard({ settings: settings("private") })));
+    expect(privacySelect().value).toBe("private");
+    expect(reasonOf(privacySelect())).toContain("Private by default (Settings).");
+    fireEvent.change(privacySelect(), { target: { value: "unlisted" } });
+    view.rerender(form(fakeDashboard({ settings: settings("public") })));
+    expect(privacySelect().value).toBe("unlisted");
+    expect(reasonOf(privacySelect())).toContain("Chosen for this broadcast.");
+  });
+
   it("creates an unlisted one from a preset in one press, sends only what was chosen, then empties the form", async () => {
     const made = record({ title: "خطبة الجمعة: الصبر — الشيخ", privacyStatus: "unlisted" });
     const prepare = vi.spyOn(api.broadcasts, "prepare").mockResolvedValue({ prepared: made, quotaUnits: 2, warning: null });
@@ -205,7 +323,7 @@ describe("creating", () => {
     chooseStart();
     fireEvent.click(createButton());
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ prepared: made, warning: null }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ prepared: made, warning: null, notice: null }));
     expect(prepare.mock.calls[0]![0]).toEqual({
       presetId: "p1",
       vars: { topic: "الصبر", speaker: "الشيخ" },

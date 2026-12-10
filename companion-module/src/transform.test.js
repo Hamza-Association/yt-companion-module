@@ -1,10 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
+  actionRejection,
+  answerRejection,
+  lastErrorAfter,
+  NO_PRESET_CHOSEN,
+  presetChoicesOrNone,
+  presetsChanged,
+  KEEP_CURRENT_KEY,
+  PRIVACY_SET_DEFAULT,
+  updateStreamChoices,
+  updateStreamFields,
   airVariables,
   apiHeaders,
   authErrorMessage,
   goBody,
   GO_WORKING,
+  untilRead,
   goVariables,
   hasStudioLeftover,
   nothingWillAir,
@@ -15,6 +26,13 @@ import {
   imageFeedbackPng,
   categoryChoices,
   COMPANION_COLORS,
+  companionCanDraw,
+  presetLabelStyle,
+  presetMissingStyle,
+  NO_PRESET_STYLE,
+  LIST_FEEDBACK_IDS,
+  GO_IDLE,
+  goAfterReconnect,
   formatLastError,
   healthColor,
   ingestionVariables,
@@ -35,6 +53,7 @@ import {
   toPngDataUri,
   wsHandshakeOptions,
   wsUrl,
+  prepareAnswer,
 } from './transform.js';
 
 const rgb = (r, g, b) => (r << 16) | (g << 8) | b;
@@ -76,6 +95,7 @@ describe('mapVariables', () => {
       quota_limit: 10000,
       quota_remaining: 8760,
       undo_label: 'Prev title',
+      undo_state: 'ready',
     });
   });
 
@@ -93,6 +113,7 @@ describe('mapVariables', () => {
     expect(vars.quota_used).toBe(0);
     expect(vars.api_enabled).toBe(true);
     expect(vars.undo_label).toBe('');
+    expect(vars.undo_state).toBe('nothing');
   });
 });
 
@@ -272,6 +293,41 @@ describe('healthColor', () => {
   });
 });
 
+// A prepare press that landed (review of #114): `warning` means half made, which is the one an
+// operator must not press through; `notice` is information about a whole broadcast (the latency
+// YouTube would not take) and must never read as an error on a key.
+describe('prepareAnswer', () => {
+  it('clears last_error and logs the link when the preparation landed whole', () => {
+    const out = prepareAnswer({ prepared: { title: 'Friday', watchUrl: 'https://youtu.be/x' }, warning: null });
+    expect(out.lastError).toBe('');
+    expect(out.logs).toEqual([{ level: 'info', text: 'Prepared \u201cFriday\u201d \u2014 https://youtu.be/x' }]);
+  });
+
+  it('reports a half-made preparation as PREPARE_INCOMPLETE', () => {
+    const out = prepareAnswer({ prepared: { title: 'Friday', watchUrl: 'u' }, warning: 'The key could not be bound.' });
+    expect(out.lastError).toBe('PREPARE_INCOMPLETE: The key could not be bound.');
+    expect(out.logs.some((l) => l.level === 'warn' && l.text.includes('could not be bound'))).toBe(true);
+  });
+
+  it('logs a notice as information and leaves last_error clear', () => {
+    const notice = "YouTube would not take the latency set in Settings (Low), so this broadcast uses YouTube's own.";
+    const out = prepareAnswer({ prepared: { title: 'Friday', watchUrl: 'u' }, warning: null, notice });
+    expect(out.lastError).toBe('');
+    expect(out.logs).toContainEqual({ level: 'info', text: notice });
+    expect(out.logs.some((l) => l.level !== 'info')).toBe(false);
+  });
+
+  it('keeps both when a half-made preparation also carries a notice', () => {
+    const out = prepareAnswer({ prepared: { title: 'F', watchUrl: 'u' }, warning: 'Not bound.', notice: 'Latency note.' });
+    expect(out.lastError).toBe('PREPARE_INCOMPLETE: Not bound.');
+    expect(out.logs).toContainEqual({ level: 'info', text: 'Latency note.' });
+  });
+
+  it('tolerates an answer with no fields at all', () => {
+    expect(prepareAnswer(undefined).lastError).toBe('');
+  });
+});
+
 describe('formatLastError', () => {
   it('joins code and message as "CODE: message"', () => {
     expect(formatLastError({ code: 'INVALID_PRESET', message: 'no such preset' })).toBe(
@@ -315,6 +371,88 @@ describe('nextApiEnabled', () => {
   });
 });
 
+describe('undo_state', () => {
+  const status = { privacyStatus: 'private' };
+  const point = (/** @type {any} */ privacy) => ({ label: 'x', capturedAt: 't', privacy });
+  it('says whether Undo would do anything, and names a privacy it would change', () => {
+    expect(mapVariables({ status, undo: null }).undo_state).toBe('nothing');
+    expect(mapVariables({ status, undo: point(null) }).undo_state).toBe('ready');
+    expect(mapVariables({ status, undo: point('private') }).undo_state).toBe('ready');
+    expect(mapVariables({ status, undo: point('public') }).undo_state).toBe('to public');
+  });
+});
+
+describe('companionCanDraw', () => {
+  it('is false for Arabic, which Companion draws as boxes, and ignores a pasted BOM', () => {
+    expect(companionCanDraw('JUMUAH')).toBe(true);
+    expect(companionCanDraw('\uFEFFJUMUAH')).toBe(true);
+    expect(companionCanDraw('الجمعة')).toBe(false);
+    expect(companionCanDraw('Hz. جامع')).toBe(false);
+  });
+});
+
+describe('presetLabelStyle', () => {
+  const presets = [{ id: 'p1', title: 'Friday Khutbah', slug: 'خطبة' }];
+
+  it("draws the preset's label image", () => {
+    expect(presetLabelStyle({ p1: 'iVBORw0KGgoAAAA=' }, 'p1', presets)).toEqual({ png64: 'iVBORw0KGgoAAAA=' });
+  });
+
+  it('shows the preset label as text when an older server sent no image, never the raw id', () => {
+    expect(presetLabelStyle(undefined, 'p1', [{ id: 'p1', title: 'Friday Khutbah', slug: '' }])).toEqual({ text: 'Friday Khutbah' });
+    expect(presetLabelStyle({}, 'p1', [{ id: 'p1', title: 'x', slug: 'JUM' }])).toEqual({ text: 'JUM' });
+  });
+
+  it('leaves the key alone rather than draw an Arabic label as boxes (review of #109)', () => {
+    expect(presetLabelStyle({}, 'p1', presets)).toEqual({});
+    expect(presetLabelStyle({}, 'p1', [{ id: 'p1', title: 'درس الفقه', slug: '' }])).toEqual({});
+  });
+
+  it('says the preset is gone once the list no longer has it (QA PRE-04), never the raw id', () => {
+    expect(presetLabelStyle({}, 'deletedXYZ', presets)).toEqual(NO_PRESET_STYLE);
+    expect(JSON.stringify(presetLabelStyle({}, 'deletedXYZ', presets))).not.toContain('deletedXYZ');
+  });
+
+  it('changes nothing while the list could not be read', () => {
+    expect(presetLabelStyle({}, 'p1', null)).toEqual({});
+  });
+});
+
+describe('presetMissingStyle (QA PRE-04: a deleted preset kept its label on the key)', () => {
+  const presets = [{ id: 'p1', title: 'Friday Khutbah', slug: 'khutbah' }];
+
+  it('overrides the key with a clear "no preset" style when its preset is not in the list', () => {
+    expect(presetMissingStyle(presets, 'gone')).toEqual(NO_PRESET_STYLE);
+    expect(NO_PRESET_STYLE.text).toMatch(/no preset/i);
+  });
+
+  it('leaves the key alone while its preset exists, or while the list could not be read', () => {
+    expect(presetMissingStyle(presets, 'p1')).toEqual({});
+    expect(presetMissingStyle(null, 'gone')).toEqual({});
+  });
+
+  it('is re-checked with the preset list', () => {
+    expect(LIST_FEEDBACK_IDS).toContain('preset_missing');
+  });
+
+  it('leaves a key alone until a preset is chosen in it (review of #109)', () => {
+    expect(presetMissingStyle(presets, '')).toEqual({});
+    expect(presetMissingStyle(presets, /** @type {any} */ (undefined))).toEqual({});
+    expect(presetLabelStyle({}, '', presets)).toEqual({});
+  });
+});
+
+describe('goAfterReconnect (QA CMP-11: the GO key stayed ready through app restarts)', () => {
+  it('puts go_state back to idle when the link to the app comes up and no press is running', () => {
+    expect(goAfterReconnect(false)).toEqual(GO_IDLE);
+    expect(GO_IDLE).toEqual({ go_state: '', go_message: '' });
+  });
+
+  it('leaves a press that is still running alone', () => {
+    expect(goAfterReconnect(true)).toBeNull();
+  });
+});
+
 describe('presetButtons', () => {
   it('builds one drag-drop button per middleware preset, keyed apply_<id>', () => {
     const defs = presetButtons([{ id: 'p1', title: 'Friday Khutbah', slug: 'khutbah' }]);
@@ -332,9 +470,33 @@ describe('presetButtons', () => {
     expect(b.feedbacks[0]).toMatchObject({ feedbackId: 'active_preset', options: { presetId: 'p1' } });
   });
 
-  it('falls back to title then id for the button text', () => {
-    expect(presetButtons([{ id: 'p1', title: 'T', slug: '  ' }]).apply_p1.style.text).toBe('T');
+  it('ends every key with the preset-missing feedback, so a deleted preset shows over its old label', () => {
+    for (const p of [{ id: 'p1', slug: 'khutbah' }, { id: 'p2', slug: 'خطبة' }]) {
+      const b = presetButtons([p])[`apply_${p.id}`];
+      expect(b.feedbacks.at(-1)).toEqual({ feedbackId: 'preset_missing', options: { presetId: p.id } });
+    }
+  });
+
+  it('labels a key with its slug, else its title, else its id', () => {
+    expect(presetButtons([{ id: 'V1StGXR8_Z', title: 'Friday Khutbah', slug: '  ' }]).apply_V1StGXR8_Z.style.text).toBe(
+      'Friday Khutbah',
+    );
     expect(presetButtons([{ id: 'p2' }]).apply_p2.style.text).toBe('p2');
+  });
+
+  it("draws a label Companion can't (Arabic) as the preset's image, never as text or its id", () => {
+    // Preset ids are random (nanoid), so an id is no label for an operator
+    for (const p of [
+      { id: 'V1StGXR8_Z', title: 'درس الفقه', slug: '' },
+      { id: 'kX9_aQ2LmZ', title: 'Fiqh', slug: 'الصيام' },
+    ]) {
+      const b = presetButtons([p])[`apply_${p.id}`];
+      expect(b.style.text).toBe('');
+      expect(b.feedbacks[0]).toEqual({ feedbackId: 'preset_label_image', options: { presetId: p.id } });
+    }
+    const latin = presetButtons([{ id: 'p3', slug: 'JUMUAH 2' }]).apply_p3;
+    expect(latin.style.text).toBe('JUMUAH 2');
+    expect(latin.feedbacks.map((/** @type {any} */ f) => f.feedbackId)).not.toContain('preset_label_image');
   });
 
   it('returns an empty map for no presets', () => {
@@ -743,6 +905,37 @@ describe('offAirRefusal', () => {
     expect(message).toMatch(/nothing/i);
   });
 
+  // A pinned target is the operator's own choice, not one "the app chose for you", and settling the
+  // target on the dashboard is not what is missing: the broadcast is simply not live yet.
+  it('names a pinned target as the one pinned, not as one the app chose', () => {
+    const message = offAirRefusal(
+      { onAirOnly: true },
+      { status: { isLive: false }, target: { state: 'pinned', title: 'Friday khutbah' } },
+      'connected',
+    );
+    expect(message).toContain('Friday khutbah');
+    expect(message).toMatch(/pinned/i);
+    expect(message).not.toMatch(/chose for you/);
+    expect(message).not.toMatch(/Settle the target/);
+    expect(message).toMatch(/not live yet|not on air yet/i);
+  });
+
+  it('says the target is not known yet, rather than that the app will pick one', () => {
+    const message = offAirRefusal(
+      { onAirOnly: true },
+      { status: { isLive: false }, target: { state: 'unknown', title: null } },
+      'connected',
+    );
+    expect(message).toMatch(/not read the channel yet|not known yet/i);
+    expect(message).not.toMatch(/whichever broadcast the app picks/);
+  });
+
+  it('keeps naming a guessed target as one the app chose', () => {
+    const message = offAirRefusal({ onAirOnly: true }, idle, 'connected');
+    expect(message).toMatch(/chose for you/);
+    expect(message).toMatch(/Settle the target/);
+  });
+
   it('refuses when no state has arrived — an unknown target is not "on air"', () => {
     expect(offAirRefusal({ onAirOnly: true }, undefined, 'connected')).toBeTruthy();
   });
@@ -774,10 +967,11 @@ describe('airVariables (PRD-18)', () => {
     });
   });
 
-  it('is blank, with no leftovers, before the server has said anything', () => {
+  it('says "Not known", with no leftovers, before the server has said anything', () => {
+    // An empty label left the AIR key with a blank value line (the API off, or no read yet)
     expect(airVariables(undefined)).toEqual({
       air_state: '',
-      air_label: '',
+      air_label: 'Not known',
       air_title: '',
       studio_leftovers: 0,
       studio_leftover_title: '',
@@ -837,6 +1031,61 @@ describe('goVariables (PRD-18)', () => {
 
   it('starts every press at working, so a stale ready can never carry over', () => {
     expect(GO_WORKING.go_state).toBe('working');
+  });
+});
+
+describe('untilRead: wait until Companion holds a value the module set', () => {
+  /** A clock that only moves when the helper sleeps, so the timeout is exact and the test instant. */
+  function fakeClock() {
+    let t = 0;
+    return { now: () => t, sleep: async (/** @type {number} */ ms) => void (t += ms) };
+  }
+
+  it('answers true at once when the value is already there', async () => {
+    const clock = fakeClock();
+    let reads = 0;
+    const read = async () => (reads++, 'refused');
+    expect(await untilRead(read, 'refused', { timeoutMs: 1000, intervalMs: 10, ...clock })).toBe(true);
+    expect(reads).toBe(1);
+  });
+
+  it('keeps reading until the host has it (Companion 5.1.4 commits a module value up to 20 ms late)', async () => {
+    const clock = fakeClock();
+    const read = async () => (clock.now() >= 20 ? 'refused' : 'ready');
+    expect(await untilRead(read, 'refused', { timeoutMs: 1000, intervalMs: 5, ...clock })).toBe(true);
+    expect(clock.now()).toBe(20);
+  });
+
+  it('gives up, answering false, when the host never shows it', async () => {
+    const clock = fakeClock();
+    const read = async () => 'ready';
+    expect(await untilRead(read, 'working', { timeoutMs: 100, intervalMs: 10, ...clock })).toBe(false);
+    expect(clock.now()).toBeGreaterThanOrEqual(100);
+  });
+
+  it('treats a read that fails like one that has not caught up yet', async () => {
+    const clock = fakeClock();
+    const read = async () => {
+      if (clock.now() < 10) throw new Error('IPC busy');
+      return 'working';
+    };
+    expect(await untilRead(read, 'working', { timeoutMs: 100, intervalMs: 10, ...clock })).toBe(true);
+  });
+
+  it('never runs past its deadline on a read that stalls (review of #108)', async () => {
+    const read = () => new Promise(() => {});
+    const started = Date.now();
+    expect(await untilRead(read, 'working', { timeoutMs: 60, intervalMs: 5 })).toBe(false);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it('stops, answering false, once told to (another answer replaced the one it waits for)', async () => {
+    const clock = fakeClock();
+    let reads = 0;
+    const read = async () => (reads++, 'ready');
+    const stop = () => reads >= 2;
+    expect(await untilRead(read, 'working', { timeoutMs: 1000, intervalMs: 10, stop, ...clock })).toBe(false);
+    expect(reads).toBe(2);
   });
 });
 
@@ -903,5 +1152,115 @@ describe('plainVariables (PRD-18 review)', () => {
     };
     expect(plainVariables(titles)).toEqual(titles);
     expect(plainVariables({ n: 3, b: true, s: 'plain', u: undefined })).toEqual({ n: 3, b: true, s: 'plain', u: undefined });
+  });
+});
+
+describe('Privacy: set — what a newly added action starts on', () => {
+  it('starts on private, never public', () => {
+    // A key added and pressed before anyone looked at its options must not make a show public.
+    expect(PRIVACY_SET_DEFAULT).toBe('private');
+  });
+});
+
+describe('Update: which key the broadcast ends up on', () => {
+  const streams = [{ id: 's1', title: 'OBS Laptop' }];
+
+  it('offers keeping the current key first, then the Settings default said plainly, then each key', () => {
+    const choices = updateStreamChoices(streams);
+    expect(choices[0]).toEqual({ id: KEEP_CURRENT_KEY, label: expect.stringMatching(/keep/i) });
+    // The choice existing buttons hold: '' still means the default key, and its label says it moves.
+    expect(choices[1].id).toBe('');
+    expect(choices[1].label).toMatch(/default key from settings/i);
+    expect(choices[1].label).toMatch(/move|re-?bind/i);
+    expect(choices.slice(2)).toEqual([{ id: 's1', label: 'OBS Laptop' }]);
+  });
+
+  it('keeps the current key with keepStream, which the server honours', () => {
+    expect(updateStreamFields(KEEP_CURRENT_KEY)).toEqual({ keepStream: true });
+  });
+
+  it('sends nothing for the default choice, so a button saved before this keeps binding the default key', () => {
+    expect(updateStreamFields('')).toEqual({});
+    expect(updateStreamFields(undefined)).toEqual({});
+  });
+
+  it('sends a chosen key as streamBoundId', () => {
+    expect(updateStreamFields('s1')).toEqual({ streamBoundId: 's1' });
+  });
+});
+
+describe('actionRejection — a press the server refused is a failed action', () => {
+  it('is the last_error text when the body says success:false', () => {
+    expect(actionRejection({ success: false, error: { code: 'MISSING_TEMPLATE_VARS', message: 'needs lessonNum' } })).toBe(
+      'MISSING_TEMPLATE_VARS: needs lessonNum',
+    );
+  });
+
+  it('is null for a success, or a body that is not the action envelope', () => {
+    expect(actionRejection({ success: true })).toBeNull();
+    expect(actionRejection({})).toBeNull();
+    expect(actionRejection(null)).toBeNull();
+  });
+});
+
+describe('lastErrorAfter — what last_error reads once an answer is in', () => {
+  it('is the refusal for a refused press', () => {
+    expect(lastErrorAfter({ success: false, error: { code: 'X', message: 'no' } })).toBe('X: no');
+  });
+  it('is the warning for a press that landed with one', () => {
+    expect(lastErrorAfter({ success: true, warning: '  The description was kept.  ' })).toBe('The description was kept.');
+  });
+  it('is blank for a press that landed cleanly, so an old failure stops showing', () => {
+    expect(lastErrorAfter({ success: true })).toBe('');
+    expect(lastErrorAfter({ success: true, warning: '' })).toBe('');
+  });
+});
+
+describe('presetsChanged — when the preset dropdowns need reading again', () => {
+  it('is true only when a known version moves', () => {
+    expect(presetsChanged({ presetsVersion: 'a' }, { presetsVersion: 'b' })).toBe(true);
+    expect(presetsChanged({ presetsVersion: 'a' }, { presetsVersion: 'a' })).toBe(false);
+  });
+  it('is false for the first frame, which follows a list read anyway, and for an app that sends none', () => {
+    expect(presetsChanged({}, { presetsVersion: 'a' })).toBe(false);
+    expect(presetsChanged(undefined, { presetsVersion: 'a' })).toBe(false);
+    expect(presetsChanged({ presetsVersion: 'a' }, {})).toBe(false);
+  });
+});
+
+describe('presetChoicesOrNone — a preset dropdown that starts on none', () => {
+  it('leads with a blank choice that asks for a preset, then the presets', () => {
+    const choices = presetChoicesOrNone([{ id: 'p1', title: 'Jumu\u2019ah', slug: 'JUM' }]);
+    expect(choices[0]).toEqual({ id: '', label: expect.stringMatching(/choose a preset/i) });
+    expect(choices.slice(1)).toEqual([{ id: 'p1', label: 'JUM \u00b7 Jumu\u2019ah' }]);
+  });
+  it('says what to do when pressed unconfigured', () => {
+    expect(NO_PRESET_CHOSEN).toMatch(/choose a preset/i);
+  });
+});
+
+describe('answerRejection — the failure an HTTP answer carries', () => {
+  const ok = { ok: true, status: 200, path: '/api/action/undo' };
+  it('is the body\'s refusal, whatever the status', () => {
+    expect(answerRejection({ success: false, error: { code: 'X', message: 'no' } }, ok)).toBe('X: no');
+    expect(answerRejection({ error: { code: 'INVALID_REQUEST', message: 'bad' } }, { ...ok, ok: false, status: 400 })).toBe('INVALID_REQUEST: bad');
+  });
+  it('is the HTTP status when an error answer says nothing (a proxy 502, a 404)', () => {
+    expect(answerRejection({}, { ...ok, ok: false, status: 502 })).toBe('/api/action/undo failed: HTTP 502');
+    expect(answerRejection(undefined, { ...ok, ok: false, status: 404 })).toBe('/api/action/undo failed: HTTP 404');
+  });
+  it('is the HTTP status when the error is not an object it can read (a bare string)', () => {
+    expect(answerRejection({ error: 'boom' }, { ...ok, ok: false, status: 500 })).toBe('/api/action/undo failed: HTTP 500');
+    expect(answerRejection({ error: null }, { ...ok, ok: false, status: 500 })).toBe('/api/action/undo failed: HTTP 500');
+  });
+  it('is null for a 2xx answer that is not a refusal', () => {
+    expect(answerRejection({ success: true }, ok)).toBeNull();
+    expect(answerRejection({}, ok)).toBeNull();
+  });
+});
+
+describe('lastErrorAfter — with the HTTP answer', () => {
+  it('reads the HTTP failure, not blank, for an error answer without a body', () => {
+    expect(lastErrorAfter({}, { ok: false, status: 502, path: '/api/action/undo' })).toBe('/api/action/undo failed: HTTP 502');
   });
 });

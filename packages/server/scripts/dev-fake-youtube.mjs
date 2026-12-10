@@ -21,6 +21,8 @@
  *   FAKE_LIVE=1     one broadcast is on air, its key receiving video
  *   FAKE_EMPTY=1    the channel has no broadcasts at all
  *   FAKE_RIDING=1   YouTube refuses inserts (riding mode)
+ *   FAKE_LATENCY_REFUSE=1  YouTube refuses an insert that asks for a latency (400
+ *                   invalidLatencyPreferenceOptions), so the retry without it can be seen
  *   FAKE_LATENCY=ms delay every fake API call (default 250) — to see loading states
  *   FAKE_FAIL=offline|auth  every call fails as a network fault or a revoked token
  *   ADMIN_USERNAME + ADMIN_PASSWORD  turn sign-in on, as on a hosted deployment
@@ -49,14 +51,9 @@ const dist = path.resolve(here, "../dist");
 const imp = (/** @type {string} */ p) => import(path.join(dist, p));
 
 const { JsonStore } = await imp("storage/jsonStore.js");
-const { StateCache } = await imp("core/stateCache.js");
-const { ActionRunner } = await imp("core/actionRunner.js");
-const { QuotaTracker, instrumentQuota } = await imp("core/quota.js");
-const { StateEvents } = await imp("core/events.js");
-const { Logger } = await imp("core/logger.js");
-const { FillRequests } = await imp("core/fillRequests.js");
-const { mountApiRoutes, mountAuditTrail, mountBootRoutes, mountCrossSiteGuard, mountWebApp } =
-  await imp("app.js");
+const { instrumentQuota } = await imp("core/quota.js");
+const { mountApiRoutes, mountBootRoutes, mountErrorHandler, mountWebApp } = await imp("app.js");
+const { mountRequestGuards, startServices } = await imp("runtime.js");
 const { mountDocsRoutes } = await imp("routes/docs.js");
 const { attachStateSocket } = await imp("routes/socket.js");
 const { Auth } = await imp("auth/actor.js");
@@ -70,6 +67,7 @@ const latency = Number.parseInt(process.env.FAKE_LATENCY ?? "250", 10);
 const live = process.env.FAKE_LIVE === "1";
 const empty = process.env.FAKE_EMPTY === "1";
 const riding = process.env.FAKE_RIDING === "1";
+const refuseLatency = process.env.FAKE_LATENCY_REFUSE === "1";
 const fail = process.env.FAKE_FAIL ?? "";
 
 // ---------------------------------------------------------------------------------------------
@@ -265,6 +263,9 @@ const fakeYouTube = {
         throw apiError(403, "liveStreamingNotEnabled", "The user is not enabled for live streaming.");
       }
       const body = p.requestBody ?? {};
+      if (refuseLatency && body.contentDetails?.latencyPreference) {
+        throw apiError(400, "invalidLatencyPreferenceOptions", "Not all settings are supported with the chosen latency preference.");
+      }
       const created = broadcast({
         snippet: { ...body.snippet, publishedAt: iso(0) },
         status: { ...body.status, lifeCycleStatus: "created" },
@@ -299,6 +300,11 @@ const fakeYouTube = {
       const b = broadcasts.find((x) => x.id === p.id);
       if (!b) throw apiError(404, "liveBroadcastNotFound");
       b.contentDetails.boundStreamId = p.streamId ?? undefined;
+      // As YouTube does: binding a key moves a `created` broadcast to `ready`, and unbinding moves
+      // a `ready` one back. Leaving it `created` made every broadcast prepared here lose the
+      // readiness tiebreak to the seeded ones, which no real channel would show.
+      if (p.streamId && b.status.lifeCycleStatus === "created") b.status.lifeCycleStatus = "ready";
+      else if (!p.streamId && b.status.lifeCycleStatus === "ready") b.status.lifeCycleStatus = "created";
       return { data: clone(b) };
     },
     delete: async (/** @type {any} */ p) => {
@@ -364,45 +370,22 @@ if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
   await auth.seed({ name: process.env.ADMIN_USERNAME, password: process.env.ADMIN_PASSWORD });
 }
 const audit = new AuditLog(path.join(dataDir, "audit.log"));
-const events = new StateEvents();
-const logger = new Logger();
-const quota = new QuotaTracker(store, 10_000, events, logger);
-quota.init();
-const yt = instrumentQuota(/** @type {any} */ (fakeYouTube), quota);
-const cache = new StateCache(
-  yt,
+// The same wiring as server.ts (runtime.ts), so the fake announces store writes to the sockets,
+// fires webhooks, and counts the cross-site guard once, as the real server does.
+const services = startServices({
   store,
-  // The same checked reader as the real server, so a value it refuses is refused here too.
-  { refreshIntervalMs: refreshIntervalMsFromEnv(), healthFailureThreshold: 3 },
-  events,
-  logger,
-);
-const runner = new ActionRunner(yt, store, cache, events, logger);
-cache.setReplayHandler((/** @type {any} */ pending, /** @type {string} */ targetId) =>
-  runner.replayPending(pending, targetId),
-);
-const fills = new FillRequests(events);
-const ctx = {
-  store,
-  runner,
-  cache,
-  yt,
-  quota,
-  events,
-  logger,
-  fills,
   auth,
   audit,
+  quotaLimit: 10_000,
+  // The same checked reader as the real server, so a value it refuses is refused here too.
+  refresh: { refreshIntervalMs: refreshIntervalMsFromEnv(), healthFailureThreshold: 3 },
   regionCode: "US",
-};
+  youtube: (/** @type {any} */ quota) => instrumentQuota(/** @type {any} */ (fakeYouTube), quota),
+});
+const { ctx, logger } = services;
 
 const app = express();
-// Same order as server.ts: the cross-site guard first, then the body parser and the audit trail.
-mountCrossSiteGuard(app, auth);
-app.use(express.json());
-// Same order as server.ts: the cross-site guard first, then the audit trail.
-mountCrossSiteGuard(app, auth);
-mountAuditTrail(app, { audit, auth });
+mountRequestGuards(app, { auth, audit });
 mountBootRoutes(app, {
   auth,
   setup: { store, configured: true, requestRestart: () => {} },
@@ -414,11 +397,12 @@ mountBootRoutes(app, {
 mountApiRoutes(app, ctx);
 mountDocsRoutes(app, path.resolve(here, "../public"));
 mountWebApp(app, path.resolve(here, "../../web/dist"));
+mountErrorHandler(app);
 
 const server = http.createServer(app);
 attachStateSocket(server, ctx);
 server.listen(port, () => {
-  cache.start();
+  services.start();
   logger.push({ level: "info", category: "system", code: null, message: "Fake YouTube channel started" });
   console.log(`[fake] dashboard on http://127.0.0.1:${port} — FAKE YouTube, nothing leaves this machine`);
   console.log(`[fake] data store: ${path.join(dataDir, "store.json")}`);

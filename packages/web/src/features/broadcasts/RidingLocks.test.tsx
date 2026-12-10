@@ -162,6 +162,7 @@ describe("Made here's Delete, by YouTube's reason", () => {
         airedAt: null,
         retiredAt: null,
         retiredReason: null,
+        intendedStreamId: null,
       },
     ],
     error: null,

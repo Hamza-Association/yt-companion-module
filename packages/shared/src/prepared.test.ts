@@ -17,6 +17,7 @@ function record(over: Partial<PreparedBroadcast> = {}): PreparedBroadcast {
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    intendedStreamId: null,
     ...over,
   };
 }
@@ -114,5 +115,126 @@ describe("summarizePrepared (issue 063)", () => {
     const readout = summarizePrepared([laterBound, soonUnbound], NOW);
     expect(readout.id).toBe("soon");
     expect(readout.state).toBe("unbound");
+  });
+
+  // Same ordering as the target (pickUpcoming): closest to now, so a show running late is still
+  // the one reported, not tomorrow's.
+  it("reports tonight's show running 20 minutes late over tomorrow's", () => {
+    const late = record({ id: "late", scheduledStartTime: "2026-09-03T17:40:00.000Z" });
+    const tomorrow = record({ id: "tomorrow", scheduledStartTime: "2026-09-04T04:00:00.000Z" });
+    expect(summarizePrepared([tomorrow, late], NOW).id).toBe("late");
+  });
+
+  it("reports the show due in an hour over one three hours overdue", () => {
+    const overdue = record({ id: "overdue", scheduledStartTime: "2026-09-03T15:00:00.000Z" });
+    const soon = record({ id: "soon", scheduledStartTime: "2026-09-03T19:00:00.000Z" });
+    expect(summarizePrepared([overdue, soon], NOW).id).toBe("soon");
+  });
+
+  // A tester made a broadcast days ahead on the Vertical key. The panel went green and said it was
+  // "on the key the encoder uses": it only checked that the record had *a* key. Comparing with the
+  // default key instead turned a broadcast made on purpose for the Vertical key yellow. The record
+  // now keeps the key the press asked for, and only a bind that landed elsewhere is yellow.
+  describe("checks the bound key against the key it was prepared for", () => {
+    it("is prepared when the broadcast is bound to the key it was made for, default or not", () => {
+      for (const key of ["stream-main", "stream-vertical"]) {
+        const readout = summarizePrepared([record({ streamId: key, intendedStreamId: key })], NOW, "stream-main");
+        expect(readout.state).toBe("prepared");
+        expect(readout.keyColor).toBe("Green");
+      }
+    });
+
+    it("says another key when the bind landed on a key other than the one asked for", () => {
+      const readout = summarizePrepared(
+        [record({ streamId: "stream-vertical", intendedStreamId: "stream-main" })],
+        NOW,
+        "stream-main",
+      );
+      expect(readout.state).toBe("otherKey");
+      expect(readout.keyColor).toBe("Yellow");
+      expect(readout.label).toBe("Prepared, on another key");
+      expect(readout.streamId).toBe("stream-vertical");
+    });
+
+    it("is unbound, not another key, when the bind landed on no key", () => {
+      const readout = summarizePrepared([record({ streamId: null, intendedStreamId: "stream-main" })], NOW);
+      expect(readout.state).toBe("unbound");
+    });
+
+    it("trusts a record from before the intended key was kept: prepared, whatever the default", () => {
+      const readout = summarizePrepared([record({ streamId: "stream-vertical" })], NOW, "stream-main");
+      expect(readout.state).toBe("prepared");
+    });
+
+    it("never calls a broadcast days away tonight's", () => {
+      const nextWeek = record({ scheduledStartTime: "2026-09-10T19:00:00.000Z", streamId: "stream-main" });
+      expect(summarizePrepared([nextWeek], NOW, "stream-main").meaning).not.toMatch(/tonight/i);
+    });
+  });
+
+  // The same rule as the target (airOrder.ts), so the readout and the next press name one
+  // broadcast.
+  describe("orders as the target does", () => {
+    const at = (hh: number, mm = 0) => new Date(Date.parse("2026-09-03T00:00:00.000Z") + hh * 3_600_000 + mm * 60_000).toISOString();
+    const now = (hh: number, mm = 0) => Date.parse(at(hh, mm));
+
+    it("reports the bound show over a stub ten minutes before it", () => {
+      const stub = record({ id: "stub", streamId: null, scheduledStartTime: at(19, 50) });
+      const show = record({ id: "show", scheduledStartTime: at(20) });
+      for (const t of [now(17), now(19, 45), now(19, 55), now(20)]) {
+        expect(summarizePrepared([stub, show], t).id).toBe("show");
+      }
+    });
+
+    // Both on one key: plain closeness under `refuse`; under `soonest` (the default) the earliest,
+    // as OBS starting on the key airs it, until it is 90 minutes overdue.
+    it("reports Tonight at 18:50 over a forgotten TEST due 18:00 under refuse, TEST under soonest", () => {
+      const test = record({ id: "test", scheduledStartTime: at(18) });
+      const tonight = record({ id: "tonight", scheduledStartTime: at(19) });
+      expect(summarizePrepared([test, tonight], now(18, 50), null, undefined, "refuse").id).toBe("tonight");
+      expect(summarizePrepared([test, tonight], now(18, 20), null, undefined, "refuse").id).toBe("test");
+      expect(summarizePrepared([test, tonight], now(18, 50)).id).toBe("test");
+      expect(summarizePrepared([test, tonight], now(18, 50), null, undefined, "soonest").id).toBe("test");
+      expect(summarizePrepared([test, tonight], now(19, 31)).id).toBe("tonight");
+    });
+
+    // An unbound show a minute late lost to tomorrow's bound one, and the readout went green.
+    it("reports tonight's unbound show running late, not tomorrow's bound one, until it is a leftover", () => {
+      const tonight = record({ id: "tonight", streamId: null, scheduledStartTime: at(20), createdAt: at(12) });
+      const tomorrow = record({ id: "tomorrow", scheduledStartTime: at(20 + 23), createdAt: at(12) });
+      for (const t of [now(20, 1), now(20, 30), now(21, 29)]) {
+        const readout = summarizePrepared([tonight, tomorrow], t);
+        expect(readout.id).toBe("tonight");
+        expect(readout.state).toBe("unbound");
+        expect(readout.keyColor).toBe("Yellow");
+      }
+      expect(summarizePrepared([tonight, tomorrow], now(21, 31)).id).toBe("tomorrow");
+    });
+
+    it("reports the closer of a bound prepare-for-now from 6 h ago and tomorrow's", () => {
+      const sixAgo = record({ id: "six-ago", scheduledStartTime: at(12), createdAt: at(11, 55) });
+      expect(summarizePrepared([sixAgo, record({ id: "tomorrow", scheduledStartTime: at(18 + 18) })], now(18)).id).toBe(
+        "six-ago",
+      );
+      expect(summarizePrepared([sixAgo, record({ id: "soon", scheduledStartTime: at(18 + 4) })], now(18)).id).toBe("soon");
+    });
+
+    it("prefers the default key between two shows about as close", () => {
+      const main = record({ id: "main", streamId: "stream-main", scheduledStartTime: at(20) });
+      const vertical = record({ id: "vertical", streamId: "stream-vertical", scheduledStartTime: at(21) });
+      expect(summarizePrepared([main, vertical], now(20, 30), "stream-main").id).toBe("main");
+      expect(summarizePrepared([main, vertical], now(20, 50), "stream-main").id).toBe("vertical");
+    });
+
+    // The mint is decided by the shared helper from the record's own creation time, as the target
+    // decides it from YouTube's: a last-minute prepare is the mint on both for five minutes.
+    it("reports a last-minute prepare as the mint, as the target does", () => {
+      const main = record({ id: "main", streamId: "stream-main", scheduledStartTime: at(20), createdAt: at(15) });
+      const vertical = record({ id: "vertical", streamId: "stream-vertical", scheduledStartTime: at(20), createdAt: at(19, 58) });
+      for (let m = 58; m <= 63; m++) {
+        expect(summarizePrepared([main, vertical], now(19, m), "stream-main").id).toBe("vertical");
+      }
+      expect(summarizePrepared([main, vertical], now(20, 4), "stream-main").id).toBe("main");
+    });
   });
 });

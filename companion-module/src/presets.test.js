@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { COMPANION_COLORS, IMAGE_FEEDBACKS, STATE_FEEDBACK_IDS } from './transform.js';
+import { COMPANION_COLORS, IMAGE_FEEDBACKS, LIST_FEEDBACK_IDS, PRESET_TEXT_SIZE, STATE_FEEDBACK_IDS } from './transform.js';
 
 // The preset definitions live in main.js, next to the SDK calls that publish them. To read them
 // without a running Companion, the SDK is swapped for a recorder: `runEntrypoint` hands back the
@@ -107,6 +107,54 @@ describe('preset feedbacks', () => {
     expect(preset.feedbacks.at(-1).style.bgcolor).toBe(COMPANION_COLORS.linkDown);
   });
 
+  // While the module can't reach the server every key turns magenta, whatever else it shows, so
+  // nothing on the deck keeps showing a stale reading
+  it.each(entries)('%s: ends with the link-down look', (_id, preset) => {
+    expect(preset.feedbacks.at(-1)?.feedbackId).toBe('link_down');
+  });
+
+  // Every key reads as one set with the other modules on the deck: one fixed text size in every
+  // state (a number never shrinks, 'auto' sizes each key on its own) and one surface at rest
+  it('uses one fixed text size and one surface at rest on every key', () => {
+    const sizes = new Set();
+    const surfaces = new Set();
+    for (const preset of Object.values(presets)) {
+      sizes.add(preset.style.size);
+      surfaces.add(preset.style.bgcolor);
+      for (const fb of preset.feedbacks ?? []) if (fb.style?.size !== undefined) sizes.add(fb.style.size);
+    }
+    expect([...sizes]).toEqual([PRESET_TEXT_SIZE]);
+    expect([...surfaces]).toEqual([COMPANION_COLORS.presetIdle]);
+  });
+
+  // Companion's fonts have no Arabic, so Arabic in a key's text draws as boxes. An Arabic label
+  // goes on a key only as the server's PNG of it
+  it('never puts Arabic on a key as text', () => {
+    const instance = new captured.Instance();
+    instance.presets = [{ id: 'V1StGXR8_Z', title: 'درس الفقه', slug: '' }];
+    instance.defineFeedbacks();
+    instance.definePresets();
+    const apply = instance.presetDefinitions.apply_V1StGXR8_Z;
+    expect(apply.style.text).toBe('');
+    expect(apply.feedbacks[0]).toEqual({ feedbackId: 'preset_label_image', options: { presetId: 'V1StGXR8_Z' } });
+    for (const preset of Object.values(instance.presetDefinitions)) {
+      expect(/** @type {any} */ (preset).style.text ?? '').not.toMatch(/[\u0600-\u06FF]|live_title\)|display_label\)|undo_label/);
+    }
+  });
+
+  // The prepared key lit nothing for "Prepared, on another key": its feedback was offered, but the
+  // preset never used it, so a bind that landed on the wrong key read as plain idle grey.
+  it('lights the prepared key yellow for every state that needs a look: unbound and on another key', () => {
+    const lit = presets.prepared_indicator.feedbacks
+      .filter((/** @type {any} */ fb) => fb.feedbackId === 'prepared_state')
+      .map((/** @type {any} */ fb) => [fb.options.which, fb.style.bgcolor]);
+    expect(lit).toEqual([
+      ['prepared', expect.any(Number)],
+      ['otherKey', COMPANION_COLORS.apiOff],
+      ['unbound', COMPANION_COLORS.apiOff],
+    ]);
+  });
+
   it('puts the link-down look on both image keys', () => {
     for (const id of ['live_title_image', 'slug_label_image']) {
       expect(presets[id].feedbacks.map((/** @type {any} */ fb) => fb.feedbackId).at(-1)).toBe('link_down');
@@ -124,10 +172,29 @@ describe('feedback re-check wiring', () => {
     // deliberate exception: it follows the module's own prepare-and-go answer (setGo).
     const { feedbacks } = definitions();
     for (const id of Object.keys(feedbacks)) {
-      const groups = [STATE_FEEDBACK_IDS.includes(id), IMAGE_IDS.includes(id), id === 'go_state'];
+      const groups = [STATE_FEEDBACK_IDS.includes(id), IMAGE_IDS.includes(id), LIST_FEEDBACK_IDS.includes(id), id === 'go_state'];
       expect(groups.filter(Boolean), `${id} is in ${groups.filter(Boolean).length} re-check groups`).toHaveLength(1);
     }
-    for (const id of [...STATE_FEEDBACK_IDS, ...IMAGE_IDS]) expect(feedbacks[id], `${id} is not defined`).toBeDefined();
+    for (const id of [...STATE_FEEDBACK_IDS, ...IMAGE_IDS, ...LIST_FEEDBACK_IDS]) {
+      expect(feedbacks[id], `${id} is not defined`).toBeDefined();
+    }
+  });
+
+  it("reads each preset's label image with the lists, and re-checks the apply keys", async () => {
+    const instance = new captured.Instance();
+    instance.defineFeedbacks();
+    /** @type {Record<string, any>} */
+    const replies = {
+      '/api/dashboard/presets': [{ id: 'V1StGXR8_Z', title: 'درس الفقه', slug: '' }],
+      '/api/feedback/preset-labels': { V1StGXR8_Z: PNG_A },
+    };
+    instance.getJson = async (/** @type {string} */ path, /** @type {any} */ fallback) => replies[path] ?? fallback;
+    await instance.refreshLists();
+    expect(instance.checks).toContainEqual(['preset_label_image', 'preset_missing']);
+    const draw = instance.feedbackDefinitions.preset_label_image.callback;
+    expect(draw({ options: { presetId: 'V1StGXR8_Z' } })).toEqual({ png64: PNG_A });
+    // A deleted preset says so, never its raw id (QA PRE-04).
+    expect(draw({ options: { presetId: 'gone' } }).text).toBe('NO PRESET');
   });
 
   it('draws each image feedback from the field IMAGE_FEEDBACKS names', () => {
