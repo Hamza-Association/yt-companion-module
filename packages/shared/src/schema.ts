@@ -86,6 +86,13 @@ export const undoSnapshotSchema = z.object({
     .object({ id: z.string(), title: z.string().nullable() })
     .nullable()
     .optional(),
+  /**
+   * Set once an Undo has used this point: Undo is one-shot, so a spent point is "nothing to undo"
+   * everywhere (undoablePoint, undoReadout). It is kept rather than cleared because it still names
+   * the broadcast, and an edit of that broadcast on the Broadcasts page replaces a point that names
+   * it — cleared, the edit after an Undo could not be undone (review of #108).
+   */
+  spent: z.boolean().optional(),
 });
 export type UndoSnapshot = z.infer<typeof undoSnapshotSchema>;
 

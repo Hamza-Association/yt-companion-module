@@ -1182,7 +1182,7 @@ These are on Live.
   - Unavailable while busy, while paused, or with nothing to undo.
   - Its explanation: "Revert the last change (was “{label}”)" or "Nothing to undo yet".
   - Message: "Reverted to previous state".
-  - Server: "Nothing to undo — no change has been made since the last Undo".
+  - Server: "Nothing to undo" (neutral: the same words on a fresh install and after an Undo has been used).
   - Undo is one-shot: a landed Undo spends its point, so a second press answers NO_UNDO_AVAILABLE
     and `undo_state` reads `nothing`. It never puts back the change it took back (QA 2026-12-10,
     LIV-03). An Undo that only partly landed keeps its point, so pressing again retries the restore.
@@ -1891,9 +1891,14 @@ from a person. Companion cannot show a prompt (issues 002, 003).
    - If a phone push topic is set, the server also sends an ntfy notification:
      - title `Fill “{title}”`, message "Tap to fill and apply on this phone.";
      - tapping it opens `{base}/fill?preset={id}`, with no redirect;
-     - `{base}` is the public base URL if set, else `PUBLIC_ORIGIN`, else the host Companion called
-       when a phone can open it, else this machine's LAN address (for a loopback or container-only
-       host such as `host.containers.internal`; QA 2026-12-10, CMP-07).
+     - `{base}` is `PUBLIC_ORIGIN` if set (the server's owner sets it; the Public base URL any
+       operator may write, so it comes second), else the public base URL, else the host Companion
+       called only when it is an IP literal a phone can open (not loopback, link-local or
+       unspecified), else this machine's LAN address with the port kept. A host *name* is never
+       used: `host.containers.internal` cannot be opened by a phone, a name such as
+       companion.hamzacami.org resolves to 127.0.0.1, and a Host header can be forged (QA
+       2026-12-10, CMP-07; review of #108). The LAN address skips container and VM bridges
+       (podman0, docker0, virbr0, …) and uses a VPN interface only when there is no other.
    - The Activity feed gets a warning if only `localhost` is reachable ("Set a Public base URL in
      the dashboard.") or if the push fails.
 
@@ -1941,11 +1946,11 @@ from a person. Companion cannot show a prompt (issues 002, 003).
   - on Presets, beside the fill links.
 - **Where the address comes from**, in the same priority the server already uses for ntfy links
   (`phoneBaseUrl` in `packages/server/src/core/baseUrl.ts`):
-  1. the "Public base URL" set under Phone push (4.16.8), or `PUBLIC_ORIGIN` on a hosted install;
-  2. the host the request reached the server on, when it is not loopback;
-  3. when that host is loopback (the desktop window) or a container-only name
-     (`host.containers.internal`, `host.docker.internal`), the machine's LAN IPv4 (`lanIPv4`),
-     keeping the port.
+  1. `PUBLIC_ORIGIN` on a hosted install, then the "Public base URL" set under Phone push (4.16.8);
+  2. the host the request reached the server on, when it is an IP literal a phone can open (the
+     Companion-facing address keeps a host name; the phone's never does, see 6.1);
+  3. otherwise (loopback such as the desktop window, a container-only name, or for the phone any
+     name) the machine's LAN IPv4 (`lanIPv4`), keeping the port.
 - **When none is reachable** (loopback only, and no LAN address detected), say so plainly: "This
   app has no address other machines can reach. Set a Public base URL under Phone push." Do not show
   a `localhost` link as if it would work elsewhere.

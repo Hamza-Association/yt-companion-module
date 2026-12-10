@@ -306,10 +306,13 @@ Anything but `ready` (refused, failed, the app unreachable) leaves OBS alone.
 **Why the If always reads this press's answer (module 2.11.1 and later).** Companion applies a
 module's variable values a few milliseconds after they arrive (5.1.4 batches them every 20 ms), and
 starts the group's next step as soon as the action finishes. So before 2.11.1 the *If* could read
-the **previous** press's `go_state`: a refused press after a `ready` one started OBS (4 of 23 QA
-trials). Now *Prepare and go* sets `working` and waits until Companion itself reads `working` back
-before it sends anything, then sets the answer and waits until Companion reads that back before the
-action finishes. A press Companion cannot confirm `working` for sends nothing and fails. Companion
+the **previous** press's `go_state`: a refused press after a `ready` one started OBS (11 of 30
+trials in Companion 5.1.4 while presets were being edited; 0 of 60 with 2.11.1). Now *Prepare and
+go* sets `working` and waits until Companion itself reads `working` back before it sends anything,
+then sets the answer and waits until Companion reads that back before the action finishes. A press
+Companion cannot confirm `working` for sends nothing and fails, and any error after `working` ends
+on `failed`, never stuck on `working`. Presses made while one is still running wait their turn, so
+each group's *If* reads its own press's answer. Companion
 waits at most 5 s for a module action: if the app takes longer, the *If* reads `working` and OBS
 stays off; press again once `go_state` shows the answer (a second press reuses the broadcast).
 

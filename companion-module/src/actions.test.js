@@ -310,4 +310,61 @@ describe('Prepare and go: Companion holds the answer before the group’s next s
     await expect(press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' })).rejects.toThrow(/working/);
     expect(sent).toEqual([]);
   });
+
+  it('overlapping presses run one after the other: each one returns with its own answer in Companion (review of #108)', async () => {
+    const m = await moduleWith();
+    m.hostDelayMs = 20;
+    /** @type {Array<() => void>} */
+    const release = [];
+    const answers = [READY, REFUSED];
+    let inFlight = 0;
+    let most = 0;
+    vi.stubGlobal('fetch', async (/** @type {string} */ url, /** @type {any} */ init) => {
+      sent.push({ url, body: JSON.parse(init.body) });
+      inFlight++;
+      most = Math.max(most, inFlight);
+      const body = /** @type {any} */ (answers.shift());
+      await new Promise((resolve) => release.push(() => resolve(undefined)));
+      inFlight--;
+      return { ok: body.httpOk ?? true, status: body.httpStatus ?? 200, json: async () => body };
+    });
+    /** @type {string[]} */
+    const seen = [];
+    const first = press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' }).then(() => seen.push(m.committed.go_state));
+    const second = press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' }).then(() => seen.push(m.committed.go_state));
+    await vi.waitFor(() => expect(release.length).toBe(1));
+    await new Promise((r) => setTimeout(r, 60));
+    // The second press has not been sent while the first is in flight.
+    expect(sent.length).toBe(1);
+    release.shift()?.();
+    await vi.waitFor(() => expect(release.length).toBe(1));
+    release.shift()?.();
+    await Promise.all([first, second]);
+    expect(most).toBe(1);
+    expect(seen).toEqual(['ready', 'refused']);
+  });
+
+  it('a throw after working is shown ends on failed, never stuck on working (review of #108)', async () => {
+    const m = await moduleWith();
+    const parse = m.parseVariablesInString.bind(m);
+    m.parseVariablesInString = async (/** @type {string} */ text) => {
+      if (text.includes('internal:')) throw new Error('variable parser crashed');
+      return parse(text);
+    };
+    await expect(press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private', start: '$(internal:time_hms) x' })).rejects.toThrow(/crashed/);
+    expect(m.committed.go_state).toBe('failed');
+    expect(sent).toEqual([]);
+  });
+
+  it('stops waiting for its answer once another one has replaced it, and says so (review of #108)', async () => {
+    const m = await moduleWith();
+    m.hostDelayMs = Infinity;
+    m.goCommitTimeoutMs = 5000;
+    const started = Date.now();
+    const waiting = m.commitGo({ go_state: 'ready', go_message: 'x' });
+    m.setGo({ go_state: '', go_message: '' });
+    expect(await waiting).toBe(false);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(m.logs.some(([, msg]) => /replaced/.test(msg))).toBe(true);
+  });
 });

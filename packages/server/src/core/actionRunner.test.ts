@@ -459,7 +459,7 @@ describe("ActionRunner target precondition (expectTargetId)", () => {
     expect(result).toMatchObject({ target: { id: "bc2" }, status: { title: "Before" } });
     expect(c.writes).toEqual(["bc2"]);
     // That Undo spent the point (Undo is one-shot), so the next press needs a point of its own.
-    expect(store.get().cache.undoSnapshot).toBeNull();
+    expect(store.get().cache.undoSnapshot?.spent).toBe(true);
     await store.update((s) => {
       s.cache.undoSnapshot = undoPoint;
     });
@@ -1380,7 +1380,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     expect(broadcasts.bc1.status?.privacyStatus).toBe("unlisted");
     expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
     expect(writes.length).toBe(writesBefore);
-    expect(store.get().cache.undoSnapshot).toBeNull();
+    expect(store.get().cache.undoSnapshot?.spent).toBe(true);
   });
 
   it("still undoes on the broadcast the change was made to", async () => {
@@ -1394,7 +1394,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     expect(broadcasts.bc1.status?.privacyStatus).toBe("public");
     expect(writes.every((w) => w.id === "bc1")).toBe(true);
     // The point is spent: there is nothing left to undo.
-    expect(store.get().cache.undoSnapshot).toBeNull();
+    expect(store.get().cache.undoSnapshot?.spent).toBe(true);
   });
 
   it("treats a point saved before points named their broadcast as nothing to undo, before asking YouTube", async () => {

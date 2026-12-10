@@ -136,7 +136,7 @@ export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
           type="url"
           inputMode="url"
           saved={current.publicBaseUrl}
-          description="The address the phone's link opens. Leave blank if the phone is on the same network: the link then uses the address Companion called this app on, or this computer's local address when that was localhost or a container name. Set it if the phone can't reach that (Tailscale, another subnet, a reverse proxy)."
+          description="The address the phone's link opens. Set it when Companion reaches this app through a domain name (such as companion.hamzacami.org): a name is never used for the phone's link, so without this the link uses this computer's local address. Also set it if the phone can't reach that address (Tailscale, another subnet, a reverse proxy). Blank works when the phone is on the same network. A server-wide PUBLIC_ORIGIN, when set, is used instead."
           onCommit={commitField("publicBaseUrl")}
         />
       </FieldGroup>

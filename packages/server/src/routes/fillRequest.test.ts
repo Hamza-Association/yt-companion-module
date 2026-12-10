@@ -70,9 +70,19 @@ describe("POST /api/dashboard/fill-request: the phone push link", () => {
     expect(click).toBe("https://yt.example.org/fill?preset=p1");
   });
 
-  it("builds the link from the Public base URL above PUBLIC_ORIGIN", async () => {
+  it("builds the link from PUBLIC_ORIGIN above the Public base URL, which any operator may set (review of #108)", async () => {
     const click = await press({ publicBaseUrl: "http://studio.ts.net:8080", publicOrigin: "https://yt.example.org", host: "host.containers.internal:18281" });
+    expect(click).toBe("https://yt.example.org/fill?preset=p1");
+  });
+
+  it("builds the link from the Public base URL when PUBLIC_ORIGIN is not set", async () => {
+    const click = await press({ publicBaseUrl: "http://studio.ts.net:8080", host: "host.containers.internal:18281" });
     expect(click).toBe("http://studio.ts.net:8080/fill?preset=p1");
+  });
+
+  it("is not steered by a forged Host header (review of #108)", async () => {
+    const click = await press({ publicBaseUrl: "", host: "evil.example" });
+    expect(click ?? "").not.toContain("evil.example");
   });
 
   it("never sends a container-only host name to the phone (the LAN address instead, or no push on a box without one)", async () => {

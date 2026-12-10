@@ -969,6 +969,22 @@ describe('untilRead: wait until Companion holds a value the module set', () => {
     };
     expect(await untilRead(read, 'working', { timeoutMs: 100, intervalMs: 10, ...clock })).toBe(true);
   });
+
+  it('never runs past its deadline on a read that stalls (review of #108)', async () => {
+    const read = () => new Promise(() => {});
+    const started = Date.now();
+    expect(await untilRead(read, 'working', { timeoutMs: 60, intervalMs: 5 })).toBe(false);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it('stops, answering false, once told to (another answer replaced the one it waits for)', async () => {
+    const clock = fakeClock();
+    let reads = 0;
+    const read = async () => (reads++, 'ready');
+    const stop = () => reads >= 2;
+    expect(await untilRead(read, 'working', { timeoutMs: 1000, intervalMs: 10, stop, ...clock })).toBe(false);
+    expect(reads).toBe(2);
+  });
 });
 
 describe('goBody (PRD-18)', () => {

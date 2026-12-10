@@ -541,7 +541,8 @@ export class ActionRunner {
         return await this.undoNow(opts, found, undo);
       } catch (err) {
         // Still inside the queue slot, so no later change has saved a point yet.
-        undo.pointWhenRefused = this.store.get().cache.undoSnapshot?.capturedAt ?? null;
+        const saved = this.store.get().cache.undoSnapshot;
+        undo.pointWhenRefused = saved && !saved.spent ? saved.capturedAt : null;
         throw err;
       }
     });
@@ -639,7 +640,9 @@ export class ActionRunner {
    * it must also be the point the caller saw, else UNDO_CHANGED (see {@link UndoOptions}).
    */
   private undoablePoint(expectUndoAt?: string): UndoablePoint {
-    const point = this.store.get().cache.undoSnapshot;
+    const saved = this.store.get().cache.undoSnapshot;
+    // A spent point is no point: Undo has already used it (see spendUndoPoint).
+    const point = saved?.spent ? null : saved;
     if (expectUndoAt !== undefined && point?.capturedAt !== expectUndoAt) {
       throw this.refused(
         point
@@ -661,6 +664,15 @@ export class ActionRunner {
       );
     }
     return { ...point, targetId: point.targetId };
+  }
+
+  /**
+   * Marks the saved undo point used, keeping which broadcast it names (see recordEdit). Undo is
+   * one-shot: the next Undo answers NO_UNDO_AVAILABLE until something new is changed.
+   */
+  private async spendUndoPoint(): Promise<void> {
+    const point = this.store.get().cache.undoSnapshot;
+    await this.cache.setUndoSnapshot(point ? { ...point, spent: true } : null);
   }
 
   /**
@@ -1055,8 +1067,9 @@ export class ActionRunner {
       // Saved before the latch step, so a store failure there cannot cost the point of a write
       // that is already on YouTube. Undo is one-shot: a landed Undo spends its point instead of
       // saving the state it just took back. Saved, that state was the misfire, and the next Undo
-      // put it back on, public included, without a question (QA 2026-12-10, LIV-03).
-      if (opts.undoing) await this.cache.setUndoSnapshot(null);
+      // put it back on, public included, without a question (QA 2026-12-10, LIV-03). Spent, not
+      // cleared: it still names the broadcast, so a Broadcasts-page edit of it records a new point.
+      if (opts.undoing) await this.spendUndoPoint();
       else await undo.save();
       // Before the cache write below, so the state push it sends names the broadcast by the title
       // it has now (`prepared`), not the one it was prepared with. The whole plan landed, so a
