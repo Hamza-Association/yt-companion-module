@@ -152,7 +152,8 @@
                 The stream key follows the preset. A preset set to
                 <em>Keep the broadcast's key</em> (<code>keepStream</code>,
                 what a new preset starts on) leaves the broadcast on the key it
-                has. One with a key of its own binds that key, and one on
+                has; a broadcast with no key gets the default key, as there is
+                none to keep. One with a key of its own binds that key, and one on
                 <em>Default</em> binds the default key from Settings.
               </p>
             </div>
@@ -171,7 +172,8 @@
                 <code>streamBoundId</code> binds the default key from Settings,
                 moving the broadcast off the key it is on. Send
                 <code>"keepStream": true</code> to leave the broadcast on its
-                current key; the default category still applies. Sending
+                current key (a broadcast with no key gets the default key); the
+                default category still applies. Sending
                 <code>keepStream</code> together with a
                 <code>streamBoundId</code> is refused with
                 <code>INVALID_REQUEST</code>.

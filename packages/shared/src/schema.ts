@@ -12,7 +12,8 @@ export type PrivacyStatus = z.infer<typeof privacyStatusSchema>;
  *
  * `keepStream` is the preset's third key choice, "Keep the broadcast's key" (owner's decision,
  * 2026-12-11): applying it leaves the broadcast on the key it is bound to, where a preset with no
- * key of its own binds the default key from Settings. It goes with `streamBoundId: null` (the
+ * key of its own binds the default key from Settings. A broadcast with no key has none to keep, so
+ * it gets the default key. It goes with `streamBoundId: null` (the
  * routes refuse both). A prepare makes a new broadcast, which has no key to keep, so it takes the
  * default key, as a preset with no key always has. False when absent, so presets saved and backups
  * written before the field keep their meaning; the editor opens a new preset on it.

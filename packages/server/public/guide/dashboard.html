@@ -255,7 +255,8 @@
                 one in Settings is used. The stream key has three choices:
                 <strong>Keep the broadcast's key</strong>, what a new preset starts on, leaves the
                 broadcast on the key it has, so a preset applied to a broadcast on another key
-                (a Vertical one, say) does not move it onto the encoder's;
+                (a Vertical one, say) does not move it onto the encoder's (a broadcast with no
+                key gets the default key, as there is none to keep);
                 <strong>Default</strong> moves it onto the default key in Settings, as presets
                 made before this choice still do; or one of the channel's keys. Preparing a
                 broadcast from a preset that keeps the key uses the default key, since a new
@@ -369,8 +370,11 @@
               </li>
               <li>
                 <strong>Stream key</strong>: the default stream key, the one OBS sends video to.
-                Every preset and press without its own key uses it, and it helps pick the broadcast
-                a press changes. Changing it asks first.
+                Presets on <em>Default</em>, ad-hoc updates on <em>Default key from Settings</em>
+                and every prepare (Schedule, Prepare, Prepare and go) use it. A preset or update
+                that keeps the broadcast's key does not move a broadcast onto it, but a broadcast
+                with no key gets it. It also helps pick the broadcast a press changes. Changing it
+                asks first.
               </li>
               <li>
                 <strong>New broadcasts</strong>: <em>Privacy for new broadcasts</em>, where the

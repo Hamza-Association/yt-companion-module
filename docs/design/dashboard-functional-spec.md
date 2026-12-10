@@ -1208,7 +1208,9 @@ roles.
 - **Category.** A blank choice "— inherit default: {label | none} —".
 - **Stream binding.** Three kinds of choice (owner's decision, 2026-12-11):
   - **"Keep the broadcast's key"** (`keepStream: true`), first in the list and the default for a
-    new preset. Applying the preset leaves the broadcast on the key it is bound to. Before this
+    new preset. Applying the preset leaves the broadcast on the key it is bound to; a broadcast
+    with no key has none to keep and gets the default key (as Update's `keepStream` does, review
+    of #119), so its go-live latch can replay. Before this
     choice, a preset with no key of its own always bound the default key, so applying it to a
     broadcast on another key (a Vertical one) moved that broadcast onto the encoder's key.
   - **Default** (the inherit choice): applying binds the default key from Settings. A preset saved

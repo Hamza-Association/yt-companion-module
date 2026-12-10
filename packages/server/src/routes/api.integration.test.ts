@@ -3029,6 +3029,39 @@ describe("a preset that keeps the broadcast's key (keepStream)", () => {
     expect(h.store.get().presets[0]).toMatchObject({ title: "Old backup", keepStream: false });
   });
 
+  // Review of #119: "keep" keeps the key a broadcast has. One with none has nothing to keep, so it
+  // gets the default key, as before; left unbound, its latch could never replay.
+  describe("on a broadcast with no key", () => {
+    const unbound = () => ({ ...vertical(), id: "bc-u", contentDetails: {} });
+    const unboundKey = () => h.state.upcoming?.find((b) => b.id === "bc-u")?.contentDetails?.boundStreamId;
+
+    beforeEach(() => {
+      h.state.upcoming = [unbound()];
+    });
+
+    it("a Keep preset binds the default key, and the latch holds that key", async () => {
+      const id = await createPreset({ title: "Kept", privacyStatus: "private", keepStream: true });
+      expect((await call("POST", "/api/action/preset", { presetId: id })).body.success).toBe(true);
+      expect(h.state.binds).toEqual(["s-laptop"]);
+      expect(unboundKey()).toBe("s-laptop");
+      expect(h.store.get().cache.pendingMetadata).toMatchObject({ targetId: "bc-u", boundStreamId: "s-laptop" });
+    });
+
+    it("Update with keepStream does the same", async () => {
+      expect((await call("POST", "/api/action/update", { title: "Kept", keepStream: true })).body.success).toBe(true);
+      expect(h.state.binds).toEqual(["s-laptop"]);
+      expect(h.store.get().cache.pendingMetadata).toMatchObject({ targetId: "bc-u", boundStreamId: "s-laptop" });
+    });
+
+    it("a Keep preset on a broadcast with a key still leaves it alone", async () => {
+      h.state.upcoming = [vertical()];
+      const id = await createPreset({ title: "Kept", privacyStatus: "private", keepStream: true });
+      expect((await call("POST", "/api/action/preset", { presetId: id })).body.success).toBe(true);
+      expect(h.state.binds).toEqual([]);
+      expect(keyOf()).toBe("s-vertical");
+    });
+  });
+
   it("prepares a new broadcast on the default key: a new one has no key to keep", async () => {
     const id = await createPreset({ title: "Tonight", privacyStatus: "unlisted", keepStream: true });
 

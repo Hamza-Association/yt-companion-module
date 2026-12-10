@@ -434,7 +434,8 @@ export class ActionRunner {
    * Applies an ad-hoc payload (PRD §5.3 /action/update). Clears active preset.
    *
    * `keepStream` leaves the bound stream alone: the app's default key is not bound in, the way
-   * runPrivacy skips it. Only the key — the default category still applies. Absent, a payload with
+   * runPrivacy skips it. Only the key — the default category still applies. A broadcast with no
+   * key has none to keep, so it gets the default key (applyPayload). Absent, a payload with
    * no `streamBoundId` binds the default key, as it always has.
    */
   async runUpdate(
@@ -953,7 +954,8 @@ export class ActionRunner {
     opts: {
       /**
        * Suppresses the app-default fallback: `true` for both category and stream binding, `"stream"`
-       * for the binding only (runUpdate's keepStream). An explicit payload value still wins.
+       * for the binding only, and only on a broadcast that has a key (a Keep preset, runUpdate's
+       * keepStream). An explicit payload value still wins.
        */
       skipDefaults?: boolean | "stream";
       /** The broadcast and key a replay was checked against; it writes only if both still hold. */
@@ -1039,10 +1041,13 @@ export class ActionRunner {
       // skipDefaults suppresses the app-default fallback for category/stream binding (an
       // explicit payload value still wins) — so a targeted action like privacy-toggle or
       // undo doesn't drag in the default category/stream it never meant to touch.
+      // `"stream"` (keep the broadcast's key: a Keep preset, Update's keepStream) keeps the key the
+      // broadcast has. One with no key has nothing to keep, so it gets the default key, as a new
+      // broadcast does (presetKeyForNew); left unbound, its latch could never replay (review of #119).
       const defaults =
         opts.skipDefaults === true
           ? { defaultCategory: null, defaultStreamBoundId: null }
-          : opts.skipDefaults === "stream"
+          : opts.skipDefaults === "stream" && currentKey !== null
             ? { ...this.store.get().defaults, defaultStreamBoundId: null }
             : this.store.get().defaults;
       const plan = resolve(current as BroadcastResource, payload, defaults);
