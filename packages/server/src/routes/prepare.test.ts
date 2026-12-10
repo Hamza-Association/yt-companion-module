@@ -160,6 +160,7 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
       id: "new-1",
       title: "Friday night",
       streamId: "stream-9",
+      intendedStreamId: "stream-9",
       presetId: "friday",
       watchUrl: "https://www.youtube.com/watch?v=new-1",
     });
@@ -173,6 +174,7 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     const url = await mount(state);
     await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
     expect(state.binds[0].streamId).toBe("stream-default");
+    expect(store.get().preparedBroadcasts[0].intendedStreamId).toBe("stream-default");
   });
 
   it("refuses when no existing key can be resolved, rather than creating one", async () => {
@@ -204,6 +206,8 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     expect(res.status).toBe(200);
     expect(state.inserts[0].requestBody.snippet.title).toBe("One-off");
     expect(state.binds[0].streamId).toBe("stream-x");
+    // The form's key, kept as the one asked for: a broadcast made for another key on purpose.
+    expect(store.get().preparedBroadcasts[0].intendedStreamId).toBe("stream-x");
     expect(state.inserts[0].requestBody.snippet.categoryId).toBe("24");
     expect(store.get().preparedBroadcasts[0].presetId).toBeNull();
   });
@@ -354,9 +358,10 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     const body = (await res.json()) as { prepared: any; warning: string | null };
     expect(body.prepared.watchUrl).toBe("https://www.youtube.com/watch?v=new-1");
     expect(body.warning).toContain("could not be bound");
-    // The record does not claim a key it never bound.
+    // The record does not claim a key it never bound, but keeps the one it asked for.
     expect(store.get().preparedBroadcasts).toHaveLength(1);
     expect(store.get().preparedBroadcasts[0].streamId).toBeNull();
+    expect(store.get().preparedBroadcasts[0].intendedStreamId).toBe("stream-9");
   });
 
   it("honours an explicit `category: null` instead of falling back to the app default", async () => {
@@ -428,6 +433,7 @@ describe("GET /api/dashboard/broadcasts/prepared", () => {
           airedAt: null,
           retiredAt: null,
           retiredReason: null,
+          intendedStreamId: null,
         },
         {
           id: "new",
@@ -441,6 +447,7 @@ describe("GET /api/dashboard/broadcasts/prepared", () => {
           airedAt: null,
           retiredAt: null,
           retiredReason: null,
+          intendedStreamId: null,
         },
       ];
     });

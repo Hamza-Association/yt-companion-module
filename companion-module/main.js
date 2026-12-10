@@ -1360,13 +1360,14 @@ class YtMiddlewareInstance extends InstanceBase {
 				style: { text: 'NEXT SHOW\\n$(ytmeta:prepared_label)', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [
-					// Green only when the encoder will actually reach it; amber for the half-finished
-					// preparation, which is the reading this key exists for.
+					// Green only when it is bound to the key it was prepared for; amber for the half-finished
+					// preparation and for a bind that landed on another key, the readings this key exists for.
 					{
 						feedbackId: 'prepared_state',
 						options: { which: 'prepared' },
 						style: { bgcolor: healthColor('ok'), color: white },
 					},
+					{ feedbackId: 'prepared_state', options: { which: 'otherKey' }, style: attention },
 					{ feedbackId: 'prepared_state', options: { which: 'unbound' }, style: attention },
 					linkDownOverlay,
 				],

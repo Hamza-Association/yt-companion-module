@@ -102,9 +102,9 @@ live or a title is waiting to land, and go blank when the dashboard has read not
 
 `prepared_state` / `prepared_label` / `prepared_title` / `prepared_url` / `prepared_start` /
 `prepared_id` describe the next broadcast **this app created** — `prepared` (made and bound to the
-default stream key from Settings), `otherKey` (made and bound, but to a different key, so an encoder
-on the default key does not reach it), `unbound` (made, but nothing the encoder sends will reach it)
-or `none`.
+key it was prepared for), `otherKey` (made and bound, but to a different key from the one it was
+prepared for, so the encoder meant for it may not reach it), `unbound` (made, but nothing the
+encoder sends will reach it) or `none`.
 `prepared_url` is the share link, ready to read off a key the moment the broadcast exists.
 
 `target_state` / `target_title` / `target_label` say **where the next press will land, and how
@@ -161,7 +161,8 @@ never touch it.
 - **Prepared broadcast is…** — the pre-show question, answered on a key: is tonight's broadcast
   made, and will the encoder reach it? The dropdown picks the state that lights: *Prepared and
   bound*, *Prepared, on another key*, *Prepared, not bound*, *Nothing prepared*. *On another key*
-  means the broadcast is bound to a key other than the default stream key in Settings. The middle one is the one worth a key —
+  means the bind landed on a key other than the one the broadcast was prepared for (a broadcast
+  made on purpose for another key, such as a Vertical one, reads *Prepared and bound*). The middle one is the one worth a key —
   the broadcast exists and its link works, but no ingestion key is bound, so nothing arrives.
   Attach its key with Edit on the Broadcasts page, or in YouTube Studio if YouTube refused the
   bind or the app is riding along (Live Control Room, Manage tab, then the broadcast). Opening
@@ -302,18 +303,23 @@ stop it. Anything but `ready` (refused, failed, the app unreachable) leaves OBS 
 feeds exactly one broadcast, so there is nothing to disambiguate.
 
 **Off air**, it lands on the app's **best guess**. The middleware drops upcoming broadcasts left
-over from more than 12 hours ago, then ranks what remains — a broadcast YouTube just minted for
-this session first, then anything due within a day over anything further off, then the start
-closest to now either way (a show running 20 minutes late beats tomorrow's), and only between
-broadcasts within about 15 minutes of each other, encoder-bound over an empty stub — and writes to
-the winner. That may not be the one you start, and from the deck
+over from more than 12 hours ago, then ranks what remains: a broadcast YouTube just minted for this
+session first; then a show **running late** (due up to 90 minutes ago and bound to a key — the one
+on the default stream key first, else the most recently due); then what is still to start within a
+day, soonest first, where starts within 15 minutes of each other count as one slot and a bound
+broadcast beats an empty stub (then the default key, then the exact time); then anything overdue
+by more than 90 minutes, or overdue and never bound; then the rest, soonest first. So a stub made
+for 19:50 does not take the press from the bound 20:00 show, and tomorrow's show does not take it
+from tonight's running 20 minutes late. The press writes to the winner. That may not be the one you start, and from the deck
 the two presses look identical. The **Broadcasts page** on the dashboard shows the same evidence
 and is where the guess is settled: pin the right broadcast and `target_state` reads `pinned`.
 
 **Making a broadcast public off air needs a chosen broadcast.** A public preset, *Privacy set*
 public, a *Privacy toggle* from private, an *Update* that sets public, or an *Undo* that would put
 public back: off air, these go ahead only on the broadcast pinned on the Broadcasts page or the one
-this app prepared (Schedule, or *Prepare and go*). On a guess the whole press is refused, nothing is
+this app prepared (Schedule, or *Prepare and go*) while it has not passed its start by 5 minutes or
+more. A prepared broadcast that never aired (a test left behind) is still the target as a show
+running late, so once past its start it needs a pin too. On a guess the whole press is refused, nothing is
 written (not even the title), and `$(ytmeta:last_error)` reads `PUBLIC_NEEDS_NAMED_TARGET: Not made
 public: nothing is on air and no broadcast is chosen. Choose one on Broadcasts, or go live first.`
 On air they work as before, so starting unlisted and pressing public once live still works. When the

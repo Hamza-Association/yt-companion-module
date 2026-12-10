@@ -541,6 +541,13 @@ export const preparedBroadcastSchema = z.object({
   retiredAt: z.string().nullable().default(null),
   /** Why it was retired, in the operator's words. Null until it is. */
   retiredReason: z.string().nullable().default(null),
+  /**
+   * The key the press asked for (the form's, else the preset's, else the default stream key), or
+   * null on a record from before it was kept. `streamId` is the key that landed; the two differ
+   * only when the bind went elsewhere, which is the one case the prepared readout calls
+   * "on another key". A broadcast made on purpose for the Vertical key is prepared, not yellow.
+   */
+  intendedStreamId: z.string().nullable().default(null),
 });
 export type PreparedBroadcast = z.infer<typeof preparedBroadcastSchema>;
 

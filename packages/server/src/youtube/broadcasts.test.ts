@@ -277,7 +277,7 @@ describe("pickUpcoming", () => {
     expect(pickUpcoming([real], NOW)?.conflict).toBeNull();
   });
 
-  it("prefers readiness between broadcasts about equally close — a bound encoder beats a stub at the same time", () => {
+  it("prefers readiness inside one slot — a bound encoder beats a stub at the same time", () => {
     const stub = {
       id: "stub",
       status: { lifeCycleStatus: "created" },
@@ -290,12 +290,12 @@ describe("pickUpcoming", () => {
     };
     expect(pickUpcoming([stub, bound], NOW)?.chosen.id).toBe("bound");
     expect(pickUpcoming([bound, stub], NOW)?.chosen.id).toBe("bound");
-    // A few minutes apart is still "the same time": readiness decides inside the 15-minute bucket.
+    // A few minutes apart is still one slot: readiness decides inside the 15 minutes.
     const boundLater = { ...bound, snippet: { scheduledStartTime: hoursAhead(1.1) } };
     expect(pickUpcoming([stub, boundLater], NOW)?.chosen.id).toBe("bound");
   });
 
-  it("does not let readiness outrank closeness — a stub due in an hour beats a bound broadcast due in five", () => {
+  it("does not let readiness reach past its slot — a stub due in an hour beats a bound broadcast due in five", () => {
     const stub = {
       id: "stub",
       status: { lifeCycleStatus: "created" },
@@ -437,6 +437,78 @@ describe("pickUpcoming", () => {
     expect(pickUpcoming([thisMorning, justMissed], NOW)?.chosen.id).toBe(
       "just-missed",
     );
+  });
+});
+
+/**
+ * The #106 review's scenarios, on one clock (tonight, 20:00). Pure closeness to now got each of
+ * these wrong: a stub ten minutes before the bound show took the target, a broadcast prepared for
+ * six hours ago beat tomorrow's, and the vertical due at 21:00 took it from the main show still
+ * running late. The order itself is airOrder.ts in @app/shared; these pin it at the target.
+ */
+describe("pickUpcoming: which broadcast goes to air", () => {
+  const MIN = 60_000;
+  const at = (hh: number, mm = 0) => Date.parse("2026-12-10T00:00:00.000Z") + hh * 3_600_000 + mm * MIN;
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const stub = (id: string, start: number): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    status: { lifeCycleStatus: "created" },
+    snippet: { title: id, scheduledStartTime: iso(start), publishedAt: iso(at(12)) },
+  });
+  const bound = (id: string, start: number, key = "stream-main"): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    status: { lifeCycleStatus: "ready" },
+    snippet: { title: id, scheduledStartTime: iso(start), publishedAt: iso(at(12)) },
+    contentDetails: { boundStreamId: key, enableAutoStart: true },
+  });
+  const pick = (items: youtube_v3.Schema$LiveBroadcast[], now: number, defaultKey: string | null = "stream-main") =>
+    pickUpcoming(items, now, defaultKey)?.chosen.id;
+
+  it("keeps the bound 20:00 show over a 19:50 stub across the whole three hours before", () => {
+    const items = [stub("stub", at(19, 50)), bound("show", at(20))];
+    for (let now = at(17); now <= at(20); now += 5 * MIN) {
+      expect(pick(items, now), iso(now)).toBe("show");
+      expect(pick([...items].reverse(), now), iso(now)).toBe("show");
+    }
+  });
+
+  it("keeps the bound 20:01 show over a 19:59 stub", () => {
+    const items = [stub("stub", at(19, 59)), bound("show", at(20, 1))];
+    for (const now of [at(19), at(19, 58), at(19, 59), at(20), at(20, 2), at(20, 40)]) {
+      expect(pick(items, now), iso(now)).toBe("show");
+    }
+  });
+
+  it("ranks a stub three hours overdue below the bound show at +4 h and at +20 h", () => {
+    expect(pick([stub("overdue", at(17)), bound("show", at(24))], at(20))).toBe("show");
+    expect(pick([stub("overdue", at(17)), bound("show", at(40))], at(20))).toBe("show");
+  });
+
+  it("keeps main 20:00 over vertical 21:00 at 20:30 and at 21:05", () => {
+    const items = [bound("main", at(20), "stream-main"), bound("vertical", at(21), "stream-vertical")];
+    expect(pick(items, at(20, 30))).toBe("main");
+    expect(pick(items, at(21, 5))).toBe("main");
+  });
+
+  it("ranks a bound broadcast prepared for six hours ago below tomorrow's", () => {
+    expect(pick([bound("for-now", at(14)), bound("tomorrow", at(20 + 18))], at(20))).toBe("tomorrow");
+  });
+
+  // The tester's original case: "Choose automatically" moved from tonight's show, slipped past its
+  // slot or still `created`, to a broadcast three days ahead on the Vertical key.
+  it("keeps tonight's show, late or still created, over a ready broadcast three days ahead", () => {
+    const far = bound("vertical", at(20 + 72), "stream-vertical");
+    for (const tonight of [bound("tonight", at(19, 40)), stub("tonight", at(19, 40)), stub("tonight", at(21))]) {
+      expect(pick([far, tonight], at(20))).toBe("tonight");
+      expect(pick([tonight, far], at(20))).toBe("tonight");
+    }
+  });
+
+  it("reaches resolveTarget with the default key the caller passes", async () => {
+    const items = [bound("main", at(20), "stream-main"), bound("vertical", at(21), "stream-vertical")];
+    const yt = fakeYt({ upcoming: items });
+    expect((await resolveTarget(yt, at(21, 5), null, undefined, "stream-main")).id).toBe("main");
+    expect((await resolveTarget(yt, at(21, 5), null, undefined, "stream-vertical")).id).toBe("vertical");
   });
 });
 

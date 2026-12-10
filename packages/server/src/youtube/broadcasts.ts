@@ -37,19 +37,6 @@ const AUTO_START_MINT_MS = 5 * 60 * 1000;
 const STALE_UPCOMING_MS = 12 * 60 * 60 * 1000;
 
 /**
- * How far ahead a broadcast can start and still be in the running for "the one going to air".
- *
- * Without a horizon, nothing in the ranking looked at how far away a start was. A tester made a
- * broadcast three days ahead on another key, and "Choose automatically" moved to it from the show
- * about to air: the show had slipped a few minutes past its slot (the past-due rank) or was still
- * `created` (the readiness rank), and either was enough. A day is the widest gap between "set up
- * this afternoon for tonight" and the show; anything further is another show's. Inside and past
- * the horizon alike, time orders broadcasts first (closeness.ts); readiness says a key is
- * attached, not that this is the next show.
- */
-export const TARGET_HORIZON_MS = 24 * 60 * 60 * 1000;
-
-/**
  * Something about the channel's broadcast list means the target we picked may not be the one
  * that actually goes to air. We cannot detect "YouTube Studio is open" — there is no API for
  * it — but these are the states it leaves behind, and each one is a concrete thing the
@@ -61,7 +48,7 @@ export const TARGET_HORIZON_MS = 24 * 60 * 60 * 1000;
  */
 export type { TargetConflict } from "../storage/schema.js";
 import type { TargetConflict } from "../storage/schema.js";
-import { closenessStep, isolate } from "@app/shared";
+import { isolate, orderForAir } from "@app/shared";
 
 export interface TargetResolution extends TargetInfo {
   /** Non-null when the pick is ambiguous — surfaced to the operator, never thrown. */
@@ -97,6 +84,8 @@ export function isAutoStartMint(
 export function pickUpcoming(
   upcoming: youtube_v3.Schema$LiveBroadcast[],
   now: number,
+  /** The default stream key in Settings: between two shows running late, its show airs. */
+  defaultKey: string | null = null,
 ): {
   chosen: youtube_v3.Schema$LiveBroadcast;
   conflict: TargetConflict | null;
@@ -111,28 +100,22 @@ export function pickUpcoming(
   });
   const candidates = fresh.length > 0 ? fresh : upcoming;
 
-  // Closest to air first: the broadcast YouTube just minted for this session, then anything due
-  // within the horizon over anything days away, then the start closest to now in either direction
-  // (closeness.ts, in 15-minute steps), then — only between broadcasts about equally close —
-  // encoder-bound over a stub and still-to-start over past-due, then the exact distance, then
-  // newest.
-  //
-  // The mint rank leads because it is the one signal that identifies the broadcast going to air
-  // outright. Closeness leads the rest because shows often start 10-30 minutes late: tonight's show
-  // 20 minutes past its slot is the one about to air, and tomorrow's must not take the target from
-  // it, or a Companion press edits tomorrow's broadcast just as tonight's goes live. Readiness and
-  // past-due used to rank ahead of time and each let a far broadcast win. The create-time tiebreak
-  // matters because the mint lands moments before going live, so when start times tie, newest is
-  // the real one.
-  const sorted = [...candidates].sort(
-    (a, b) =>
-      mintRank(b, now) - mintRank(a, now) ||
-      horizonRank(a, now) - horizonRank(b, now) ||
-      closenessStep(scheduledAt(a), now) - closenessStep(scheduledAt(b), now) ||
-      readinessRank(b) - readinessRank(a) ||
-      pastDueRank(a, now) - pastDueRank(b, now) ||
-      distanceMs(a, now) - distanceMs(b, now) ||
-      createTimeMs(b) - createTimeMs(a),
+  // The order the prepared readout and the prepare-and-go wake use too (airOrder.ts): the mint,
+  // then a bound show running late, then slot by slot from the soonest start (bound first inside a
+  // slot), then overdue stubs and shows long past their slot, then the far-off and undated. The
+  // mint leads because it identifies the broadcast going to air outright; the create-time
+  // tiebreak matters because the mint lands moments before going live, so newest is the real one.
+  const sorted = orderForAir(
+    candidates,
+    (b) => ({
+      startMs: Date.parse(b.snippet?.scheduledStartTime ?? ""),
+      createdMs: Date.parse(b.snippet?.publishedAt ?? ""),
+      key: b.contentDetails?.boundStreamId ?? null,
+      bound: isBound(b),
+      mint: isAutoStartMint(b, now),
+    }),
+    now,
+    defaultKey,
   );
 
   const chosen = sorted[0];
@@ -207,6 +190,8 @@ export async function resolveTarget(
     /** False when the page walk stopped at MAX_PAGES with more to read: the list is not the channel. */
     complete: boolean,
   ) => void,
+  /** The default stream key in Settings, for the ranking (see pickUpcoming). */
+  defaultKey: string | null = null,
 ): Promise<TargetResolution> {
   // Note: broadcastStatus and mine are mutually exclusive (API returns 400). Status
   // queries are already scoped to the authenticated channel, so mine is not needed.
@@ -232,9 +217,8 @@ export async function resolveTarget(
     };
   }
 
-  // Scheduled but not yet live. Prefer the broadcast closest to going live — anything due within
-  // TARGET_HORIZON_MS over anything days away, then one that is "ready"/"testing" (bound to an
-  // encoder) over a freshly "created" stub — ignoring leftovers scheduled long in the past.
+  // Scheduled but not yet live: the broadcast going to air, in airOrder's order (see pickUpcoming),
+  // ignoring leftovers scheduled long in the past.
   const upcomingRead = await readBroadcasts(yt, { broadcastStatus: "upcoming" });
   const upcoming = upcomingRead.items;
   onList?.("upcoming", upcoming, upcomingRead.complete);
@@ -262,7 +246,7 @@ export async function resolveTarget(
     // reverting to inference is exactly the invisible failure the pin was added to remove. The
     // pin is left standing on purpose; only the operator clears it, so the banner cannot vanish
     // on the next refresh before they have seen it.
-    const fallback = pickUpcoming(upcoming, now);
+    const fallback = pickUpcoming(upcoming, now, defaultKey);
     const gone: TargetConflict = {
       code: "PINNED_TARGET_GONE",
       message: fallback
@@ -286,7 +270,7 @@ export async function resolveTarget(
     throw new AppError("NO_TARGET_FOUND");
   }
 
-  const picked = pickUpcoming(upcoming, now);
+  const picked = pickUpcoming(upcoming, now, defaultKey);
   if (picked) {
     if (picked.conflict) {
       warnOnce(
@@ -434,55 +418,14 @@ async function bindStream(
 function startTimeMs(b: youtube_v3.Schema$LiveBroadcast): number {
   return Date.parse(b.snippet?.actualStartTime ?? "") || 0;
 }
-function scheduledStartMs(b: youtube_v3.Schema$LiveBroadcast): number {
-  return (
-    Date.parse(b.snippet?.scheduledStartTime ?? "") || Number.MAX_SAFE_INTEGER
-  );
-}
-/** 1 = the broadcast YouTube minted for the session starting now, 0 = anything else. */
-function mintRank(b: youtube_v3.Schema$LiveBroadcast, now: number): number {
-  return isAutoStartMint(b, now) ? 1 : 0;
-}
 /**
- * 0 = due within TARGET_HORIZON_MS (or no scheduled time: how far cannot be told), 1 = further off.
+ * A key is attached: YouTube names the bound stream, or reports the broadcast ready or testing
+ * (which it only does once a stream is bound). A `created` stub has no key the encoder reaches.
  */
-function horizonRank(b: youtube_v3.Schema$LiveBroadcast, now: number): number {
-  const scheduled = Date.parse(b.snippet?.scheduledStartTime ?? "");
-  return !Number.isNaN(scheduled) && scheduled - now > TARGET_HORIZON_MS ? 1 : 0;
-}
-/**
- * 0 = still to start (or no scheduled time), 1 = its scheduled start has already passed. The
- * grace window is the auto-start mint window: a broadcast YouTube minted for a session starting
- * "now" drifts a few seconds into the past immediately, and must not be demoted below a stray
- * scheduled for tonight.
- */
-function pastDueRank(b: youtube_v3.Schema$LiveBroadcast, now: number): number {
-  return scheduledStartMs(b) < now - AUTO_START_MINT_MS ? 1 : 0;
-}
-/** The scheduled start in ms, or NaN when there is none (closenessStep reads that as furthest). */
-function scheduledAt(b: youtube_v3.Schema$LiveBroadcast): number {
-  return Date.parse(b.snippet?.scheduledStartTime ?? "");
-}
-/** How far the scheduled start is from now, either way; no start time sorts last. */
-function distanceMs(b: youtube_v3.Schema$LiveBroadcast, now: number): number {
-  const at = scheduledAt(b);
-  return Number.isNaN(at) ? Number.MAX_SAFE_INTEGER : Math.abs(at - now);
-}
-/** Higher = closer to going live. Prefers an encoder-bound broadcast over a stub. */
-function readinessRank(b: youtube_v3.Schema$LiveBroadcast): number {
-  switch (b.status?.lifeCycleStatus) {
-    case "testing":
-      return 3;
-    case "ready":
-      return 2;
-    case "created":
-      return 1;
-    default:
-      return 0;
-  }
-}
-function createTimeMs(b: youtube_v3.Schema$LiveBroadcast): number {
-  return Date.parse(b.snippet?.publishedAt ?? "") || 0;
+function isBound(b: youtube_v3.Schema$LiveBroadcast): boolean {
+  if (b.contentDetails?.boundStreamId) return true;
+  const life = b.status?.lifeCycleStatus;
+  return life === "ready" || life === "testing";
 }
 
 /** Reads the fields the status cache cares about from a broadcast resource. */

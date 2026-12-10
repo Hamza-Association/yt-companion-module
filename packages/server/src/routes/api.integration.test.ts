@@ -1705,6 +1705,7 @@ describe("the record of a broadcast made here follows the action runner's writes
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    intendedStreamId: null,
   });
   const prepared = async (id = "bc1") =>
     ((await call("GET", "/api/dashboard/broadcasts/prepared")).body as Array<{ id: string; title: string; privacyStatus: string }>).find(
@@ -2107,6 +2108,7 @@ describe("review of #101: an edit's undo point never makes a broadcast public", 
           airedAt: null,
           retiredAt: null,
           retiredReason: null,
+          intendedStreamId: null,
         },
       ];
     });
@@ -2415,6 +2417,7 @@ describe("review of #101: deleting a broadcast forgets what was waiting for it",
           airedAt: null,
           retiredAt: null,
           retiredReason: null,
+          intendedStreamId: null,
         },
       ];
     });

@@ -128,6 +128,7 @@ const record = (id: string, over: Partial<PreparedBroadcast> = {}): PreparedBroa
   airedAt: null,
   retiredAt: null,
   retiredReason: null,
+  intendedStreamId: null,
   ...over,
 });
 
@@ -219,6 +220,7 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
     expect(ch.binds[0]).toMatchObject({ id: "new-1", streamId: KEY });
     // Ours from the moment it exists, so the sweep may clean it up and the next press reuses it.
     expect(store.get().preparedBroadcasts.map((p) => p.id)).toEqual(["new-1"]);
+    expect(store.get().preparedBroadcasts[0]).toMatchObject({ streamId: KEY, intendedStreamId: KEY });
   });
 
   it("reuses the broadcast already prepared and bound, and creates nothing", async () => {

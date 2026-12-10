@@ -971,10 +971,13 @@ export class ActionRunner {
     try {
       // autoStartMint is a refresh-time signal (see stateCache.driftConflict); dropped here so
       // the action result stays the {id, isLive} pair the API contract promises.
+      // The default key ranks as the refresh ranks it, so a press lands where the dashboard said.
       const { conflict, autoStartMint: _mint, ...target } = await resolveTarget(
         this.yt,
         Date.now(),
         this.store.get().targetPin?.id ?? null,
+        undefined,
+        this.store.get().defaults?.defaultStreamBoundId ?? null,
       );
       // The one place a press is compared with the broadcast it was meant for: the caller's
       // (review item 2), then an undo point's own (#87). This fresh resolution naming another — an

@@ -17,6 +17,7 @@ function record(over: Partial<PreparedBroadcast> = {}): PreparedBroadcast {
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    intendedStreamId: null,
     ...over,
   };
 }
@@ -131,33 +132,70 @@ describe("summarizePrepared (issue 063)", () => {
   });
 
   // A tester made a broadcast days ahead on the Vertical key. The panel went green and said it was
-  // "on the key the encoder uses": it only checked that the record had *a* key.
-  describe("checks the bound key against the key the encoder uses", () => {
-    it("is prepared only when the broadcast is bound to the encoder's key", () => {
-      const readout = summarizePrepared([record({ streamId: "stream-main" })], NOW, "stream-main");
-      expect(readout.state).toBe("prepared");
-      expect(readout.meaning).toMatch(/key the encoder uses/);
+  // "on the key the encoder uses": it only checked that the record had *a* key. Comparing with the
+  // default key instead turned a broadcast made on purpose for the Vertical key yellow. The record
+  // now keeps the key the press asked for, and only a bind that landed elsewhere is yellow.
+  describe("checks the bound key against the key it was prepared for", () => {
+    it("is prepared when the broadcast is bound to the key it was made for, default or not", () => {
+      for (const key of ["stream-main", "stream-vertical"]) {
+        const readout = summarizePrepared([record({ streamId: key, intendedStreamId: key })], NOW, "stream-main");
+        expect(readout.state).toBe("prepared");
+        expect(readout.keyColor).toBe("Green");
+      }
     });
 
-    it("says another key when the broadcast is bound to a key the encoder does not use", () => {
-      const readout = summarizePrepared([record({ streamId: "stream-vertical" })], NOW, "stream-main");
+    it("says another key when the bind landed on a key other than the one asked for", () => {
+      const readout = summarizePrepared(
+        [record({ streamId: "stream-vertical", intendedStreamId: "stream-main" })],
+        NOW,
+        "stream-main",
+      );
       expect(readout.state).toBe("otherKey");
       expect(readout.keyColor).toBe("Yellow");
       expect(readout.label).toBe("Prepared, on another key");
-      expect(readout.meaning).not.toMatch(/on the key the encoder uses/);
       expect(readout.streamId).toBe("stream-vertical");
     });
 
-    it("does not claim the encoder's key when no default key says which one that is", () => {
-      const readout = summarizePrepared([record({ streamId: "stream-vertical" })], NOW, null);
+    it("is unbound, not another key, when the bind landed on no key", () => {
+      const readout = summarizePrepared([record({ streamId: null, intendedStreamId: "stream-main" })], NOW);
+      expect(readout.state).toBe("unbound");
+    });
+
+    it("trusts a record from before the intended key was kept: prepared, whatever the default", () => {
+      const readout = summarizePrepared([record({ streamId: "stream-vertical" })], NOW, "stream-main");
       expect(readout.state).toBe("prepared");
-      expect(readout.meaning).not.toMatch(/on the key the encoder uses/);
-      expect(readout.meaning).toMatch(/default stream key/i);
     });
 
     it("never calls a broadcast days away tonight's", () => {
       const nextWeek = record({ scheduledStartTime: "2026-09-10T19:00:00.000Z", streamId: "stream-main" });
       expect(summarizePrepared([nextWeek], NOW, "stream-main").meaning).not.toMatch(/tonight/i);
+    });
+  });
+
+  // The same ordering as the target (airOrder.ts), so the readout and the next press name one
+  // broadcast.
+  describe("orders as the target does", () => {
+    const at = (hh: number, mm = 0) => new Date(Date.parse("2026-09-03T00:00:00.000Z") + hh * 3_600_000 + mm * 60_000).toISOString();
+    const now = (hh: number, mm = 0) => Date.parse(at(hh, mm));
+
+    it("reports the bound show over a stub ten minutes before it", () => {
+      const stub = record({ id: "stub", streamId: null, scheduledStartTime: at(19, 50) });
+      const show = record({ id: "show", scheduledStartTime: at(20) });
+      for (const t of [now(17), now(19, 45), now(19, 55)]) {
+        expect(summarizePrepared([stub, show], t).id).toBe("show");
+      }
+    });
+
+    it("reports tomorrow's over a bound broadcast prepared for six hours ago", () => {
+      const stale = record({ id: "stale", scheduledStartTime: at(12), createdAt: at(11, 55) });
+      const tomorrow = record({ id: "tomorrow", scheduledStartTime: at(20 + 18) });
+      expect(summarizePrepared([stale, tomorrow], now(18)).id).toBe("tomorrow");
+    });
+
+    it("prefers the default key between two shows running late", () => {
+      const main = record({ id: "main", streamId: "stream-main", scheduledStartTime: at(20) });
+      const vertical = record({ id: "vertical", streamId: "stream-vertical", scheduledStartTime: at(21) });
+      expect(summarizePrepared([main, vertical], now(21, 5), "stream-main").id).toBe("main");
     });
   });
 });

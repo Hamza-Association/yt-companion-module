@@ -188,6 +188,9 @@ export async function prepareBroadcast(
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    // The key this press asked for, kept apart from `streamId` (the key that landed), so the
+    // prepared readout can tell a bind that went elsewhere from a broadcast made for another key.
+    intendedStreamId: input.streamId,
   };
   await opts.onRecord?.(record);
 

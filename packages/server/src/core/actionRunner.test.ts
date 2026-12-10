@@ -692,6 +692,7 @@ describe("ActionRunner.runUndo — the category", () => {
           airedAt: null,
           retiredAt: null,
           retiredReason: null,
+          intendedStreamId: null,
         },
       ];
     });

@@ -22,22 +22,43 @@ import { AppError } from "./errors.js";
  * - `pinned`: the pin on the Broadcasts page, and the pin is that broadcast (a pin whose broadcast
  *   is gone makes resolveTarget fall back to a guess, which is not this).
  * - `prepared`: the broadcast the prepared readout names (`summarizePrepared`): made by this app on
- *   Schedule or by prepare-and-go, still standing, next due. In riding mode the app makes none, so
- *   only on-air and pinned remain.
+ *   Schedule or by prepare-and-go, still standing, next due — and not yet past its start (by more
+ *   than the auto-start mint's five minutes). Past it, the readout still names a broadcast that
+ *   never aired, and that is how a "TEST delete me" due at 18:00 became the target at 18:30 next to
+ *   the 21:00 show. A test left behind is exactly the broadcast a stray public press must not
+ *   reach, so once overdue it takes a pin. In riding mode the app makes none, so only on-air and
+ *   pinned remain.
  * - `inferred`: none of these. The app ranked the upcoming broadcasts and picked one.
  */
 export type TargetNaming = "on-air" | "pinned" | "prepared" | "inferred";
 
 export function namedBy(
   target: { id: string; isLive: boolean },
-  state: { targetPin: TargetPin | null; preparedBroadcasts: PreparedBroadcast[] },
+  state: {
+    targetPin: TargetPin | null;
+    preparedBroadcasts: PreparedBroadcast[];
+    defaults?: { defaultStreamBoundId: string | null } | null;
+  },
   nowMs: number,
 ): TargetNaming {
   if (target.isLive) return "on-air";
   if (state.targetPin?.id === target.id) return "pinned";
-  if (summarizePrepared(state.preparedBroadcasts, nowMs).id === target.id) return "prepared";
+  const readout = summarizePrepared(state.preparedBroadcasts, nowMs, state.defaults?.defaultStreamBoundId ?? null);
+  if (readout.id === target.id && !pastStart(readout.scheduledStartTime, nowMs)) return "prepared";
   return "inferred";
 }
+
+/**
+ * Past its start by the auto-start mint's window or more. An undated record is not past anything:
+ * the prepare route always dates one, so only a hand-edited store has none.
+ */
+function pastStart(scheduledStartTime: string | null, nowMs: number): boolean {
+  const start = Date.parse(scheduledStartTime ?? "");
+  return !Number.isNaN(start) && nowMs - start >= PAST_START_MS;
+}
+
+/** The auto-start mint's window (AUTO_START_MINT_MS in broadcasts.ts): a show starting about now. */
+const PAST_START_MS = 5 * 60 * 1000;
 
 /**
  * True when writing `payload` onto `current` makes it public: the payload sets public and the

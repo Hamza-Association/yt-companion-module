@@ -12,8 +12,8 @@
  * the channel; the sweep (issue 064) is what reconciles the record with reality.
  */
 import type { PreparedBroadcast } from "./schema.js";
-import { closenessStep } from "./closeness.js";
-import { PREPARED_GLOSSARY, PREPARED_KEY_UNCHECKED, type PreparedState, type PreparedTerm } from "./glossary.js";
+import { orderForAir } from "./airOrder.js";
+import { PREPARED_GLOSSARY, type PreparedState, type PreparedTerm } from "./glossary.js";
 
 /**
  * How long after its slot an unused broadcast stops being tonight's show and becomes a leftover.
@@ -51,44 +51,45 @@ export interface PreparedReadout extends PreparedTerm {
  * the question has moved on — the on-air lamp answers it from then, and a "prepared" key still lit
  * through the service is one more surface showing yesterday's news.
  *
- * "Next" is the start closest to now (a show running late included, see closeness.ts), and being
- * bound never promotes a broadcast over a closer one. The unbound broadcast an hour from now is the one that will fail, and reporting the tidy
- * one behind it would hide exactly the fault this readout exists to show.
+ * "Next" is the broadcast going to air, in the target's own order (airOrder.ts), so the readout and
+ * the next Companion press name the same one. Being bound decides only between starts in one slot:
+ * the unbound broadcast an hour from now is the one that will fail, and reporting the tidy one
+ * behind it would hide exactly the fault this readout exists to show.
  */
 export function summarizePrepared(
   records: PreparedBroadcast[],
   nowMs: number,
   /**
-   * The key the encoder pushes to: the default stream key in Settings. Being bound is not enough
-   * for "prepared": a broadcast bound to the Vertical key is bound, and nothing OBS sends to the
-   * main key reaches it. Null or absent means no default is set, so the key cannot be checked and
-   * the words say so instead of claiming it.
+   * The default stream key in Settings: between two shows running late, the one on this key is
+   * the one the encoder feeds. Null or absent skips that preference.
    */
-  encoderStreamId?: string | null,
+  defaultStreamId?: string | null,
 ): PreparedReadout {
   const standing = (records ?? []).filter((r) => isStanding(r, nowMs));
-  // Closest to now first, the target's own ordering (closeness.ts), so a show running late is
-  // still the one reported rather than tomorrow's. Inside one step: still to start over overdue,
-  // then the exact distance.
-  standing.sort(
-    (a, b) =>
-      closenessStep(dueAt(a), nowMs) - closenessStep(dueAt(b), nowMs) ||
-      Number(dueAt(a) < nowMs) - Number(dueAt(b) < nowMs) ||
-      Math.abs(dueAt(a) - nowMs) - Math.abs(dueAt(b) - nowMs) ||
-      dueAt(a) - dueAt(b),
-  );
-  const next = standing[0];
+  const next = orderForAir(
+    standing,
+    (r) => ({
+      startMs: dueAt(r),
+      createdMs: Date.parse(r.createdAt),
+      key: r.streamId,
+      bound: r.streamId !== null,
+      mint: false,
+    }),
+    nowMs,
+    defaultStreamId ?? null,
+  )[0];
   if (!next) return { state: "none", ...PREPARED_GLOSSARY.none, ...empty() };
-  const known = typeof encoderStreamId === "string" && encoderStreamId !== "";
+  // Against the key the press asked for, not the default key: a broadcast made for the Vertical
+  // key on purpose is prepared. A record from before the intended key was kept has nothing to
+  // compare with, so its bind is trusted.
   const state: PreparedState = !next.streamId
     ? "unbound"
-    : known && next.streamId !== encoderStreamId
+    : next.intendedStreamId && next.streamId !== next.intendedStreamId
       ? "otherKey"
       : "prepared";
   return {
     state,
     ...PREPARED_GLOSSARY[state],
-    ...(state === "prepared" && !known ? PREPARED_KEY_UNCHECKED : {}),
     id: next.id,
     title: next.title,
     watchUrl: next.watchUrl,
@@ -118,11 +119,10 @@ function isStanding(record: PreparedBroadcast, nowMs: number): boolean {
   return !Number.isNaN(created) && nowMs - created < RETIRE_GRACE_MS;
 }
 
-/** When this broadcast is due, in ms — its slot, or failing that when it was made. Ordering only:
- * whether a record has aged out is `isStanding`'s question, and it asks the sweep's way. */
+/** When this broadcast is due, in ms — its slot, or failing that when it was made (NaN when
+ * neither is known, which airOrder sorts last). Ordering only: whether a record has aged out is
+ * `isStanding`'s question, and it asks the sweep's way. */
 function dueAt(record: PreparedBroadcast): number {
   const scheduled = record.scheduledStartTime ? Date.parse(record.scheduledStartTime) : NaN;
-  if (!Number.isNaN(scheduled)) return scheduled;
-  const created = Date.parse(record.createdAt);
-  return Number.isNaN(created) ? Number.POSITIVE_INFINITY : created;
+  return Number.isNaN(scheduled) ? Date.parse(record.createdAt) : scheduled;
 }

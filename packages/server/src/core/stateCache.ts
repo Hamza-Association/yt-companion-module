@@ -354,6 +354,7 @@ export class StateCache {
           lists[status] = items;
           lists.complete[status] = complete;
         },
+        this.store.get().defaults?.defaultStreamBoundId ?? null,
       );
       const broadcast = await getBroadcast(this.yt, target.id);
       const status = toStatus(broadcast);
@@ -435,21 +436,6 @@ export class StateCache {
   }
 
   /**
-   * Reads what YouTube is seeing on the ingestion key the show is bound to, and caches it (059).
-   *
-   * Cached rather than read per request because every Companion feedback is served from this
-   * cache at zero quota, and a feedback that reached out to YouTube on each poll would cost more
-   * than the whole rest of the module put together.
-   *
-   * The cost is paid only when the answer can matter: while a broadcast is live, and inside the
-   * same armed window the fast probe uses — the pre-show "is it stuck on preparing?" gap. At one
-   * unit per full refresh that is ~60 units an hour on a show night, against 10,000 a day. Idle at
-   * three in the afternoon it spends nothing, which is the state the app is in most of its life.
-   *
-   * A failure here is swallowed on purpose: the refresh that just ran *did* reach YouTube, and
-   * letting a secondary read degrade health would report a working connection as broken.
-   */
-  /**
    * The one key "Signal in" is about, for the poll loop, the Check now route and every surface
    * that names it: the key the target broadcast is bound to, else the default stream key.
    *
@@ -465,6 +451,21 @@ export class StateCache {
     return fallback ? { streamId: fallback, source: "default" } : null;
   }
 
+  /**
+   * Reads what YouTube is seeing on the ingestion key the show is bound to, and caches it (059).
+   *
+   * Cached rather than read per request because every Companion feedback is served from this
+   * cache at zero quota, and a feedback that reached out to YouTube on each poll would cost more
+   * than the whole rest of the module put together.
+   *
+   * The cost is paid only when the answer can matter: while a broadcast is live, and inside the
+   * same armed window the fast probe uses — the pre-show "is it stuck on preparing?" gap. At one
+   * unit per full refresh that is ~60 units an hour on a show night, against 10,000 a day. Idle at
+   * three in the afternoon it spends nothing, which is the state the app is in most of its life.
+   *
+   * A failure here is swallowed on purpose: the refresh that just ran *did* reach YouTube, and
+   * letting a secondary read degrade health would report a working connection as broken.
+   */
   private async refreshIngestion(): Promise<void> {
     const streamId = this.signalKey()?.streamId ?? null;
     // No key named, so there is nothing to ask about — and any reading still held is about a key

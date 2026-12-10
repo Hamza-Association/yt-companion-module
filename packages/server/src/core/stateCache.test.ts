@@ -1124,6 +1124,66 @@ describe("StateCache broadcast identity (issue 065)", () => {
 });
 
 /**
+ * Two shows running late, main due 20:00 and vertical 21:00, at 21:05: the target is the one on the
+ * default stream key (airOrder.ts). The refresh and a press both have to hand that key to the
+ * ranking, or the dashboard shows one broadcast and the next press edits the other.
+ */
+describe("the default stream key reaches the ranking", () => {
+  let store: JsonStore;
+  let dir: string;
+  const lateShow = (id: string, minutesLate: number, key: string) => ({
+    id,
+    snippet: {
+      title: id,
+      scheduledStartTime: new Date(Date.now() - minutesLate * 60_000).toISOString(),
+      publishedAt: new Date(Date.now() - 6 * 3600_000).toISOString(),
+    },
+    status: { lifeCycleStatus: "ready", privacyStatus: "unlisted" },
+    contentDetails: { boundStreamId: key, enableAutoStart: true },
+  });
+  const channel = { upcoming: [lateShow("main", 65, "stream-main"), lateShow("vertical", 5, "stream-vertical")] };
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "cache-default-key-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it("targets the late show on the default key in the refresh, and in a press", async () => {
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = "stream-main";
+    });
+    const yt = clientWith(channel);
+    const cache = new StateCache(yt, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    await cache.refresh();
+    expect(cache.snapshot().status.broadcastId).toBe("main");
+    // A press reads its target by id before it writes: that read names the broadcast it chose.
+    const read: string[] = [];
+    const pressYt = {
+      liveBroadcasts: {
+        list: async (params: youtube_v3.Params$Resource$Livebroadcasts$List) => {
+          if (params.id) read.push(...(params.id as string[]));
+          return yt.liveBroadcasts.list(params);
+        },
+      },
+    } as unknown as youtube_v3.Youtube;
+    const { ActionRunner } = await import("./actionRunner.js");
+    await new ActionRunner(pressYt, store, cache).runUpdate({ description: "x" }).catch(() => undefined);
+    expect(read[0]).toBe("main");
+  });
+
+  it("targets the more recently due one when no default key is set", async () => {
+    const cache = new StateCache(clientWith(channel), store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    await cache.refresh();
+    expect(cache.snapshot().status.broadcastId).toBe("vertical");
+  });
+});
+
+/**
  * PRD-18: "will anything air?" rides the refresh. It is computed from the same lists resolution
  * reads, so it costs nothing extra, and it reaches a Companion key on the next push.
  */
@@ -1173,6 +1233,7 @@ describe("StateCache air readout (PRD-18)", () => {
           airedAt: null,
           retiredAt: null,
           retiredReason: null,
+          intendedStreamId: null,
         },
       ];
     });

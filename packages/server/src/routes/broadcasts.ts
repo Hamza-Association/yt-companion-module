@@ -472,14 +472,35 @@ async function runSweep(ctx: AppContext): Promise<SweepResult> {
   // broadcasts lands before the sweep reads it, so a latch or undo point that press saves is there
   // for the sweep to forget below, rather than armed just after it looked.
   const result = await ctx.runner.runBroadcastDelete(async () => {
-    const swept = await sweepBroadcasts(ctx.yt, ctx.store.get().preparedBroadcasts, {
-      now: Date.now(),
-      onUpdate: (record) => upsertPrepared(ctx, record),
-    });
     // Deleted now, or found already gone from YouTube: either way nothing can be written to it
-    // again, and what was waiting for it must not be applied to anything else.
-    await forgetWaitingFor(ctx, [...swept.retired, ...swept.gone].map((r) => r.id));
-    return swept;
+    // again, and what was waiting for it must not be applied to anything else. The runner hears
+    // each one as YouTube confirms it, before the record write, so a write that fails (a full
+    // disk) cannot leave a latch for a deleted broadcast armed while this process runs.
+    const deleted: string[] = [];
+    try {
+      return await sweepBroadcasts(ctx.yt, ctx.store.get().preparedBroadcasts, {
+        now: Date.now(),
+        onDeleted: (id) => {
+          deleted.push(id);
+          ctx.runner.noteDeleted(id);
+        },
+        onUpdate: (record) => upsertPrepared(ctx, record),
+      });
+    } catch (err) {
+      // The sweep stopped part way. Say what it did before it stopped: those broadcasts are gone
+      // from YouTube whatever the error was, and the operator should not go looking for them.
+      if (deleted.length > 0) {
+        ctx.logger.push({
+          level: "error",
+          category: "action",
+          code: null,
+          message: `Deleted ${deleted.length} broadcast${deleted.length === 1 ? "" : "s"} from YouTube, then stopped: ${(err as Error).message}. ${deleted.length === 1 ? "Its" : "Their"} waiting title and Undo will not be applied.`,
+        });
+      }
+      throw err;
+    } finally {
+      await forgetWaitingFor(ctx, deleted);
+    }
   });
   for (const r of result.retired) {
     ctx.logger.push({
@@ -512,14 +533,14 @@ async function runSweep(ctx: AppContext): Promise<SweepResult> {
  * Forgets what was waiting for broadcasts the sweep removed (or found gone), as a Delete press does
  * for its one: a go-live latch naming one would put its title on the next broadcast YouTube starts
  * on its key — a deleted "TEST … delete me" renaming the real show — and an undo point naming one
- * can only ever be refused. The runner is told first (noteDeleted), so a store write that fails
- * still cannot leave either to be applied while this process runs. `lastTargetId` goes too, so the
+ * can only ever be refused. The runner has already been told (noteDeleted, as each one went), so a
+ * store write that fails here still cannot leave either to be applied while this process runs.
+ * `lastTargetId` goes too, so the
  * next refresh does not report the sweep's own work as drift. The pin is left: a pin whose
  * broadcast is gone raises PINNED_TARGET_GONE, which only the operator clears.
  */
 async function forgetWaitingFor(ctx: AppContext, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
-  for (const id of ids) ctx.runner.noteDeleted(id);
   const gone = new Set(ids);
   const c = ctx.store.get().cache;
   const touches =

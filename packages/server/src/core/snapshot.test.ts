@@ -228,6 +228,7 @@ describe("changeSignature and the prepared readout (issue 063)", () => {
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    intendedStreamId: null,
     ...over,
   });
 
@@ -564,10 +565,11 @@ describe("undoReadout", () => {
 });
 
 // A tester made a broadcast days ahead on the Vertical key, and the Prepared panel went green with
-// "on the key the encoder uses". The readout now checks the record's key against the default
-// stream key, and the state names the key "Signal in" reads.
+// "on the key the encoder uses". The readout now checks the record's key against the key the press
+// asked for (not the default key: a Vertical broadcast made on purpose is prepared), and the state
+// names the key "Signal in" reads.
 describe("buildDashboardState: the prepared key and the signal key", () => {
-  const record = (streamId: string | null): PreparedBroadcast => ({
+  const record = (streamId: string | null, intendedStreamId: string | null = streamId): PreparedBroadcast => ({
     id: "made-here",
     title: "Friday vertical",
     privacyStatus: "unlisted",
@@ -579,6 +581,7 @@ describe("buildDashboardState: the prepared key and the signal key", () => {
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    intendedStreamId,
   });
   const build = (opts: { defaultKey: string | null; record: PreparedBroadcast; signal?: unknown }) => {
     const cache = cacheSchema.parse({ status: { title: null, privacyStatus: null, isLive: false } });
@@ -606,10 +609,14 @@ describe("buildDashboardState: the prepared key and the signal key", () => {
     );
   };
 
-  it("does not call a broadcast on another key prepared on the encoder's key", () => {
-    const s = build({ defaultKey: "stream-main", record: record("stream-vertical") });
+  it("calls a broadcast prepared on purpose for another key prepared, not yellow", () => {
+    expect(build({ defaultKey: "stream-main", record: record("stream-vertical") }).prepared.state).toBe("prepared");
+  });
+
+  it("calls it another key when the bind landed somewhere other than the key asked for", () => {
+    const s = build({ defaultKey: "stream-main", record: record("stream-vertical", "stream-main") });
     expect(s.prepared.state).toBe("otherKey");
-    expect(s.prepared.meaning).not.toMatch(/on the key the encoder uses/);
+    expect(s.prepared.keyColor).toBe("Yellow");
   });
 
   it("is prepared and bound when the broadcast is on the default key", () => {

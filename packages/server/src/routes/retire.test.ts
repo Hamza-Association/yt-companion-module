@@ -66,6 +66,7 @@ const record = (over: Partial<PreparedBroadcast> = {}): PreparedBroadcast => ({
   airedAt: null,
   retiredAt: null,
   retiredReason: null,
+  intendedStreamId: null,
   ...over,
 });
 
@@ -207,6 +208,30 @@ describe("POST /api/dashboard/broadcasts/retire", () => {
     expect(state.deleted).toEqual(["ours-2"]);
     expect(runner.noted.sort()).toEqual(["ours-1", "ours-2"]);
     expect(store.get().cache.pendingMetadata).toBeNull();
+  });
+
+  // A full disk: YouTube deleted the broadcast, then writing its record failed. The runner must
+  // already know it is gone, or a latch naming it is applied to the next show on its key while
+  // this process runs; and the operator is told it was deleted, not just that something failed.
+  it("tells the runner about each deletion before the record write, so a full disk cannot skip it", async () => {
+    const now = new Date().toISOString();
+    await store.update((s) => {
+      s.preparedBroadcasts = [record(), record({ id: "ours-2" })];
+      s.cache.pendingMetadata = { payload: { title: "TEST delete me" }, targetId: "ours-1", capturedAt: now, boundStreamId: "stream-9" };
+    });
+    const state: FakeState = { channel: [idle("ours-1"), idle("ours-2")], deleted: [], inserts: [] };
+    const url = await mount(state);
+    store.update = async () => {
+      throw new Error("ENOSPC: no space left on device, write");
+    };
+
+    const res = await fetch(`${url}/retire`, { method: "POST" });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    // The first delete landed, its write failed, and the sweep stopped there.
+    expect(state.deleted).toEqual(["ours-1"]);
+    expect(runner.noted).toEqual(["ours-1"]);
+    const logged = logger.push.mock.calls.map(([e]) => (e as { message: string }).message);
+    expect(logged.some((m) => /Deleted 1 broadcast from YouTube/.test(m) && /ENOSPC/.test(m))).toBe(true);
   });
 
   it("runs the sweep before a preparation in the action queue too", async () => {

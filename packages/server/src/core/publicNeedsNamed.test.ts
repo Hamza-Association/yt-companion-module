@@ -47,6 +47,7 @@ describe("namedBy", () => {
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    intendedStreamId: null,
     ...over,
   });
   const none = { targetPin: null, preparedBroadcasts: [] };
@@ -81,6 +82,32 @@ describe("namedBy", () => {
 
   it("calls anything else inferred", () => {
     expect(namedBy({ id: "bc1", isLive: false }, none, now)).toBe("inferred");
+  });
+
+  // A tester's "TEST delete me", prepared for 18:00 and never aired, next to tonight's 21:00 show.
+  // From 18:05 the test is a show running late and the readout names it, so the target is on it:
+  // calling it "named" let an off-air Companion public press make a test broadcast public. Only a
+  // record still to start (or within the auto-start mint's five minutes of it) counts as named.
+  describe("a prepared broadcast past its start", () => {
+    const at = (hh: number, mm = 0) => Date.parse("2026-12-09T00:00:00.000Z") + hh * HOUR + mm * 60_000;
+    const state = {
+      ...none,
+      preparedBroadcasts: [
+        record({ id: "test", title: "TEST delete me", scheduledStartTime: new Date(at(18)).toISOString() }),
+        record({ id: "tonight", title: "Tonight", scheduledStartTime: new Date(at(21)).toISOString() }),
+      ],
+    };
+
+    it("is named before its start and within five minutes after it", () => {
+      expect(namedBy({ id: "test", isLive: false }, state, at(17, 30))).toBe("prepared");
+      expect(namedBy({ id: "test", isLive: false }, state, at(18, 4))).toBe("prepared");
+    });
+
+    it("is inferred from 18:05 to 19:30: a public press needs a pin", () => {
+      for (let t = at(18, 5); t <= at(19, 30); t += 5 * 60_000) {
+        expect(namedBy({ id: "test", isLive: false }, state, t), new Date(t).toISOString()).toBe("inferred");
+      }
+    });
   });
 });
 
@@ -176,6 +203,7 @@ describe("ActionRunner: a Companion press makes public only a named broadcast or
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    intendedStreamId: null,
   });
 
   /** An undo point on `bc1` that restores public: the operator had made it private. */
@@ -341,6 +369,33 @@ describe("ActionRunner: a Companion press makes public only a named broadcast or
       });
       await runner().runUndo();
       expect(writes).toEqual(["update bc1 public"]);
+    });
+
+    // The review's case, end to end: "TEST delete me" was due 18:00 and never aired, "Tonight" is
+    // due 21:00. Between 18:05 and 19:30 the target is the test (a bound show running late), and an
+    // off-air Companion public press must not make it public.
+    it("refuses public on a prepared test broadcast past its start, from 18:05 to 19:30", async () => {
+      // 89, not 90: the clock runs on between building the channel and the press, and at 90 minutes
+      // and a few milliseconds the test is past running late, so Tonight (prepared, still to
+      // start) is the target and public on it is allowed. The fixed-clock namedBy test covers 19:30.
+      for (const lateMin of [5, 30, 89]) {
+        const startOf = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
+        const test = { ...upcoming("test", "private"), snippet: { title: "TEST delete me", scheduledStartTime: startOf(-lateMin * 60_000) } };
+        const tonight = { ...upcoming("tonight", "private"), snippet: { title: "Tonight", scheduledStartTime: startOf(3 * HOUR - lateMin * 60_000) } };
+        broadcasts = { test, tonight };
+        writes = [];
+        await store.update((s) => {
+          s.preparedBroadcasts = [
+            { ...prepared("test"), title: "TEST delete me", scheduledStartTime: test.snippet.scheduledStartTime },
+            { ...prepared("tonight"), title: "Tonight", scheduledStartTime: tonight.snippet.scheduledStartTime },
+          ];
+        });
+        const r = runner();
+        await expect(r.runPrivacy({ status: "public" }), `${lateMin} min late`).rejects.toMatchObject(refusal);
+        await expect(r.runPreset("show"), `${lateMin} min late`).rejects.toMatchObject(refusal);
+        expect(writes).toEqual([]);
+        expect(broadcasts.test.status?.privacyStatus).toBe("private");
+      }
     });
 
     it("still refuses when the prepared broadcast is another one than the target", async () => {

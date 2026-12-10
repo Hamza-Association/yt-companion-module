@@ -598,6 +598,7 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
         airedAt: null,
         retiredAt: null,
         retiredReason: null,
+        intendedStreamId: null,
       },
     ];
     const ctx = ctxWithStore(yt, prepared);
@@ -694,6 +695,7 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
         airedAt: null,
         retiredAt: null,
         retiredReason: null,
+        intendedStreamId: null,
       },
     ];
     const ctx = ctxWithStore(yt, prepared);

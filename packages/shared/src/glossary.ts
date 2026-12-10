@@ -485,31 +485,20 @@ export interface PreparedTerm {
   remedy: string;
 }
 
-/**
- * The `prepared` words when no default stream key is set: the broadcast is bound, but the app
- * has nothing to check the key against, so it must not say "the key the encoder uses".
- */
-export const PREPARED_KEY_UNCHECKED: Pick<PreparedTerm, "meaning" | "remedy"> = {
-  meaning:
-    "The next broadcast this app prepared is ready, with its title and link, and bound to a stream key. No default stream key is set in Settings, so the app can't check it is the key the encoder uses.",
-  remedy: "Set the default stream key in Settings to the key OBS uses.",
-};
-
 export const PREPARED_GLOSSARY: Record<PreparedState, PreparedTerm> = {
   prepared: {
     label: "Prepared and bound",
-    meaning: "The next broadcast this app prepared is ready, with its title and link, on the key the encoder uses.",
+    meaning: "The next broadcast this app prepared is ready, with its title and link, bound to the stream key it was prepared for.",
     keyColor: "Green",
     remedy: "Nothing to do. Start the encoder when it is time.",
   },
-  // Bound, but not to the key the encoder uses (the default stream key in Settings). A broadcast
-  // made for the Vertical key is a real preparation, but calling it ready "on the key the encoder
-  // uses" lit a green key over a broadcast nothing OBS sends will reach.
+  // Bound, but not to the key the press asked for. Compared with the key it was prepared for, not
+  // the default stream key: a broadcast made on purpose for the Vertical key is prepared.
   otherKey: {
     label: "Prepared, on another key",
-    meaning: "The next broadcast this app prepared has its title and link, but it is bound to a different key from the default stream key in Settings, so the encoder that uses the default key does not reach it.",
+    meaning: "The next broadcast this app prepared has its title and link, but it is bound to a different stream key from the one it was prepared for, so the encoder meant for it may not reach it.",
     keyColor: "Yellow",
-    remedy: "If that key is right for this broadcast, nothing to do. Otherwise change its key with Edit on the Broadcasts page, or change the default stream key in Settings to the key OBS uses.",
+    remedy: "Check its key with Edit on the Broadcasts page and set the one the encoder uses.",
   },
   unbound: {
     label: "Prepared, not bound",
