@@ -832,9 +832,67 @@ describe("who may change the app's settings", () => {
     });
   });
 
+  /**
+   * The ntfy topic and the webhook URL work as secrets: anyone with the topic receives every fill
+   * link, and a webhook's path often carries a token. Only someone who may change them sees them.
+   */
+  describe("the topic and the webhook, masked for anyone who cannot change them", () => {
+    const TOPIC = "masjid-fill-8k2j";
+    const HOOK = "https://hooks.example.test/services/T00/secret-token";
+
+    beforeEach(async () => {
+      h = await boot(ADMIN);
+      await h.store.update((s) => {
+        s.notify = { ntfyServer: "https://ntfy.sh", ntfyTopic: TOPIC, publicBaseUrl: "https://studio.example" };
+        s.webhook = { url: HOOK };
+      });
+    });
+
+    const read = async (headers: Record<string, string>) => {
+      const notify = (await (await fetch(`${h.url}/api/dashboard/notify`, { headers })).json()) as Record<string, unknown>;
+      const webhook = (await (await fetch(`${h.url}/api/dashboard/webhook`, { headers })).json()) as Record<string, unknown>;
+      return { notify, webhook };
+    };
+
+    it("shows an admin the full values", async () => {
+      const { notify, webhook } = await read({ cookie: await signIn(h) });
+      expect(notify).toEqual({ ntfyServer: "https://ntfy.sh", ntfyTopic: TOPIC, publicBaseUrl: "https://studio.example" });
+      expect(webhook).toEqual({ url: HOOK });
+    });
+
+    it("masks them for a user, and leaves the rest of the record as it is", async () => {
+      const { notify, webhook } = await read({ cookie: await signIn(h, USER) });
+      expect(notify).toEqual({ ntfyServer: "https://ntfy.sh", ntfyTopic: "ma•••", publicBaseUrl: "https://studio.example" });
+      expect(webhook).toEqual({ url: "https://hooks.example.test/•••" });
+    });
+
+    it("masks them for a device token", async () => {
+      const { notify, webhook } = await read({ authorization: `Bearer ${await mint()}` });
+      expect(notify.ntfyTopic).toBe("ma•••");
+      expect(webhook.url).toBe("https://hooks.example.test/•••");
+    });
+
+    it("never writes the mask back: the store keeps the real values", async () => {
+      await read({ cookie: await signIn(h, USER) });
+      expect(h.store.get().notify.ntfyTopic).toBe(TOPIC);
+      expect(h.store.get().webhook.url).toBe(HOOK);
+    });
+  });
+
   describe("with no accounts — the desktop and LAN install", () => {
     beforeEach(async () => {
       h = await boot(null);
+    });
+
+    it("shows the operator the full topic and webhook: with no accounts they are the admin", async () => {
+      await h.store.update((s) => {
+        s.notify = { ...s.notify, ntfyTopic: "masjid-fill-8k2j" };
+        s.webhook = { url: "https://hooks.example.test/secret" };
+      });
+      const notify = (await (await fetch(`${h.url}/api/dashboard/notify`)).json()) as { ntfyTopic: string };
+      const webhook = (await (await fetch(`${h.url}/api/dashboard/webhook`)).json()) as { url: string };
+      expect(notify.ntfyTopic).toBe("masjid-fill-8k2j");
+      expect(webhook.url).toBe("https://hooks.example.test/secret");
     });
 
     it("lets the operator change them as before: with no accounts there is no one else to be admin", async () => {
@@ -1215,7 +1273,7 @@ describe("cross-site protection", () => {
   // device token when this was written, and an admin is not the right person to widen this guard
   // either. If it trusted the "public base URL" stored there, saving one setting would name an
   // attacker's site as this server's own — the admin-only off switch, by another door.
-  it("does not let a setting any account can write widen what it trusts", async () => {
+  it("does not let the saved Public base URL widen what it trusts", async () => {
     const put = json({ ntfyServer: "", ntfyTopic: "", publicBaseUrl: "https://evil.example" });
     expect((await send("PUT", "/api/dashboard/notify", put.headers, put.body)).status).toBe(200);
     expect((await send("POST", "/api/action/undo", { origin: "https://evil.example" })).status).toBe(403);

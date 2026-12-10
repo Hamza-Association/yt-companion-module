@@ -339,6 +339,18 @@ export class Auth {
   }
 
   /**
+   * Whether this request may administer the deployment: the same answer {@link requireAdmin}
+   * gives, as a value, for a route open to everyone that answers an admin differently (the
+   * masked settings reads). True on an install with no accounts, where the operator is the
+   * admin; never true for a device token.
+   */
+  async isAdmin(req: Request): Promise<boolean> {
+    if (!this.required) return true;
+    const caller = await this.currentCaller(req);
+    return caller?.kind === "session" && caller.actor.account.role === "admin";
+  }
+
+  /**
    * Guards a route that only an admin may reach (issue 045). Mounted *after* {@link requireSession},
    * which is what turns "no session" into a 401; reaching here with no actor still refuses, so the
    * order can never be the difference between closed and open.

@@ -6,6 +6,7 @@ import { notifySchema, type NotifyState } from "../storage/schema.js";
 import { patchRecord } from "./patchRecord.js";
 import { pushFillNotification } from "../core/ntfy.js";
 import { phoneBaseUrl } from "../core/baseUrl.js";
+import { maskTopic } from "../core/mask.js";
 import { isolate } from "@app/shared";
 import { requiredText } from "./fields.js";
 
@@ -116,10 +117,20 @@ const notifyPatchBody = z.strictObject(notifyFields).partial();
  * link is built from, and the topic decides whose phone a fill request reaches.
  */
 
-/** `GET /api/dashboard/notify` — any session. */
+/**
+ * `GET /api/dashboard/notify` — any session. The topic is masked for anyone but an admin (see
+ * core/mask.ts): whoever has it receives every fill link.
+ */
 export function notifyReadHandler(ctx: AppContext): RequestHandler {
-  return (_req, res) => {
-    res.json(ctx.store.get().notify);
+  return (req, res, next) => {
+    void (async () => {
+      const notify = ctx.store.get().notify;
+      if (await ctx.auth.isAdmin(req)) {
+        res.json(notify);
+        return;
+      }
+      res.json({ ...notify, ntfyTopic: maskTopic(notify.ntfyTopic) });
+    })().catch(next);
   };
 }
 
