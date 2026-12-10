@@ -424,3 +424,48 @@ describe('a deleted preset’s key (QA PRE-04)', () => {
     expect(fb.callback({ options: { presetId: 'jumuah' } }).text).toMatch(/no preset/i);
   });
 });
+
+describe('the kill switch and Refresh lists set last_error (tester report 4, item 14)', () => {
+  it('API switch: clears an old last_error once the switch lands', async () => {
+    const m = await moduleWith();
+    m.variables.last_error = 'NO_TARGET_FOUND: nothing to edit';
+    answer = { apiEnabled: false };
+    await press(m, 'api_switch_set', { enabled: 'false' });
+    expect(sent[0]).toEqual({ url: 'http://127.0.0.1:1/api/dashboard/service', body: { apiEnabled: false } });
+    expect(m.variables.last_error).toBe('');
+  });
+
+  it('API switch: a refusal fails the action, with the reason on last_error', async () => {
+    const m = await moduleWith();
+    answer = { httpOk: false, httpStatus: 400, error: { code: 'INVALID_REQUEST', message: 'apiEnabled must be true or false.' } };
+    await expect(press(m, 'api_switch_toggle')).rejects.toThrow('INVALID_REQUEST');
+    expect(m.variables.last_error).toBe('INVALID_REQUEST: apiEnabled must be true or false.');
+  });
+
+  it('API switch: an app that cannot be reached fails the action, and says so on last_error', async () => {
+    const m = await moduleWith();
+    vi.stubGlobal('fetch', async () => {
+      throw new Error('fetch failed');
+    });
+    await expect(press(m, 'api_switch_set', { enabled: 'true' })).rejects.toThrow('fetch failed');
+    expect(m.variables.last_error).toBe('/api/dashboard/service failed: fetch failed');
+  });
+
+  it('Refresh lists: clears an old last_error when every list is read', async () => {
+    const m = await moduleWith();
+    m.variables.last_error = 'NO_TARGET_FOUND: nothing to edit';
+    await press(m, 'refresh_lists');
+    expect(m.variables.last_error).toBe('');
+  });
+
+  it('Refresh lists: a list that cannot be read fails the action, and says which', async () => {
+    const m = await moduleWith();
+    vi.stubGlobal('fetch', async (/** @type {string} */ url) =>
+      url.endsWith('/api/dashboard/streams')
+        ? { ok: false, status: 500, json: async () => ({}) }
+        : { ok: true, status: 200, json: async () => (url.endsWith('/preset-labels') ? {} : []) },
+    );
+    await expect(press(m, 'refresh_lists')).rejects.toThrow('/api/dashboard/streams');
+    expect(m.variables.last_error).toBe('Could not read /api/dashboard/streams (HTTP 500)');
+  });
+});

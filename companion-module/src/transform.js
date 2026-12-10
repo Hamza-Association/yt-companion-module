@@ -1095,6 +1095,20 @@ export function lastErrorAfter(json, http = { ok: true, status: 200, path: '' })
 }
 
 /**
+ * What `$(ytmeta:last_error)` reads after a Refresh lists press: blank when every list was read,
+ * else the lists that could not be — or the authentication failure, when that is why, since it
+ * says what to do about it.
+ * @param {string[]} failures one `path (reason)` per list that could not be read
+ * @param {string | undefined} authError
+ * @returns {string}
+ */
+export function listsLastError(failures, authError) {
+  if (authError) return formatLastError({ code: 'UNAUTHENTICATED', message: authError });
+  if (failures.length === 0) return '';
+  return formatLastError({ message: `Could not read ${failures.join(', ')}` });
+}
+
+/**
  * Whether a state push says the app's preset list changed since the last one, so the preset
  * dropdowns must be read again. Only a known version that moves counts: the first frame follows a
  * list read on connect anyway, and an app older than `presetsVersion` sends none.

@@ -58,6 +58,7 @@ import {
   LINK_DOWN_HEALTH,
   WATCHDOG_TIMEOUT_MS,
   WS_HANDSHAKE_TIMEOUT_MS,
+  listsLastError,
 } from './transform.js';
 
 const rgb = (r, g, b) => (r << 16) | (g << 8) | b;
@@ -1332,5 +1333,25 @@ describe('answerRejection — the failure an HTTP answer carries', () => {
 describe('lastErrorAfter — with the HTTP answer', () => {
   it('reads the HTTP failure, not blank, for an error answer without a body', () => {
     expect(lastErrorAfter({}, { ok: false, status: 502, path: '/api/action/undo' })).toBe('/api/action/undo failed: HTTP 502');
+  });
+});
+
+// --- Refresh lists and last_error (tester report 4, item 14) --------------------
+describe('listsLastError', () => {
+  it('is blank when every list was read', () => {
+    expect(listsLastError([], undefined)).toBe('');
+  });
+
+  it('names the lists that could not be read', () => {
+    expect(listsLastError(['/api/dashboard/presets (HTTP 500)', '/api/dashboard/streams (fetch failed)'], undefined)).toBe(
+      'Could not read /api/dashboard/presets (HTTP 500), /api/dashboard/streams (fetch failed)',
+    );
+  });
+
+  // The refusal says what to do (paste a token); "HTTP 401" alone does not.
+  it('prefers the authentication failure, which says what to do', () => {
+    expect(listsLastError(['/api/dashboard/presets (HTTP 401)'], 'Device token required (HTTP 401) — paste one.')).toBe(
+      'UNAUTHENTICATED: Device token required (HTTP 401) — paste one.',
+    );
   });
 });

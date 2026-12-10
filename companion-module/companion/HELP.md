@@ -249,7 +249,9 @@ start on no preset: a new key pressed before its preset is chosen is refused, an
 
 A press the app refuses fails the action in Companion's log, with the reason on `last_error`, and so does one that never reached it (a lost connection, or an HTTP error such as a proxy's 502). That
 holds for Apply preset, Request fill, Update live metadata, Privacy toggle, Privacy set, Undo,
-Refresh from YouTube and Prepare tonight's broadcast. **Prepare and go** is the exception: its
+Refresh from YouTube, the API master switch (set and toggle), Refresh lists (naming the lists it
+could not read) and Prepare tonight's broadcast, and each of them clears `last_error` when it
+lands. **Prepare and go** is the exception: its
 refusal is an answer, not a fault. It lands on `$(ytmeta:go_state)` for the Logic step after it in
 the Action Group, which must run to see `refused` and keep OBS from starting.
 

@@ -48,6 +48,7 @@ import {
 	WATCHDOG_TIMEOUT_MS,
 	answerRejection,
 	lastErrorAfter,
+	listsLastError,
 	NO_PRESET_CHOSEN,
 	presetChoicesOrNone,
 	presetsChanged,
@@ -536,20 +537,23 @@ class YtMiddlewareInstance extends InstanceBase {
 	 * Fetches the preset/category/stream lists over HTTP (each independently, tolerating failure)
 	 * and re-defines the actions and feedbacks so the dropdowns repopulate. Called on init, configUpdated and the
 	 * refresh_lists action — never on a timer.
+	 * @returns {Promise<string[]>} the lists that could not be read, as `path (reason)`
 	 */
 	async refreshLists() {
 		// Cleared up front so a fixed token clears the status on the next refresh, and re-set by
 		// `noteAuthFailure` if the server refuses us again.
 		this.authError = undefined
-		const presets = await this.getJson('/api/dashboard/presets', null)
+		/** @type {string[]} */
+		const failures = []
+		const presets = await this.getJson('/api/dashboard/presets', null, failures)
 		// A failed read keeps the last list: it says nothing about which presets exist.
 		if (Array.isArray(presets)) {
 			this.presets = presets
 			this.presetsKnown = true
 		}
-		this.presetLabels = await this.getJson('/api/feedback/preset-labels', {})
-		this.categories = await this.getJson('/api/dashboard/categories', [])
-		this.streams = await this.getJson('/api/dashboard/streams', [])
+		this.presetLabels = await this.getJson('/api/feedback/preset-labels', {}, failures)
+		this.categories = await this.getJson('/api/dashboard/categories', [], failures)
+		this.streams = await this.getJson('/api/dashboard/streams', [], failures)
 		this.defineActions()
 		// The feedbacks carry preset dropdowns too (Active preset is…, Preset deleted…, the preset
 		// label image). Defined only in init, before the list was read, they offered no presets.
@@ -560,6 +564,19 @@ class YtMiddlewareInstance extends InstanceBase {
 		// one: a rename would otherwise show only on the next state frame.
 		this.setVariableValues(mapVariables(this.latest, this.presets, this.link))
 		if (this.authError) this.updateStatus(InstanceStatus.AuthenticationFailure, this.authError)
+		return failures
+	}
+
+	/**
+	 * The Refresh lists press: re-reads the lists, then says on `last_error` how that went — blank
+	 * when every list was read, as any action that lands clears it; the lists it could not read, and
+	 * a failed action, otherwise (tester report 4, item 14).
+	 */
+	async pressRefreshLists() {
+		const failures = await this.refreshLists()
+		const lastError = listsLastError(failures, this.authError)
+		this.setVariableValues({ last_error: lastError })
+		if (lastError) throw new Error(lastError)
 	}
 
 	/**
@@ -582,9 +599,10 @@ class YtMiddlewareInstance extends InstanceBase {
 	 * GETs and parses JSON from a middleware endpoint, returning `fallback` on any failure.
 	 * @param {string} path
 	 * @param {any} fallback
+	 * @param {string[]} [failures] collects `path (reason)` when the read fails
 	 * @returns {Promise<any>}
 	 */
-	async getJson(path, fallback) {
+	async getJson(path, fallback, failures) {
 		try {
 			const res = await fetch(joinUrl(this.config.url, path), { headers: this.headers() })
 			if (!res.ok) {
@@ -594,6 +612,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			return await res.json()
 		} catch (err) {
 			this.log('warn', `GET ${path} failed: ${errText(err)}`)
+			failures?.push(`${path} (${errText(err)})`)
 			return fallback
 		}
 	}
@@ -605,23 +624,35 @@ class YtMiddlewareInstance extends InstanceBase {
 	 * @param {boolean} enabled
 	 */
 	async setApiEnabled(enabled) {
+		const path = '/api/dashboard/service'
+		/** @type {any} */
+		let json
+		/** @type {{ ok: boolean, status: number, path: string }} */
+		let http
 		try {
-			const res = await fetch(joinUrl(this.config.url, '/api/dashboard/service'), {
+			const res = await fetch(joinUrl(this.config.url, path), {
 				method: 'PUT',
 				headers: this.headers(),
 				body: JSON.stringify({ apiEnabled: enabled }),
 			})
-			if (!res.ok) {
-				this.noteAuthFailure(res.status)
-				const json = /** @type {any} */ (await res.json().catch(() => ({})))
-				this.log('warn', `API switch rejected: ${json.error?.message ?? `HTTP ${res.status}`}`)
-				return
-			}
-			this.log('info', `API master switch → ${enabled ? 'enabled' : 'disabled'}`)
-			// No poll: the PUT emits a change, so a fresh state frame lands over the WS.
+			json = await res.json().catch(() => ({}))
+			http = { ok: res.ok, status: res.status, path }
+			if (!res.ok) this.noteAuthFailure(res.status)
 		} catch (err) {
 			this.log('error', `API switch failed: ${errText(err)}`)
+			const lastError = formatLastError({ message: `${path} failed: ${errText(err)}` })
+			this.setVariableValues({ last_error: lastError })
+			throw new Error(lastError)
 		}
+		// As every other press: blank once it lands, the refusal when it does not (tester report 4).
+		this.setVariableValues({ last_error: lastErrorAfter(json, http) })
+		const rejection = answerRejection(json, http)
+		if (rejection) {
+			this.log('warn', `API switch rejected: ${rejection}`)
+			throw new Error(rejection)
+		}
+		this.log('info', `API master switch → ${enabled ? 'enabled' : 'disabled'}`)
+		// No poll: the PUT emits a change, so a fresh state frame lands over the WS.
 	}
 
 	// --- WebSocket ----------------------------------------------------------
@@ -1382,7 +1413,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			refresh_lists: {
 				name: 'Refresh lists (presets, categories, streams)',
 				options: [],
-				callback: () => this.refreshLists(),
+				callback: () => this.pressRefreshLists(),
 			},
 			api_switch_set: {
 				name: 'API master switch (kill switch): set',
