@@ -120,7 +120,7 @@ export function PresetLibrary() {
             {blocked && (
               <p id={blockedId} className="text-sm text-muted-foreground">
                 Can't apply now: {blocked}
-                {blocked.endsWith("…") ? "" : "."} Editing still works.
+                {/[.…!?]$/.test(blocked) ? "" : "."} Editing still works.
               </p>
             )}
             <ul aria-label="Presets" className="grid gap-3">
