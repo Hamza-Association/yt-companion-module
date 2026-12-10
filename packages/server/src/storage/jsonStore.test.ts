@@ -24,6 +24,35 @@ describe("JsonStore", () => {
     await expect(fs.access(file)).resolves.toBeUndefined();
   });
 
+  // Quitting the app waits on this (startServer().close): a write a request queued just before the
+  // quit must land, or the change the operator just made is gone on the next start.
+  it("settled() resolves once every queued write has landed on disk", async () => {
+    const file = path.join(dir, "store.json");
+    const store = new JsonStore(file);
+    await store.init();
+    void store.update((s) => {
+      s.defaults.defaultCategory = "20";
+    });
+    void store.update((s) => {
+      s.defaults.defaultCategory = "22";
+    });
+
+    await store.settled();
+
+    const onDisk = JSON.parse(await fs.readFile(file, "utf8"));
+    expect(onDisk.defaults.defaultCategory).toBe("22");
+  });
+
+  it("settled() resolves after a write that failed, too", async () => {
+    const store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    const failed = store.update(() => {
+      throw new Error("bad mutator");
+    });
+    await expect(store.settled()).resolves.toBeUndefined();
+    await expect(failed).rejects.toThrow("bad mutator");
+  });
+
   it("persists updates and reloads them", async () => {
     const file = path.join(dir, "store.json");
     const a = new JsonStore(file);

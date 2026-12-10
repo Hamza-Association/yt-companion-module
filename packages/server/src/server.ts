@@ -345,8 +345,9 @@ export async function startServer(options: StartServerOptions = {}): Promise<Boo
       await current?.close();
       // The trail records after the response has gone, so an append can still be in flight when
       // the last request finishes. Waiting here is what keeps the final action of a shutdown —
-      // often the interesting one — from being the entry nobody wrote (issue 050).
-      await audit.settled();
+      // often the interesting one — from being the entry nobody wrote (issue 050). The store the
+      // same: a write the last request queued must land before the process exits.
+      await Promise.all([audit.settled(), store.settled()]);
     },
   };
 }
