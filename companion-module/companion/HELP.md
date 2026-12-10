@@ -301,7 +301,7 @@ hours of its start (a lecture at 9:00 and a prayer at 10:00, say): what happens 
 
 - **Use the soonest** (the default): the press goes ahead with the one that starts first, and
   `go_message` says so and names the others with their starts, since each of them starts on its
-  own at a later OBS start, after the one before it ends. This follows what the owner sees on his
+  own at a later OBS start, after the one before it ends. This follows what the owner sees on their
   channel: YouTube Studio marks every broadcast sharing the key except the one that goes live next,
   and that is the next in time. YouTube does not document which one airs. It refuses instead,
   naming them, when going ahead could air the wrong broadcast or a public one nobody chose:

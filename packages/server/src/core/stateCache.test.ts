@@ -1372,7 +1372,7 @@ describe("the shared-key policy in Settings reaches the ranking", () => {
 
   // The #110 second review's probe5, through the refresh, the readout and a Companion press: TEST
   // due in 10 and Tonight in 40 on one key. The operator unticks TEST's auto-start, as Tonight's
-  // refused press told him to. Before, the readout and an off-air public press stayed on TEST.
+  // refused press told them to. Before, the readout and an off-air public press stayed on TEST.
   it.each([
     ["after the next refresh", true],
     ["before the next refresh", false],

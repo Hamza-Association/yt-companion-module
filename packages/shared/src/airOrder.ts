@@ -213,7 +213,7 @@ function soonestOnEachKey<R extends { c: AirCandidate }>(
 /**
  * On every key, under either policy, a broadcast set aside (auto-start off) goes behind the ones
  * with auto-start on, whatever its start: OBS starting on the key airs one of those, never it. So
- * once the operator unticks a 9:00 lecture's auto-start, as a refusal told him to, the target, the
+ * once the operator unticks a 9:00 lecture's auto-start, as a refusal told them to, the target, the
  * readout and the press all move to the 9:30 prayer, and an off-air public press can no longer
  * reach the lecture as "prepared". As in {@link soonestOnEachKey}, the key keeps its places and
  * only who sits in them changes; a key whose broadcasts are all set aside is left as it is.

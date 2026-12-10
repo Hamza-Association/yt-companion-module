@@ -361,9 +361,9 @@ export type ContestVerdict = { kind: "refuse"; message: string } | { kind: "go";
  * set-aside has been decided, so neither policy can loosen them.
  *
  * Each of them starts when OBS does. Which one YouTube airs is YouTube's choice, and it documents
- * none. The owner's observation (December 2026, his own channel): with two or three broadcasts on
+ * none. The owner's observation (December 2026, their own channel): with two or three broadcasts on
  * one key, YouTube Studio shows a "shares the same stream key" warning on all of them except the one
- * that actually goes live next, and that one is the next in time; he routinely prepares a lecture
+ * that actually goes live next, and that one is the next in time; they routinely prepares a lecture
  * at 9:00 and a prayer at 10:00 on one key, and OBS starting airs the 9:00 one. That is an
  * observation, not documented YouTube behaviour, so the policy is a setting:
  *

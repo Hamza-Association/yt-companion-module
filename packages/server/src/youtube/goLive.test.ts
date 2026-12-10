@@ -224,7 +224,7 @@ describe("decideGo", () => {
   });
 
   // The setting "Two or more prepared broadcasts on one key". The owner prepares a lecture at 9:00
-  // and a prayer at 10:00 on one key; starting OBS airs the 9:00 one (his observation of YouTube).
+  // and a prayer at 10:00 on one key; starting OBS airs the 9:00 one (the owner's observation of YouTube).
   describe("two or more of ours on the key, under Use the soonest (the default)", () => {
     const at = (id: string, title: string, start: string, over: Parameters<typeof broadcast>[2] = {}) => ({
       ...broadcast(id, title, over),
