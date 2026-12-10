@@ -139,7 +139,8 @@ export function DateTimeField({
               disabled={disabled}
               aria-labelledby={`${labelId} ${dayTextId}`}
               aria-describedby={described}
-              aria-required={required || undefined}
+              // No aria-required here: it is not allowed on a button (axe aria-allowed-attr), and a
+              // screen reader may drop the whole control's ARIA over it. The time box carries it.
               className={cn("min-w-44 justify-start font-normal tabular-nums", !day && "text-muted-foreground")}
             >
               <CalendarDays data-icon="inline-start" aria-hidden />

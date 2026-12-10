@@ -18,7 +18,7 @@ import { Bidi } from "@/components/bidi";
 import { cn } from "@/lib/utils";
 import { api } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
-import { canDelete, pinClearedLine } from "../../lib/broadcastList.js";
+import { canDelete, deleteAftermath, type DeleteAftermath } from "../../lib/broadcastList.js";
 import { invalidateBroadcasts, readBroadcasts } from "../../lib/broadcastStore.js";
 import { copyText } from "../../lib/clipboard.js";
 import { flash, messageOf } from "../../lib/flash.js";
@@ -42,7 +42,7 @@ export function RowActions({
 }: {
   entry: BroadcastListEntry;
   locked: boolean;
-  onDeleted: (aftermath: string | null) => void;
+  onDeleted: (aftermath: DeleteAftermath | null) => void;
 }) {
   const d = useDashboard();
   const [copied, markCopied] = useCopied();
@@ -76,7 +76,7 @@ export function RowActions({
       pinCleared = res.pinCleared;
       setAsking(false);
       flash(`Deleted from YouTube`);
-      onDeleted(res.pinCleared ? pinClearedLine(entry.title) : null);
+      onDeleted(deleteAftermath(entry.title, res));
       // Removing one can change what will air: read the channel again.
       invalidateBroadcasts();
       void readBroadcasts();

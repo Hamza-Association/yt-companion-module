@@ -328,6 +328,16 @@ describe("after a delete (ported)", () => {
     expect(toastError).not.toHaveBeenCalled();
   });
 
+  it("shows the server's warning when YouTube deleted it but the app's own bookkeeping failed", async () => {
+    list().mockResolvedValue(listing(TWO));
+    const warning =
+      "Deleted “Tafsir night” from YouTube, but the app could not clear what was waiting for it from disk (ENOSPC). Free up disk space before restarting the app.";
+    vi.spyOn(api.broadcasts, "remove").mockResolvedValue({ pinCleared: false, warning } as never);
+    show(<BroadcastList />);
+    await confirmDelete("Tafsir night");
+    expect(await screen.findByText(warning)).toBeTruthy();
+  });
+
   it("asks a question that names the broadcast and the link that stops working", async () => {
     list().mockResolvedValue(listing(TWO));
     show(<BroadcastList />);
