@@ -642,17 +642,20 @@ describe("buildDashboardState: the prepared key and the signal key", () => {
       air: { state: "will-air", id: "pub", title: "Public show", leftovers: [] },
     });
     expect(s.prepared.state).toBe("airsFirst");
-    expect(s.prepared.airsFirst).toEqual({ id: "pub", title: "Public show" });
+    expect(s.prepared.airsFirst).toEqual({ id: "pub", title: "Public show", onAir: false });
   });
 
   it("reads the pushed air readout, and not the cached one while the API is paused", () => {
     const air = { state: "will-air", id: "pub", title: "Public show", leftovers: [] };
     const on = build({ defaultKey: "stream-main", record: record("stream-main"), air });
     expect(on.air?.id).toBe("pub");
-    expect(on.prepared.state).toBe("nextAfter");
+    // Same key, a show before ours: still "prepared" (review of #118), with the other named.
+    expect(on.prepared.state).toBe("prepared");
+    expect(on.prepared.airsFirst?.id).toBe("pub");
     const paused = build({ defaultKey: "stream-main", record: record("stream-main"), air, apiEnabled: false });
     expect(paused.air).toBeNull();
     expect(paused.prepared.state).toBe("prepared");
+    expect(paused.prepared.airsFirst).toBeNull();
   });
 
 

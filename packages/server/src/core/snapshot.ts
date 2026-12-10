@@ -52,8 +52,9 @@ export function buildDashboardState(
     // Checked in order against the key the press asked for (a bind that landed elsewhere is
     // `otherKey`), the default stream key, the operator's statement of the key OBS pushes to (a
     // broadcast on another key is `notEncoderKey`, not green), and the air readout below: when it
-    // names another broadcast as the one the encoder airs first, the readout says so (`airsFirst`
-    // off the encoder's key, `nextAfter` on it, which is the soonest-first evening and stays green).
+    // names another broadcast as the one the encoder airs first, the readout says so: yellow
+    // `airsFirst` when ours is off the key, set aside or behind an earlier leftover; still green
+    // `prepared`, with the other named, for the soonest-first evening on one key.
     prepared: summarizePrepared(
       store.get().preparedBroadcasts,
       Date.now(),

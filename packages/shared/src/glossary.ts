@@ -474,7 +474,7 @@ export function canCreateBroadcasts(eligibility: LiveEligibility): boolean {
  * it. Folding it into "prepared" would light a green key over exactly the fault the operator has
  * until the show starts to fix.
  */
-export type PreparedState = "prepared" | "nextAfter" | "otherKey" | "notEncoderKey" | "airsFirst" | "unbound" | "none";
+export type PreparedState = "prepared" | "otherKey" | "notEncoderKey" | "airsFirst" | "unbound" | "none";
 
 export interface PreparedTerm {
   /** Display name for the state ("Prepared and bound"). */
@@ -513,25 +513,18 @@ export const PREPARED_GLOSSARY: Record<PreparedState, PreparedTerm> = {
     remedy:
       "If a second encoder streams to its key, nothing to do. If not, set the encoder's key with Edit on the Broadcasts page.",
   },
-  // As notEncoderKey, and the air readout names the broadcast that does air: the words carry its
-  // title (summarizePrepared fills it in), so this generic sentence is what the guide shows.
+  // The encoder airs another broadcast first, and that is a fault: the prepared one is on another
+  // key, set aside (auto-start off), or behind an earlier leftover on a contested key. The words
+  // carry the other's title and the reason (summarizePrepared fills them in), so this generic
+  // sentence is what the guide shows. An earlier show of this app's own on the same key is not a
+  // fault: that stays `prepared`, with the other named in `airsFirst` (review of #118).
   airsFirst: {
     label: "Prepared, another airs first",
     meaning:
-      "Another broadcast airs first when the encoder starts: it is on the encoder's key, and the next broadcast this app prepared is on another key than the encoder's.",
+      "Another broadcast on the encoder's key airs first when the encoder starts, and the next broadcast this app prepared is not the one it reaches: it is on another key, has auto-start off, or is due after an earlier broadcast on the same key.",
     keyColor: "Yellow",
     remedy:
-      "Check which one should air. Set the prepared one to the encoder's key with Edit on the Broadcasts page, or delete the other on the Broadcasts page if it is not the show.",
-  },
-  // On the encoder's key, with an earlier broadcast on that key named by the air readout. YouTube
-  // airs the soonest on a shared key (sharedKeyPolicy "soonest"), so a prayer at 10 behind a
-  // lecture at 9 is the owner's normal evening, not a fault: green.
-  nextAfter: {
-    label: "Prepared, next after another",
-    meaning:
-      "Another broadcast on the encoder's key airs first when the encoder starts. The next broadcast this app prepared airs after it, at a later start.",
-    keyColor: "Green",
-    remedy: "Nothing to do if that order is right. Start the encoder for each show when it is time.",
+      "Check which one should air. Fix the prepared one with Edit on the Broadcasts page, or delete the other on the Broadcasts page if it is not the show.",
   },
   unbound: {
     label: "Prepared, not bound",

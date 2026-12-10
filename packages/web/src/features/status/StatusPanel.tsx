@@ -150,7 +150,7 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
         {/* Which broadcast the encoder airs first, when it is not this one (tester report 4, item 3). */}
         {state.prepared.airsFirst && (
           <p className="mt-1 text-muted-foreground">
-            Airs first when the encoder starts:{" "}
+            {state.prepared.airsFirst.onAir ? "On air now:" : "Airs first when the encoder starts:"}{" "}
             <Bidi className="text-foreground">{state.prepared.airsFirst.title ?? state.prepared.airsFirst.id}</Bidi>
           </p>
         )}

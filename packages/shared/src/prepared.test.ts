@@ -199,7 +199,7 @@ describe("summarizePrepared (issue 063)", () => {
       const readout = summarizePrepared([backup()], NOW, "stream-main", undefined, undefined, null, willAir("pub", "Sunday public"));
       expect(readout.state).toBe("airsFirst");
       expect(readout.keyColor).toBe("Yellow");
-      expect(readout.airsFirst).toEqual({ id: "pub", title: "Sunday public" });
+      expect(readout.airsFirst).toEqual({ id: "pub", title: "Sunday public", onAir: false });
       expect(readout.meaning).toContain("“\u2068Sunday public\u2069” airs first when the encoder starts");
       expect(readout.meaning).toMatch(/another key than the encoder's/);
     });
@@ -211,6 +211,7 @@ describe("summarizePrepared (issue 063)", () => {
         title: "Sunday public",
       });
       expect(readout.state).toBe("airsFirst");
+      expect(readout.airsFirst?.onAir).toBe(true);
       expect(readout.meaning).toContain("is on air on the encoder's key");
     });
 
@@ -231,13 +232,63 @@ describe("summarizePrepared (issue 063)", () => {
         }
       });
 
-      it("reads the 10:00 as next after the 9:00, still green, once only it is this app's", () => {
-        const readout = summarizePrepared([prayer], NOW, "stream-main", undefined, undefined, null, willAir("lecture", "Lecture"));
-        expect(readout.state).toBe("nextAfter");
-        expect(readout.keyColor).toBe("Green");
-        expect(readout.label).toBe("Prepared, next after another");
-        expect(readout.airsFirst).toEqual({ id: "lecture", title: "Lecture" });
-        expect(readout.meaning).toContain("“\u2068Lecture\u2069” airs first when the encoder starts");
+      // Review of #118: a separate green state greyed every Companion button keyed to "prepared"
+      // (a preset placed before 2.14.0, an older module, a custom button) every evening during the
+      // lecture. The state stays "prepared"; the other broadcast rides in `airsFirst`.
+      it("keeps the 10:00 \"prepared\" and green during the 9:00 lecture, naming the lecture", () => {
+        const onAir = { state: "on-air" as const, id: "lecture", title: "Lecture" };
+        for (const air of [willAir("lecture", "Lecture"), onAir]) {
+          const readout = summarizePrepared([prayer], NOW, "stream-main", undefined, undefined, null, air);
+          expect(readout.state).toBe("prepared");
+          expect(readout.keyColor).toBe("Green");
+          expect(readout.label).toBe("Prepared and bound");
+          expect(readout.airsFirst).toEqual({ id: "lecture", title: "Lecture", onAir: air.state === "on-air" });
+          expect(readout.meaning).toMatch(/same key and airs after it/);
+        }
+      });
+
+      // Review of #118, item 3: set aside (auto-start off), the 10:00 does not start with the
+      // encoder at all; the one air names does.
+      it("is yellow when the prepared one is set aside and air names another", () => {
+        const readout = summarizePrepared([prayer], NOW, "stream-main", undefined, undefined, ["prayer"], willAir("studio", "Studio stream"));
+        expect(readout.state).toBe("airsFirst");
+        expect(readout.keyColor).toBe("Yellow");
+        expect(readout.airsFirst).toEqual({ id: "studio", title: "Studio stream", onAir: false });
+        expect(readout.meaning).toMatch(/auto-start off/);
+      });
+
+      // Review of #118, item 11: a contested key, with a Studio leftover due before the prepared
+      // show. Under "soonest" the leftover airs first (orderForAir's own rule), so not green.
+      describe("on a contested key", () => {
+        const leftover = (id: string, hh: number, autoStart = true) => ({
+          id,
+          title: `Studio ${id}`,
+          privacyStatus: "public",
+          autoStart,
+          scheduledStartTime: at(hh) as string | null,
+        });
+        const contested = (...leftovers: ReturnType<typeof leftover>[]) => ({ state: "contested" as const, id: null, title: null, leftovers });
+
+        it("is yellow when an earlier leftover with auto-start on airs first, naming it", () => {
+          const readout = summarizePrepared([lecture], NOW, "stream-main", undefined, undefined, null, contested(leftover("early", 20)));
+          expect(readout.state).toBe("airsFirst");
+          expect(readout.keyColor).toBe("Yellow");
+          expect(readout.airsFirst).toEqual({ id: "early", title: "Studio early", onAir: false });
+          expect(readout.meaning).toMatch(/earlier on the same key/);
+        });
+
+        it("stays green when the prepared show is the soonest, or the earlier leftover does not auto-start", () => {
+          for (const air of [contested(leftover("late", 23)), contested(leftover("early", 20, false)), contested()]) {
+            const readout = summarizePrepared([lecture, prayer], NOW, "stream-main", undefined, undefined, null, air);
+            expect(readout.state).toBe("prepared");
+            expect(readout.airsFirst).toBeNull();
+          }
+        });
+
+        it("judges an undated leftover as orderForAir does: behind the dated show", () => {
+          const undated = { ...leftover("undated", 20), scheduledStartTime: null };
+          expect(summarizePrepared([lecture], NOW, "stream-main", undefined, undefined, null, contested(undated)).state).toBe("prepared");
+        });
       });
     });
 

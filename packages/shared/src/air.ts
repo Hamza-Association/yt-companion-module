@@ -34,6 +34,11 @@ export const airLeftoverSchema = z.object({
   privacyStatus: z.string().nullable(),
   /** Whether it starts on its own when OBS does, which is what makes it compete with ours. */
   autoStart: z.boolean(),
+  /**
+   * Its scheduled start, so the prepared readout can rank it against ours with the target's own
+   * order (airOrder.ts). Optional: a snapshot saved before this field still parses.
+   */
+  scheduledStartTime: z.string().nullable().optional(),
 });
 export type AirLeftover = z.infer<typeof airLeftoverSchema>;
 

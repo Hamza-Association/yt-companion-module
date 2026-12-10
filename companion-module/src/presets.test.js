@@ -144,16 +144,14 @@ describe('preset feedbacks', () => {
 
   // The prepared key lit nothing for "Prepared, on another key": its feedback was offered, but the
   // preset never used it, so a bind that landed on the wrong key read as plain idle grey.
-  // Tester report 4, item 3: green also for "next after another" (the soonest-first evening), and
-  // yellow for a broadcast the encoder does not reach (not on its key, or another airs first).
+  // Tester report 4, item 3: yellow for a broadcast the encoder does not reach (not on its key, or
+  // another airs first).
   it('lights the prepared key yellow for every state that needs a look', () => {
     const lit = presets.prepared_indicator.feedbacks
       .filter((/** @type {any} */ fb) => fb.feedbackId === 'prepared_state')
       .map((/** @type {any} */ fb) => [fb.options.which, fb.style.bgcolor]);
-    const green = lit[0][1];
     expect(lit).toEqual([
       ['prepared', expect.any(Number)],
-      ['nextAfter', green],
       ['otherKey', COMPANION_COLORS.apiOff],
       ['notEncoderKey', COMPANION_COLORS.apiOff],
       ['airsFirst', COMPANION_COLORS.apiOff],
@@ -163,7 +161,9 @@ describe('preset feedbacks', () => {
 
   it('offers every prepared state in the feedback', () => {
     const choices = feedbacks.prepared_state.options[0].choices.map((/** @type {any} */ c) => c.id);
-    expect(choices).toEqual(['prepared', 'nextAfter', 'otherKey', 'notEncoderKey', 'airsFirst', 'unbound', 'none']);
+    // No separate green "next after another": the 10:00 behind the 9:00 lecture stays `prepared`, so
+    // buttons placed before 2.14.0 and older modules keep lighting green (review of #118).
+    expect(choices).toEqual(['prepared', 'otherKey', 'notEncoderKey', 'airsFirst', 'unbound', 'none']);
   });
 
   it('puts the link-down look on both image keys', () => {

@@ -77,6 +77,28 @@ describe("Status panel (ported from StatusRail and HealthExplainer)", () => {
     expect(screen.getByText("Not worked out while the YouTube API is paused.")).toBeTruthy();
   });
 
+  // Review of #118, item 4: once the other broadcast is live, "airs first when the encoder starts"
+  // describes a moment that has passed.
+  it("names the broadcast that airs first, and says on air now once it is live", () => {
+    const prepared = (onAir: boolean) => ({
+      state: "prepared",
+      label: "Prepared and bound",
+      meaning: "m",
+      remedy: "r",
+      keyColor: "Green",
+      title: "Prayer",
+      scheduledStartTime: null,
+      watchUrl: null,
+      airsFirst: { id: "lecture", title: "Lecture", onAir },
+    });
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ prepared: prepared(false) }) }));
+    expect(screen.getByText(/Airs first when the encoder starts/).closest("p")!.textContent).toBe("Airs first when the encoder starts: Lecture");
+    cleanup();
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ prepared: prepared(true) }) }));
+    expect(screen.queryByText(/Airs first when/)).toBeNull();
+    expect(screen.getByText(/On air now/).closest("p")!.textContent).toBe("On air now: Lecture");
+  });
+
   // Tester report 4, item 2: the go-live latch was invisible, and only an edit of store.json
   // could drop it.
   it("names the title waiting for the next live broadcast, and disarms it on request", async () => {

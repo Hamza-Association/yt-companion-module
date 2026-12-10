@@ -43,14 +43,22 @@ export interface PreparedReadout extends PreparedTerm {
   /** The ingestion key it is bound to; null is precisely the `unbound` state. */
   streamId: string | null;
   /**
-   * The broadcast the air readout says the encoder airs first, when that is not this one
-   * (`airsFirst`, `nextAfter`). Null otherwise, and whenever the air readout names none.
+   * The broadcast the encoder airs first, when that is not this one; null otherwise. Set in the
+   * yellow `airsFirst` state, and also in `prepared` when the other is an earlier show on the same
+   * key (the owner's 9:00 lecture before the 10:00 prayer): the state stays "prepared" there so
+   * every Companion button keyed to it stays green (review of #118). `onAir`: it is live now.
    */
-  airsFirst: { id: string; title: string | null } | null;
+  airsFirst: { id: string; title: string | null; onAir: boolean } | null;
 }
 
-/** The part of the air readout this reads: what airs when the encoder starts on its key. */
-export type PreparedAirView = Pick<AirSnapshot, "state" | "id" | "title">;
+/**
+ * The part of the air readout this reads: what airs when the encoder starts on its key, and on a
+ * contested key the leftovers competing with ours.
+ */
+export type PreparedAirView = Pick<AirSnapshot, "state" | "id" | "title"> & { leftovers?: AirSnapshot["leftovers"] };
+
+/** Why another broadcast airs before the prepared one, for the sentence that names it. */
+type AirsFirstWhy = "otherKey" | "setAside" | "earlier" | "after";
 
 /**
  * Reduces the ownership record to the next broadcast still standing, and says whether it is bound.
@@ -121,24 +129,40 @@ export function summarizePrepared(
   // when the encoder starts on it (tester report 4, item 3). A broadcast made for the Vertical key
   // on purpose is no longer green: green says "start the encoder", and the encoder does not air it.
   const def = defaultStreamId ?? null;
-  const other = air && (air.state === "will-air" || air.state === "on-air") && air.id && air.id !== next.id ? air : null;
-  const state: PreparedState = !next.streamId
-    ? "unbound"
-    : next.intendedStreamId && next.streamId !== next.intendedStreamId
-      ? "otherKey"
-      : def && next.streamId !== def
-        ? other
-          ? "airsFirst"
-          : "notEncoderKey"
-        : other
-          ? "nextAfter"
-          : "prepared";
+  const setAside = off.has(next.id);
+  const named = air && (air.state === "will-air" || air.state === "on-air") && air.id && air.id !== next.id ? air : null;
+  // A contested key names no broadcast, so rank our show against the leftovers competing with it,
+  // in the target's own order (orderForAir: soonest on each key, the leftover and stale rules).
+  const contender = !named && air?.state === "contested" && def && next.streamId === def
+    ? firstOnContestedKey(next, air.leftovers ?? [], setAside, nowMs, def, tieWindow, policy)
+    : null;
+  const other: { id: string; title: string | null; onAir: boolean } | null = named
+    ? { id: named.id!, title: named.title, onAir: named.state === "on-air" }
+    : contender;
+  let why: AirsFirstWhy | null = null;
+  let state: PreparedState;
+  if (!next.streamId) state = "unbound";
+  else if (next.intendedStreamId && next.streamId !== next.intendedStreamId) state = "otherKey";
+  else if (def && next.streamId !== def) {
+    state = other ? "airsFirst" : "notEncoderKey";
+    why = other ? "otherKey" : null;
+  } else if (other && (setAside || contender)) {
+    // Set aside, ours does not start with the encoder at all (review of #118, item 3); on a
+    // contested key, the earlier leftover goes first (item 11). Either way the encoder airs the other.
+    state = "airsFirst";
+    why = setAside ? "setAside" : "earlier";
+  } else {
+    // Green. When air names another show on this key, ours is the later one (the 9:00 lecture
+    // before the 10:00 prayer): still "prepared", so every Companion button keyed to it stays lit.
+    state = "prepared";
+    why = other ? "after" : null;
+  }
   const term = PREPARED_GLOSSARY[state];
-  const airsFirst = other && (state === "airsFirst" || state === "nextAfter") ? { id: other.id!, title: other.title } : null;
+  const airsFirst = why ? other : null;
   return {
     state,
     ...term,
-    meaning: airsFirst ? airsFirstMeaning(state, airsFirst.title ?? airsFirst.id, other!.state === "on-air") : term.meaning,
+    meaning: airsFirst && why ? airsFirstMeaning(why, airsFirst.title ?? airsFirst.id, airsFirst.onAir) : term.meaning,
     id: next.id,
     title: next.title,
     watchUrl: next.watchUrl,
@@ -148,14 +172,66 @@ export function summarizePrepared(
   };
 }
 
+/**
+ * On a contested key: the leftover the encoder airs before our show, or null when ours goes first.
+ * Ranked by `orderForAir` itself, with the same tie window and policy as the target, so this never
+ * grows a rule of its own. Leftovers with auto-start off never start with the encoder.
+ */
+function firstOnContestedKey(
+  next: PreparedBroadcast,
+  leftovers: NonNullable<AirSnapshot["leftovers"]>,
+  setAside: boolean,
+  nowMs: number,
+  key: string,
+  tieWindow: number | undefined,
+  policy: SharedKeyPolicy | undefined,
+): { id: string; title: string | null; onAir: boolean } | null {
+  type Row = { id: string; title: string | null; startMs: number; createdMs: number; autoStart: boolean };
+  const rows: Row[] = [
+    {
+      id: next.id,
+      title: next.title,
+      startMs: Date.parse(next.scheduledStartTime ?? ""),
+      createdMs: Date.parse(next.createdAt),
+      autoStart: !setAside,
+    },
+    ...leftovers
+      .filter((l) => l.autoStart && l.id !== next.id)
+      .map((l) => ({ id: l.id, title: l.title, startMs: Date.parse(l.scheduledStartTime ?? ""), createdMs: NaN, autoStart: true })),
+  ];
+  const [first] = orderForAir(
+    rows,
+    (r) => ({
+      startMs: r.startMs,
+      createdMs: r.createdMs,
+      key,
+      bound: true,
+      mint: isAutoStartMint(r.startMs, r.createdMs, nowMs),
+      autoStart: r.autoStart ? undefined : false,
+    }),
+    nowMs,
+    key,
+    tieWindow,
+    policy,
+  );
+  return first && first.id !== next.id ? { id: first.id, title: first.title, onAir: false } : null;
+}
+
 /** The glossary's sentence with the broadcast that airs first named, as a key and a panel show it. */
-function airsFirstMeaning(state: PreparedState, title: string, live: boolean): string {
+function airsFirstMeaning(why: AirsFirstWhy, title: string, live: boolean): string {
   const lead = live
     ? `“${isolate(title)}” is on air on the encoder's key.`
     : `“${isolate(title)}” airs first when the encoder starts.`;
-  return state === "airsFirst"
-    ? `${lead} The next broadcast this app prepared is on another key than the encoder's, so the encoder does not reach it.`
-    : `${lead} The next broadcast this app prepared is on the same key and airs after it, at a later start.`;
+  switch (why) {
+    case "otherKey":
+      return `${lead} The next broadcast this app prepared is on another key than the encoder's, so the encoder does not reach it.`;
+    case "setAside":
+      return `${lead} The next broadcast this app prepared has auto-start off, so it does not start with the encoder. Turn auto-start on, or delete the other one.`;
+    case "earlier":
+      return `${lead} It is due earlier on the same key, before the next broadcast this app prepared. Delete it if you are not using it.`;
+    case "after":
+      return `${lead} The next broadcast this app prepared is on the same key and airs after it, at a later start.`;
+  }
 }
 
 function empty(): Omit<PreparedReadout, keyof PreparedTerm | "state"> {
