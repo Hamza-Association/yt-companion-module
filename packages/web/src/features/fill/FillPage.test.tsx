@@ -665,3 +665,27 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
     expect(heading.querySelector("bdi")?.getAttribute("dir")).toBe("auto");
   });
 });
+
+// Tester report 4, item 24: with the API paused, /fill said nothing until Apply was pressed, and
+// then failed. It reads the switch with the state and says so up front, with Apply held.
+describe("FillPage — the API paused", () => {
+  const paused = () => ({ ...stateWith("b1"), apiEnabled: false }) as unknown as DashboardState;
+
+  it("does not apply a preset with no values, and says the API is paused", async () => {
+    readState.mockResolvedValue(paused());
+    show({ presetId: "jumuah", redirect: null });
+    expect(await screen.findByRole("heading", { name: /paused/i })).toBeTruthy();
+    expect(screen.getByText(/Nothing is sent to YouTube while it is paused/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Apply now" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("warns above the boxes of a preset with values, and holds Apply with the same words", async () => {
+    readState.mockResolvedValue(paused());
+    show({ presetId: "lesson", redirect: null });
+    const button = (await screen.findByRole("button", { name: "Apply now" })) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getAllByText(/Nothing is sent to YouTube while it is paused/).length).toBeGreaterThan(0);
+    expect(apply).not.toHaveBeenCalled();
+  });
+});

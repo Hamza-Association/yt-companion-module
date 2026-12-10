@@ -67,6 +67,16 @@ describe("Status panel (ported from StatusRail and HealthExplainer)", () => {
     expect(screen.getByText("Two could air")).toBeTruthy();
   });
 
+  // Tester report 4, item 24: with the API paused, Health read "Healthy" and "If OBS starts" read
+  // "Not worked out yet", as if the app were still reading YouTube.
+  it("says Paused for health and for “If OBS starts” while the YouTube API is paused", () => {
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ apiEnabled: false, air: null }) }));
+    expect(screen.queryByText("Healthy")).toBeNull();
+    expect(screen.queryByText("Not worked out yet.")).toBeNull();
+    expect(screen.getAllByText("Paused").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Not worked out while the YouTube API is paused.")).toBeTruthy();
+  });
+
   it("shows the health label and keeps its meaning folded away until asked, wired to what it opens", () => {
     show(<StatusPanel />, fakeDashboard({ state: panelState() }));
     expect(screen.getByText("Healthy")).toBeTruthy();

@@ -35,6 +35,7 @@ type Phase =
   | { kind: "no-preset" }
   | { kind: "unknown"; id: string }
   | { kind: "no-target" }
+  | { kind: "paused"; preset: Preset }
   | { kind: "fill"; preset: Preset }
   | { kind: "confirm"; preset: Preset }
   | { kind: "applying"; title: string }
@@ -78,6 +79,9 @@ export function FillPage({
   const targetRef = useRef(target);
   targetRef.current = target;
   const [checking, setChecking] = useState(false);
+  // The YouTube API switch was off when the page read the state: nothing would be sent, so Apply is
+  // held and the page says so before anything is typed (tester report 4, item 24).
+  const [paused, setPaused] = useState(false);
   // What the fill step's Apply was pressed for: taken at the press, sent as `expectTargetId`.
   const decided = useRef(target);
   // The public question. This page has no live contact to vouch for a public target, so a public
@@ -199,12 +203,14 @@ export function FillPage({
     void (async () => {
       let presets: Preset[];
       let found: DecidedTarget;
+      let off = false;
       try {
         // The broadcast is read with the presets: nothing is applied before the page can say which
         // broadcast it would change.
         const [list, state] = await Promise.all([api.presets.list(), api.state()]);
         presets = list;
         found = targetOf(state);
+        off = state.apiEnabled === false;
       } catch (err) {
         setPhase({ kind: "failed", preset: null, message: messageOf(err) });
         return;
@@ -221,6 +227,12 @@ export function FillPage({
       }
       setTarget(found);
       targetRef.current = found;
+      setPaused(off);
+      // Paused: nothing is sent, so nothing is applied at once, and the boxes say so up front.
+      if (off && !fills) {
+        setPhase({ kind: "paused", preset });
+        return;
+      }
       // No broadcast: nothing is applied. Sent without an id, the server would pick whatever
       // resolves by then.
       if (!found.id) {
@@ -247,6 +259,7 @@ export function FillPage({
           phase={phase}
           target={target}
           checking={checking}
+          paused={paused}
           onCancel={() => leave.current("/")}
           onApply={(preset) => void applyAtOnce(preset)}
           confirmApply={async (preset) => {
@@ -290,6 +303,8 @@ function phaseAnnouncement(phase: Phase): [string, Politeness] {
       return [`No preset matches “${isolate(phase.id)}”. Check the button’s preset id.`, "assertive"];
     case "no-target":
       return [`Can’t apply. ${NO_TARGET_TITLE}. ${NO_TARGET_HINT}`, "assertive"];
+    case "paused":
+      return [`Can’t apply. ${PAUSED_TITLE}. ${PAUSED_HINT}`, "assertive"];
     case "fill":
       return [`Fill “${spoken(phase.preset.title)}”`, "polite"];
     case "confirm":
@@ -344,8 +359,14 @@ function TargetLanding({ target, checking }: { target: DecidedTarget; checking: 
 const NO_TARGET_TITLE = "No broadcast to change";
 const NO_TARGET_HINT = "Nothing was applied. Prepare a broadcast on Schedule or go live, then press the button again.";
 
+/** The YouTube API switch is off: what the page says, up front and under a held Apply. */
+const PAUSED_TITLE = "The YouTube API is paused";
+const PAUSED_HINT =
+  "Nothing is sent to YouTube while it is paused. Turn it on in the dashboard's Status panel, then press the button again.";
+
 /** Why Apply is held, or null when it can be pressed. */
-function applyHeld(target: DecidedTarget, checking: boolean): string | null {
+function applyHeld(target: DecidedTarget, checking: boolean, paused: boolean): string | null {
+  if (paused) return PAUSED_HINT;
   if (checking) return "Apply comes back once the broadcast is named above";
   return target.id ? null : NO_BROADCAST_HINT;
 }
@@ -354,6 +375,7 @@ function FillCard({
   phase,
   target,
   checking,
+  paused,
   onCancel,
   onApply,
   confirmApply,
@@ -363,13 +385,15 @@ function FillCard({
   target: DecidedTarget;
   /** Reading the target again after a refusal. */
   checking: boolean;
+  /** The YouTube API switch is off. */
+  paused: boolean;
   onCancel: () => void;
   /** Applies a preset without variables, asking first if it is public. */
   onApply: (preset: Preset) => void;
   confirmApply: (preset: Preset) => Promise<boolean>;
   apply: (preset: Preset, vars: Record<string, string>) => Promise<FillApplyOutcome>;
 }) {
-  const held = applyHeld(target, checking);
+  const held = applyHeld(target, checking, paused);
   const landingId = useId();
   switch (phase.kind) {
     case "loading":
@@ -421,11 +445,38 @@ function FillCard({
         </>
       );
 
+    case "paused":
+      return (
+        <>
+          <Heading icon={<CircleAlert aria-hidden />} tone="destructive" status={PAUSED_TITLE} name={phase.preset.title} />
+          <CardContent className="grid gap-2">
+            <p className="text-sm font-medium">
+              <TargetLanding target={target} checking={checking} />
+            </p>
+            <p id={landingId} className="text-sm text-muted-foreground">
+              {PAUSED_HINT}
+            </p>
+          </CardContent>
+          <DashboardFooter>
+            <Button size="lg" className="w-full sm:w-auto" disabled aria-describedby={landingId}>
+              Apply now
+            </Button>
+          </DashboardFooter>
+        </>
+      );
+
     case "fill":
       return (
         <>
           <Heading status="Fill" name={phase.preset.title} />
-          <CardContent>
+          <CardContent className="grid gap-4">
+            {paused && (
+              <Alert variant="warning" role={undefined}>
+                <TriangleAlert aria-hidden />
+                <AlertTitle>{PAUSED_TITLE}</AlertTitle>
+                <AlertDescription className="text-foreground">{PAUSED_HINT}</AlertDescription>
+              </Alert>
+            )}
             <FillStep
               preset={phase.preset}
               roomy

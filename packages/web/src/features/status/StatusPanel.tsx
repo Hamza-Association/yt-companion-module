@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { ChevronDown, CircleDot, ExternalLink, Info, RefreshCw } from "lucide-react";
+import { ChevronDown, CircleDot, CirclePause, ExternalLink, Info, RefreshCw } from "lucide-react";
 import { ACTION_GLOSSARY, type DashboardState } from "@app/shared";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -52,6 +52,7 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
   // No alarm raised on a reading the dashboard cannot vouch for.
   const urgent = airAt == null && nothingWillAirUrgent(state, now) !== null;
   const health = explainHealth(state.health);
+  const paused = state.apiEnabled === false;
   const quota = quotaReadout(state.quota.used, state.quota.limit);
   const suffix = airSuffix(state);
 
@@ -79,11 +80,24 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
 
       {!air && (
         <Readout label="If OBS starts" asOf={airAt} bannerAt={asOf}>
-          <p className="flex items-center gap-1.5 font-medium">
-            <ToneIcon {...AIR_LOOK.unknown} />
-            Not known
-          </p>
-          <p className="mt-1 text-muted-foreground">Not worked out yet.</p>
+          {/* Paused, the app stops reading the channel, so there is no answer to wait for. */}
+          {state.apiEnabled !== false ? (
+            <>
+              <p className="flex items-center gap-1.5 font-medium">
+                <ToneIcon {...AIR_LOOK.unknown} />
+                Not known
+              </p>
+              <p className="mt-1 text-muted-foreground">Not worked out yet.</p>
+            </>
+          ) : (
+            <>
+              <p className="flex items-center gap-1.5 font-medium">
+                <ToneIcon icon={CirclePause} tone="muted" />
+                Paused
+              </p>
+              <p className="mt-1 text-muted-foreground">{PAUSED_AIR}</p>
+            </>
+          )}
         </Readout>
       )}
       {air && (
@@ -152,13 +166,14 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
         )}
       </Readout>
 
-      <Readout label="Health" asOf={asOf} explain={health.meaning} explainLabel="What this means">
+      {/* Paused, the app makes no YouTube calls, so "Healthy" would vouch for a link nobody is using. */}
+      <Readout label="Health" asOf={asOf} explain={paused ? PAUSED_HEALTH : health.meaning} explainLabel="What this means">
         <p className="flex items-center gap-1.5 font-medium">
-          {asOf != null ? <LastKnownIcon /> : <ToneIcon {...HEALTH_LOOK[state.health]} />}
-          {health.label}
+          {asOf != null ? <LastKnownIcon /> : paused ? <ToneIcon icon={CirclePause} tone="muted" /> : <ToneIcon {...HEALTH_LOOK[state.health]} />}
+          {paused ? "Paused" : health.label}
         </p>
-        {state.healthMessage && <p className="mt-1 text-muted-foreground">{state.healthMessage}</p>}
-        {health.link && (
+        {!paused && state.healthMessage && <p className="mt-1 text-muted-foreground">{state.healthMessage}</p>}
+        {!paused && health.link && (
           <a href={health.link.href} className="mt-1 inline-block text-primary underline-offset-4 hover:underline">
             {health.link.label}
           </a>
@@ -242,6 +257,11 @@ function Controls() {
     </div>
   );
 }
+
+/** The two readouts that turn on reading YouTube, while the switch is off (tester report 4, item 24). */
+const PAUSED_AIR = "Not worked out while the YouTube API is paused.";
+const PAUSED_HEALTH =
+  "The YouTube API is paused, so the app is not calling YouTube and cannot say whether it can reach it. Turn the API on below to check.";
 
 function privacyLabel(p: string | null): string {
   if (!p) return "—";
