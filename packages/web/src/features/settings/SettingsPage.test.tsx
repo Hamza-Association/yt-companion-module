@@ -276,6 +276,7 @@ describe("privacy for new broadcasts and the same-slot window", () => {
     expect(select.value).toBe("soonest");
     expect([...select.options].map((o) => o.text)).toEqual(["Use the soonest (default)", "Refuse"]);
     expect(reasonOf(select)).toMatch(/Anything public nobody chose is still refused/);
+    expect(reasonOf(select)).toMatch(/the target is that one too/);
     fireEvent.change(select, { target: { value: "refuse" } });
     fireEvent.blur(select);
     await waitFor(() => expect(api.patchSettings).toHaveBeenCalledWith({ sharedKeyPolicy: "refuse" }));

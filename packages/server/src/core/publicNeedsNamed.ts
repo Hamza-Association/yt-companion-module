@@ -10,7 +10,7 @@
  *
  * The dashboard names its broadcast on every press (`expectTargetId`), so this never applies to it.
  */
-import { AUTO_START_MINT_MS, summarizePrepared, tieWindowMs } from "@app/shared";
+import { AUTO_START_MINT_MS, sharedKeyPolicyOf, summarizePrepared, tieWindowMs } from "@app/shared";
 import type { PreparedBroadcast, TargetPin } from "../storage/schema.js";
 import type { BroadcastResource, MetadataPayload } from "./resolve.js";
 import { AppError } from "./errors.js";
@@ -46,18 +46,21 @@ export function namedBy(
   state: {
     targetPin: TargetPin | null;
     preparedBroadcasts: PreparedBroadcast[];
-    defaults?: { defaultStreamBoundId: string | null; tieWindowMinutes?: number } | null;
+    defaults?: { defaultStreamBoundId: string | null; tieWindowMinutes?: number; sharedKeyPolicy?: string } | null;
   },
   nowMs: number,
 ): TargetNaming {
   if (target.isLive) return "on-air";
   if (state.targetPin?.id === target.id) return "pinned";
-  // Ranked with the default key and the tie window as the target and the Prepared readout rank.
+  // Ranked with the default key, the tie window and the shared-key policy as the target and the
+  // Prepared readout rank. Under `soonest` a lecture 20 minutes late is the readout's broadcast
+  // ahead of a prayer due in 10 on its key, and past its start, so it still takes a pin.
   const readout = summarizePrepared(
     state.preparedBroadcasts,
     nowMs,
     state.defaults?.defaultStreamBoundId ?? null,
     tieWindowMs(state.defaults),
+    sharedKeyPolicyOf(state.defaults),
   );
   const start = target.scheduledStartTime !== undefined ? target.scheduledStartTime : readout.scheduledStartTime;
   if (readout.id === target.id && !pastStart(start, nowMs)) return "prepared";

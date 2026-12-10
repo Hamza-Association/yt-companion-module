@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_SHARED_KEY_POLICY,
   DEFAULT_TIE_WINDOW_MINUTES,
   DEFAULT_TIE_WINDOW_MS,
   TIE_WINDOW_MINUTES,
@@ -7,6 +8,7 @@ import {
   orderForAir,
   tieWindowMs,
   type AirCandidate,
+  type SharedKeyPolicy,
 } from "./airOrder.js";
 
 const MIN = 60_000;
@@ -38,13 +40,19 @@ const view = (b: B): AirCandidate => ({
   key: b.key ?? null,
   bound: b.bound ?? false,
   mint: b.mint ?? false,
+  autoStart: b.autoStart,
 });
 /**
- * The first pick, with s1 the default stream key and the default tie window (30 minutes) unless
- * said otherwise.
+ * The first pick, with s1 the default stream key, the default tie window (30 minutes) and the
+ * default shared-key policy (soonest) unless said otherwise.
  */
-const first = (items: B[], nowMs: number, defaultKey: string | null = "s1", windowMs = DEFAULT_TIE_WINDOW_MS) =>
-  orderForAir(items, view, nowMs, defaultKey, windowMs)[0]?.id;
+const first = (
+  items: B[],
+  nowMs: number,
+  defaultKey: string | null = "s1",
+  windowMs = DEFAULT_TIE_WINDOW_MS,
+  policy: SharedKeyPolicy = DEFAULT_SHARED_KEY_POLICY,
+) => orderForAir(items, view, nowMs, defaultKey, windowMs, policy)[0]?.id;
 /** Every minute from `from` to `to`, inclusive. */
 const minutes = (from: number, to: number) => {
   const out: number[] = [];
@@ -72,12 +80,15 @@ describe("orderForAir", () => {
   });
 
   // A forgotten bound TEST due 18:00 against Tonight due 19:00: closeness decides, early or late
-  // alike, so TEST holds the target only while it is the closer of the two.
+  // alike, so TEST holds the target only while it is the closer of the two. On one key that is the
+  // `refuse` policy's order; on two keys, every policy's.
   it("TEST 18:00 vs Tonight 19:00: Tonight at 18:50, TEST at 18:20, Tonight on another key at 19:20", () => {
     const items = [show("test", AT(18)), show("tonight", AT(19))];
-    expect(first(items, AT(18, 50))).toBe("tonight");
-    expect(first(items, AT(18, 20))).toBe("test");
-    expect(first([show("test", AT(18), "s1"), show("tonight", AT(19), "s2")], AT(19, 20))).toBe("tonight");
+    expect(first(items, AT(18, 50), "s1", DEFAULT_TIE_WINDOW_MS, "refuse")).toBe("tonight");
+    expect(first(items, AT(18, 20), "s1", DEFAULT_TIE_WINDOW_MS, "refuse")).toBe("test");
+    for (const policy of ["soonest", "refuse"] as const) {
+      expect(first([show("test", AT(18), "s1"), show("tonight", AT(19), "s2")], AT(19, 20), "s1", DEFAULT_TIE_WINDOW_MS, policy)).toBe("tonight");
+    }
   });
 
   // An unbound show running late is still tonight's show, and the readout must say it is unbound
@@ -217,6 +228,62 @@ describe("orderForAir", () => {
     const items = [stub("stub", AT(21)), show("show", AT(21, 30))];
     expect(orderForAir(items, view, AT(20), "s1")[0]?.id).toBe("show");
     expect(orderForAir([stub("stub", AT(21)), show("show", AT(21, 31))], view, AT(20), "s1")[0]?.id).toBe("stub");
+  });
+
+  describe("under the soonest policy, the broadcasts on one key go in start order", () => {
+    // The owner's observation (judgeContest): OBS starting on a key airs the earliest broadcast on
+    // it. So the target is that one, whichever is closer to now, or a Companion press edits one
+    // broadcast while another airs.
+    it("lecture 9:00 and prayer 9:30 on one key at 9:20: the lecture, closer prayer or not (P2)", () => {
+      const items = [show("lecture", AT(9)), show("prayer", AT(9, 30))];
+      for (const m of TIE_WINDOW_MINUTES) {
+        expect(first(items, AT(9, 20), "s1", m * MIN), `${m} min`).toBe("lecture");
+        expect(first(items, AT(9, 20), "s1", m * MIN, "refuse"), `${m} min, refuse`).toBe("prayer");
+      }
+    });
+
+    it("TEST 18:00 vs Tonight 19:00 on one key: TEST until it is 90 minutes overdue, Tonight after", () => {
+      const items = [show("test", AT(18)), show("tonight", AT(19))];
+      for (const now of minutes(AT(17), AT(19, 30))) expect(first(items, now), iso(now)).toBe("test");
+      for (const now of minutes(AT(19, 31), AT(21))) expect(first(items, now), iso(now)).toBe("tonight");
+    });
+
+    // More than 90 minutes after its start a broadcast that never aired is not tonight's show: it
+    // keeps its place by closeness (a press refuses while it is on the key, judgeContest).
+    it("drops a broadcast more than 90 minutes overdue out of the rule, not one exactly 90", () => {
+      const prayer = show("prayer", AT(10));
+      expect(first([show("morning", AT(9, 55) - 90 * MIN), prayer], AT(9, 55))).toBe("morning");
+      expect(first([show("morning", AT(9, 55) - 90 * MIN - 1), prayer], AT(9, 55))).toBe("prayer");
+      // The reviewer's P8: a 07:00 that never aired and a 10:00 prayer, at 09:55.
+      expect(first([show("morning", AT(7)), prayer], AT(9, 55))).toBe("prayer");
+    });
+
+    it("leaves a broadcast set aside (auto-start off) where closeness puts it", () => {
+      const items = [show("parked", AT(9), "s1", { autoStart: false }), show("prayer", AT(9, 30))];
+      expect(first(items, AT(9, 20))).toBe("prayer");
+      // One whose auto-start is not known (a record of the app's) counts as on.
+      expect(first([show("lecture", AT(9)), show("prayer", AT(9, 30))], AT(9, 20))).toBe("lecture");
+    });
+
+    it("leaves unbound stubs and the mint alone", () => {
+      expect(first([stub("stub", AT(9)), show("prayer", AT(9, 30))], AT(9, 20))).toBe("prayer");
+      expect(first([show("lecture", AT(9)), show("mint", AT(9, 22), "s1", { mint: true })], AT(9, 20))).toBe("mint");
+    });
+
+    // Between keys nothing changes: each key keeps the places closeness and the tie window gave its
+    // broadcasts, and only who sits in them changes.
+    it("keeps the order between keys", () => {
+      const items = [show("main-late", AT(19, 15), "s1"), show("main-next", AT(20, 10), "s1"), show("vertical", AT(20, 5), "s2")];
+      // At 20:00, by closeness: vertical 5, main-next 10, main-late 45 (outside a 30 min cluster).
+      expect(orderForAir(items, view, AT(20), null, 30 * MIN, "refuse").map((b) => b.id)).toEqual(["vertical", "main-next", "main-late"]);
+      // Soonest: s1's two places, second and third, go to its earliest first.
+      expect(orderForAir(items, view, AT(20), null, 30 * MIN, "soonest").map((b) => b.id)).toEqual(["vertical", "main-late", "main-next"]);
+    });
+
+    it("is the default when the caller passes no policy", () => {
+      expect(DEFAULT_SHARED_KEY_POLICY).toBe("soonest");
+      expect(orderForAir([show("prayer", AT(9, 30)), show("lecture", AT(9))], view, AT(9, 20), "s1")[0]?.id).toBe("lecture");
+    });
   });
 
   it("does not reorder the caller's array", () => {

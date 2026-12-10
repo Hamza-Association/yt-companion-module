@@ -16,7 +16,7 @@ import type { StateEvents } from "./events.js";
 import { categoryForCode, isRefusal, levelForCode, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
 import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
-import { isolate, tieWindowMs } from "@app/shared";
+import { isolate, sharedKeyPolicyOf, tieWindowMs } from "@app/shared";
 import { privacyStatusSchema } from "../storage/schema.js";
 import { makesPublic, namedBy, publicNeedsNamedTarget } from "./publicNeedsNamed.js";
 
@@ -991,6 +991,7 @@ export class ActionRunner {
         undefined,
         this.store.get().defaults?.defaultStreamBoundId ?? null,
         tieWindowMs(this.store.get().defaults),
+        sharedKeyPolicyOf(this.store.get().defaults),
       );
       // The one place a press is compared with the broadcast it was meant for: the caller's
       // (review item 2), then an undo point's own (#87). This fresh resolution naming another — an

@@ -1198,7 +1198,7 @@ class YtMiddlewareInstance extends InstanceBase {
 					{
 						type: 'dropdown',
 						id: 'presetId',
-						label: 'Preset (used only when nothing is prepared yet)',
+						label: 'Preset (makes one if none is prepared, and tells which prepared broadcast is this show’s)',
 						default: '',
 						choices: [{ id: '', label: '— none (reuse only) —' }, ...presetChoices(this.presets)],
 					},

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import type { youtube_v3 } from "googleapis";
 import { z } from "zod";
-import { isolate, tieWindowMs, type AirLeftover } from "@app/shared";
+import { isolate, sharedKeyPolicyOf, tieWindowMs, type AirLeftover } from "@app/shared";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
 import { mapYouTubeError } from "../youtube/client.js";
@@ -191,12 +191,14 @@ async function goLive(ctx: AppContext, rawBody: GoBody): Promise<Outcome> {
       askedPublic,
       nowMs: Date.now(),
       presetId: body.presetId ?? null,
+      presets: state.presets,
       requestedStart: body.scheduledStartTime ?? null,
       riding: ctx.store.get().liveEligibility.mode === "riding",
       // The target's own ranking, with the window it is read with (as the default key is).
       tieWindow: tieWindowMs(ctx.store.get().defaults),
-      // Two or more of ours on the key: go with the soonest and warn, or refuse (Settings).
-      sharedKeyPolicy: ctx.store.get().defaults.sharedKeyPolicy,
+      // Two or more of ours on the key: go with the soonest and warn, or refuse (Settings). Read as
+      // the target reads it, so under `soonest` both name the earliest on the key.
+      sharedKeyPolicy: sharedKeyPolicyOf(ctx.store.get().defaults),
     });
   } catch (err) {
     return failed(ctx, mapYouTubeError(err));

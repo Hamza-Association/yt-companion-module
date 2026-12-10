@@ -91,6 +91,24 @@ describe("the store's defaults", () => {
     expect(saved.defaults).toMatchObject({ defaultPrivacy: "private", tieWindowMinutes: 15 });
   });
 
+  it.each([
+    ["a window Settings does not offer", { tieWindowMinutes: 20 }],
+    ["a policy it does not know", { sharedKeyPolicy: "latest" }],
+    ["no privacy", { defaultPrivacy: null }],
+    ["a privacy it does not know", { defaultPrivacy: "members" }],
+  ])("loads a store whose settings hold %s, with that setting's default", (_label, bad) => {
+    // A hand edit or a later build's backup: one unreadable setting must not stop the store loading
+    // (the reviewer's S2 and S3 refused the whole defaults object).
+    const loaded = storeSchema.parse({ defaults: { defaultCategory: "22", defaultStreamBoundId: "s1", ...bad } });
+    expect(loaded.defaults).toEqual({
+      defaultCategory: "22",
+      defaultStreamBoundId: "s1",
+      defaultPrivacy: "public",
+      tieWindowMinutes: 30,
+      sharedKeyPolicy: "soonest",
+    });
+  });
+
   it("hands each empty store objects of its own", () => {
     // A default object shared between two stores would let a change to one appear in the other.
     const first = containers(emptyStore());

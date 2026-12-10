@@ -2,7 +2,6 @@ import { Router } from "express";
 import { z } from "zod";
 import type { AppContext } from "./context.js";
 import {
-  DEFAULT_TIE_WINDOW_MINUTES,
   TIE_WINDOW_MINUTES,
   defaultSettingsSchema,
   sharedKeyPolicySchema,
@@ -23,12 +22,17 @@ const fields = {
   sharedKeyPolicy: z.enum(sharedKeyPolicySchema.options, { error: "sharedKeyPolicy must be soonest or refuse." }),
 };
 
+/**
+ * The PUT body. The first two fields replace as they always did (left out is null). The three
+ * added later are optional with no default: a caller written before them leaves them out, and
+ * that must not quietly put a saved policy or window back to its default.
+ */
 const body = z.object({
   defaultCategory: fields.defaultCategory.default(null),
   defaultStreamBoundId: fields.defaultStreamBoundId.default(null),
-  defaultPrivacy: fields.defaultPrivacy.default("public"),
-  tieWindowMinutes: fields.tieWindowMinutes.default(DEFAULT_TIE_WINDOW_MINUTES),
-  sharedKeyPolicy: fields.sharedKeyPolicy.default("soonest"),
+  defaultPrivacy: fields.defaultPrivacy.optional(),
+  tieWindowMinutes: fields.tieWindowMinutes.optional(),
+  sharedKeyPolicy: fields.sharedKeyPolicy.optional(),
 });
 
 /**
@@ -48,15 +52,24 @@ export function settingsRouter(ctx: AppContext): Router {
   });
 
   /**
-   * Replaces the whole record: a field left out resets (to null, or to its default: public, 30
-   * minutes, use the soonest). Kept as it is for the callers
-   * that already use it — prefer PATCH, which changes only the fields sent and so cannot write a
-   * stale copy of the rest back over another tab's save.
+   * Replaces the default category and stream key, as it always did: one left out is cleared. Kept
+   * as it is for the callers that already use it. The default privacy, the tie window and the
+   * shared-key policy are set only when sent: left out, each keeps its saved value, so a caller
+   * that knows only the first two cannot reset them. Prefer PATCH, which changes only the fields
+   * sent and so cannot write a stale copy of the rest back over another tab's save.
    */
   router.put("/", async (req, res) => {
     try {
-      const defaults = defaultSettingsSchema.parse(body.parse(req.body));
+      const sent = body.parse(req.body);
+      let defaults: DefaultSettings | undefined;
       await ctx.store.update((s) => {
+        const kept = s.defaults;
+        defaults = defaultSettingsSchema.parse({
+          ...sent,
+          defaultPrivacy: sent.defaultPrivacy ?? kept.defaultPrivacy,
+          tieWindowMinutes: sent.tieWindowMinutes ?? kept.tieWindowMinutes,
+          sharedKeyPolicy: sent.sharedKeyPolicy ?? kept.sharedKeyPolicy,
+        });
         s.defaults = defaults;
       });
       res.json(defaults);
@@ -70,8 +83,9 @@ export function settingsRouter(ctx: AppContext): Router {
   });
 
   /**
-   * Changes only the fields sent; a field left out keeps its value, and `null` clears one.
-   * Answers with the full record — see patchRecord for what keeps it safe.
+   * Changes only the fields sent; a field left out keeps its value. `null` clears the default
+   * category or stream key; the other three always hold one of their values, so `null` there is a
+   * 400. Answers with the full record — see patchRecord for what keeps it safe.
    */
   router.patch(
     "/",

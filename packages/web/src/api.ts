@@ -370,7 +370,8 @@ export const api = {
     save: (s: DefaultSettings) =>
       req<DefaultSettings>("/api/dashboard/settings", { method: "PUT", body: JSON.stringify(s) }),
     /**
-     * Changes only the fields given (`null` clears one) and answers with the full record. Send
+     * Changes only the fields given (`null` clears the category or the stream key; the other three
+     * always hold a value) and answers with the full record. Send
      * just what the operator edited: a field left out keeps its value, so another tab's save is
      * never written over with this tab's stale copy.
      */

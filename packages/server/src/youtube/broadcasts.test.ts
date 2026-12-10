@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { youtube_v3 } from "googleapis";
-import { DEFAULT_TIE_WINDOW_MS, TIE_WINDOW_MINUTES, summarizePrepared, tieWindowMs } from "@app/shared";
+import { DEFAULT_TIE_WINDOW_MS, TIE_WINDOW_MINUTES, summarizePrepared, tieWindowMs, type SharedKeyPolicy } from "@app/shared";
 import { resolve } from "../core/resolve.js";
 import {
   applyPlan,
@@ -466,12 +466,28 @@ describe("pickUpcoming: which broadcast goes to air", () => {
     now: number,
     defaultKey: string | null = "s1",
     windowMs: number = DEFAULT_TIE_WINDOW_MS,
-  ) => pickUpcoming(items, now, defaultKey, windowMs)?.chosen.id;
+    policy: SharedKeyPolicy = "soonest",
+  ) => pickUpcoming(items, now, defaultKey, windowMs, policy)?.chosen.id;
 
+  // On one key, closeness is the `refuse` policy's order. Under `soonest` (the default) OBS starting
+  // on the key airs the earliest (judgeContest), so TEST is the target until it is 90 minutes
+  // overdue: that is what would air.
   it("TEST 18:00 vs Tonight 19:00: Tonight at 18:50, TEST at 18:20, Tonight on s2 at 19:20", () => {
-    expect(pick([bound("test", at(18)), bound("tonight", at(19))], at(18, 50))).toBe("tonight");
-    expect(pick([bound("test", at(18)), bound("tonight", at(19))], at(18, 20))).toBe("test");
-    expect(pick([bound("test", at(18), "s1"), bound("tonight", at(19), "s2")], at(19, 20))).toBe("tonight");
+    const oneKey = [bound("test", at(18)), bound("tonight", at(19))];
+    expect(pick(oneKey, at(18, 50), "s1", DEFAULT_TIE_WINDOW_MS, "refuse")).toBe("tonight");
+    expect(pick(oneKey, at(18, 20), "s1", DEFAULT_TIE_WINDOW_MS, "refuse")).toBe("test");
+    expect(pick(oneKey, at(18, 50))).toBe("test");
+    expect(pick(oneKey, at(19, 30))).toBe("test");
+    expect(pick(oneKey, at(19, 31))).toBe("tonight");
+    for (const policy of ["soonest", "refuse"] as const) {
+      expect(pick([bound("test", at(18), "s1"), bound("tonight", at(19), "s2")], at(19, 20), "s1", DEFAULT_TIE_WINDOW_MS, policy)).toBe("tonight");
+    }
+  });
+
+  it("leaves a broadcast set aside (auto-start off) out of the soonest on its key", () => {
+    const parked = { ...bound("lecture", at(9)), contentDetails: { boundStreamId: "s1", enableAutoStart: false } };
+    expect(pick([parked, bound("prayer", at(9, 30))], at(9, 20))).toBe("prayer");
+    expect(pick([bound("lecture", at(9)), bound("prayer", at(9, 30))], at(9, 20))).toBe("lecture");
   });
 
   it("unbound tonight 20:00 vs bound tomorrow 19:00: tonight to 21:29, tomorrow at 21:31", () => {

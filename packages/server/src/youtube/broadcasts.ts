@@ -40,7 +40,14 @@ const STALE_UPCOMING_MS = 12 * 60 * 60 * 1000;
  */
 export type { TargetConflict } from "../storage/schema.js";
 import type { TargetConflict } from "../storage/schema.js";
-import { DEFAULT_TIE_WINDOW_MS, isAutoStartMint as isMintAt, isolate, orderForAir } from "@app/shared";
+import {
+  DEFAULT_SHARED_KEY_POLICY,
+  DEFAULT_TIE_WINDOW_MS,
+  isAutoStartMint as isMintAt,
+  isolate,
+  orderForAir,
+  type SharedKeyPolicy,
+} from "@app/shared";
 
 export interface TargetResolution extends TargetInfo {
   /** Non-null when the pick is ambiguous — surfaced to the operator, never thrown. */
@@ -81,6 +88,11 @@ export function pickUpcoming(
   defaultKey: string | null = null,
   /** The tie window in Settings, in ms (`tieWindowMs`): how close counts as "about as close". */
   tieWindow: number = DEFAULT_TIE_WINDOW_MS,
+  /**
+   * The shared-key policy in Settings (`sharedKeyPolicyOf`): under `soonest`, the broadcasts on one
+   * key rank by start, as a prepare-and-go press picks among them (goLive.ts).
+   */
+  policy: SharedKeyPolicy = DEFAULT_SHARED_KEY_POLICY,
 ): {
   chosen: youtube_v3.Schema$LiveBroadcast;
   conflict: TargetConflict | null;
@@ -98,7 +110,8 @@ export function pickUpcoming(
   // The rule the prepared readout and the prepare-and-go wake use too (airOrder.ts): the mint
   // first, then closeness to now early or late alike, where bound beats a stub (then the default
   // key) among broadcasts within the tie window (Settings) of the closest; unbound stubs more than 90 minutes
-  // overdue and undated broadcasts last. The mint leads because it identifies the broadcast going
+  // overdue and undated broadcasts last. Under the shared-key policy `soonest` (Settings), the
+  // broadcasts on one key then go in start order, as OBS starting on it airs them. The mint leads because it identifies the broadcast going
   // to air outright; the create-time tiebreak matters because the mint lands moments before going
   // live, so newest is the real one.
   const sorted = orderForAir(
@@ -109,10 +122,13 @@ export function pickUpcoming(
       key: b.contentDetails?.boundStreamId ?? null,
       bound: isBound(b),
       mint: isAutoStartMint(b, now),
+      // Set aside (auto-start off), it does not start when OBS does, so it is not the soonest.
+      autoStart: b.contentDetails?.enableAutoStart !== false,
     }),
     now,
     defaultKey,
     tieWindow,
+    policy,
   );
 
   const chosen = sorted[0];
@@ -191,6 +207,8 @@ export async function resolveTarget(
   defaultKey: string | null = null,
   /** The tie window in Settings, in ms, for the ranking (see pickUpcoming). */
   tieWindow: number = DEFAULT_TIE_WINDOW_MS,
+  /** The shared-key policy in Settings, for the ranking (see pickUpcoming). */
+  policy: SharedKeyPolicy = DEFAULT_SHARED_KEY_POLICY,
 ): Promise<TargetResolution> {
   // Note: broadcastStatus and mine are mutually exclusive (API returns 400). Status
   // queries are already scoped to the authenticated channel, so mine is not needed.
@@ -245,7 +263,7 @@ export async function resolveTarget(
     // reverting to inference is exactly the invisible failure the pin was added to remove. The
     // pin is left standing on purpose; only the operator clears it, so the banner cannot vanish
     // on the next refresh before they have seen it.
-    const fallback = pickUpcoming(upcoming, now, defaultKey, tieWindow);
+    const fallback = pickUpcoming(upcoming, now, defaultKey, tieWindow, policy);
     const gone: TargetConflict = {
       code: "PINNED_TARGET_GONE",
       message: fallback
@@ -269,7 +287,7 @@ export async function resolveTarget(
     throw new AppError("NO_TARGET_FOUND");
   }
 
-  const picked = pickUpcoming(upcoming, now, defaultKey, tieWindow);
+  const picked = pickUpcoming(upcoming, now, defaultKey, tieWindow, policy);
   if (picked) {
     if (picked.conflict) {
       warnOnce(

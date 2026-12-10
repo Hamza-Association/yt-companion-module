@@ -226,12 +226,40 @@ describe("PATCH /api/dashboard/settings", () => {
     expect(store.get().defaults).toMatchObject({ defaultPrivacy: "private", tieWindowMinutes: 60 });
   });
 
-  it("puts the new settings back to their defaults on a PUT that leaves them out", async () => {
-    await send("PATCH", SETTINGS, { defaultPrivacy: "private", tieWindowMinutes: 60, sharedKeyPolicy: "refuse" });
+  // A caller written before these settings PUTs only the first two. Before the #110 review it put
+  // a saved policy, window and privacy back to their defaults without a word.
+  it("keeps the newer settings on a PUT that leaves them out, and sets them on one that sends them", async () => {
+    const saved = { defaultPrivacy: "private", tieWindowMinutes: 60, sharedKeyPolicy: "refuse" };
+    await send("PATCH", SETTINGS, saved);
 
-    await send("PUT", SETTINGS, { defaultCategory: "10" });
+    const res = await send("PUT", SETTINGS, { defaultCategory: "10" });
 
-    expect(store.get().defaults).toEqual({ ...NEW_FIELDS, defaultCategory: "10", defaultStreamBoundId: null });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ...saved, defaultCategory: "10", defaultStreamBoundId: null });
+    expect(store.get().defaults).toEqual({ ...saved, defaultCategory: "10", defaultStreamBoundId: null });
+
+    await send("PUT", SETTINGS, { defaultCategory: "10", defaultPrivacy: "unlisted", tieWindowMinutes: 15, sharedKeyPolicy: "soonest" });
+    expect(store.get().defaults).toEqual({
+      defaultCategory: "10",
+      defaultStreamBoundId: null,
+      defaultPrivacy: "unlisted",
+      tieWindowMinutes: 15,
+      sharedKeyPolicy: "soonest",
+    });
+  });
+
+  it.each([
+    [{ defaultPrivacy: null }, "defaultPrivacy must be public, unlisted or private."],
+    [{ tieWindowMinutes: 20 }, "tieWindowMinutes must be one of 15, 30, 45, 60."],
+    [{ sharedKeyPolicy: "guess" }, "sharedKeyPolicy must be soonest or refuse."],
+  ])("refuses a PUT with %j and keeps what was saved", async (field, message) => {
+    await send("PATCH", SETTINGS, { defaultCategory: "22", defaultPrivacy: "private" });
+
+    const res = await send("PUT", SETTINGS, { defaultCategory: "10", ...field });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toBe(message);
+    expect(store.get().defaults).toMatchObject({ defaultCategory: "22", defaultPrivacy: "private" });
   });
 });
 

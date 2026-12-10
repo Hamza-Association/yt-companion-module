@@ -156,7 +156,7 @@ export function DefaultsCard() {
       <SelectSetting
         label="Two or more prepared broadcasts on one key"
         value={saved.sharedKeyPolicy ?? "soonest"}
-        description="What Companion's Prepare and go does when two or more broadcasts this app prepared wait on the key OBS uses. Use the soonest: go live on the one that starts first, and name the others in its answer. Refuse: stop and ask you to choose. Anything public nobody chose is still refused."
+        description="What Companion's Prepare and go does when two or more broadcasts this app prepared wait on the key OBS uses. Use the soonest: go live on the one that starts first, and name the others in its answer; the target is that one too. Refuse: stop and ask you to choose. Anything public nobody chose is still refused."
         onSave={(next) => save({ sharedKeyPolicy: next as SharedKeyPolicy })}
       >
         <NativeSelectOption value="soonest">Use the soonest (default)</NativeSelectOption>

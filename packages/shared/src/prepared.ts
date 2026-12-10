@@ -12,7 +12,7 @@
  * the channel; the sweep (issue 064) is what reconciles the record with reality.
  */
 import type { PreparedBroadcast } from "./schema.js";
-import { isAutoStartMint, orderForAir } from "./airOrder.js";
+import { isAutoStartMint, orderForAir, type SharedKeyPolicy } from "./airOrder.js";
 import { PREPARED_GLOSSARY, type PreparedState, type PreparedTerm } from "./glossary.js";
 
 /**
@@ -67,6 +67,8 @@ export function summarizePrepared(
   defaultStreamId?: string | null,
   /** The tie window in Settings, in ms (`tieWindowMs`), as the target ranks with it. */
   tieWindow?: number,
+  /** The shared-key policy in Settings (`sharedKeyPolicyOf`), as the target ranks with it. */
+  policy?: SharedKeyPolicy,
 ): PreparedReadout {
   const standing = (records ?? []).filter((r) => isStanding(r, nowMs));
   const next = orderForAir(
@@ -81,6 +83,7 @@ export function summarizePrepared(
     nowMs,
     defaultStreamId ?? null,
     tieWindow,
+    policy,
   )[0];
   if (!next) return { state: "none", ...PREPARED_GLOSSARY.none, ...empty() };
   // Against the key the press asked for, not the default key: a broadcast made for the Vertical

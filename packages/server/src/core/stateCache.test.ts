@@ -1273,6 +1273,133 @@ describe("the tie window in Settings reaches the ranking", () => {
 });
 
 /**
+ * A lecture 20 minutes late and a prayer due in 10, both on the default key with auto-start on.
+ * Under `soonest` OBS starting on the key airs the lecture (the earliest, judgeContest), so the
+ * refresh, a press, the prepared readout and a prepare-and-go press all name it; under `refuse`
+ * closeness decides, as before. Before the #110 review fix the policy reached only the press.
+ */
+describe("the shared-key policy in Settings reaches the ranking", () => {
+  let store: JsonStore;
+  let dir: string;
+  let broadcasts: Record<string, youtube_v3.Schema$LiveBroadcast>;
+  let writes: youtube_v3.Schema$LiveBroadcast[];
+  const show = (id: string, minutesLate: number): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    snippet: {
+      title: id,
+      description: "",
+      scheduledStartTime: new Date(Date.now() - minutesLate * 60_000).toISOString(),
+      publishedAt: new Date(Date.now() - 6 * 3600_000).toISOString(),
+    },
+    status: { lifeCycleStatus: "ready", privacyStatus: "unlisted" },
+    contentDetails: { boundStreamId: KEY, enableAutoStart: true },
+  });
+  const record = (b: youtube_v3.Schema$LiveBroadcast) => ({
+    id: b.id!,
+    title: b.id!,
+    privacyStatus: "unlisted" as const,
+    scheduledStartTime: b.snippet!.scheduledStartTime!,
+    streamId: KEY,
+    watchUrl: `https://youtu.be/${b.id}`,
+    createdAt: b.snippet!.publishedAt!,
+    presetId: null,
+    airedAt: null,
+    retiredAt: null,
+    retiredReason: null,
+    intendedStreamId: KEY,
+  });
+  const yt = () =>
+    ({
+      liveBroadcasts: {
+        list: async (p: youtube_v3.Params$Resource$Livebroadcasts$List) => {
+          const all = Object.values(broadcasts);
+          const items = p.id
+            ? all.filter((x) => (p.id as string[]).includes(x.id!))
+            : all.filter((x) => (x.status?.lifeCycleStatus === "live") === (p.broadcastStatus === "active"));
+          return { data: { items: structuredClone(items) } };
+        },
+        update: async (p: youtube_v3.Params$Resource$Livebroadcasts$Update) => {
+          const body = p.requestBody as youtube_v3.Schema$LiveBroadcast;
+          writes.push(body);
+          broadcasts[body.id!] = structuredClone(body);
+          return { data: body };
+        },
+      },
+      liveStreams: { list: async () => ({ data: { items: [] } }) },
+    }) as unknown as youtube_v3.Youtube;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "cache-shared-key-"));
+    store = new JsonStore(path.join(dir, "store.json"));
+    await store.init();
+    broadcasts = { lecture: show("lecture", 20), prayer: show("prayer", -10) };
+    writes = [];
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["soonest", "lecture"],
+    ["refuse", "prayer"],
+  ] as const)("under %s, the refresh, a press and the prepared readout all name %s", async (policy, winner) => {
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = KEY;
+      s.defaults.sharedKeyPolicy = policy;
+      s.preparedBroadcasts = Object.values(broadcasts).map(record);
+    });
+    const client = yt();
+    const cache = new StateCache(client, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    await cache.refresh();
+    expect(cache.snapshot().status.broadcastId).toBe(winner);
+
+    const { ActionRunner } = await import("./actionRunner.js");
+    const runner = new ActionRunner(client, store, cache);
+    await runner.runUpdate({ description: "x" });
+    expect(writes.map((w) => w.id)).toEqual([winner]);
+
+    const { buildDashboardState } = await import("./snapshot.js");
+    const state = buildDashboardState(
+      store,
+      cache,
+      runner,
+      { snapshot: () => ({ date: "2026-12-10", used: 0, limit: 10000, remaining: 10000 }) } as unknown as QuotaTracker,
+      { pending: () => null } as unknown as import("./fillRequests.js").FillRequests,
+    );
+    expect(state.prepared.id).toBe(winner);
+  });
+
+  // A title set while idle is written to the target and latched. Under `soonest` the target is the
+  // lecture, the broadcast OBS airs, so the title is on it when it goes live and the prayer keeps
+  // its own. Before, the title went to the prayer.
+  it("under soonest, a title set while idle lands on the broadcast that airs, and on no other", async () => {
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = KEY;
+      s.preparedBroadcasts = Object.values(broadcasts).map(record);
+    });
+    const client = yt();
+    const cache = new StateCache(client, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    const { ActionRunner } = await import("./actionRunner.js");
+    const runner = new ActionRunner(client, store, cache);
+    cache.setReplayHandler((pending, targetId) => runner.replayPending(pending, targetId));
+    await cache.refresh();
+
+    await runner.runUpdate({ title: "Tonight's lesson" });
+    expect(store.get().cache.pendingMetadata).toMatchObject({ targetId: "lecture" });
+
+    // OBS starts: YouTube airs the lecture, the earliest on the key.
+    broadcasts.lecture.status!.lifeCycleStatus = "live";
+    await cache.refresh();
+
+    expect(cache.snapshot().status.broadcastId).toBe("lecture");
+    expect(broadcasts.lecture.snippet?.title).toBe("Tonight's lesson");
+    expect(broadcasts.prayer.snippet?.title).toBe("prayer");
+    expect(writes.filter((w) => w.id === "prayer")).toHaveLength(0);
+  });
+});
+
+/**
  * PRD-18: "will anything air?" rides the refresh. It is computed from the same lists resolution
  * reads, so it costs nothing extra, and it reaches a Companion key on the next push.
  */

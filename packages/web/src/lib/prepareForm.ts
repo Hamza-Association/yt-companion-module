@@ -132,9 +132,11 @@ export function draftForPreset(
 }
 
 /**
- * An untouched privacy with no preset follows the default privacy in Settings as it is now: read
- * after the form opened, or changed on Settings (or in another tab) since. The same draft back when
- * the operator chose a privacy here, a preset gives one, or it already matches.
+ * An untouched privacy with no preset follows the default privacy in Settings as this tab knows
+ * it: the settings read arriving after the form opened, or a save made on Settings in this tab
+ * since. The dashboard reads the settings once, on load, so a save in another tab reaches this form
+ * only after a reload. The same
+ * draft back when the operator chose a privacy here, a preset gives one, or it already matches.
  */
 export function followDefault(draft: PrepareDraft, fallback: PrivacyStatus): PrepareDraft {
   if (draft.privacyTouched || draft.presetId !== null || draft.privacyStatus === fallback) return draft;

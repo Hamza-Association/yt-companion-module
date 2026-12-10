@@ -10,7 +10,7 @@ import { isFastWindow, pollIntervalMs, type CadenceInput } from "./pollCadence.j
 import { readIngestion } from "../youtube/ingestion.js";
 import { eligibilityRefusal, isEligibilityError, noteRidingMode } from "../youtube/eligibility.js";
 import { listWhatWillAir } from "../youtube/willAir.js";
-import { isolate, tieWindowMs, type AirSnapshot, type SignalKey } from "@app/shared";
+import { isolate, sharedKeyPolicyOf, tieWindowMs, type AirSnapshot, type SignalKey } from "@app/shared";
 
 /** The status lists one refresh read, as resolution hands them over. Null means "not read". */
 interface ListsRead {
@@ -356,6 +356,7 @@ export class StateCache {
         },
         this.store.get().defaults?.defaultStreamBoundId ?? null,
         tieWindowMs(this.store.get().defaults),
+        sharedKeyPolicyOf(this.store.get().defaults),
       );
       const broadcast = await getBroadcast(this.yt, target.id);
       const status = toStatus(broadcast);

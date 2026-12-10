@@ -385,6 +385,26 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
     });
   });
 
+  // The #110 review's P6: the Friday button finds only Sunday's public broadcast on the key.
+  it("refuses to reuse a public broadcast another preset prepared, naming it and both presets, and writes nothing", async () => {
+    await store.update((s) => {
+      s.presets = [preset(), preset({ id: "sunday", title: "Sunday tafsir", slug: "SUN", privacyStatus: "public" })];
+      s.preparedBroadcasts = [record("sun", { title: "Sunday tafsir", privacyStatus: "public", presetId: "sunday" })];
+    });
+    const ch = channel({ upcoming: [bound("sun", "Sunday tafsir", "public")] });
+    const url = await mount(ch);
+
+    const { status, body } = await press(url);
+
+    expect(status).toBe(409);
+    expect(body.go.state).toBe("refused");
+    expect(body.go.message).toMatch(
+      /^Not going live: “⁨Sunday tafsir⁩” is public and is the broadcast on this key, but it was prepared from the preset “⁨Sunday tafsir⁩”, and this press is for the preset “⁨Friday night⁩”, which did not ask for public\./,
+    );
+    expect(ch.inserts).toHaveLength(0);
+    expect(ch.updates).toHaveLength(0);
+  });
+
   describe("a broadcast of ours parked on the key with auto-start off", () => {
     const parked = (over: { privacy?: string; life?: string } = {}): youtube_v3.Schema$LiveBroadcast => ({
       id: "sun",
