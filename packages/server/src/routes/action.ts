@@ -1,7 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
 import type { AppContext } from "./context.js";
+import { ACTION_GLOSSARY } from "@app/shared";
+import type { Request } from "express";
 import { AppError, toErrorBody } from "../core/errors.js";
+import { categoryForCode, wasLogged } from "../core/logger.js";
+import { noteAudit, sentFrom } from "../audit/middleware.js";
 import { buildDashboardState } from "../core/snapshot.js";
 import { nonEmptyText, privacy, requiredText, templateVars, text } from "./fields.js";
 import type { MetadataPayload } from "../core/resolve.js";
@@ -71,7 +75,7 @@ export function actionRouter(ctx: AppContext): Router {
       const result = await ctx.runner.runPreset(presetId, vars, { expectTargetId });
       res.json({ success: true, ...result });
     } catch (err) {
-      res.json(handle(err));
+      res.json(handle(err, ctx, req));
     }
   });
 
@@ -86,7 +90,7 @@ export function actionRouter(ctx: AppContext): Router {
       });
       res.json({ success: true, ...result });
     } catch (err) {
-      res.json(handle(err));
+      res.json(handle(err, ctx, req));
     }
   });
 
@@ -96,7 +100,7 @@ export function actionRouter(ctx: AppContext): Router {
       const result = await ctx.runner.runPrivacy({ status, expectTargetId });
       res.json({ success: true, ...result });
     } catch (err) {
-      res.json(handle(err));
+      res.json(handle(err, ctx, req));
     }
   });
 
@@ -106,11 +110,11 @@ export function actionRouter(ctx: AppContext): Router {
       const result = await ctx.runner.runUndo({ expectTargetId, expectUndoAt });
       res.json({ success: true, ...result });
     } catch (err) {
-      res.json(handle(err));
+      res.json(handle(err, ctx, req));
     }
   });
 
-  router.post("/refresh", async (_req, res) => {
+  router.post("/refresh", async (req, res) => {
     try {
       if (!ctx.store.get().service.apiEnabled) throw new AppError("SERVICE_DISABLED");
       // force: this route is an explicit "look again now" — the dashboard's Re-check button after
@@ -125,16 +129,45 @@ export function actionRouter(ctx: AppContext): Router {
         ...buildDashboardState(ctx.store, ctx.cache, ctx.runner, ctx.quota, ctx.fills),
       });
     } catch (err) {
-      res.json(handle(err));
+      res.json(handle(err, ctx, req));
     }
   });
 
   return router;
 }
 
-function handle(err: unknown) {
-  if (err instanceof z.ZodError) {
-    return toErrorBody(new AppError("INVALID_REQUEST", err.issues[0]?.message));
+/** The press each route is, in the glossary's words, for the refusal line on /activity. */
+const PRESS_LABEL: Record<string, string> = {
+  "/preset": ACTION_GLOSSARY.applyPreset.label,
+  "/update": ACTION_GLOSSARY.update.label,
+  "/privacy": ACTION_GLOSSARY.privacyToggle.label,
+  "/undo": ACTION_GLOSSARY.undo.label,
+  "/refresh": ACTION_GLOSSARY.refreshState.label,
+};
+
+/**
+ * The refusal envelope, said where an operator looks (tester report 4, item 5). A press refused
+ * before it reached the runner's own logging (the switch off, a body that does not parse, a preset
+ * that does not exist, nothing to undo) used to leave no trace on /activity; the runner already
+ * says the ones it refuses itself, so those are not said twice. The audit entry names the broadcast
+ * the press was aimed at: the one the dashboard named, else the target the app holds.
+ */
+function handle(err: unknown, ctx: AppContext, req: Request) {
+  const appErr =
+    err instanceof z.ZodError ? new AppError("INVALID_REQUEST", err.issues[0]?.message) : err;
+  const body = toErrorBody(appErr);
+  if (!wasLogged(err)) {
+    const label = PRESS_LABEL[req.path.toLowerCase().replace(/\/+$/, "")] ?? req.path;
+    ctx.logger.push({
+      level: "warn",
+      category: body.error.code === "INVALID_REQUEST" || body.error.code === "SERVICE_DISABLED" ? "action" : categoryForCode(body.error.code),
+      code: body.error.code,
+      message: `Refused “${label}” from ${sentFrom(ctx.auth, req)}: ${body.error.message}`,
+    });
   }
-  return toErrorBody(err);
+  const status = ctx.cache.snapshot().status;
+  const named = (req.body as { expectTargetId?: unknown } | undefined)?.expectTargetId;
+  const aimed = typeof named === "string" && named !== "" ? named : status.broadcastId;
+  if (aimed) noteAudit(req, { target: aimed, targetTitle: aimed === status.broadcastId ? status.title : null });
+  return body;
 }

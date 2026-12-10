@@ -549,6 +549,70 @@ describe("action routes: always 200, success/error in the body (PRD-01 §7)", ()
 });
 
 /**
+ * Tester report 4, item 5: switching the API off or on, and a press the app refused, never reached
+ * /activity, and a refused press's audit entry named no broadcast.
+ */
+describe("the activity feed and the audit log hear the switch and the refusals", () => {
+  const browser = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
+  const put = (headers: Record<string, string>, apiEnabled: boolean) =>
+    fetch(`${h.url}/api/dashboard/service`, { method: "PUT", headers, body: JSON.stringify({ apiEnabled }) });
+  const feed = () => h.logger.list().map((e) => e.message);
+
+  it("says the API was switched off and on, and from where", async () => {
+    await put(browser, false);
+    await put({ "content-type": "application/json" }, true);
+    expect(feed()).toEqual(
+      expect.arrayContaining([
+        "YouTube API switched off from the dashboard. Nothing is sent to YouTube until it is on again.",
+        "YouTube API switched on from Companion.",
+      ]),
+    );
+    await h.audit.settled();
+    const entries = await h.audit.list();
+    expect(entries.map((e) => e.action)).toEqual([
+      "switched the YouTube API on (from Companion)",
+      "switched the YouTube API off (from the dashboard)",
+    ]);
+  });
+
+  it("says nothing when the switch is set to what it already was", async () => {
+    await put(browser, true);
+    expect(feed().some((m) => /switched (on|off)/.test(m))).toBe(false);
+  });
+
+  it("puts a refused press on the feed, with the action and where it came from", async () => {
+    await put(browser, false);
+    await call("POST", "/api/action/update", { title: "x" });
+    const line = h.logger.list().find((e) => e.code === "SERVICE_DISABLED");
+    expect(line).toMatchObject({ level: "warn", category: "action" });
+    expect(line?.message).toMatch(/^Refused “Update live metadata” from Companion: /);
+  });
+
+  it("puts an invalid press on the feed too", async () => {
+    await call("POST", "/api/action/privacy", { status: "loud" });
+    const line = h.logger.list().find((e) => e.code === "INVALID_REQUEST");
+    expect(line?.message).toMatch(/^Refused “Toggle privacy” from Companion: /);
+  });
+
+  it("does not say a refusal the runner already said twice", async () => {
+    await call("POST", "/api/action/preset", { presetId: "nope" });
+    await call("POST", "/api/action/undo", {});
+    const said = h.logger.list().filter((e) => e.code === "INVALID_PRESET" || e.code === "NO_UNDO_AVAILABLE");
+    expect(said.map((e) => e.code).sort()).toEqual(["INVALID_PRESET", "NO_UNDO_AVAILABLE"]);
+  });
+
+  it("names the broadcast a refused press was aimed at in the audit log", async () => {
+    // The harness's live broadcast is the target once the channel has been read.
+    await call("POST", "/api/action/refresh");
+    await put(browser, false);
+    await call("POST", "/api/action/update", { title: "x" });
+    await h.audit.settled();
+    const [entry] = await h.audit.list();
+    expect(entry).toMatchObject({ outcome: "refused", code: "SERVICE_DISABLED", target: "bc1", targetTitle: "Original title" });
+  });
+});
+
+/**
  * Companion shows `error.message` as it stands, in its log and on button-sized variables. zod 4's
  * own wording ("Invalid input: expected string, received undefined") is long and names no field,
  * so the bodies Companion sends carry short messages of their own (#73 review).

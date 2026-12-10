@@ -133,6 +133,37 @@ describe("writing and reading entries", () => {
   });
 });
 
+// Tester report 4, item 5.
+describe("naming the broadcast", () => {
+  it("names a deleted broadcast from the delete's answer", async () => {
+    const log = open();
+    await log.append({
+      actor: person,
+      method: "DELETE",
+      path: "/api/dashboard/broadcasts/bc-9",
+      status: 200,
+      reply: { retired: null, appCreated: false, deleted: { id: "bc-9", title: "Parish AGM" } },
+    });
+    const [entry] = await log.list();
+    expect(entry).toMatchObject({ action: "deleted a broadcast", target: "bc-9", targetTitle: "Parish AGM" });
+  });
+
+  it("takes the target and title a handler names for a refused press", async () => {
+    const log = open();
+    await log.append({
+      actor: person,
+      method: "POST",
+      path: "/api/action/preset",
+      status: 200,
+      reply: { success: false, error: { code: "SERVICE_DISABLED", message: "off" } },
+      target: "bc-1",
+      targetTitle: "Friday khutbah",
+    });
+    const [entry] = await log.list();
+    expect(entry).toMatchObject({ outcome: "refused", target: "bc-1", targetTitle: "Friday khutbah" });
+  });
+});
+
 describe("retention", () => {
   it("trims entries older than the window and keeps the rest", async () => {
     const log = open();

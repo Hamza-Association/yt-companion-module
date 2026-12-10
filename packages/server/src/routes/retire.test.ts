@@ -384,6 +384,20 @@ describe("DELETE /api/dashboard/broadcasts/:id", () => {
     expect(body.quotaUnits).toBe(2);
   });
 
+  // Tester report 4, item 5: "deleted a broadcast" entries in the audit log named no title. The
+  // answer now says which broadcast went, so the trail can name it (audit/log.ts broadcastOf).
+  it("names the deleted broadcast in its answer, made here or not", async () => {
+    const state: FakeState = {
+      channel: [{ ...idle("studio-1"), snippet: { title: "Parish AGM" } }],
+      deleted: [],
+      inserts: [],
+    };
+    const url = await mount(state);
+    const res = await del(url, "studio-1", { confirm: true });
+    const body = (await res.json()) as { deleted: { id: string; title: string } };
+    expect(body.deleted).toEqual({ id: "studio-1", title: "Parish AGM" });
+  });
+
   it("asks the question first for one it did not make, and says it cannot vouch for the link", async () => {
     const state: FakeState = {
       channel: [{ ...idle("studio-1"), snippet: { title: "Parish AGM" }, status: { lifeCycleStatus: "ready", privacyStatus: "public" } }],

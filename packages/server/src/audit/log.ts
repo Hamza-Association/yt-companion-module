@@ -57,6 +57,8 @@ export interface AuditInput {
   /** Overrides the derived label, for the rare route whose meaning the path does not carry. */
   action?: string;
   target?: string | null;
+  /** The title of `target`, when the caller knows it and the answer does not say it. */
+  targetTitle?: string | null;
   notable?: boolean;
 }
 
@@ -100,7 +102,12 @@ export class AuditLog {
       method: input.method,
       path: input.path,
       target,
-      targetTitle: target !== null && (acted.id === null || acted.id === target) ? acted.title : null,
+      targetTitle:
+        input.targetTitle !== undefined
+          ? input.targetTitle
+          : target !== null && (acted.id === null || acted.id === target)
+            ? acted.title
+            : null,
       // The status decides whenever it says something went wrong; the code decides only when the
       // status says ok but the body says otherwise — the action bus's 200 with `success: false`.
       outcome: code && input.status < 400 ? outcomeOfCode(code, input.status) : outcomeOf(input.status),
@@ -317,8 +324,8 @@ function errorCodeOf(reply: unknown): string | null {
 
 /**
  * Which broadcast a broadcast route's answer says it acted on: the action bus's `target` with the
- * title from its `status`, a prepared broadcast, a retired one, or an edited one (its own id and
- * title). Read only for routes the naming table marks as acting on a broadcast, so a preset's id
+ * title from its `status`, a prepared broadcast, a retired or deleted one, or an edited one (its
+ * own id and title). Read only for routes the naming table marks as acting on a broadcast, so a preset's id
  * and title are never mistaken for one.
  */
 function broadcastOf(reply: unknown): { id: string | null; title: string | null } {
@@ -329,6 +336,8 @@ function broadcastOf(reply: unknown): { id: string | null; title: string | null 
   if (str(r.prepared?.id)) return { id: r.prepared.id, title: str(r.prepared?.title) };
   if (str(r.retired?.id)) return { id: r.retired.id, title: str(r.retired?.title) };
   if (str(r.go?.broadcast?.id)) return { id: r.go.broadcast.id, title: str(r.go.broadcast.title) };
+  // A delete names what it removed, made here or not (tester report 4, item 5).
+  if (str(r.deleted?.id)) return { id: r.deleted.id, title: str(r.deleted?.title) };
   // An edited broadcast as it now stands, or a pin (whose title is its `label`).
   if (str(r.id)) return { id: r.id, title: str(r.title) ?? str(r.label) };
   return { id: null, title: null };

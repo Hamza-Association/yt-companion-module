@@ -34,9 +34,13 @@ const NOTE = Symbol("auditNote");
 
 /** What a handler can say about its own request when the path alone does not carry it. */
 export interface AuditNote {
-  action: string;
-  notable: boolean;
+  /** Absent: the naming table's label for the route. */
+  action?: string;
+  /** Absent: the naming table's. */
+  notable?: boolean;
   target?: string | null;
+  /** The title of `target`, when the handler knows it and its answer does not carry it. */
+  targetTitle?: string | null;
   /**
    * What to record in place of the request body, when what was sent is not what happened — a
    * PATCH that resends fields already set records only the ones that moved. Redacted the same way.
@@ -108,6 +112,20 @@ export function auditTrail({ audit, auth }: AuditTrailDeps): RequestHandler {
     });
     next();
   };
+}
+
+/**
+ * Which surface sent a request, for the words on the activity feed and the audit log: "Companion"
+ * or "the dashboard". A device token is Companion's; a signed-in session is a browser's. With no
+ * accounts (the desktop install) neither is there, so the request says it: a browser marks every
+ * fetch with `Sec-Fetch-Site`, and Companion's Node fetch sends none (it sends `Sec-Fetch-Mode`
+ * only). A script calling the API by hand reads as Companion, which is the machine side it is on.
+ */
+export function sentFrom(auth: Auth, req: Request): "Companion" | "the dashboard" {
+  const caller = auth.callerOf(req);
+  if (caller?.kind === "device") return "Companion";
+  if (caller?.kind === "session") return "the dashboard";
+  return req.headers["sec-fetch-site"] ? "the dashboard" : "Companion";
 }
 
 /**

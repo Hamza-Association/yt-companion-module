@@ -116,6 +116,34 @@ describe("shared runtime wiring", () => {
     expect(JSON.parse(posts[0]).event).toBe("state");
   });
 
+  // Tester report 4, item 5: cross-site blocks never reached /activity or the audit log. They are
+  // reported once a minute at most, with a count of the rest, so a hostile page cannot flood either.
+  it("puts a refused cross-site request on the activity feed and in the audit log, rate-limited", async () => {
+    const { s, store } = await services();
+    void store;
+    const app = express();
+    mountRequestGuards(app, { auth: s.ctx.auth, audit: s.ctx.audit });
+    app.post("/api/thing", (_req, res) => res.json({ ok: true }));
+    const url = await listen(app);
+    const hit = () =>
+      fetch(`${url}/api/thing`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "sec-fetch-site": "cross-site", origin: "https://evil.example" },
+        body: "{}",
+      });
+
+    for (let i = 0; i < 5; i++) expect((await hit()).status).toBe(403);
+    await s.ctx.audit.settled();
+
+    const feed = s.logger.list().filter((e) => /another website/.test(e.message));
+    expect(feed).toHaveLength(1);
+    expect(feed[0]).toMatchObject({ level: "warn" });
+    expect(feed[0].message).toContain("https://evil.example");
+    const logged = (await s.ctx.audit.list()).filter((e) => e.action === "blocked a cross-site request");
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({ outcome: "refused", status: 403, notable: true, path: "/api/thing" });
+  });
+
   it("is what server.ts and the dev fake both use, so neither wires its own copy", async () => {
     const here = path.dirname(fileURLToPath(import.meta.url));
     for (const file of ["server.ts", "../scripts/dev-fake-youtube.mjs"]) {

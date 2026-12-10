@@ -12,6 +12,7 @@ import type { AppContext } from "./routes/context.js";
 import { mountAuditTrail, mountCrossSiteGuard } from "./app.js";
 import type { Auth } from "./auth/actor.js";
 import type { AuditLog } from "./audit/log.js";
+import type { CrossSiteReport } from "./auth/crossSite.js";
 
 /**
  * The wiring server.ts and the dev fake (`scripts/dev-fake-youtube.mjs`) share, so the fake cannot
@@ -82,6 +83,9 @@ export function startServices(opts: ServiceOptions): Services {
   // watches broadcasts change state, so the counter costs no extra quota.
   cache.setGoLiveHandler((broadcastId) => auth.grace.recordGoLive(broadcastId));
   const fills = new FillRequests(events);
+  // Refused cross-site requests reach /activity and the audit log, at most one line a minute
+  // (tester report 4, item 5). Dropped in stop(): auth outlives a restart, the feed does not.
+  auth.crossSite.setReporter((r) => reportCrossSite(r, logger, audit));
   const ctx: AppContext = {
     store,
     runner,
@@ -111,9 +115,40 @@ export function startServices(opts: ServiceOptions): Services {
       webhooks.start();
     },
     stop() {
+      auth.crossSite.setReporter(null);
       stopStoreAnnounce();
       cache.stop();
       webhooks.stop();
     },
   };
+}
+
+/**
+ * A cross-site report in words, on the activity feed and (when refused) in the audit log. The
+ * audit trail never sees these requests: the guard answers them before it, so a hostile page
+ * cannot fill `audit.log` a line per request. This is the one line a minute that it may.
+ */
+export function reportCrossSite(r: CrossSiteReport, logger: Logger, audit: AuditLog): void {
+  const from = r.origin ? ` (from ${r.origin})` : "";
+  const more = r.heldBack > 0 ? ` ${r.heldBack} more since the last report.` : "";
+  const why = r.reason === "content-type" ? " Its body was not sent as JSON." : "";
+  logger.push({
+    level: "warn",
+    category: "system",
+    code: r.enforced ? "FORBIDDEN" : null,
+    message: r.enforced
+      ? `Refused a request from another website${from} to ${r.method} ${r.route}.${why}${more}`
+      : `Let through a request from another website${from} to ${r.method} ${r.route}: cross-site protection is off.${why}${more}`,
+  });
+  if (!r.enforced || r.status === null) return;
+  audit.record({
+    actor: { kind: "anonymous", id: null, name: "another website" },
+    method: r.method,
+    path: r.route,
+    status: r.status,
+    action: "blocked a cross-site request",
+    notable: true,
+    target: null,
+    body: { origin: r.origin, reason: r.reason, heldBack: r.heldBack },
+  });
 }

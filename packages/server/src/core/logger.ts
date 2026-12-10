@@ -51,6 +51,20 @@ export class Logger {
   }
 }
 
+/** Errors already said on the feed, so the route that answers them does not say them twice. */
+const SAID = new WeakSet<object>();
+
+/** Marks `err` as said on the activity feed (see {@link wasLogged}). Returns it. */
+export function noteLogged<E>(err: E): E {
+  if (err && typeof err === "object") SAID.add(err);
+  return err;
+}
+
+/** True when whoever threw `err` already put it on the activity feed. */
+export function wasLogged(err: unknown): boolean {
+  return Boolean(err && typeof err === "object" && SAID.has(err));
+}
+
 /**
  * Codes for an action that declined to write as a safety check — a press aimed at a broadcast that
  * is no longer the target, an Undo whose point is no longer the one the caller saw, Undo with

@@ -297,6 +297,31 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
     expect(((await res.json()) as { quotaUnits: number }).quotaUnits).toBe(2);
   });
 
+  // Tester report 4, item 5: "edited a broadcast" entries in the audit log named no title. The
+  // answer carries the title the broadcast now has, so the trail can name it.
+  it("answers with the broadcast's title as it now stands", async () => {
+    const resource = {
+      id: "b1",
+      snippet: { title: "Sunday service", scheduledStartTime: "2026-09-06T18:00:00Z" },
+      status: { privacyStatus: "unlisted", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1", enableAutoStart: true },
+    };
+    const m = await mount(ctxFor(editableYt({ updates: [], binds: [], videoUpdates: [] }, resource)));
+    close = m.close;
+    const renamed = await fetch(`${m.url}/b1`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Harvest service" }),
+    });
+    expect(((await renamed.json()) as { id: string; title: string })).toMatchObject({ id: "b1", title: "Harvest service" });
+    const retimed = await fetch(`${m.url}/b1`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ privacyStatus: "private" }),
+    });
+    expect(((await retimed.json()) as { title: string }).title).toBe("Sunday service");
+  });
+
   it("refuses a contentDetails flag once the broadcast is on air, naming the field and the state", async () => {
     const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
     const yt = editableYt(edited, {
