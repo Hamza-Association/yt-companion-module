@@ -465,7 +465,20 @@ describe("the (i) help", () => {
 describe("the ntfy topic", () => {
   it("warns on public ntfy.sh for a short or letters-only topic", () => {
     // Review of #118: words joined by hyphens are as guessable as one word.
-    for (const topic of ["companion", "masjid", "abcdefghijklmnop", "fill-12", "my-mosque-fill", "masjid-fill-8k2j7q", "hamza-camii-2026"]) {
+    // Review 2: a word with digits joined on is a word and a number, guessed the same way.
+    for (const topic of [
+      "companion",
+      "masjid",
+      "abcdefghijklmnop",
+      "fill-12",
+      "my-mosque-fill",
+      "masjid-fill-8k2j7q",
+      "hamza-camii-2026",
+      "companion12345",
+      "hamzacamii2024",
+      "masjidfill2025",
+      "mosque123456789",
+    ]) {
       expect(weakTopicWarning(topic, "https://ntfy.sh"), topic).toMatch(/guess/);
     }
   });

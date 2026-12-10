@@ -601,6 +601,23 @@ const STRONG_TOPIC_LENGTH = 12;
  * likely names; a run like "8k2j7q4m" is not.
  */
 const RANDOM_RUN = 8;
+/** A letter block longer than this inside the run is a word ("companion12345"). */
+const LONGEST_WORD = 8;
+
+/**
+ * Whether one run of letters and digits looks random: long enough, mixing both, and not a word
+ * with a number joined on (review 2 of #118). That means no letter block over
+ * {@link LONGEST_WORD}, no block of one kind making up most of the run ("mosque123456789"), and
+ * no year at its end ("hamzacamii2024").
+ */
+function looksRandom(run: string): boolean {
+  if (run.length < RANDOM_RUN || !/[a-z]/i.test(run) || !/[0-9]/.test(run)) return false;
+  const blocks = run.match(/[a-z]+|[0-9]+/gi) ?? [];
+  const longestLetters = Math.max(0, ...blocks.filter((b) => /[a-z]/i.test(b)).map((b) => b.length));
+  const longest = Math.max(...blocks.map((b) => b.length));
+  if (longestLetters > LONGEST_WORD || longest * 2 > run.length) return false;
+  return !/(?:19|20)\d\d$/.test(run);
+}
 
 /**
  * A warning for a phone-push topic anyone could guess, or null (tester report 4). On public ntfy.sh
@@ -620,16 +637,15 @@ export function weakTopicWarning(topic: string, server: string): string | null {
     return null;
   }
   if (host !== PUBLIC_NTFY_HOST) return null;
-  const randomRun = (t.match(/[a-z0-9]+/gi) ?? []).some(
-    (run) => run.length >= RANDOM_RUN && /[a-z]/i.test(run) && /[0-9]/.test(run),
-  );
+  const randomRun = (t.match(/[a-z0-9]+/gi) ?? []).some(looksRandom);
   if (t.length >= STRONG_TOPIC_LENGTH && randomRun) return null;
   return "This topic is easy to guess on the public ntfy.sh, and anyone who subscribes to it gets every fill link. Use one with a long run of mixed letters and numbers, or generate one.";
 }
 
 /**
  * A topic nobody guesses: "yt-fill-" and 16 random letters and digits (about 80 bits). Drawn again
- * in the rare case it holds no digit or no letter, so it always passes {@link weakTopicWarning}.
+ * in the rare case it would itself be warned about (no digit, a long letter block, a year at the
+ * end), so it always passes {@link weakTopicWarning}.
  */
 export function randomTopic(): string {
   const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -637,7 +653,7 @@ export function randomTopic(): string {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     // 256 is not a multiple of 36, so the first letters are a little likelier; at 16 of them the
     // topic stays far past guessing.
-    const run = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
-    if (/[a-z]/.test(run) && /[0-9]/.test(run)) return `yt-fill-${run}`;
+    const topic = `yt-fill-${Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("")}`;
+    if (weakTopicWarning(topic, "") === null) return topic;
   }
 }
