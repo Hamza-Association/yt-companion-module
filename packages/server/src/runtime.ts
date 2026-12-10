@@ -135,10 +135,10 @@ export function reportCrossSite(r: CrossSiteReport, logger: Logger, audit: Audit
   logger.push({
     level: "warn",
     category: "system",
-    code: r.enforced ? "FORBIDDEN" : null,
+    code: "CROSS_SITE",
     message: r.enforced
       ? `Refused a request from another website${from} to ${r.method} ${r.route}.${why}${more}`
-      : `Let through a request from another website${from} to ${r.method} ${r.route}: cross-site protection is off.${why}${more}`,
+      : `Let through a request from another website${from} to ${r.method} ${r.route}: cross-site protection is off.${why} Others are counted in Settings, not reported here, until it is on again.`,
   });
   if (!r.enforced || r.status === null) return;
   audit.record({
@@ -149,6 +149,8 @@ export function reportCrossSite(r: CrossSiteReport, logger: Logger, audit: Audit
     action: "blocked a cross-site request",
     notable: true,
     target: null,
+    // The audit entry's code, read off the reply as for any route (audit/log.ts errorCodeOf).
+    reply: { error: { code: "CROSS_SITE" } },
     body: { origin: r.origin, reason: r.reason, heldBack: r.heldBack },
   });
 }

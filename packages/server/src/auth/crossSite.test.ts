@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NextFunction, Request, Response } from "express";
 import type { JsonStore } from "../storage/jsonStore.js";
 import { CROSS_SITE_REPORT_EVERY_MS, CrossSiteGuard, type CrossSiteReport } from "./crossSite.js";
@@ -9,6 +9,9 @@ import { CROSS_SITE_REPORT_EVERY_MS, CrossSiteGuard, type CrossSiteReport } from
  * count of the ones it held back, so a page repeating the request cannot flood either log.
  */
 describe("CrossSiteGuard reports", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   const store = { get: () => ({ crossSite: { enforcing: true } }) } as unknown as JsonStore;
 
   function refuse(guard: CrossSiteGuard): number {
@@ -58,6 +61,68 @@ describe("CrossSiteGuard reports", () => {
     refuse(guard);
     expect(reports).toHaveLength(2);
     expect(reports[1].heldBack).toBe(4);
+  });
+
+  // Review of #118: a burst followed by silence left its count held back forever.
+  it("reports the held-back count at the end of the window, even when nothing else arrives", () => {
+    vi.useFakeTimers();
+    const guard = new CrossSiteGuard(store, () => Date.now());
+    const reports: CrossSiteReport[] = [];
+    guard.setReporter((r) => reports.push(r));
+    for (let i = 0; i < 5; i++) refuse(guard);
+    expect(reports).toHaveLength(1);
+    vi.advanceTimersByTime(CROSS_SITE_REPORT_EVERY_MS);
+    expect(reports).toHaveLength(2);
+    // The last one held back is the one described; the other three are counted with it.
+    expect(reports[1]).toMatchObject({ enforced: true, status: 403, heldBack: 3 });
+    // Nothing more to say, so no more reports.
+    vi.advanceTimersByTime(5 * CROSS_SITE_REPORT_EVERY_MS);
+    expect(reports).toHaveLength(2);
+  });
+
+  it("drops a pending flush when the listener is gone", () => {
+    vi.useFakeTimers();
+    const guard = new CrossSiteGuard(store, () => Date.now());
+    const reports: CrossSiteReport[] = [];
+    guard.setReporter((r) => reports.push(r));
+    refuse(guard);
+    refuse(guard);
+    guard.setReporter(null);
+    vi.advanceTimersByTime(CROSS_SITE_REPORT_EVERY_MS);
+    expect(reports).toHaveLength(1);
+  });
+
+  // Review of #118: with the protection off, every minute added a "Let through" line.
+  it("reports a let-through request once per period the protection is off", async () => {
+    vi.useFakeTimers();
+    let enforcing = false;
+    const switchable = {
+      get: () => ({ crossSite: { enforcing } }),
+      update: async (fn: (s: { crossSite: { enforcing: boolean } }) => void) => {
+        const s = { crossSite: { enforcing } };
+        fn(s);
+        enforcing = s.crossSite.enforcing;
+      },
+    } as unknown as JsonStore;
+    const guard = new CrossSiteGuard(switchable, () => Date.now());
+    const reports: CrossSiteReport[] = [];
+    guard.setReporter((r) => reports.push(r));
+    for (let minute = 0; minute < 5; minute++) {
+      refuse(guard);
+      refuse(guard);
+      vi.advanceTimersByTime(CROSS_SITE_REPORT_EVERY_MS);
+    }
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ enforced: false, status: null });
+    // Still counted for Settings.
+    expect(guard.readout().letThroughCount).toBe(10);
+    // On, then off again: a new period, reported once more.
+    await guard.setEnforcing(true);
+    await guard.setEnforcing(false);
+    vi.advanceTimersByTime(CROSS_SITE_REPORT_EVERY_MS);
+    refuse(guard);
+    refuse(guard);
+    expect(reports.filter((r) => !r.enforced)).toHaveLength(2);
   });
 
   it("reports nothing once the listener is gone", () => {

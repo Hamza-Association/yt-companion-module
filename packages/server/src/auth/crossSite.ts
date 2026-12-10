@@ -187,8 +187,10 @@ const WAY_OUT =
 
 /**
  * How often a refused cross-site request is reported to the activity feed and the audit log, at
- * most. The first is reported at once; the rest within the window are counted into the next
- * report, so a page repeating the request as fast as it likes costs one line a minute.
+ * most. The first is reported at once; the rest within the window are counted into one report at
+ * the window's end (a timer, so a burst followed by silence is still told), and a page repeating
+ * the request as fast as it likes costs one line a minute. With the protection off, a let-through
+ * request is reported once per period it is off: the count in Settings carries the rest.
  */
 export const CROSS_SITE_REPORT_EVERY_MS = 60_000;
 
@@ -220,6 +222,11 @@ export class CrossSiteGuard {
   private reporter: ((report: CrossSiteReport) => void) | null = null;
   private lastReportAt = Number.NEGATIVE_INFINITY;
   private heldBack = 0;
+  /** The latest refusal held back, told when the window ends if nothing else told it first. */
+  private pending: CrossSiteReport | null = null;
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A let-through request has been reported since the protection last went off. */
+  private offReported = false;
 
   constructor(store: JsonStore, now: () => number = Date.now) {
     this.store = store;
@@ -265,6 +272,8 @@ export class CrossSiteGuard {
     await this.store.update((s) => {
       s.crossSite.enforcing = enforcing;
     });
+    // A new period either way: the next let-through request after turning it off is told again.
+    this.offReported = false;
   }
 
   /**
@@ -273,6 +282,12 @@ export class CrossSiteGuard {
    */
   setReporter(fn: ((report: CrossSiteReport) => void) | null): void {
     this.reporter = fn;
+    if (!fn) {
+      if (this.flushTimer) clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+      this.pending = null;
+      this.heldBack = 0;
+    }
   }
 
   readout(): CrossSiteReadout {
@@ -393,25 +408,58 @@ export class CrossSiteGuard {
       enforced,
     };
     this.lastRefused = last;
-    this.report({
+    const report: CrossSiteReport = {
       ...last,
       method,
       status: enforced ? (verdict.reason === "content-type" ? 415 : 403) : null,
       heldBack: 0,
-    });
+    };
+    if (enforced) {
+      this.offReported = false;
+      this.report(report);
+      return;
+    }
+    // Off: once per period, outside the refusal window. Settings counts every one.
+    if (this.offReported || !this.reporter) return;
+    this.offReported = true;
+    this.reporter(report);
   }
 
-  /** Hands a report to the listener, at most once per {@link CROSS_SITE_REPORT_EVERY_MS}. */
+  /** Hands a refusal to the listener, at most once per {@link CROSS_SITE_REPORT_EVERY_MS}. */
   private report(report: CrossSiteReport): void {
     if (!this.reporter) return;
     const t = this.now();
-    if (t - this.lastReportAt < CROSS_SITE_REPORT_EVERY_MS) {
+    const wait = this.lastReportAt + CROSS_SITE_REPORT_EVERY_MS - t;
+    if (wait > 0) {
       this.heldBack += 1;
+      this.pending = report;
+      if (!this.flushTimer) {
+        this.flushTimer = setTimeout(() => this.flush(), wait);
+        // A pending report never keeps the process alive on its own.
+        this.flushTimer.unref?.();
+      }
       return;
     }
+    this.emit(report, t);
+  }
+
+  /** The window's end: tells the latest refusal held back, counting the others with it. */
+  private flush(): void {
+    this.flushTimer = null;
+    const pending = this.pending;
+    if (!this.reporter || !pending) return;
+    // The one described is no longer "more since".
+    this.heldBack -= 1;
+    this.emit(pending, this.now());
+  }
+
+  private emit(report: CrossSiteReport, t: number): void {
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    this.pending = null;
     this.lastReportAt = t;
     const heldBack = this.heldBack;
     this.heldBack = 0;
-    this.reporter({ ...report, heldBack });
+    this.reporter?.({ ...report, heldBack });
   }
 }

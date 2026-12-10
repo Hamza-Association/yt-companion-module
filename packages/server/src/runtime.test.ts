@@ -141,7 +141,8 @@ describe("shared runtime wiring", () => {
     expect(feed[0].message).toContain("https://evil.example");
     const logged = (await s.ctx.audit.list()).filter((e) => e.action === "blocked a cross-site request");
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toMatchObject({ outcome: "refused", status: 403, notable: true, path: "/api/thing" });
+    // Review of #118: the entry carries a code, so it can be filtered on.
+    expect(logged[0]).toMatchObject({ outcome: "refused", status: 403, notable: true, path: "/api/thing", code: "CROSS_SITE" });
   });
 
   it("is what server.ts and the dev fake both use, so neither wires its own copy", async () => {

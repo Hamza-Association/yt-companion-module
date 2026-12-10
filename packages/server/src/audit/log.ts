@@ -279,6 +279,8 @@ function outcomeOf(status: number): AuditOutcome {
  */
 const REFUSAL_CODES = new Set([
   "SERVICE_DISABLED",
+  // A request from another website, refused by the cross-site guard (runtime.ts reportCrossSite).
+  "CROSS_SITE",
   "TARGET_CHANGED",
   "UNDO_TARGET_CHANGED",
   "UNDO_CHANGED",
