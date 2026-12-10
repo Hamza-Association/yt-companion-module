@@ -10,7 +10,7 @@ import { setFillPopups, useFillPopups } from "../../lib/fillPopups.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { SETTING_HELP, fieldCommit, randomTopic, weakTopicWarning } from "../../lib/settings.js";
 import { Button } from "@/components/ui/button";
-import { AdminOnlyNote, InlineError, SectionCard, SettingBlock, SubHeading, useCanChange } from "./parts.js";
+import { AdminOnlyNote, ConfirmDialog, InlineError, SectionCard, SettingBlock, SubHeading, useCanChange } from "./parts.js";
 import { SaveOnLeaveField, type CommitResult } from "./SaveOnLeaveField.js";
 import { SettingHelp, SettingLabel } from "./SettingHelp.js";
 
@@ -105,11 +105,15 @@ export function NotificationsCard({ notify }: { notify: NotifySettings }) {
   // Read-only callers see the topic masked, so it is not judged for them.
   const weak = readOnly ? null : weakTopicWarning(notify.current.ntfyTopic, notify.current.ntfyServer);
   const [generating, setGenerating] = useState(false);
+  const [asking, setAsking] = useState(false);
   const generate = async () => {
     setGenerating(true);
     await notify.commit("ntfyTopic")(randomTopic());
     setGenerating(false);
+    setAsking(false);
   };
+  // Replacing a topic cuts off every phone on the old one, so that asks first (review of #118).
+  const onGenerate = () => (notify.current.ntfyTopic ? setAsking(true) : void generate());
   return (
     <SectionCard id="notifications" description="How a Companion “Request fill” key reaches you.">
       <SettingBlock
@@ -123,7 +127,7 @@ export function NotificationsCard({ notify }: { notify: NotifySettings }) {
             label="Topic"
             help={SETTING_HELP.ntfyTopic}
             saved={notify.current.ntfyTopic}
-            placeholder="masjid-fill-8k2j"
+            placeholder="yt-fill-k3j9x2m7q8w4"
             description={
               readOnly && notify.current.ntfyTopic
                 ? "Hidden. Only an admin sees the topic."
@@ -138,7 +142,7 @@ export function NotificationsCard({ notify }: { notify: NotifySettings }) {
           )}
           {!readOnly && (
             <div className="-mt-2 flex flex-wrap items-center gap-2">
-              <Button type="button" size="sm" variant="outline" disabled={generating} onClick={() => void generate()}>
+              <Button type="button" size="sm" variant="outline" disabled={generating} onClick={onGenerate}>
                 Generate a random topic
               </Button>
               <span className="text-xs text-muted-foreground">Saved at once. Subscribe to the new topic in the ntfy app.</span>
@@ -157,6 +161,17 @@ export function NotificationsCard({ notify }: { notify: NotifySettings }) {
           />
         </FieldGroup>
       </SettingBlock>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title="Replace the phone push topic?"
+        consequence="Phones subscribed to the current topic stop getting fill links. Subscribe each one to the new topic in the ntfy app."
+        cancelLabel="Keep it"
+        actionLabel="Replace the topic"
+        busyLabel="Saving…"
+        busy={generating}
+        onConfirm={() => void generate()}
+      />
       <Separator />
       <FillPopupsField />
     </SectionCard>

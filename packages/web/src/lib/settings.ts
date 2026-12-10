@@ -595,13 +595,20 @@ export const SETTING_HELP = {
 const PUBLIC_NTFY_HOST = "ntfy.sh";
 /** Shorter than this, a topic on public ntfy.sh is within reach of guessing. */
 const STRONG_TOPIC_LENGTH = 12;
+/**
+ * The random-looking part a topic needs: a run of at least this many letters and digits, mixing
+ * both. Words joined by hyphens ("my-mosque-fill") or a word and a year are guessed by trying
+ * likely names; a run like "8k2j7q4m" is not.
+ */
+const RANDOM_RUN = 8;
 
 /**
  * A warning for a phone-push topic anyone could guess, or null (tester report 4). On public ntfy.sh
  * whoever subscribes to a topic reads every fill link pushed to it, and "companion" is the first
- * word anyone would try. Short (under {@link STRONG_TOPIC_LENGTH}) or letters only counts as
- * guessable. A server of the owner's own is theirs to secure, and an empty topic sends nothing.
- * Only a warning: the owner may choose a topic on purpose, and it is saved either way.
+ * word anyone would try. Guessable: shorter than {@link STRONG_TOPIC_LENGTH}, or without a run of
+ * {@link RANDOM_RUN} letters and digits that mixes both (review of #118). A server of the owner's
+ * own is theirs to secure, and an empty topic sends nothing. Only a warning: the owner may choose
+ * a topic on purpose, and it is saved either way.
  */
 export function weakTopicWarning(topic: string, server: string): string | null {
   const t = topic.trim();
@@ -613,15 +620,24 @@ export function weakTopicWarning(topic: string, server: string): string | null {
     return null;
   }
   if (host !== PUBLIC_NTFY_HOST) return null;
-  if (t.length >= STRONG_TOPIC_LENGTH && !/^[a-z]+$/i.test(t)) return null;
-  return "This topic is easy to guess on the public ntfy.sh, and anyone who subscribes to it gets every fill link. Use a longer one with numbers, or generate one.";
+  const randomRun = (t.match(/[a-z0-9]+/gi) ?? []).some(
+    (run) => run.length >= RANDOM_RUN && /[a-z]/i.test(run) && /[0-9]/.test(run),
+  );
+  if (t.length >= STRONG_TOPIC_LENGTH && randomRun) return null;
+  return "This topic is easy to guess on the public ntfy.sh, and anyone who subscribes to it gets every fill link. Use one with a long run of mixed letters and numbers, or generate one.";
 }
 
-/** A topic nobody guesses: "yt-fill-" and 16 random letters and digits (about 80 bits). */
+/**
+ * A topic nobody guesses: "yt-fill-" and 16 random letters and digits (about 80 bits). Drawn again
+ * in the rare case it holds no digit or no letter, so it always passes {@link weakTopicWarning}.
+ */
 export function randomTopic(): string {
   const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  // 256 is not a multiple of 36, so the first letters are a little likelier; at 16 of them the
-  // topic stays far past guessing.
-  return `yt-fill-${Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("")}`;
+  for (;;) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    // 256 is not a multiple of 36, so the first letters are a little likelier; at 16 of them the
+    // topic stays far past guessing.
+    const run = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+    if (/[a-z]/.test(run) && /[0-9]/.test(run)) return `yt-fill-${run}`;
+  }
 }

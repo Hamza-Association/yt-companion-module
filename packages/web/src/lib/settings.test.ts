@@ -464,13 +464,15 @@ describe("the (i) help", () => {
 // choose a topic on purpose.
 describe("the ntfy topic", () => {
   it("warns on public ntfy.sh for a short or letters-only topic", () => {
-    for (const topic of ["companion", "masjid", "abcdefghijklmnop", "fill-12"]) {
+    // Review of #118: words joined by hyphens are as guessable as one word.
+    for (const topic of ["companion", "masjid", "abcdefghijklmnop", "fill-12", "my-mosque-fill", "masjid-fill-8k2j7q", "hamza-camii-2026"]) {
       expect(weakTopicWarning(topic, "https://ntfy.sh"), topic).toMatch(/guess/);
     }
   });
 
   it("says nothing for a long mixed topic, an empty one, or a server of the owner's own", () => {
-    expect(weakTopicWarning("masjid-fill-8k2j7q", "https://ntfy.sh")).toBeNull();
+    expect(weakTopicWarning("masjid-fill-8k2j7q4m", "https://ntfy.sh")).toBeNull();
+    expect(weakTopicWarning("k3j9x2m7q8w4", "https://ntfy.sh")).toBeNull();
     expect(weakTopicWarning("", "https://ntfy.sh")).toBeNull();
     expect(weakTopicWarning("companion", "https://ntfy.example.org")).toBeNull();
   });
@@ -481,9 +483,8 @@ describe("the ntfy topic", () => {
 
   it("generates topics that pass its own check and differ each time", () => {
     const a = randomTopic();
-    const b = randomTopic();
-    expect(a).not.toBe(b);
-    expect(a).toMatch(/^[a-z0-9-]+$/);
-    expect(weakTopicWarning(a, "https://ntfy.sh")).toBeNull();
+    expect(a).not.toBe(randomTopic());
+    expect(a).toMatch(/^yt-fill-[a-z0-9]{16}$/);
+    for (let i = 0; i < 500; i++) expect(weakTopicWarning(randomTopic(), "https://ntfy.sh")).toBeNull();
   });
 });
