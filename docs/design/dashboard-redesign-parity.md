@@ -296,7 +296,7 @@ Totals: Done, tested 261, Done 49, Changed 15, Server 16, Superseded 4, Out of s
 | 199 | Copy works over plain HTTP, and failure says so. [PR #70] | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
 | 200 | Apply now is unavailable while busy or paused. | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
 | 201 | Duplicate makes "{title} (copy)". | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
-| 202 | Delete asks first; deleting the active preset clears the active fields. | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
+| 202 | Delete asks first; deleting the active preset clears the active fields. | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` | Changing presets (New, Edit, Duplicate, Delete, Import) became admin only on 2026-12-10 (owner's decision): a user sees the library read-only with "Only an admin can change presets." and still applies, fills and exports (`PresetsPage.test.tsx`), and the server refuses the write (`api.integration.test.ts`). |
 | 203 | Descriptions take direction per line. [PR #70] | Done, tested | `features/presets/*`, `lib/presetLibrary.ts`; `PresetsPage.test.tsx`, `presetLibrary.test.ts` |  |
 
 ## Preset editor

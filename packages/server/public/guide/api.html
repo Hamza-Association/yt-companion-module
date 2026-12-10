@@ -603,32 +603,35 @@
                 <tr>
                   <td><span class="m get">GET</span></td>
                   <td><code>/api/dashboard/presets</code></td>
-                  <td>List presets.</td>
+                  <td>List presets. Any session or device token.</td>
                 </tr>
                 <tr>
                   <td><span class="m post">POST</span></td>
                   <td><code>/api/dashboard/presets</code></td>
-                  <td>Create a preset.</td>
+                  <td>Create a preset. Admin only (403 <code>FORBIDDEN</code> otherwise).</td>
                 </tr>
                 <tr>
                   <td><span class="m put">PUT</span></td>
                   <td><code>/api/dashboard/presets/:id</code></td>
-                  <td>Replace a preset. Every field is rewritten, so one left out is cleared.</td>
+                  <td>
+                    Replace a preset. Every field is rewritten, so one left out is cleared. Admin
+                    only.
+                  </td>
                 </tr>
                 <tr>
                   <td><span class="m del">DEL</span></td>
                   <td><code>/api/dashboard/presets/:id</code></td>
-                  <td>Delete a preset.</td>
+                  <td>Delete a preset. Admin only.</td>
                 </tr>
                 <tr>
                   <td><span class="m get">GET</span></td>
                   <td><code>/api/dashboard/presets/export</code></td>
-                  <td>Export all presets (backward-compatible JSON).</td>
+                  <td>Export all presets (backward-compatible JSON). Any session or device token.</td>
                 </tr>
                 <tr>
                   <td><span class="m post">POST</span></td>
                   <td><code>/api/dashboard/presets/import</code></td>
-                  <td>Import presets from a backup.</td>
+                  <td>Import presets from a backup. Admin only.</td>
                 </tr>
                 <tr>
                   <td>
