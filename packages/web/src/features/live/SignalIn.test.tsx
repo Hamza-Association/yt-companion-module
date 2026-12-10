@@ -90,6 +90,20 @@ describe("Signal in (ported)", () => {
     expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
   });
 
+  // LIV-08 (QA 2026-12-10): spec 4.8 states the cost in these words, always, whatever the card shows.
+  it.each([
+    ["with no reading", () => withPush(null)],
+    ["with a reading", () => withPush(readout())],
+    ["while paused", () => withPush(readout(), { apiEnabled: false })],
+  ])("always states what checking costs, %s", (_, value) => {
+    show(value());
+    expect(
+      screen.getByText(
+        "Checking costs 1 quota unit. While a broadcast is live or a title is waiting to land, the app re-reads this once a minute on its own; idle, it spends nothing.",
+      ),
+    ).toBeTruthy();
+  });
+
   it("checks on demand and says what the check asks", async () => {
     show(withPush(null));
     const hint = document.getElementById(checkNow().getAttribute("aria-describedby") ?? "");

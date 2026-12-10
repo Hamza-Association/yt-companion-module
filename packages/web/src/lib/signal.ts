@@ -19,8 +19,9 @@ export function readAgo(checkedAt: string, now: number): string {
   return hours === 1 ? "read 1 hour ago" : `read ${hours} hours ago`;
 }
 
+/** Spec 4.8, word for word: "Always stated". */
 export const SIGNAL_COST_NOTE =
-  "Updates by itself every minute during a show.";
+  "Checking costs 1 quota unit. While a broadcast is live or a title is waiting to land, the app re-reads this once a minute on its own; idle, it spends nothing.";
 
 /**
  * What Check now asks, naming the key it asks about (the server's `signalKey`): the target
