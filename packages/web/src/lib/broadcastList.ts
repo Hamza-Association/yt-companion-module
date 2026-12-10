@@ -75,6 +75,60 @@ export function liveRowReason(entry: BroadcastListEntry, liveCount: number): str
   return liveCount > 1 ? `${lead} ${entry.reason}` : lead;
 }
 
+/** The parts of the pushed state that carry a broadcast's title, refreshed after every write. */
+export interface PushedTitles {
+  status?: { broadcastId: string | null; title: string | null } | null;
+  prepared?: { id: string | null; title: string | null } | null;
+  air?: { id: string | null; title: string | null } | null;
+}
+
+/** The titles the pushed state knows, freshest first: the target, then the prepared and air ones. */
+function pushedTitles(state: PushedTitles | null | undefined): { id: string; title: string }[] {
+  const out: { id: string; title: string }[] = [];
+  const add = (id: string | null | undefined, title: string | null | undefined) => {
+    if (id && title?.trim()) out.push({ id, title });
+  };
+  add(state?.status?.broadcastId, state?.status?.title);
+  add(state?.prepared?.id, state?.prepared?.title);
+  add(state?.air?.id, state?.air?.title);
+  return out;
+}
+
+/**
+ * Every title the dashboard knows for a broadcast id, freshest first (tester report 4, item 6):
+ * the pushed state (re-read after each write, so a Companion retitle shows at once), then the list
+ * as last read, then the titles the conflict itself carries, which is what names its broadcasts on a
+ * page where the list has not been read (Presets, Schedule).
+ */
+export function knownTitles(
+  state: PushedTitles | null | undefined,
+  listed: readonly { id: string; title: string }[],
+  conflictTitles?: Record<string, string> | null,
+): { id: string; title: string }[] {
+  return [
+    ...pushedTitles(state),
+    ...listed,
+    ...Object.entries(conflictTitles ?? {}).map(([id, title]) => ({ id, title })),
+  ];
+}
+
+/**
+ * The list's rows with the pushed state's newer titles on them: the list is read on demand, the
+ * state after every write. Rows it does not change are returned as they were.
+ */
+export function freshTitles<T extends { id: string; title: string }>(rows: T[], state: PushedTitles | null | undefined): T[] {
+  const pushed = pushedTitles(state);
+  if (pushed.length === 0) return rows;
+  let changed = false;
+  const out = rows.map((row) => {
+    const title = pushed.find((p) => p.id === row.id)?.title;
+    if (!title || title === row.title) return row;
+    changed = true;
+    return { ...row, title };
+  });
+  return changed ? out : rows;
+}
+
 /** The titles a conflict names, quoted and isolated, with the id when the title is not known. */
 export function conflictBroadcasts(
   ids: string[],

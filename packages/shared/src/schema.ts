@@ -201,6 +201,12 @@ export const targetConflictSchema = z.object({
    * key, and whether that key is the encoder's). Absent: the glossary's label for the code.
    */
   heading: z.string().optional(),
+  /**
+   * The title of each broadcast in `ids`, as the list that raised the conflict read them, so a
+   * page that has not read the list names them (Presets, Schedule). The dashboard prefers fresher
+   * titles from the state push where it has them.
+   */
+  titles: z.record(z.string(), z.string()).optional(),
 });
 export type TargetConflict = z.infer<typeof targetConflictSchema>;
 

@@ -166,6 +166,31 @@ describe("a target conflict whose remedy is a delete", () => {
     );
     expect(onScreen("Three broadcasts share your stream key")).toHaveLength(1);
   });
+
+  // Tester report 4, item 6: with no list read (Presets, Schedule) the banner named bare ids, and a
+  // Companion retitle did not reach it.
+  it("names its broadcasts from the conflict's titles, the pushed target's title first", () => {
+    render(
+      <WithDashboard
+        value={fakeDashboard({
+          state: fakeState({
+            status: { broadcastId: "a", title: "Retitled from Companion" },
+            targetConflict: {
+              code: "SHARED_STREAM_KEY",
+              message: "2 upcoming broadcasts share one stream key.",
+              ids: ["a", "b"],
+              titles: { a: "Old title", b: "Tonight" },
+            },
+          }),
+        })}
+      >
+        <Notices />
+      </WithDashboard>,
+    );
+    expect(onScreen("Retitled from Companion").length).toBeGreaterThan(0);
+    expect(onScreen("Tonight")).toHaveLength(1);
+    expect(onScreen("Old title")).toHaveLength(0);
+  });
 });
 
 describe("Made here's Delete, by YouTube's reason", () => {

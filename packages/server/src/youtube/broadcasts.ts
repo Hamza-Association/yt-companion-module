@@ -181,6 +181,7 @@ function conflictAmong(
           (policy === "soonest" ? sharedKeyWords(sharing, chosen, now, encoderKey) : null) ??
           `${sharing.length} upcoming broadcasts share one stream key. Only one will air, and edits may go to the other. Delete the extra ones.`,
         ids: sharing.map((b) => b.id!).filter(Boolean),
+        titles: titlesOf(sharing),
       };
     }
   }
@@ -189,7 +190,15 @@ function conflictAmong(
     code: "MULTIPLE_UPCOMING",
     message: `${candidates.length} upcoming broadcasts. Edits go to “${isolate(chosen.snippet?.title ?? chosen.id)}”, which may not be the one you start. Delete the extra ones.`,
     ids: candidates.map((b) => b.id!).filter(Boolean),
+    titles: titlesOf(candidates),
   };
+}
+
+/** Each broadcast's title by id, for the banner to name them on a page with no list read. */
+function titlesOf(items: youtube_v3.Schema$LiveBroadcast[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const b of items) if (b.id && b.snippet?.title) out[b.id] = b.snippet.title;
+  return out;
 }
 
 /** "Two", "Three" … up to ten, then the figure: the banner heading reads as a sentence. */
@@ -357,6 +366,7 @@ export async function resolveTarget(
         ? `The broadcast you chose is gone. Edits now go to “${isolate(fallback.chosen.snippet?.title ?? fallback.chosen.id)}”, picked automatically. Choose another on the Broadcasts page if that's wrong.`
         : "The broadcast you chose is gone, and no other broadcast is upcoming.",
       ids: [pinnedId, ...(fallback?.chosen.id ? [fallback.chosen.id] : [])],
+      ...(fallback ? { titles: titlesOf([fallback.chosen]) } : {}),
     };
     if (fallback) {
       warnOnce(

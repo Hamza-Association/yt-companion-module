@@ -525,6 +525,11 @@ describe("pickUpcoming: which broadcast goes to air", () => {
       expect(banner(at(17, 30))?.heading).toBe("Two broadcasts share your stream key");
     });
 
+    // Tester report 4, item 6: on Presets and Schedule, with no list read, the banner named bare ids.
+    it("carries the title of each broadcast it names", () => {
+      expect(banner(at(17, 30))?.titles).toEqual({ test: "TEST", tonight: "Tonight" });
+    });
+
     it("does not say OBS for a key that is not the encoder's", () => {
       const c = pickUpcoming([test, tonight], at(17, 30), "s-main")?.conflict;
       expect(c?.heading).toBe("Two broadcasts share a stream key other than the encoder's");

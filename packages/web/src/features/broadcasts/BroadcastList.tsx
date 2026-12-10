@@ -16,6 +16,7 @@ import { useDashboard } from "../../app/dashboard.js";
 import { useNow } from "../../hooks/use-now.js";
 import { useAnnouncement } from "../../lib/announcer.js";
 import {
+  freshTitles,
   liveRowReason,
   onlyKeyNote,
   pausedLines,
@@ -71,7 +72,9 @@ function useBroadcastList() {
     /** The target's title as the state push has it now: newer than the pin's saved label. */
     current: d.state ? { id: d.state.status.broadcastId, title: d.state.status.title } : null,
     listing: store.listing,
-    entries: store.listing?.entries ?? [],
+    // With the state push's newer titles on them: the list is read on demand, the state after
+    // every write, so a Companion retitle shows on the row at once (tester report 4, item 6).
+    entries: freshTitles(store.listing?.entries ?? [], d.state),
     pin,
     apiKnown,
     apiOn,
