@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { CircleAlert, ListPlus, Plus } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -51,7 +51,6 @@ export function PresetLibrary() {
     setEditorOpen(true);
   };
   const [deleting, setDeleting] = useState<Preset | null>(null);
-  const returnFocus = useRef<HTMLElement | null>(null);
   const [duplicating, setDuplicating] = useState<string | null>(null);
   const apply = useApplyPreset();
 
@@ -139,10 +138,7 @@ export function PresetLibrary() {
                   onApply={() => apply.start(p)}
                   onEdit={() => setEditing(p)}
                   onDuplicate={() => void duplicate(p)}
-                  onDelete={(back) => {
-                    returnFocus.current = back;
-                    setDeleting(p);
-                  }}
+                  onDelete={() => setDeleting(p)}
                 />
               ))}
             </ul>
@@ -155,7 +151,7 @@ export function PresetLibrary() {
         onOpenChange={setEditorOpen}
         preset={editing}
       />
-      <DeletePreset preset={deleting} returnFocus={returnFocus} onDone={() => setDeleting(null)} />
+      <DeletePreset preset={deleting} onDone={() => setDeleting(null)} />
       <ConfirmPublic
         open={apply.question.open}
         onOpenChange={(open) => !open && apply.dismiss()}
@@ -169,12 +165,9 @@ export function PresetLibrary() {
 /** Delete asks first, naming the preset (spec 4.10). "Keep it" has the focus. */
 function DeletePreset({
   preset,
-  returnFocus,
   onDone,
 }: {
   preset: Preset | null;
-  /** The control that asked, opened from a menu that is gone by the time the question closes. */
-  returnFocus: React.RefObject<HTMLElement | null>;
   onDone: () => void;
 }) {
   const d = useDashboard();
@@ -206,15 +199,8 @@ function DeletePreset({
 
   return (
     <AlertDialog open={preset !== null} onOpenChange={(open) => !open && !removing && onDone()}>
-      <AlertDialogContent
-        onCloseAutoFocus={(e) => {
-          const back = returnFocus.current;
-          if (back?.isConnected) {
-            e.preventDefault();
-            back.focus();
-          }
-        }}
-      >
+      {/* Focus goes back to the row's "More" button: the menu item that asked is gone by then. */}
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
             Delete preset “<Bidi>{shown ? templateLabel(shown.title) : ""}</Bidi>”?
