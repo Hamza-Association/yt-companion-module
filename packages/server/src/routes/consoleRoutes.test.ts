@@ -14,7 +14,7 @@ import { QuotaTracker } from "../core/quota.js";
 import { StateEvents } from "../core/events.js";
 import { Logger } from "../core/logger.js";
 import { FillRequests } from "../core/fillRequests.js";
-import { AuditLog } from "../audit/log.js";
+import { AuditLog, describeAction } from "../audit/log.js";
 import { Auth } from "../auth/actor.js";
 import { mountApiRoutes, mountBootRoutes } from "../app.js";
 import { WS_ROUTES } from "./socket.js";
@@ -198,4 +198,23 @@ describe("the console's confirm question for an update names the key it binds", 
       expect(ask(changesOf("POST", p), { title: "T", keepStream: true })).not.toMatch(/key/);
     });
   }
+});
+
+/**
+ * The audit log names each action in words (QA 2026-12-10, ACT-02): a route missing from the naming
+ * table in audit/log.ts was recorded as its raw "METHOD /path". Walked from the same route table, so
+ * a route added later without a label fails here rather than in an admin's audit view.
+ */
+describe("the audit log labels every route that changes something", () => {
+  it("has a plain label for each, never the raw method and path", () => {
+    const unlabelled = [...routes]
+      .filter((r) => ["POST", "PUT", "PATCH", "DELETE"].includes(r.split(" ")[0]))
+      .map((r) => {
+        const [method, p] = r.split(" ");
+        return { r, action: describeAction(method, p.replace(/:[^/]+/g, "x1")).action };
+      })
+      .filter(({ action }) => /^(POST|PUT|PATCH|DELETE) \//.test(action))
+      .map(({ r }) => r);
+    expect(unlabelled).toEqual([]);
+  });
 });

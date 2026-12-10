@@ -37,7 +37,9 @@ vi.mock('@companion-module/base', () => {
       this.actions = d;
       this.actionDefinitions = (this.actionDefinitions ?? 0) + 1;
     }
-    setFeedbackDefinitions() {}
+    setFeedbackDefinitions(/** @type {Record<string, any>} */ d) {
+      this.feedbackDefs = d;
+    }
     setPresetDefinitions() {}
     checkFeedbacks() {}
     updateStatus() {}
@@ -309,5 +311,37 @@ describe('Prepare and go: Companion holds the answer before the group’s next s
     m.hostDelayMs = Infinity;
     await expect(press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' })).rejects.toThrow(/working/);
     expect(sent).toEqual([]);
+  });
+});
+
+describe('Prepare and go: last_error and the GO key after it (QA CMP-09, CMP-11)', () => {
+  it('clears an old last_error when the press answers ready', async () => {
+    const m = await moduleWith();
+    m.setVariableValues({ last_error: 'INVALID_REQUEST: No ingestion key to go live on.' });
+    answer = { go: { state: 'ready', message: 'Going live.' } };
+    await press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    expect(m.variables.last_error).toBe('');
+  });
+
+  it('puts the GO key back to idle when the link to the app comes up again', async () => {
+    const m = await moduleWith();
+    answer = { go: { state: 'ready', message: 'Going live.' } };
+    await press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    expect(m.variables.go_state).toBe('ready');
+    m.onLinkUp();
+    expect(m.variables.go_state).toBe('');
+    expect(m.goState).toBe('');
+  });
+});
+
+describe('a deleted preset’s key (QA PRE-04)', () => {
+  it('shows no preset, not its old label, once the list no longer has it', async () => {
+    const m = await moduleWith();
+    m.presetsKnown = true;
+    m.defineFeedbacks();
+    const fb = m.feedbackDefs.preset_missing;
+    expect(fb.callback({ options: { presetId: 'jumuah' } })).toEqual({});
+    m.presets = [];
+    expect(fb.callback({ options: { presetId: 'jumuah' } }).text).toMatch(/no preset/i);
   });
 });

@@ -508,6 +508,14 @@ const ROUTES: ReadonlyArray<{
   { method: "DELETE", pattern: /^\/api\/dashboard\/presets\/([^/]+)$/i, action: "deleted a preset", notable: false },
   { method: "POST", pattern: /^\/api\/dashboard\/presets\/import$/i, action: "imported presets", notable: false },
   { method: "POST", pattern: /^\/api\/dashboard\/fill-request$/i, action: "requested a fill", notable: false },
+  // QA 2026-12-10 (ACT-02): these were recorded as their raw "METHOD /path". Notable where they
+  // change who or what can reach the app: the state sent to a URL, the cross-site protection, and
+  // whether machines need a key.
+  { method: "PUT", pattern: /^\/api\/dashboard\/webhook$/i, action: "changed the webhook", notable: true },
+  { method: "PUT", pattern: /^\/api\/dashboard\/cross-site$/i, action: "changed the cross-site protection", notable: true },
+  { method: "PUT", pattern: /^\/api\/dashboard\/devices\/grace$/i, action: "changed whether machines need a key", notable: true },
+  { method: "POST", pattern: /^\/api\/dashboard\/app\/update\/check$/i, action: "checked for an app update", notable: false },
+  { method: "POST", pattern: /^\/api\/dashboard\/app\/update\/install$/i, action: "installed an app update", notable: true },
 ];
 
 /**

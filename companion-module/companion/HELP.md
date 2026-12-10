@@ -30,8 +30,9 @@ state, so there is nothing to poll.
 4. Confirm it works: set any key's text to `$(ytmeta:link)`; it reads `connected`.
 5. On a key, add a **feedback** (image or boolean) and/or an **action** from the tables below.
 
-After editing presets in the dashboard, run the **Refresh preset/category/stream lists** action
-once so the dropdowns pick up the change.
+Presets you save, rename or delete in the dashboard reach the dropdowns and the Presets tab on their
+own, with the next state push. The **Refresh preset/category/stream lists** action is for the
+category and stream dropdowns (a stream key or category that changed on YouTube).
 
 ## Presets (drag-drop buttons)
 
@@ -127,7 +128,10 @@ previous show's title and often public. The app never deletes them for you; the 
 flags them and has the delete.
 
 `go_state` / `go_message` hold the last **Prepare and go** answer: `working`, `ready`, `refused`
-or `failed`, and why. Only `ready` means starting OBS airs this app's broadcast.
+or `failed`, and why. Only `ready` means starting OBS airs this app's broadcast. Both go back to
+blank (idle) whenever the module's link to the app comes up — on start, after a drop, after the
+app restarts — so the GO key never keeps a `ready` the app may no longer stand behind. A `ready`
+press also clears `last_error`.
 
 `last_error` holds the code + message of the most recent **failed** action (e.g.
 `INVALID_PRESET: no such preset`, `MISSING_TEMPLATE_VARS: …`). A press the app refused is also

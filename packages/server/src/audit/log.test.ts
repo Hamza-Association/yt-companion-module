@@ -301,11 +301,19 @@ describe("what an entry is called", () => {
   });
 
   it("falls back to the bare request rather than inventing a name", () => {
-    expect(describeAction("PUT", "/api/dashboard/webhook")).toMatchObject({
-      action: "PUT /api/dashboard/webhook",
+    // A route no table row names (every real one has a label: see consoleRoutes.test.ts).
+    expect(describeAction("PUT", "/api/dashboard/not-a-route")).toMatchObject({
+      action: "PUT /api/dashboard/not-a-route",
       target: null,
       notable: false,
     });
+  });
+
+  it("names the webhook, the cross-site switch, machine keys and app updates in words (QA ACT-02)", () => {
+    expect(describeAction("PUT", "/api/dashboard/webhook")).toMatchObject({ action: "changed the webhook", notable: true });
+    expect(describeAction("PUT", "/api/dashboard/cross-site").action).toBe("changed the cross-site protection");
+    expect(describeAction("PUT", "/api/dashboard/devices/grace").action).toBe("changed whether machines need a key");
+    expect(describeAction("POST", "/api/dashboard/app/update/install").action).toBe("installed an app update");
   });
 });
 

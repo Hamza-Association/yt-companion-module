@@ -14,6 +14,9 @@ import {
 	COMPANION_COLORS,
 	formatLastError,
 	GO_WORKING,
+	GO_IDLE,
+	goAfterReconnect,
+	presetMissingStyle,
 	untilRead,
 	goBody,
 	goVariables,
@@ -145,6 +148,8 @@ class YtMiddlewareInstance extends InstanceBase {
 	authError = undefined
 	/** @type {string} the last prepare-and-go answer (PRD-18): ''/working/ready/refused/failed */
 	goState = ''
+	/** Whether the preset list was read from the app: until then a key's preset is not known missing. */
+	presetsKnown = false
 	/** How long a prepare-and-go press waits for Companion to show its `go_state` (see `commitGo`). */
 	goCommitTimeoutMs = 2000
 
@@ -403,11 +408,11 @@ class YtMiddlewareInstance extends InstanceBase {
 			if (!res.ok) this.noteAuthFailure(res.status)
 			const go = goVariables(res.status, json)
 			this.log(go.go_state === 'ready' ? 'info' : 'warn', `prepare_and_go: ${go.go_state} — ${go.go_message}`)
-			if (go.go_state !== 'ready') {
-				this.setVariableValues({
-					last_error: formatLastError(json?.error ?? { code: 'GO_REFUSED', message: go.go_message }),
-				})
-			}
+			// A ready press clears the last error, as every action that lands does (issue 029).
+			this.setVariableValues({
+				last_error:
+					go.go_state === 'ready' ? '' : formatLastError(json?.error ?? { code: 'GO_REFUSED', message: go.go_message }),
+			})
 			await this.commitGo(go)
 		} catch (err) {
 			const message = errText(err)
@@ -451,7 +456,12 @@ class YtMiddlewareInstance extends InstanceBase {
 		// Cleared up front so a fixed token clears the status on the next refresh, and re-set by
 		// `noteAuthFailure` if the server refuses us again.
 		this.authError = undefined
-		this.presets = await this.getJson('/api/dashboard/presets', [])
+		const presets = await this.getJson('/api/dashboard/presets', null)
+		// A failed read keeps the last list: it says nothing about which presets exist.
+		if (Array.isArray(presets)) {
+			this.presets = presets
+			this.presetsKnown = true
+		}
 		this.presetLabels = await this.getJson('/api/feedback/preset-labels', {})
 		this.categories = await this.getJson('/api/dashboard/categories', [])
 		this.streams = await this.getJson('/api/dashboard/streams', [])
@@ -555,6 +565,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			if (this.authError) this.updateStatus(InstanceStatus.AuthenticationFailure, this.authError)
 			else this.updateStatus(InstanceStatus.Ok)
 			this.setLink('connected')
+			this.onLinkUp()
 			this.reconnectDelay = 1000
 			// Any inbound frame forces the server to resend current state — belt-and-suspenders resync.
 			try {
@@ -595,6 +606,16 @@ class YtMiddlewareInstance extends InstanceBase {
 		if (presetsMoved) {
 			this.refreshLists().catch((err) => this.log('warn', `refreshing the preset list failed: ${errText(err)}`))
 		}
+	}
+
+	/**
+	 * The link to the app came up: on start, after a drop, after the app restarted. The GO key goes
+	 * back to idle (see goAfterReconnect), so it never shows a `ready` the app may no longer stand
+	 * behind.
+	 */
+	onLinkUp() {
+		const go = goAfterReconnect(this.goState)
+		if (go) this.setGo({ ...go })
 	}
 
 	/** @param {string} message */
@@ -736,7 +757,24 @@ class YtMiddlewareInstance extends InstanceBase {
 						choices: presetChoices(this.presets),
 					},
 				],
-				callback: (fb) => presetLabelStyle(this.presetLabels, String(fb.options.presetId ?? '')),
+				callback: (fb) =>
+					presetLabelStyle(this.presetLabels, String(fb.options.presetId ?? ''), this.presetsKnown ? this.presets : null),
+			},
+			preset_missing: {
+				type: 'advanced',
+				name: 'Preset deleted: show NO PRESET',
+				description:
+					'Shows NO PRESET on the key once the chosen preset is no longer in the app, instead of the deleted preset\u2019s label. The ready-made apply keys end with it.',
+				options: [
+					{
+						type: 'dropdown',
+						id: 'presetId',
+						label: 'Preset',
+						default: '',
+						choices: presetChoices(this.presets),
+					},
+				],
+				callback: (fb) => presetMissingStyle(this.presetsKnown ? this.presets : null, String(fb.options.presetId ?? '')),
 			},
 			on_air: {
 				type: 'boolean',

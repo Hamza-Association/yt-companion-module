@@ -190,10 +190,11 @@ describe('feedback re-check wiring', () => {
     };
     instance.getJson = async (/** @type {string} */ path, /** @type {any} */ fallback) => replies[path] ?? fallback;
     await instance.refreshLists();
-    expect(instance.checks).toContainEqual(['preset_label_image']);
+    expect(instance.checks).toContainEqual(['preset_label_image', 'preset_missing']);
     const draw = instance.feedbackDefinitions.preset_label_image.callback;
     expect(draw({ options: { presetId: 'V1StGXR8_Z' } })).toEqual({ png64: PNG_A });
-    expect(draw({ options: { presetId: 'gone' } })).toEqual({ text: 'gone' });
+    // A deleted preset says so, never its raw id (QA PRE-04).
+    expect(draw({ options: { presetId: 'gone' } }).text).toBe('NO PRESET');
   });
 
   it('draws each image feedback from the field IMAGE_FEEDBACKS names', () => {

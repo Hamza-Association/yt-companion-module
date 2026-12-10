@@ -28,6 +28,11 @@ import {
   COMPANION_COLORS,
   companionCanDraw,
   presetLabelStyle,
+  presetMissingStyle,
+  NO_PRESET_STYLE,
+  LIST_FEEDBACK_IDS,
+  GO_IDLE,
+  goAfterReconnect,
   formatLastError,
   healthColor,
   ingestionVariables,
@@ -351,10 +356,54 @@ describe('companionCanDraw', () => {
 });
 
 describe('presetLabelStyle', () => {
-  it("draws the preset's label image, or its id when the server sent none (an older server)", () => {
-    expect(presetLabelStyle({ p1: 'iVBORw0KGgoAAAA=' }, 'p1')).toEqual({ png64: 'iVBORw0KGgoAAAA=' });
-    expect(presetLabelStyle({}, 'p1')).toEqual({ text: 'p1' });
-    expect(presetLabelStyle(undefined, 'p1')).toEqual({ text: 'p1' });
+  const presets = [{ id: 'p1', title: 'Friday Khutbah', slug: 'خطبة' }];
+
+  it("draws the preset's label image", () => {
+    expect(presetLabelStyle({ p1: 'iVBORw0KGgoAAAA=' }, 'p1', presets)).toEqual({ png64: 'iVBORw0KGgoAAAA=' });
+  });
+
+  it('shows the preset label as text when an older server sent no image, never the raw id', () => {
+    expect(presetLabelStyle({}, 'p1', presets)).toEqual({ text: 'خطبة' });
+    expect(presetLabelStyle(undefined, 'p1', [{ id: 'p1', title: 'Friday Khutbah', slug: '' }])).toEqual({ text: 'Friday Khutbah' });
+  });
+
+  it('says the preset is gone once the list no longer has it (QA PRE-04), never the raw id', () => {
+    expect(presetLabelStyle({}, 'deletedXYZ', presets)).toEqual(NO_PRESET_STYLE);
+    expect(JSON.stringify(presetLabelStyle({}, 'deletedXYZ', presets))).not.toContain('deletedXYZ');
+  });
+
+  it('changes nothing while the list could not be read', () => {
+    expect(presetLabelStyle({}, 'p1', null)).toEqual({});
+  });
+});
+
+describe('presetMissingStyle (QA PRE-04: a deleted preset kept its label on the key)', () => {
+  const presets = [{ id: 'p1', title: 'Friday Khutbah', slug: 'khutbah' }];
+
+  it('overrides the key with a clear "no preset" style when its preset is not in the list', () => {
+    expect(presetMissingStyle(presets, 'gone')).toEqual(NO_PRESET_STYLE);
+    expect(NO_PRESET_STYLE.text).toMatch(/no preset/i);
+  });
+
+  it('leaves the key alone while its preset exists, or while the list could not be read', () => {
+    expect(presetMissingStyle(presets, 'p1')).toEqual({});
+    expect(presetMissingStyle(null, 'gone')).toEqual({});
+  });
+
+  it('is re-checked with the preset list', () => {
+    expect(LIST_FEEDBACK_IDS).toContain('preset_missing');
+  });
+});
+
+describe('goAfterReconnect (QA CMP-11: the GO key stayed ready through app restarts)', () => {
+  it('puts go_state back to idle when the link to the app comes up', () => {
+    expect(goAfterReconnect('ready')).toEqual(GO_IDLE);
+    expect(goAfterReconnect('refused')).toEqual(GO_IDLE);
+    expect(GO_IDLE).toEqual({ go_state: '', go_message: '' });
+  });
+
+  it('leaves a press that is still running alone', () => {
+    expect(goAfterReconnect('working')).toBeNull();
   });
 });
 
@@ -373,6 +422,13 @@ describe('presetButtons', () => {
     expect(b.style.text).toBe('khutbah');
     expect(b.steps[0].down[0]).toMatchObject({ actionId: 'apply_preset', options: { presetId: 'p1' } });
     expect(b.feedbacks[0]).toMatchObject({ feedbackId: 'active_preset', options: { presetId: 'p1' } });
+  });
+
+  it('ends every key with the preset-missing feedback, so a deleted preset shows over its old label', () => {
+    for (const p of [{ id: 'p1', slug: 'khutbah' }, { id: 'p2', slug: 'خطبة' }]) {
+      const b = presetButtons([p])[`apply_${p.id}`];
+      expect(b.feedbacks.at(-1)).toEqual({ feedbackId: 'preset_missing', options: { presetId: p.id } });
+    }
   });
 
   it('labels a key with its slug, else its title, else its id', () => {

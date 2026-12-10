@@ -167,7 +167,7 @@ is fully editable afterwards.
 
 | Category | What drops |
 |---|---|
-| **Apply preset** | One button **per middleware preset** (regenerated on **Refresh lists**): its slug as the text (its title when it has none; an Arabic label as a picture, through the **Image: a preset's label** feedback), the **Apply preset** action bound to that preset, and the **Active preset is…** feedback pointed at it — so the key applies, self-labels, and lights violet when it’s the one on air. |
+| **Apply preset** | One button **per middleware preset** (kept in step with the app's presets on its own; a deleted preset's key shows **NO PRESET**): its slug as the text (its title when it has none; an Arabic label as a picture, through the **Image: a preset's label** feedback), the **Apply preset** action bound to that preset, and the **Active preset is…** feedback pointed at it — so the key applies, self-labels, and lights violet when it’s the one on air. |
 | **State & controls** | Fixed helpers: *Server link*, *Arabic-safe live title (image)*, *Arabic-safe button label (image)*, *On-air indicator*, *Busy indicator*, *Privacy toggle*, *Undo last change*, *Refresh from YouTube*, *Refresh lists*, *API kill switch (toggle)*, *Prepare tonight's broadcast*, *Prepared broadcast*. |
 
 > The state-showing presets (*Server link*, both images, *On-air indicator*, *Busy indicator*)
