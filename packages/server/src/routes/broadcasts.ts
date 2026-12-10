@@ -29,6 +29,7 @@ import { resolvePresetText } from "../core/template.js";
 import { missingTitleVars, type EditRecorder } from "../core/actionRunner.js";
 import { privacyStatusSchema, type PreparedBroadcast } from "../storage/schema.js";
 import { isolate, type BroadcastListing } from "@app/shared";
+import { pinGoneFor } from "../core/pinGone.js";
 import { nonEmptyText, privacy, requiredText, templateVars, text } from "./fields.js";
 
 // BroadcastListing is part of the shared API contract (the dashboard's broadcast list).
@@ -1031,6 +1032,9 @@ async function deleteBroadcast(ctx: AppContext, id: string, confirmed: boolean):
   const undoPoint = ctx.store.get().cache.undoSnapshot?.targetId === id;
   let uncleared: string | null = null;
   if (pinCleared || wasLastTarget || latched || undoPoint) {
+    // Every open tab says the pin went with the broadcast, not only the one that pressed Delete
+    // (LIV-10). Noted before the write, so the push that write announces already carries it.
+    if (pinCleared) pinGoneFor(ctx.store).note(id, subject.title);
     try {
       await ctx.store.update((s) => {
         if (pinCleared) s.targetPin = null;
@@ -1042,6 +1046,7 @@ async function deleteBroadcast(ctx: AppContext, id: string, confirmed: boolean):
       // The store keeps memory and disk in step, so nothing was cleared. The runner already
       // refuses both (noteDeleted); the operator is told the rest.
       uncleared = (err as Error).message;
+      pinGoneFor(ctx.store).clear();
     }
   }
 

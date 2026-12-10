@@ -8,6 +8,7 @@ import type { youtube_v3 } from "googleapis";
 import { broadcastsRouter } from "./broadcasts.js";
 import type { AppContext } from "./context.js";
 import { JsonStore } from "../storage/jsonStore.js";
+import { pinGoneFor } from "../core/pinGone.js";
 import type { PreparedBroadcast } from "../storage/schema.js";
 
 /** The channel, and a record of everything the routes asked it to do. */
@@ -434,6 +435,8 @@ describe("DELETE /api/dashboard/broadcasts/:id", () => {
     expect(store.get().targetPin).toBeNull();
     const logged = logger.push.mock.calls.map((c) => String(c[0].message)).join("\n");
     expect(logged).toMatch(/edit target/i);
+    // LIV-10: every other tab hears it from the push, not only the caller from this reply.
+    expect(pinGoneFor(store).read({ targetId: null, pinned: false })).toMatchObject({ id: "studio-1" });
   });
 
   it("leaves a pin on a different broadcast alone", async () => {
@@ -446,6 +449,7 @@ describe("DELETE /api/dashboard/broadcasts/:id", () => {
     const res = await del(url, "ours-1", { confirm: true });
     expect(((await res.json()) as any).pinCleared).toBe(false);
     expect(store.get().targetPin?.id).toBe("other-1");
+    expect(pinGoneFor(store).read({ targetId: null, pinned: false })).toBeNull();
   });
 
   it("refuses one that has been on air — deleting it would take the recording too", async () => {

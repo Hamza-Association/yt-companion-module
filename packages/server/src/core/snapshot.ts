@@ -5,6 +5,7 @@ import type { ActionRunner } from "./actionRunner.js";
 import type { QuotaTracker } from "./quota.js";
 import type { FillRequests } from "./fillRequests.js";
 import { renderTextPng } from "./titleImage.js";
+import { pinGoneFor } from "./pinGone.js";
 // DashboardState is the shared API contract for the dashboard state / SSE / webhook payloads.
 export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
@@ -65,6 +66,7 @@ export function buildDashboardState(
       now: Date.now(),
     }),
     presetsVersion: presetsVersion(store.get().presets),
+    pinGone: pinGoneFor(store).read({ targetId: c.status.broadcastId, pinned: store.get().targetPin !== null }),
   };
 }
 
@@ -219,5 +221,7 @@ export function changeSignature(s: DashboardState): string {
     s.armed,
     // A preset saved, renamed or deleted has to reach Companion's dropdowns without a keypress.
     s.presetsVersion,
+    // Every tab says the pinned broadcast was deleted, and stops saying it, together.
+    s.pinGone?.id ?? null,
   ]);
 }

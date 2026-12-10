@@ -249,6 +249,20 @@ export interface DashboardState {
    * `GET /api/dashboard/presets` again. Opaque: compare it, never parse it.
    */
   presetsVersion: string;
+  /**
+   * The pinned broadcast was deleted a moment ago, so edits now go to the broadcast the app picks
+   * (LIV-10). The delete clears the pin, so `PINNED_TARGET_GONE` never fires for it; this is how
+   * every tab hears it, not only the one that pressed Delete. Null once a broadcast is pinned or
+   * automatic is chosen, after about ten minutes, or once the target moves on its own.
+   */
+  pinGone: PinGoneReadout | null;
+}
+
+/** The deleted pinned broadcast (see DashboardState.pinGone). `at` is the server's time of the delete. */
+export interface PinGoneReadout {
+  id: string;
+  title: string;
+  at: string;
 }
 
 /**

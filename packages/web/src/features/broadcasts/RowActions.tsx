@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { canDelete, deleteAftermath, type DeleteAftermath } from "../../lib/broadcastList.js";
+import { deletingPinnedHere } from "../../lib/pinGone.js";
 import { invalidateBroadcasts, readBroadcasts } from "../../lib/broadcastStore.js";
 import { copyText } from "../../lib/clipboard.js";
 import { flash, messageOf } from "../../lib/flash.js";
@@ -70,6 +71,8 @@ export function RowActions({
 
   const remove = async () => {
     setDeleting(true);
+    // This tab says the pin went with it beside the list; the notice above the page need not.
+    if (d.state?.targetPin?.id === entry.id) deletingPinnedHere(entry.id);
     let pinCleared = false;
     try {
       const res = await api.broadcasts.remove(entry.id);

@@ -23,6 +23,7 @@ import { useDashboard } from "../../app/dashboard.js";
 import { useNow } from "../../hooks/use-now.js";
 import { useAnnouncement } from "../../lib/announcer.js";
 import { aftermathText, deleteAftermath, type DeleteAftermath } from "../../lib/broadcastList.js";
+import { deletingPinnedHere } from "../../lib/pinGone.js";
 import { invalidateBroadcasts, readBroadcasts } from "../../lib/broadcastStore.js";
 import { copyText } from "../../lib/clipboard.js";
 import { flash, messageOf } from "../../lib/flash.js";
@@ -224,6 +225,8 @@ function MadeHereRow({
 
   const remove = async () => {
     setDeleting(true);
+    // This tab says the pin went with it beside the list; the notice above the page need not.
+    if (d.state?.targetPin?.id === record.id) deletingPinnedHere(record.id);
     try {
       const res = await api.broadcasts.remove(record.id);
       setAsking(false);
