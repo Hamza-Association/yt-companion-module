@@ -1170,8 +1170,8 @@ roles.
 - the privacy;
 - the category, either its own ("cat {id}") or inherited ("cat · default: {label | none}"), with
   an explanation;
-- the key binding, either its own ("stream · override") or inherited ("stream · default:
-  {label | none}");
+- the key binding: its own ("stream · override"), inherited ("stream · default:
+  {label | none}"), or **"Keep the broadcast's key"** (owner's decision, 2026-12-11);
 - the **fill URL** `{base}/fill?preset={id}`, with "Copy URL" ("Fill-route deep link — paste into
   a Companion HTTP GET action").
   - Today `{base}` is the address the dashboard was opened at (`location.origin`). Opened in the
@@ -1206,9 +1206,22 @@ roles.
 - **Privacy status**: public, unlisted or private. Default private: the operator starts a stream
   private or unlisted and presses the public key once live.
 - **Category.** A blank choice "— inherit default: {label | none} —".
-- **Stream binding.** The same inherit choice. A key id that no live stream on the channel carries
-  is warned about, but not blocked: "No live stream on this channel has that ID — the binding will
-  fail when triggered. Pick one from the list or clear it."
+- **Stream binding.** Three kinds of choice (owner's decision, 2026-12-11):
+  - **"Keep the broadcast's key"** (`keepStream: true`), first in the list and the default for a
+    new preset. Applying the preset leaves the broadcast on the key it is bound to. Before this
+    choice, a preset with no key of its own always bound the default key, so applying it to a
+    broadcast on another key (a Vertical one) moved that broadcast onto the encoder's key.
+  - **Default** (the inherit choice): applying binds the default key from Settings. A preset saved
+    or imported before the choice existed has no `keepStream`, reads as false, and stays here.
+  - One of the channel's keys.
+
+  Every path that applies a preset honours it: the action bus, "Apply now", the fill step and the
+  phone's fill page; Undo after it puts the title back and leaves the key; the go-live latch never
+  carries a key. A prepare (Schedule, Companion's prepare, prepare-and-go) makes a new broadcast,
+  which has no key to keep, so a preset that keeps the key gets the default key there, as one on
+  Default does. The server refuses `keepStream: true` with a `streamBoundId`. A key id that no live
+  stream on the channel carries is warned about, but not blocked: "No live stream on this channel
+  has that ID — the binding will fail when triggered. Pick one from the list or clear it."
 
 **Template syntax** (`lib/template.ts`): `{name}`, `{name|default}`, and `{{` / `}}` for literal
 braces.

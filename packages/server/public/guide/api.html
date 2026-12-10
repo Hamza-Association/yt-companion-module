@@ -148,6 +148,13 @@
                 description it had, and the answer carries a plain-English
                 <code>warning</code> saying so (as does the activity feed).
               </p>
+              <p>
+                The stream key follows the preset. A preset set to
+                <em>Keep the broadcast's key</em> (<code>keepStream</code>,
+                what a new preset starts on) leaves the broadcast on the key it
+                has. One with a key of its own binds that key, and one on
+                <em>Default</em> binds the default key from Settings.
+              </p>
             </div>
           </div>
 
@@ -750,7 +757,10 @@
                     <code>privacyStatus</code>, <code>category</code>,
                     <code>streamId</code>; <code>scheduledStartTime</code> (ISO-8601) is
                     required. Privacy left out is the preset's, else
-                    <code>public</code>. Answers
+                    <code>public</code>. The key left out is the preset's own,
+                    else the default key from Settings; a preset set to
+                    <em>Keep the broadcast's key</em> has none to give a new
+                    broadcast, so it gets the default key. Answers
                     <code>{ prepared, quotaUnits, warning }</code>. Creates a real
                     broadcast with a link, so test with <code>unlisted</code> or
                     <code>private</code>.
