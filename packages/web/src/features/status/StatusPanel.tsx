@@ -19,6 +19,7 @@ import { airAsOf, asOfLabel, stateAsOf } from "../../lib/lastKnown.js";
 import { QUOTA_LEVEL_WORD, airSuffix, nothingWillAirUrgent, quotaReadout } from "../../lib/statusSummary.js";
 import { stamp } from "../../lib/broadcastList.js";
 import { bindingLabel } from "../../lib/streamBinding.js";
+import { ConfirmDialog } from "../settings/parts.js";
 import { AIR_LOOK, HEALTH_LOOK, LastKnownIcon, TARGET_LOOK, TONE_TEXT, ToneIcon } from "./tone.js";
 import { OnAirTally } from "./readouts.js";
 
@@ -221,11 +222,14 @@ function LatchLine({ latch }: { latch: NonNullable<DashboardState["latch"]> }) {
   const { streams } = useDashboard();
   const key = latch.streamId ? bindingLabel(latch.streamId, streams) : null;
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const what = latch.title ? <Quoted>{latch.title}</Quoted> : "The last change";
   const disarm = async () => {
     setBusy(true);
     try {
       const { disarmed } = await api.latch.disarm();
       flash(disarmed ? "Disarmed. Nothing will be applied when a broadcast goes live." : "Nothing was waiting.");
+      setAsking(false);
     } catch (err) {
       flash(messageOf(err), "err");
     } finally {
@@ -234,19 +238,19 @@ function LatchLine({ latch }: { latch: NonNullable<DashboardState["latch"]> }) {
   };
   return (
     <Readout label="Waiting for go-live" asOf={null} explain={LATCH_MEANING}>
-      <p>
-        Waiting to apply {latch.title ? <Quoted>{latch.title}</Quoted> : "the last change"}
-        {latch.privacyStatus ? ` (${privacyLabel(latch.privacyStatus)})` : ""} when another broadcast goes live
-        {key ? (
-          <>
-            {" "}
-            on <Quoted>{key}</Quoted>
-          </>
-        ) : (
-          " on its key"
-        )}
-        .
-      </p>
+      {key ? (
+        <p>
+          Waiting to apply {latch.title ? <Quoted>{latch.title}</Quoted> : "the last change"}
+          {latch.privacyStatus ? ` (${privacyLabel(latch.privacyStatus)})` : ""} when another broadcast goes live on{" "}
+          <Quoted>{key}</Quoted>.
+        </p>
+      ) : (
+        // No key known: the replay matches nothing (stateCache replaysOnto), so promise none.
+        <p>
+          {what} was applied while nothing was on air. It will not be re-applied to another broadcast: the stream key it
+          was on is not known.
+        </p>
+      )}
       {/* Which broadcast already has it. Once applied, that one usually carries this very title. */}
       {latch.targetTitle && (
         <p className="mt-1 text-muted-foreground">
@@ -259,9 +263,26 @@ function LatchLine({ latch }: { latch: NonNullable<DashboardState["latch"]> }) {
           )}
         </p>
       )}
-      <Button size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => void disarm()}>
-        Disarm
+      <Button size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => setAsking(true)}>
+        Disarm…
       </Button>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title="Disarm the waiting title?"
+        consequence={
+          <>
+            {what} will not be applied when another broadcast goes live. Nothing is sent to YouTube, and the broadcast it
+            is already on keeps it.
+          </>
+        }
+        cancelLabel="Keep it"
+        actionLabel="Disarm"
+        busyLabel="Disarming…"
+        busy={busy}
+        destructive={false}
+        onConfirm={() => void disarm()}
+      />
     </Readout>
   );
 }

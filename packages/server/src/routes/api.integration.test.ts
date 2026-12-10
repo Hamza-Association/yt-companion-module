@@ -633,10 +633,14 @@ describe("DELETE /api/dashboard/latch (Disarm)", () => {
     expect(entry).toMatchObject({ action: "disarmed the waiting title", outcome: "ok", target: "bc1" });
   });
 
-  it("answers that nothing was waiting, and changes nothing", async () => {
+  // Review of #118, item 5: it audited "disarmed the waiting title, ok" over nothing.
+  it("answers that nothing was waiting, changes nothing, and does not audit a disarm", async () => {
     const res = await call("DELETE", "/api/dashboard/latch");
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ disarmed: false });
+    await h.audit.settled();
+    const [entry] = await h.audit.list();
+    expect(entry).toMatchObject({ action: "found nothing waiting to disarm", outcome: "ok" });
   });
 });
 

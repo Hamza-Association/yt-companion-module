@@ -16,6 +16,8 @@ export function latchRouter(ctx: AppContext): Router {
     try {
       const pending = ctx.store.get().cache.pendingMetadata;
       if (!pending) {
+        // Nothing changed, and the audit log says so rather than recording a disarm.
+        noteAudit(req, { action: "found nothing waiting to disarm" });
         res.json({ disarmed: false });
         return;
       }
