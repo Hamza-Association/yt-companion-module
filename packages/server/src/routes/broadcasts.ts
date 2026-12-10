@@ -686,6 +686,8 @@ export function resolvePrepareInput(
     streamId,
     categoryId,
     presetId: preset?.id ?? null,
+    // Settings → New broadcasts → Latency. Only ever sent when a broadcast is made; null sends none.
+    latencyPreference: state.defaults.latencyPreference ?? null,
   };
 }
 

@@ -54,6 +54,7 @@ export type {
 
 import type {
   BaseUrlInfo,
+  ServerValues,
   PreparedBroadcast,
   PrepareInput,
   Preset,
@@ -469,6 +470,8 @@ export const api = {
    * links are built from, never `location.origin`: in the desktop window that is localhost.
    */
   baseUrl: () => req<BaseUrlInfo>("/api/dashboard/base-url"),
+  /** The values set on the server's environment, read-only in Settings → Advanced. */
+  serverValues: () => req<ServerValues>("/api/dashboard/server-values"),
   /** The activity ring buffer (newest-first) for the dashboard Activity panel (PRD-06 §3). */
   logs: () => req<LogEntry[]>("/api/dashboard/logs"),
   /**

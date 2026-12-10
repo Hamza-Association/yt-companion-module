@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { youtube_v3 } from "googleapis";
 import { AppError } from "../core/errors.js";
 import { STREAM_TAB_WARNING, STREAM_TAB_WARNING_RIDING } from "@app/shared";
-import { buildInsertBody, prepareBroadcast, watchUrlFor, type PrepareInput } from "./prepare.js";
+import { buildInsertBody, isLatencyRefusal, prepareBroadcast, watchUrlFor, type PrepareInput } from "./prepare.js";
 
 const INPUT: PrepareInput = {
   title: "Friday night",
@@ -94,6 +94,66 @@ describe("buildInsertBody", () => {
 
   it("leaves the category out when none was resolved, so YouTube's own default applies", () => {
     expect(buildInsertBody(INPUT).snippet).not.toHaveProperty("categoryId");
+  });
+});
+
+describe("the latency for new broadcasts", () => {
+  it("sends no latency when Settings names none, so YouTube's own default applies", () => {
+    expect(buildInsertBody(INPUT).contentDetails).not.toHaveProperty("latencyPreference");
+    expect(buildInsertBody({ ...INPUT, latencyPreference: null }).contentDetails).not.toHaveProperty("latencyPreference");
+  });
+
+  it.each(["normal", "low", "ultraLow"] as const)("asks for %s at insert, beside the fixed auto-start pair", (latency) => {
+    const details = buildInsertBody({ ...INPUT, latencyPreference: latency }).contentDetails;
+    expect(details?.latencyPreference).toBe(latency);
+    expect(details).toMatchObject({ enableAutoStart: true, enableAutoStop: true, monitorStream: { enableMonitorStream: false } });
+  });
+
+  it("reads YouTube's documented refusal as a latency refusal, and nothing else as one", () => {
+    const refused = (reason: string) =>
+      Object.assign(new Error("Bad request"), { response: { status: 400, data: { error: { errors: [{ reason }] } } } });
+    expect(isLatencyRefusal(refused("invalidLatencyPreferenceOptions"))).toBe(true);
+    expect(isLatencyRefusal(refused("invalidScheduledStartTime"))).toBe(false);
+    expect(isLatencyRefusal(refused("invalidCategoryId"))).toBe(false);
+  });
+
+  it("makes the broadcast without the latency when YouTube refuses it, and says so", async () => {
+    const inserts: Array<Record<string, unknown>> = [];
+    const { yt } = fakeYt({
+      insert: (params: any) => {
+        inserts.push(params.requestBody.contentDetails);
+        if (params.requestBody.contentDetails.latencyPreference) {
+          throw Object.assign(new Error("Not all settings are supported with the chosen latency preference."), {
+            response: { status: 400, data: { error: { errors: [{ reason: "invalidLatencyPreferenceOptions" }] } } },
+          });
+        }
+        return { data: { id: "new-1", ...params.requestBody } };
+      },
+    });
+    const result = await prepareBroadcast(yt, { ...INPUT, latencyPreference: "ultraLow" }, { now: "2026-09-03T10:00:00.000Z" });
+    // A refused insert created nothing, so one retry cannot make a duplicate.
+    expect(inserts).toHaveLength(2);
+    expect(inserts[1]).not.toHaveProperty("latencyPreference");
+    expect(result.broadcast.streamId).toBe("stream-9");
+    expect(result.warning).toMatch(/would not take the latency set in Settings \(Ultra-low\)/);
+    expect(result.quotaUnits).toBe(3);
+  });
+
+  it("keeps the latency when only the category is refused", async () => {
+    const inserts: any[] = [];
+    const { yt } = fakeYt({
+      insert: (params: any) => {
+        inserts.push(params.requestBody);
+        if (params.requestBody.snippet.categoryId !== undefined) {
+          throw Object.assign(new Error("Bad request"), { response: { status: 400, data: { error: { errors: [{ reason: "invalidCategoryId" }] } } } });
+        }
+        return { data: { id: "new-1", ...params.requestBody } };
+      },
+    });
+    const result = await prepareBroadcast(yt, { ...INPUT, categoryId: "24", latencyPreference: "low" }, { now: "2026-09-03T10:00:00.000Z" });
+    expect(inserts).toHaveLength(2);
+    expect(inserts[1].contentDetails.latencyPreference).toBe("low");
+    expect(result.warning ?? "").not.toMatch(/latency/);
   });
 });
 

@@ -261,6 +261,27 @@ describe("POST /api/dashboard/broadcasts/prepare", () => {
     });
   });
 
+  // Settings → New broadcasts → Latency: sent at insert, and only when one is set.
+  describe("with a latency in Settings", () => {
+    it("sends none while Settings leaves it to YouTube", async () => {
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(state.inserts[0].requestBody.contentDetails).not.toHaveProperty("latencyPreference");
+    });
+
+    it.each(["normal", "low", "ultraLow"] as const)("asks for %s when the broadcast is made", async (latency) => {
+      await store.update((s) => {
+        s.defaults.latencyPreference = latency;
+      });
+      const state: FakeState = { inserts: [], binds: [], categoryUpdates: [] };
+      const url = await mount(state);
+      const res = await post(url, { presetId: "friday", scheduledStartTime: "2026-09-04T18:00:00.000Z" });
+      expect(res.status).toBe(200);
+      expect(state.inserts[0].requestBody.contentDetails.latencyPreference).toBe(latency);
+    });
+  });
+
   it("resolves the preset's template variables before the insert, never after", async () => {
     await store.update((s) => {
       s.presets = [preset({ title: "Service — {date}" })];

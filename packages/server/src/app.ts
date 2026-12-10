@@ -9,6 +9,7 @@ import { presetsRouter } from "./routes/presets.js";
 import { settingsRouter } from "./routes/settings.js";
 import { stateRouter } from "./routes/state.js";
 import { baseUrlRouter } from "./routes/baseUrl.js";
+import { serverValuesRouter } from "./routes/serverValues.js";
 import { categoriesRouter } from "./routes/categories.js";
 import { streamsRouter } from "./routes/streams.js";
 import { targetRouter } from "./routes/target.js";
@@ -358,6 +359,7 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
   app.use("/api/dashboard/notify", notifyRouter(ctx));
   // Where other machines reach this app — fill links and Companion's base URL (spec 7.1).
   app.use("/api/dashboard/base-url", baseUrlRouter(ctx));
+  app.use("/api/dashboard/server-values", serverValuesRouter(ctx));
   // Where the fill page may return to. Read by any session — the fill page checks its redirect
   // against it — and registered ahead of the admin mount below so that mount's guard cannot
   // swallow the read. Changed by an admin only, per ADMIN_ONLY above.

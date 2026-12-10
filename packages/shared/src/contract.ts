@@ -269,7 +269,7 @@ export interface PinGoneReadout {
  * Where other machines reach this app: Companion's "Middleware base URL", and the phone that opens
  * a fill link (spec 7.1). `GET /api/dashboard/base-url`.
  *
- * - `public-base-url`: the Public base URL set under Phone push.
+ * - `public-base-url`: the Public base URL set under Settings → Companion & phones.
  * - `public-origin`: `PUBLIC_ORIGIN` on a hosted install.
  * - `request-host`: the address this request reached the server on, when it is not loopback.
  * - `lan-address`: the request came over loopback (the desktop window), so the machine's LAN IPv4
@@ -293,6 +293,25 @@ export interface BaseUrlInfo {
    * answers.
    */
   companion: { url: string | null; source: BaseUrlSource | null };
+}
+
+/**
+ * The values set on the server by whoever installed it, shown read-only in Settings → Advanced
+ * (settings proposal 2.14). `GET /api/dashboard/server-values`. None is a setting: the poll
+ * interval is quota arithmetic, the budget belongs to the Google project, and changing either from
+ * a page a stolen session can reach would weaken them.
+ */
+export interface ServerValues {
+  /** `REFRESH_INTERVAL_SECONDS`: how often YouTube is checked when nothing is about to happen. */
+  refreshIntervalSeconds: number;
+  /** `YT_QUOTA_LIMIT`: YouTube API units a day. */
+  quotaLimit: number;
+  /** Units spent today (Pacific time, as YouTube counts them). */
+  quotaUsed: number;
+  /** `YT_REGION_CODE`: whose YouTube categories the category list offers. */
+  regionCode: string;
+  /** `HEALTH_FAILURE_THRESHOLD`: failed checks in a row before the connection is called degraded. */
+  healthFailureThreshold: number;
 }
 
 /**

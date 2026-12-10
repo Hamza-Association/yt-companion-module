@@ -32,7 +32,7 @@ function show(
       status: { title: "Friday khutbah", privacyStatus: "private", ...over.status },
       target: { state: "pinned", label: "Pinned", title: "Friday khutbah", ...over.target },
     }),
-    settings: { defaultCategory: null, defaultStreamBoundId: "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" },
+    settings: { defaultCategory: null, defaultStreamBoundId: "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null },
     streams,
   });
   render(
@@ -102,7 +102,7 @@ describe("Ad-hoc opens fresh every time", () => {
   it("starts on Keep again after a push that chose another privacy and key", async () => {
     const d = fakeDashboard({
       state: fakeState({ status: { title: "Friday khutbah", privacyStatus: "private" } }),
-      settings: { defaultCategory: null, defaultStreamBoundId: "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest" },
+      settings: { defaultCategory: null, defaultStreamBoundId: "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null },
       streams,
     });
     const view = render(

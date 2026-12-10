@@ -47,6 +47,7 @@ const settings = (over: Partial<DefaultSettings> = {}): DefaultSettings => ({
   defaultPrivacy: "public",
   tieWindowMinutes: 30,
   sharedKeyPolicy: "soonest",
+  latencyPreference: null,
   ...over,
 });
 
