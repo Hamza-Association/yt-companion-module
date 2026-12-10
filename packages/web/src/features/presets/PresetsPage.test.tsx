@@ -204,6 +204,17 @@ describe("Apply now", () => {
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toMatch(/Busy with a change/);
   });
 
+  // PRE-06 (QA 2026-12-10): "…or go live.. Editing still works." The reason already ends a sentence.
+  it.each([
+    ["on an empty channel", fakeState({ status: { broadcastId: null, noTarget: true } }), "Can't apply now: No broadcast. Prepare one on Schedule, or go live. Editing still works."],
+    ["while busy", fakeState({ busy: true }), "Can't apply now: Busy with a change. Wait a moment. Editing still works."],
+    ["while waiting", null, "Can't apply now: Waiting for the connection… Editing still works."],
+  ])("says why Apply is off in one clean sentence %s", (_, state, sentence) => {
+    withLibrary([preset()], fakeDashboard({ state }));
+    const button = screen.getByRole("button", { name: /^Apply now/ });
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(sentence);
+  });
+
   const maghrib = preset({ id: "maghrib", title: "صلاة المغرب", slug: "Maghrib" });
 
   it("offers no other Apply while one preset is being applied, and says why", async () => {
@@ -274,6 +285,17 @@ describe("Duplicate and Delete", () => {
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete preset" }));
     await waitFor(() => expect(screen.queryByRole("listitem")).toBeNull());
     await waitFor(() => expect(d.applyState).toHaveBeenCalledWith(fresh));
+  });
+
+  // Review of #107: the row whose "More" button asked is gone, so focus goes to the heading.
+  it("puts focus on the Presets heading once the preset is deleted", async () => {
+    vi.spyOn(api.presets, "remove").mockResolvedValue({ success: true });
+    withLibrary([preset()]);
+    openMore(/^More for/);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete preset" }));
+    await waitFor(() => expect(screen.queryByRole("listitem")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Presets" })));
   });
 
   it("does not call a delete that worked a failure when the state read after it fails", async () => {

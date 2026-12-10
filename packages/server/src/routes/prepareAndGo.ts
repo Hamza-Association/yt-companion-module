@@ -615,7 +615,7 @@ function ready(
   // would air the wrong title but nothing public by accident. Said, so the operator can decide.
   const others =
     leftovers.length > 0
-      ? ` Also on this key, starting on its own: ${leftovers.map((l) => `“${isolate(l.title)}” (${l.privacyStatus ?? "unknown"})`).join(", ")}. YouTube decides which one airs. Delete it on the Broadcasts page to be sure.`
+      ? ` Also on this key, starting on its own: ${leftovers.map((l) => `“${isolate(l.title)}” (${l.privacyStatus ?? "unknown"})`).join(", ")}. YouTube decides which one airs. Delete ${leftovers.length === 1 ? "it" : "them"} on the Broadcasts page to be sure.`
       : "";
   const go: GoReply = { state: "ready", message: message + others, reused, broadcast, leftovers };
   ctx.logger.push({ level: others ? "warn" : "info", category: "action", code: null, message: `Prepare and go: ${go.message}` });

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeDashboard, fakeState, WithDashboard } from "../../app/dashboard-fixture.js";
@@ -6,6 +7,7 @@ import type { Dashboard } from "../../app/dashboard.js";
 import { api, type PreparedBroadcast } from "../../api.js";
 import { MADE_HERE_SETTLE_MS, MadeHere, useMadeHere, type MadeHereRecord } from "./MadeHere.js";
 import { ShareThis } from "./ShareThis.js";
+import { pinGoneLine, resetPinGone } from "../../lib/pinGone.js";
 
 /**
  * Share this and Made here (spec 4.6.1, 4.7; parity 153–168): the link is the point of preparing,
@@ -27,6 +29,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  resetPinGone();
 });
 
 function record(over: Partial<PreparedBroadcast> = {}): PreparedBroadcast {
@@ -141,6 +144,25 @@ describe("Made here", () => {
     expect(api.broadcasts.list).toHaveBeenCalled();
   });
 
+  // Review of #107: once deleted the row has no buttons, so focus goes to the heading.
+  it("puts focus on the Made here heading once the broadcast is deleted", async () => {
+    const gone = record({ retiredAt: "2026-09-04T10:00:00.000Z", retiredReason: "Deleted by hand from the dashboard." });
+    vi.spyOn(api.broadcasts, "remove").mockResolvedValue({ retired: gone, appCreated: true, pinCleared: false, quotaUnits: 50 });
+    function Live() {
+      const [records, setRecords] = useState([record()]);
+      // The re-read lands after the question has closed, as it does over the network.
+      const m = made({ records, reread: vi.fn(async () => void setTimeout(() => setRecords([gone]), 100)) });
+      return <MadeHere made={m} />;
+    }
+    show(<Live />);
+    const del = screen.getByRole("button", { name: "Delete: خطبة الجمعة: الصبر — الشيخ" });
+    del.focus();
+    fireEvent.click(del);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete from YouTube" }));
+    await screen.findByText("Removed");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Made here" })));
+  });
+
   it("shows the server's warning when YouTube deleted it but the app could not record that", async () => {
     const warning =
       "Deleted “خطبة الجمعة: الصبر — الشيخ” from YouTube, but the app could not record it as removed (ENOSPC), so “Made here” may still list it. Nothing more needs deleting.";
@@ -149,6 +171,23 @@ describe("Made here", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete: خطبة الجمعة: الصبر — الشيخ" }));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete from YouTube" }));
     expect(await screen.findByText(warning)).toBeTruthy();
+  });
+
+  // Review of #107: the tab marks a pinned delete as said beside the list before it asks. A delete
+  // that fails, or one that could not clear the pin, said nothing, so the mark must go again.
+  it.each([
+    ["fails", () => vi.spyOn(api.broadcasts, "remove").mockRejectedValue(new Error("YouTube said no"))],
+    ["could not clear the pin", () =>
+      vi.spyOn(api.broadcasts, "remove").mockResolvedValue({ retired: null, appCreated: true, pinCleared: false, quotaUnits: 50 })],
+  ])("leaves the pinned-deleted notice to say it when the Delete %s", async (_, stub) => {
+    const remove = stub();
+    show(<MadeHere made={made({ records: [record()] })} />, {
+      state: fakeState({ targetPin: { id: "yt1", label: "x", pinnedAt: "2026-12-10T10:00:00Z" } }),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Delete: خطبة الجمعة: الصبر — الشيخ" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete from YouTube" }));
+    await waitFor(() => expect(remove).toHaveBeenCalled());
+    await waitFor(() => expect(pinGoneLine({ id: "yt1", title: "x", at: "2026-12-10T10:01:00Z" }, null)).not.toBeNull());
   });
 
   it("will not delete while the API is paused, and says why beside the button", () => {

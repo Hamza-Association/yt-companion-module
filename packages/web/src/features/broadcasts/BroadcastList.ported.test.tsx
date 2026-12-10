@@ -9,6 +9,7 @@ import { fakeDashboard, fakeState, WithDashboard } from "../../app/dashboard-fix
 import type { Dashboard } from "../../app/dashboard.js";
 import { api } from "../../api.js";
 import { resetBroadcasts } from "../../lib/broadcastStore.js";
+import { pinGoneLine, resetPinGone } from "../../lib/pinGone.js";
 import { COPIED_MS } from "../../lib/useCopied.js";
 import { BroadcastList, TargetList, WhatWillAir } from "./BroadcastList.js";
 
@@ -70,6 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  resetPinGone();
   vi.useRealTimers();
 });
 
@@ -326,6 +328,38 @@ describe("after a delete (ported)", () => {
     await waitFor(() => expect(state).toHaveBeenCalled());
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
     expect(toastError).not.toHaveBeenCalled();
+  });
+
+  // Review of #107: a failed Delete, or one that could not clear the pin, must not leave this tab
+  // treating the pinned-deleted notice as already said.
+  it.each([
+    ["fails", () => vi.spyOn(api.broadcasts, "remove").mockRejectedValue(new Error("YouTube said no"))],
+    ["could not clear the pin", () => vi.spyOn(api.broadcasts, "remove").mockResolvedValue({ pinCleared: false } as never)],
+  ])("leaves the pinned-deleted notice to say it when the Delete %s", async (_, stub) => {
+    list().mockResolvedValue(listing(TWO));
+    const remove = stub();
+    const state = fakeState({ targetPin: { id: "b2", label: "Tafsir night", pinnedAt: "2026-12-07T10:00:00Z" } });
+    show(<BroadcastList />, fakeDashboard({ state }));
+    await confirmDelete("Tafsir night");
+    await waitFor(() => expect(remove).toHaveBeenCalled());
+    await waitFor(() => expect(pinGoneLine({ id: "b2", title: "Tafsir night", at: "2026-12-07T10:01:00Z" }, null)).not.toBeNull());
+  });
+
+  // Review of #107: the row whose Delete asked is gone after the re-read, so focus goes to the heading.
+  it("puts focus on the Broadcasts heading once the broadcast is deleted", async () => {
+    // The re-read lands after the question has closed, as it does over the network.
+    list()
+      .mockResolvedValueOnce(listing(TWO))
+      .mockImplementation(() => new Promise((r) => setTimeout(() => r(listing([TWO[0]])), 100)));
+    vi.spyOn(api.broadcasts, "remove").mockResolvedValue({ pinCleared: false } as never);
+    show(<BroadcastList />);
+    const row = (await screen.findByRole("radio", { name: /Tafsir night/ })).closest("div.grid") as HTMLElement;
+    const del = within(row).getByRole("button", { name: /^Delete$/ });
+    del.focus();
+    fireEvent.click(del);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete from YouTube" }));
+    await waitFor(() => expect(screen.queryByRole("radio", { name: /Tafsir night/ })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Broadcasts" })));
   });
 
   it("shows the server's warning when YouTube deleted it but the app's own bookkeeping failed", async () => {

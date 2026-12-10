@@ -260,7 +260,7 @@ Totals: Done, tested 260, Done 50, Changed 15, Server 12, Superseded 4, Out of s
 | 177 | Unknown API state: "Waiting for the connection…". [T] | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
 | 178 | The newer of pushed and on-demand readings wins. [T] | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
 | 179 | A placeholder shows only for the very first check; later checks keep the reading. [T] | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
-| 180 | The standing cost sentence about once-a-minute reads while live or armed. | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
+| 180 | The standing cost sentence about once-a-minute reads while live, or in the first 30 minutes of an armed latch. | Done, tested | `features/live/SignalIn.tsx`, `lib/signal.ts`; `SignalIn.test.tsx` (the old IngestionReadout assertions, ported) |  |
 
 ## Audience view
 

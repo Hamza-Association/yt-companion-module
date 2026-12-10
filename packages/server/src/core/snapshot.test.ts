@@ -61,11 +61,18 @@ function state(over: Partial<DashboardState> = {}): DashboardState {
     air: null,
     armed: false,
     presetsVersion: "v1",
+    pinGone: null,
     ...over,
   };
 }
 
 describe("changeSignature", () => {
+  it("changes when the pinned broadcast is deleted, so every tab says so at once (LIV-10)", () => {
+    expect(changeSignature(state())).not.toBe(
+      changeSignature(state({ pinGone: { id: "bc1", title: "T", at: "2026-07-03T00:00:00.000Z" } })),
+    );
+  });
+
   it("changes when the preset list changes, so Companion's dropdowns follow without a keypress", () => {
     expect(changeSignature(state())).not.toBe(changeSignature(state({ presetsVersion: "v2" })));
   });
