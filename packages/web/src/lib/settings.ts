@@ -590,3 +590,38 @@ export const SETTING_HELP = {
     byDefault: "a check every 60 s, 10,000 units a day, region US, a warning after 3 failed checks.",
   },
 } as const satisfies Record<string, SettingHelpText>;
+
+/** The public ntfy server, where a topic is the only lock on who reads the pushes. */
+const PUBLIC_NTFY_HOST = "ntfy.sh";
+/** Shorter than this, a topic on public ntfy.sh is within reach of guessing. */
+const STRONG_TOPIC_LENGTH = 12;
+
+/**
+ * A warning for a phone-push topic anyone could guess, or null (tester report 4). On public ntfy.sh
+ * whoever subscribes to a topic reads every fill link pushed to it, and "companion" is the first
+ * word anyone would try. Short (under {@link STRONG_TOPIC_LENGTH}) or letters only counts as
+ * guessable. A server of the owner's own is theirs to secure, and an empty topic sends nothing.
+ * Only a warning: the owner may choose a topic on purpose, and it is saved either way.
+ */
+export function weakTopicWarning(topic: string, server: string): string | null {
+  const t = topic.trim();
+  if (!t) return null;
+  let host = PUBLIC_NTFY_HOST;
+  try {
+    if (server.trim()) host = new URL(server.trim()).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (host !== PUBLIC_NTFY_HOST) return null;
+  if (t.length >= STRONG_TOPIC_LENGTH && !/^[a-z]+$/i.test(t)) return null;
+  return "This topic is easy to guess on the public ntfy.sh, and anyone who subscribes to it gets every fill link. Use a longer one with numbers, or generate one.";
+}
+
+/** A topic nobody guesses: "yt-fill-" and 16 random letters and digits (about 80 bits). */
+export function randomTopic(): string {
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  // 256 is not a multiple of 36, so the first letters are a little likelier; at 16 of them the
+  // topic stays far past guessing.
+  return `yt-fill-${Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("")}`;
+}
