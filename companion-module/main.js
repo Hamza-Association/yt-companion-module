@@ -150,7 +150,10 @@ class YtMiddlewareInstance extends InstanceBase {
 	ws = undefined
 	/** @type {import('./src/transform.js').LinkState} state-socket link, as the keys see it */
 	link = 'disconnected'
-	/** @type {number | undefined} when the open socket last carried anything (epoch ms) */
+	/**
+	 * @type {number | undefined} when the open socket last carried anything, on the monotonic clock
+	 * (performance.now): a wall-clock step (NTP, waking from sleep) must not read as silence
+	 */
 	lastFrameAt = undefined
 	/** @type {ReturnType<typeof setInterval> | undefined} the no-frame watchdog (see `watchLink`) */
 	watchdogTimer = undefined
@@ -697,10 +700,10 @@ class YtMiddlewareInstance extends InstanceBase {
 
 		// Anything the server sends is a sign of life: a frame, or the ping that rides with each one.
 		ws.on('ping', () => {
-			this.lastFrameAt = Date.now()
+			this.lastFrameAt = performance.now()
 		})
 		ws.on('message', (data) => {
-			this.lastFrameAt = Date.now()
+			this.lastFrameAt = performance.now()
 			let msg
 			try {
 				msg = JSON.parse(data.toString())
@@ -752,9 +755,9 @@ class YtMiddlewareInstance extends InstanceBase {
 	 */
 	watchLink() {
 		this.stopWatchdog()
-		this.lastFrameAt = Date.now()
+		this.lastFrameAt = performance.now()
 		this.watchdogTimer = setInterval(() => {
-			if (frameOverdue(this.lastFrameAt, Date.now())) this.dropSilentLink()
+			if (frameOverdue(this.lastFrameAt, performance.now())) this.dropSilentLink()
 		}, WATCHDOG_CHECK_MS)
 	}
 

@@ -93,7 +93,8 @@ const frame = (/** @type {Record<string, any>} */ state) => Buffer.from(JSON.str
 
 beforeEach(() => {
   captured.sockets = [];
-  vi.useFakeTimers();
+  // performance too: the watchdog reads the monotonic clock, and the fake one must move with time.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -140,6 +141,18 @@ describe('the no-frame watchdog', () => {
     // A reconnect follows, on the usual backoff.
     await vi.advanceTimersByTimeAsync(1_000);
     expect(captured.sockets.length).toBe(2);
+    await m.destroy();
+  });
+
+  // The wall clock can jump (an NTP step, a laptop waking from sleep) while frames keep coming.
+  // Measured on it, one jump would read as a minute of silence and drop a healthy link.
+  it('does not drop a live link when the wall clock jumps', async () => {
+    const { m, ws } = connected();
+    ws.emit('message', frame({ health: 'ok' }));
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    await vi.advanceTimersByTimeAsync(2 * WATCHDOG_CHECK_MS);
+    expect(ws.terminated).toBe(false);
+    expect(m.link).toBe('connected');
     await m.destroy();
   });
 
