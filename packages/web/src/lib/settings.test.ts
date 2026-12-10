@@ -364,7 +364,7 @@ describe("which sections a session sees", () => {
     ]);
   });
 
-  it("shows a user only what everyone may use", () => {
+  it("shows a user only what everyone may use, and the app's settings to read", () => {
     expect(ids({ admin: false, accounts: true, crossSite: true })).toEqual([
       "youtube-connection",
       "app-defaults",

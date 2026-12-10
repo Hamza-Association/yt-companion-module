@@ -17,7 +17,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { copyText } from "../../lib/clipboard.js";
 import { flash } from "../../lib/flash.js";
-import { sectionTitle, type SettingsSectionId } from "../../lib/settings.js";
+import { ADMIN_ONLY_CHANGE, sectionTitle, type SettingsSectionId } from "../../lib/settings.js";
 import { useCopied } from "../../lib/useCopied.js";
 
 /**
@@ -63,6 +63,14 @@ export function SectionCard({
       {children && <CardContent className="flex flex-col gap-5">{children}</CardContent>}
     </Card>
   );
+}
+
+/**
+ * The line a non-admin sees on a section they can read but not change, as the YouTube connection
+ * says it. The fields under it are disabled; the server refuses the save too.
+ */
+export function AdminOnlyNote() {
+  return <p className="text-muted-foreground">{ADMIN_ONLY_CHANGE}</p>;
 }
 
 /** A small heading inside a card, for its second part (Invites, Keys, Create a key). */

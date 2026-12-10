@@ -38,10 +38,13 @@ export function DefaultBindingField({
   saved,
   streams,
   onSave,
+  disabled = false,
 }: {
   saved: string | null;
   streams: StreamInfo[];
   onSave: (next: string | null) => Promise<boolean>;
+  /** Read-only: the saved key shows, and nothing can ask or save (a non-admin's view). */
+  disabled?: boolean;
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -104,6 +107,7 @@ export function DefaultBindingField({
           spellCheck={false}
           dir="ltr"
           className="font-mono text-sm sm:max-w-sm"
+          disabled={disabled}
           aria-describedby={`${id}-desc${stale ? ` ${id}-stale` : ""}`}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => ask(draft)}
@@ -114,7 +118,7 @@ export function DefaultBindingField({
             }
           }}
         />
-        {streams.length > 0 && (
+        {streams.length > 0 && !disabled && (
           <>
             <label htmlFor={`${id}-pick`} className="sr-only">
               Choose from this channel's stream keys

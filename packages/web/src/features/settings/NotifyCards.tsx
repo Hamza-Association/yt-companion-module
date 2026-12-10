@@ -5,16 +5,18 @@ import { api } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { fieldCommit } from "../../lib/settings.js";
-import { SectionCard } from "./parts.js";
+import { AdminOnlyNote, SectionCard } from "./parts.js";
 import { SaveOnLeaveField, type CommitResult } from "./SaveOnLeaveField.js";
 
 /**
- * State webhook (spec 4.16.7), for everyone: an address every meaningful state change is posted
- * to. Saved when the operator leaves the field; empty clears it; the server refuses anything that
+ * State webhook (spec 4.16.7): an address every meaningful state change is posted to. Everyone
+ * sees it; only an admin (or anyone, without accounts) changes it. Saved when the operator leaves
+ * the field; empty clears it; the server refuses anything that
  * is not an http(s) URL, and its words are shown.
  */
 export function WebhookCard() {
   const d = useDashboard();
+  const readOnly = !d.admin;
   const [saved, setSaved] = useState<string | null>(d.webhookUrl);
 
   // Read fresh on arrival: the copy loaded with the dashboard may predate a save made here.
@@ -52,14 +54,16 @@ export function WebhookCard() {
         </>
       }
     >
+      {readOnly && <AdminOnlyNote />}
       <SaveOnLeaveField
         label="Webhook URL"
         type="url"
         inputMode="url"
         saved={saved ?? ""}
         placeholder="http://192.168.1.20:8000/webhook"
-        description="Saves when you leave the field. Clear it to turn it off."
+        description={readOnly ? undefined : "Saves when you leave the field. Clear it to turn it off."}
         onCommit={commit}
+        disabled={readOnly}
       />
     </SectionCard>
   );
@@ -68,12 +72,14 @@ export function WebhookCard() {
 const NTFY_DEFAULT = "https://ntfy.sh";
 
 /**
- * Phone push (spec 4.16.8), for everyone: an ntfy topic that a Companion "Request fill" key also
- * notifies, so a phone can open the fill page with no dashboard open. Each field saves when left.
+ * Phone push (spec 4.16.8): an ntfy topic that a Companion "Request fill" key also
+ * notifies, so a phone can open the fill page with no dashboard open. Everyone sees it; only an
+ * admin (or anyone, without accounts) changes it. Each field saves when left.
  * The Public base URL also decides this app's reachable address, so a save re-reads it.
  */
 export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
   const d = useDashboard();
+  const readOnly = !d.admin;
   const { applyNotify } = d;
   const [saved, setSavedHere] = useState<NotifyState | null>(d.notify);
   // What is saved or read here is the record the rest of the dashboard holds too.
@@ -114,6 +120,7 @@ export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
       id="phone-push"
       description="Optional. When a Companion “Request fill” key is pressed, your phone gets a notification. Tap it to open the fill page. Subscribe to the same topic in the ntfy app, and keep the topic secret."
     >
+      {readOnly && <AdminOnlyNote />}
       <FieldGroup className="gap-5">
         <SaveOnLeaveField
           label="Topic"
@@ -121,6 +128,7 @@ export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
           placeholder="masjid-fill-8k2j"
           description="Empty turns phone push off."
           onCommit={commitField("ntfyTopic")}
+          disabled={readOnly}
         />
         <SaveOnLeaveField
           label="ntfy server"
@@ -130,6 +138,7 @@ export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
           placeholder={NTFY_DEFAULT}
           description="Empty uses ntfy.sh."
           onCommit={commitField("ntfyServer")}
+          disabled={readOnly}
         />
         <SaveOnLeaveField
           label="Public base URL"
@@ -138,9 +147,10 @@ export function PhonePushCard({ onSaved }: { onSaved: () => void }) {
           saved={current.publicBaseUrl}
           description="The address the phone's link opens. Set it when Companion reaches this app through a domain name (such as companion.hamzacami.org): a name is never used for the phone's link, so without this the link uses this computer's local address. Also set it if the phone can't reach that address (Tailscale, another subnet, a reverse proxy). Blank works when the phone is on the same network. A server-wide PUBLIC_ORIGIN, when set, is used instead."
           onCommit={commitField("publicBaseUrl")}
+          disabled={readOnly}
         />
       </FieldGroup>
-      <p className="text-xs text-muted-foreground">Each field saves when you leave it.</p>
+      {!readOnly && <p className="text-xs text-muted-foreground">Each field saves when you leave it.</p>}
     </SectionCard>
   );
 }
