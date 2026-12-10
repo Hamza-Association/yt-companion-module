@@ -1331,7 +1331,23 @@ fresh when the server restarts. It is separate from the audit log (4.16.5).
 
 ### 4.16 Settings (`/settings`)
 
-Heading: "Connection & defaults". Sections in this order. Each section notes who sees it.
+Heading: "Connection & defaults". Each part below notes who sees it.
+
+**Layout (settings proposal, built in the Settings page PR).** The parts below are grouped into ten
+sections, in this order, each with its anchor: YouTube (`#youtube-connection`, 4.16.1); Stream key
+(`#stream-key`, the default stream key from 4.16.6); New broadcasts (`#new-broadcasts`: privacy and
+category from 4.16.6, and Latency under "More YouTube options"); Targeting (`#targeting`: the
+same-slot window); Going live (`#going-live`: two or more prepared broadcasts on one key); Companion
+& phones (`#companion`: this app's address, the Public base URL from 4.16.8, the Companion address
+4.16.9, the device token note, fill URLs); Notifications (`#notifications`: phone push 4.16.8, and
+"Fill pop-ups on this device", kept in the browser only); People & access (`#access`: 4.16.2–4.16.4);
+Records (`#records`: the audit log 4.16.5); Advanced (`#advanced`: the state webhook 4.16.7, and the
+server's environment values read-only from `GET /api/dashboard/server-values`). The old anchors
+still land: `#people`, `#machines`, `#cross-site`, `#audit-log`, `#phone-push`, `#state-webhook` and
+`#companion-address` on their part, `#app-defaults` on New broadcasts and `#companion-setup` on
+Companion & phones. The save rule is said once, under the jump list: "Changes save when you leave a
+field. The stream key asks first." Each setting has an (i) button beside its label (a popover, so a
+tap opens it) with what it does and its default; a safety fact stays visible under the field too.
 
 #### 4.16.1 YouTube connection (everyone sees the status; changes are admin only)
 
@@ -2093,13 +2109,14 @@ from a person. Companion cannot show a prompt (issues 002, 003).
   - on Presets, beside the fill links.
 - **Where the address comes from**, in the same priority the server already uses for ntfy links
   (`phoneBaseUrl` in `packages/server/src/core/baseUrl.ts`):
-  1. `PUBLIC_ORIGIN` on a hosted install, then the "Public base URL" set under Phone push (4.16.8);
+  1. `PUBLIC_ORIGIN` on a hosted install, then the "Public base URL" set under Companion & phones
+     (4.16.8);
   2. the host the request reached the server on, when it is an IP literal a phone can open (the
      Companion-facing address keeps a host name; the phone's never does, see 6.1);
   3. otherwise (loopback such as the desktop window, a container-only name, or for the phone any
      name) the machine's LAN IPv4 (`lanIPv4`), keeping the port.
 - **When none is reachable** (loopback only, and no LAN address detected), say so plainly: "This
-  app has no address other machines can reach. Set a Public base URL under Phone push." Do not show
+  app has no address other machines can reach. Set a Public base URL under Companion & phones." Do not show
   a `localhost` link as if it would work elsewhere.
 - **Plain HTTP.** On a LAN install the address is `http://`. The dashboard must not rewrite it to
   `https://`.

@@ -252,8 +252,10 @@ the Action Group, which must run to see `refused` and keep OBS from starting.
 **Request fill (popup on dashboard / phone push)** — for a preset the operator must type values
 into. A key cannot prompt for input, so this asks the middleware to surface the fill page: any
 open dashboard instantly pops the fill dialog for the chosen preset, and if a **ntfy topic** is
-configured in the dashboard (*Phone push* panel) the operator's phone also gets a tap-to-open
-notification carrying the `/fill` deep link. Unclaimed requests expire after 30 s.
+configured in the dashboard (**Settings → Notifications → Phone push**) the operator's phone also
+gets a tap-to-open notification carrying the `/fill` deep link. Unclaimed requests expire after
+30 s. A dashboard whose **Fill pop-ups on this device** is off (same section, kept in that browser
+only, such as on the stream computer) does not pop the dialog; the others and the phone still do.
 
 There is no on-demand connection-check action: the module holds a live WebSocket, so health arrives
 in the pushed state frame (the `health` variable / *Health color* feedback) and a dropped link is
@@ -266,9 +268,12 @@ past by under an hour it stays today, past by more it rolls to tomorrow), `+45m`
 a full date and time; YouTube requires a start on every broadcast it creates. Costs 2 quota units
 (51 more if YouTube needs the category set on the video instead). It is a deliberate press that puts a public link into the world, and
 never a side effect of applying a preset. *Privacy* left on its blank choice takes the preset's
-privacy, else the dashboard's **Settings → App defaults → Privacy for new broadcasts** (Public
+privacy, else the dashboard's **Settings → New broadcasts → Privacy for new broadcasts** (Public
 unless changed). That setting only picks the privacy of the broadcast about to be made: it never
-changes one that exists. If YouTube refuses the channel — *riding along*, when it
+changes one that exists. The latency in **Settings → New broadcasts → More YouTube options** (YouTube's default
+unless changed) is asked for the same way, only for a broadcast being made; if YouTube refuses it,
+the broadcast is made with YouTube's own latency and `last_error` stays clear, with the reason in the
+answer. If YouTube refuses the channel — *riding along*, when it
 will not let this channel create broadcasts — the refusal lands on `last_error` in YouTube's own
 words rather than the press quietly doing nothing.
 
@@ -319,7 +324,7 @@ the button choosing public, so it is still refused.
 
 **Two or more broadcasts this app prepared on the key**, each with auto-start on and each within 3
 hours of its start (a lecture at 9:00 and a prayer at 10:00, say): what happens is the dashboard's
-**Settings → App defaults → Two or more prepared broadcasts on one key**.
+**Settings → Going live → Two or more prepared broadcasts on one key**.
 
 - **Use the soonest** (the default): the press goes ahead with the one that starts first, and
   `go_message` says so and names the others with their starts, since each of them starts on its
@@ -395,7 +400,7 @@ feeds exactly one broadcast, so there is nothing to disambiguate.
 their start. A broadcast YouTube just made for an auto-start session goes first. Otherwise the start
 closest to now wins, early or late counted the same, so a show running 20 minutes late beats
 tomorrow's. Broadcasts within the **same-slot window** of the closest count as equally close (30
-minutes unless changed on the dashboard's **Settings → App defaults**: 15, 30, 45 or 60; it was a
+minutes unless changed on the dashboard's **Settings → Targeting**: 15, 30, 45 or 60; it was a
 fixed 15 minutes before the setting existed): among
 those, one with a stream key bound beats an empty stub, then the default stream key wins, then the
 closer start. Under **Two or more prepared broadcasts on one key → Use the soonest** (the default),
