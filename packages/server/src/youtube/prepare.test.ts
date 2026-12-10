@@ -117,6 +117,29 @@ describe("the latency for new broadcasts", () => {
     expect(isLatencyRefusal(refused("invalidCategoryId"))).toBe(false);
   });
 
+  // A server fault is not YouTube refusing the setting: retrying without the latency would drop
+  // the operator's choice for nothing (review of #114). Only a 4xx is a refusal of the request.
+  it("never reads a server fault as a latency refusal, whatever it says", () => {
+    const fault = (status: number, reason = "invalidLatencyPreferenceOptions") =>
+      Object.assign(new Error("Backend latency too high"), { response: { status, data: { error: { errors: [{ reason }] } } } });
+    expect(isLatencyRefusal(fault(500))).toBe(false);
+    expect(isLatencyRefusal(fault(503, "backendError"))).toBe(false);
+    expect(isLatencyRefusal(fault(400, "badRequest"))).toBe(true);
+    expect(isLatencyRefusal(Object.assign(new Error("latency"), { code: "ECONNRESET" }))).toBe(false);
+  });
+
+  it("does not retry the insert on a server fault, so nothing is dropped and the fault is said", async () => {
+    let inserts = 0;
+    const { yt } = fakeYt({
+      insert: () => {
+        inserts += 1;
+        throw Object.assign(new Error("Backend Error"), { response: { status: 503, data: { error: { errors: [{ reason: "backendError" }] } } } });
+      },
+    });
+    await expect(prepareBroadcast(yt, { ...INPUT, latencyPreference: "low" }, { now: "2026-09-03T10:00:00.000Z" })).rejects.toBeTruthy();
+    expect(inserts).toBe(1);
+  });
+
   it("makes the broadcast without the latency when YouTube refuses it, and says so", async () => {
     const inserts: Array<Record<string, unknown>> = [];
     const { yt } = fakeYt({
@@ -135,7 +158,10 @@ describe("the latency for new broadcasts", () => {
     expect(inserts).toHaveLength(2);
     expect(inserts[1]).not.toHaveProperty("latencyPreference");
     expect(result.broadcast.streamId).toBe("stream-9");
-    expect(result.warning).toMatch(/would not take the latency set in Settings \(Ultra-low\)/);
+    // Information, not a half-made preparation: the broadcast is whole, so `warning` stays empty
+    // and the module does not report PREPARE_INCOMPLETE (review of #114).
+    expect(result.notice).toMatch(/would not take the latency set in Settings \(Ultra-low\)/);
+    expect(result.warning).toBeNull();
     expect(result.quotaUnits).toBe(3);
   });
 
@@ -154,6 +180,25 @@ describe("the latency for new broadcasts", () => {
     expect(inserts).toHaveLength(2);
     expect(inserts[1].contentDetails.latencyPreference).toBe("low");
     expect(result.warning ?? "").not.toMatch(/latency/);
+    expect(result.notice).toBeNull();
+  });
+
+  it("keeps the notice apart from a warning when the bind fails as well", async () => {
+    const { yt } = fakeYt({
+      insert: (params: any) => {
+        if (params.requestBody.contentDetails.latencyPreference) {
+          throw Object.assign(new Error("Bad request"), { response: { status: 400, data: { error: { errors: [{ reason: "invalidLatencyPreferenceOptions" }] } } } });
+        }
+        return { data: { id: "new-1", ...params.requestBody } };
+      },
+      bind: () => {
+        throw Object.assign(new Error("Stream not found"), { response: { status: 404, data: { error: { errors: [{ reason: "liveStreamNotFound" }] } } } });
+      },
+    });
+    const result = await prepareBroadcast(yt, { ...INPUT, latencyPreference: "low" }, { now: "2026-09-03T10:00:00.000Z" });
+    expect(result.warning).toMatch(/could not be bound/);
+    expect(result.warning).not.toMatch(/latency/);
+    expect(result.notice).toMatch(/\(Low\)/);
   });
 });
 

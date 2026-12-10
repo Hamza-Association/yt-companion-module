@@ -75,6 +75,12 @@ export interface PrepareResult {
   broadcast: PreparedBroadcast;
   /** What still needs doing by hand, or null when the whole preparation landed. */
   warning: string | null;
+  /**
+   * Information about a preparation that did land whole, or null: today only that YouTube would
+   * not take the latency in Settings, so the broadcast uses its own. Kept apart from `warning`,
+   * which callers (the module's PREPARE_INCOMPLETE, the Schedule form) read as "half made".
+   */
+  notice: string | null;
   /** What the calls this preparation made cost, from YouTube's per-method quota table. */
   quotaUnits: number;
 }
@@ -124,7 +130,7 @@ export function buildInsertBody(input: PrepareInput): youtube_v3.Schema$LiveBroa
   };
 }
 
-/** The latency setting in the operator's words, for the warning when YouTube would not take it. */
+/** The latency setting in the operator's words, for the notice when YouTube would not take it. */
 const LATENCY_WORD: Record<LatencyPreference, string> = { normal: "Normal", low: "Low", ultraLow: "Ultra-low" };
 
 /**
@@ -135,6 +141,10 @@ const LATENCY_WORD: Record<LatencyPreference, string> = { normal: "Normal", low:
  */
 export function isLatencyRefusal(err: unknown): boolean {
   const mapped = mapYouTubeError(err);
+  // A refusal of the request is a 4xx (YouTube documents 400). A server fault or a dropped
+  // connection says nothing about the setting, and retrying without it would drop the operator's
+  // choice for nothing.
+  if (mapped.status === null || mapped.status < 400 || mapped.status > 499) return false;
   if (mapped.youtubeErrors.some((e) => e.reason === "invalidLatencyPreferenceOptions" || /latencyPreference/i.test(e.location ?? ""))) {
     return true;
   }
@@ -262,8 +272,8 @@ export async function prepareBroadcast(
         (categoryMissing
           ? ` Its category is not set either: set it in the same Edit, or in YouTube Studio under Content if Edit is refused.`
           : ``) +
-        ` ${afterFailedBind(err)} — do not press create a second time, that makes a duplicate.` +
-        (latencyNote ? ` ${latencyNote}` : ``),
+        ` ${afterFailedBind(err)} — do not press create a second time, that makes a duplicate.`,
+      notice: latencyNote,
       quotaUnits,
     };
   }
@@ -286,14 +296,14 @@ export async function prepareBroadcast(
         broadcast: bound,
         warning:
           `The broadcast is created and bound, but its category could not be set ` +
-          `(${mapYouTubeError(err).message}). ${next} — everything else is ready.` +
-          (latencyNote ? ` ${latencyNote}` : ``),
+          `(${mapYouTubeError(err).message}). ${next} — everything else is ready.`,
+        notice: latencyNote,
         quotaUnits,
       };
     }
   }
 
-  return { broadcast: bound, warning: latencyNote, quotaUnits };
+  return { broadcast: bound, warning: null, notice: latencyNote, quotaUnits };
 }
 
 /**
