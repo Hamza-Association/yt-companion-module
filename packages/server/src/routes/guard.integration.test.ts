@@ -651,6 +651,7 @@ describe("the role audit", () => {
     for (const route of [
       "/api/dashboard/state",
       "/api/dashboard/presets",
+      "/api/dashboard/presets/export",
       "/api/dashboard/settings",
       "/api/dashboard/target",
       "/api/dashboard/streams",
