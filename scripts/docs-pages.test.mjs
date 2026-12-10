@@ -43,6 +43,7 @@ describe("guide pages", () => {
       "companion.html",
       "dashboard.html",
       "fill-flow.html",
+      "how-youtube-live-works.html",
       "index.html",
       "layouts.html",
       "setup.html",
@@ -137,7 +138,9 @@ describe("offline safety", () => {
         .readdirSync(dir, { recursive: true, encoding: "utf8" })
         .filter((f) => /\.(html|css|js)$/.test(f));
       for (const f of files) {
-        const src = read(path.join(dir, f));
+        // A link the reader clicks loads nothing until clicked (the guide cites Google's docs),
+        // so <a> tags are left out; every other src/href is a resource the page loads itself.
+        const src = read(path.join(dir, f)).replace(/<a\s[^>]*>/g, "");
         // A remote stylesheet, script, font or image would render blank offline.
         expect([f, /(?:src|href)="https?:\/\//.test(src)]).toEqual([f, false]);
         expect([f, /@import\s+url\(["']?https?:/.test(src)]).toEqual([f, false]);

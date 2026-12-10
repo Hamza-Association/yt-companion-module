@@ -3,6 +3,9 @@
 Connects Companion to the middleware that drives YouTube Live metadata. It holds a **live
 WebSocket** to the cached feedback endpoint (zero YouTube quota) and never calls YouTube directly.
 
+How YouTube Live decides what airs, and why the app works the way it does:
+`http://<APP_IP>:8080/guide/how-youtube-live-works.html` in the app's operator manual.
+
 ## Why this module (vs. the Generic HTTP module)
 
 Companion's bundled fonts render Arabic button text as boxes (tofu), and the Generic HTTP

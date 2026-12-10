@@ -32,7 +32,18 @@ describe("guide pages render", () => {
   it("adds a pager so the split reads as one document", () => {
     const { doc } = render("guide/setup.html");
     const pager = [...doc.querySelectorAll("nav.pager a")].map((a) => a.getAttribute("href"));
-    expect(pager).toEqual(["./index.html", "./dashboard.html"]);
+    expect(pager).toEqual(["./index.html", "./how-youtube-live-works.html"]);
+  });
+
+  it("lists every section of the YouTube explainer, and each one exists on it", () => {
+    const { doc, errors } = render("guide/how-youtube-live-works.html");
+    expect(errors).toEqual([]);
+    const sections = [...doc.querySelectorAll("nav.toc a[data-section]")].map((a) => a.getAttribute("data-section"));
+    expect(sections.length).toBeGreaterThan(5);
+    for (const id of sections) expect([id, Boolean(doc.getElementById(String(id)))]).toEqual([id, true]);
+    // Every section on the page is in the sidebar, so none is left unreachable from the nav.
+    const onPage = [...doc.querySelectorAll("main section[id]")].map((s) => s.id);
+    expect(onPage).toEqual(sections);
   });
 });
 
