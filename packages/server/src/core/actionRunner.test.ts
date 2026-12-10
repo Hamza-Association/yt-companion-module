@@ -230,7 +230,7 @@ describe("ActionRunner cache writes", () => {
   });
 
   afterEach(async () => {
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("latches the intent when the write lands, so it can be replayed at go-live", async () => {
@@ -1091,7 +1091,7 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
   });
 
   afterEach(async () => {
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("refuses to write a public show's undo point onto the private test broadcast that follows it", async () => {
@@ -1963,7 +1963,7 @@ describe("ActionRunner.runUndo only undoes the point the caller saw (expectUndoA
 
   afterEach(async () => {
     vi.useRealTimers();
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   const UNDO_CHANGED = {
