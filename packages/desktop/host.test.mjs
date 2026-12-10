@@ -10,6 +10,7 @@ import {
   installPromptOptions,
   createStartupGate,
   onFirstLoadSettled,
+  closeWithin,
 } from "./host.mjs";
 
 describe("resolvePort", () => {
@@ -323,5 +324,30 @@ describe("onFirstLoadSettled", () => {
     expect(show).toHaveBeenCalledOnce();
     gate.request(show); // from here on, straight through
     expect(show).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("closeWithin", () => {
+  // Quitting waits for the server to close, and app.exit only runs after. A close that never
+  // finished (tester report 4: an open Companion socket) left the old process running, holding the
+  // port and the socket. However the close goes, quitting must still happen.
+  it("answers 'closed' when the close finishes in time", async () => {
+    await expect(closeWithin(async () => {}, 1000)).resolves.toBe("closed");
+  });
+
+  it("answers 'timed-out' when the close never finishes", async () => {
+    vi.useFakeTimers();
+    try {
+      const answer = closeWithin(() => new Promise(() => {}), 5000);
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(answer).resolves.toBe("timed-out");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("answers 'failed' when the close throws, rather than rejecting", async () => {
+    await expect(closeWithin(async () => { throw new Error("boom"); }, 1000)).resolves.toBe("failed");
+    await expect(closeWithin(() => { throw new Error("sync boom"); }, 1000)).resolves.toBe("failed");
   });
 });

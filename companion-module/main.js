@@ -13,6 +13,7 @@ import {
 	changedImageVariables,
 	COMPANION_COLORS,
 	formatLastError,
+	frameOverdue,
 	GO_WORKING,
 	GO_IDLE,
 	goAfterReconnect,
@@ -34,6 +35,7 @@ import {
 	prepareAnswer,
 	prepareBody,
 	LIST_FEEDBACK_IDS,
+	LINK_DOWN_HEALTH,
 	PRESET_TEXT_SIZE,
 	presetButtons,
 	presetLabelStyle,
@@ -42,8 +44,11 @@ import {
 	streamChoices,
 	wsHandshakeOptions,
 	wsUrl,
+	WATCHDOG_CHECK_MS,
+	WATCHDOG_TIMEOUT_MS,
 	answerRejection,
 	lastErrorAfter,
+	listsLastError,
 	NO_PRESET_CHOSEN,
 	presetChoicesOrNone,
 	presetsChanged,
@@ -112,8 +117,8 @@ class PrepareRefused extends Error {}
 /**
  * Companion module for the YouTube Live Metadata Control middleware.
  *
- * Its reason to exist: Companion's Generic HTTP module can bind the Latin-safe `displayLabel`
- * text, but it has no way to put the middleware's Arabic title/slug PNGs onto a key. This module
+ * Its reason to exist: Companion's Generic HTTP module can bind the `displayLabel` text (fine for
+ * a Latin slug or title, boxes for an Arabic one), but it has no way to put the middleware's Arabic title/slug PNGs onto a key. This module
  * adds two advanced feedbacks that return those PNGs via `png64`, plus variables, boolean
  * feedbacks and the action bus — so an Arabic title shows correctly as an image, not tofu boxes.
  *
@@ -145,6 +150,13 @@ class YtMiddlewareInstance extends InstanceBase {
 	ws = undefined
 	/** @type {import('./src/transform.js').LinkState} state-socket link, as the keys see it */
 	link = 'disconnected'
+	/**
+	 * @type {number | undefined} when the open socket last carried anything, on the monotonic clock
+	 * (performance.now): a wall-clock step (NTP, waking from sleep) must not read as silence
+	 */
+	lastFrameAt = undefined
+	/** @type {ReturnType<typeof setInterval> | undefined} the no-frame watchdog (see `watchLink`) */
+	watchdogTimer = undefined
 	/** @type {string | undefined} set while the server is refusing this module's credential */
 	authError = undefined
 	/** @type {string} the last prepare-and-go answer (PRD-18): ''/working/ready/refused/failed */
@@ -191,7 +203,12 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.definePresets()
 		// last_error starts blank. A failed action sets it and the next action that lands clears it (or
 		// puts its warning there); state frames never touch it (issue 029).
-		this.setVariableValues({ dashboard_url: this.config.url, last_error: '', ...linkVariables(this.link) })
+		this.setVariableValues({
+			dashboard_url: this.config.url,
+			last_error: '',
+			...linkVariables(this.link),
+			...LINK_DOWN_HEALTH,
+		})
 		await this.refreshLists()
 		this.connectWs()
 	}
@@ -204,6 +221,15 @@ class YtMiddlewareInstance extends InstanceBase {
 			this.reconnectTimer = undefined
 		}
 		this.closeWs()
+	}
+
+	/**
+	 * The health the keys show: the last frame's, but none while the link is down — that reading is
+	 * as old as the outage (tester report 4). The health feedbacks read this, `health` the same.
+	 * @returns {string | undefined}
+	 */
+	healthReading() {
+		return isLinkDown(this.link) ? undefined : this.latest?.health
 	}
 
 	/** @param {ModuleConfig} config */
@@ -512,29 +538,48 @@ class YtMiddlewareInstance extends InstanceBase {
 
 	/**
 	 * Fetches the preset/category/stream lists over HTTP (each independently, tolerating failure)
-	 * and re-defines the actions so the dropdowns repopulate. Called on init, configUpdated and the
+	 * and re-defines the actions and feedbacks so the dropdowns repopulate. Called on init, configUpdated and the
 	 * refresh_lists action — never on a timer.
+	 * @returns {Promise<string[]>} the lists that could not be read, as `path (reason)`
 	 */
 	async refreshLists() {
 		// Cleared up front so a fixed token clears the status on the next refresh, and re-set by
 		// `noteAuthFailure` if the server refuses us again.
 		this.authError = undefined
-		const presets = await this.getJson('/api/dashboard/presets', null)
+		/** @type {string[]} */
+		const failures = []
+		const presets = await this.getJson('/api/dashboard/presets', null, failures)
 		// A failed read keeps the last list: it says nothing about which presets exist.
 		if (Array.isArray(presets)) {
 			this.presets = presets
 			this.presetsKnown = true
 		}
-		this.presetLabels = await this.getJson('/api/feedback/preset-labels', {})
-		this.categories = await this.getJson('/api/dashboard/categories', [])
-		this.streams = await this.getJson('/api/dashboard/streams', [])
+		this.presetLabels = await this.getJson('/api/feedback/preset-labels', {}, failures)
+		this.categories = await this.getJson('/api/dashboard/categories', [], failures)
+		this.streams = await this.getJson('/api/dashboard/streams', [], failures)
 		this.defineActions()
+		// The feedbacks carry preset dropdowns too (Active preset is…, Preset deleted…, the preset
+		// label image). Defined only in init, before the list was read, they offered no presets.
+		this.defineFeedbacks()
 		this.definePresets()
 		this.checkFeedbacks(...LIST_FEEDBACK_IDS)
 		// The variables that read the preset list (active_preset_title) were last set from the old
 		// one: a rename would otherwise show only on the next state frame.
-		this.setVariableValues(mapVariables(this.latest, this.presets))
+		this.setVariableValues(mapVariables(this.latest, this.presets, this.link))
 		if (this.authError) this.updateStatus(InstanceStatus.AuthenticationFailure, this.authError)
+		return failures
+	}
+
+	/**
+	 * The Refresh lists press: re-reads the lists, then says on `last_error` how that went — blank
+	 * when every list was read, as any action that lands clears it; the lists it could not read, and
+	 * a failed action, otherwise (tester report 4, item 14).
+	 */
+	async pressRefreshLists() {
+		const failures = await this.refreshLists()
+		const lastError = listsLastError(failures, this.authError)
+		this.setVariableValues({ last_error: lastError })
+		if (lastError) throw new Error(lastError)
 	}
 
 	/**
@@ -557,9 +602,10 @@ class YtMiddlewareInstance extends InstanceBase {
 	 * GETs and parses JSON from a middleware endpoint, returning `fallback` on any failure.
 	 * @param {string} path
 	 * @param {any} fallback
+	 * @param {string[]} [failures] collects `path (reason)` when the read fails
 	 * @returns {Promise<any>}
 	 */
-	async getJson(path, fallback) {
+	async getJson(path, fallback, failures) {
 		try {
 			const res = await fetch(joinUrl(this.config.url, path), { headers: this.headers() })
 			if (!res.ok) {
@@ -569,6 +615,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			return await res.json()
 		} catch (err) {
 			this.log('warn', `GET ${path} failed: ${errText(err)}`)
+			failures?.push(`${path} (${errText(err)})`)
 			return fallback
 		}
 	}
@@ -580,23 +627,35 @@ class YtMiddlewareInstance extends InstanceBase {
 	 * @param {boolean} enabled
 	 */
 	async setApiEnabled(enabled) {
+		const path = '/api/dashboard/service'
+		/** @type {any} */
+		let json
+		/** @type {{ ok: boolean, status: number, path: string }} */
+		let http
 		try {
-			const res = await fetch(joinUrl(this.config.url, '/api/dashboard/service'), {
+			const res = await fetch(joinUrl(this.config.url, path), {
 				method: 'PUT',
 				headers: this.headers(),
 				body: JSON.stringify({ apiEnabled: enabled }),
 			})
-			if (!res.ok) {
-				this.noteAuthFailure(res.status)
-				const json = /** @type {any} */ (await res.json().catch(() => ({})))
-				this.log('warn', `API switch rejected: ${json.error?.message ?? `HTTP ${res.status}`}`)
-				return
-			}
-			this.log('info', `API master switch → ${enabled ? 'enabled' : 'disabled'}`)
-			// No poll: the PUT emits a change, so a fresh state frame lands over the WS.
+			json = await res.json().catch(() => ({}))
+			http = { ok: res.ok, status: res.status, path }
+			if (!res.ok) this.noteAuthFailure(res.status)
 		} catch (err) {
 			this.log('error', `API switch failed: ${errText(err)}`)
+			const lastError = formatLastError({ message: `${path} failed: ${errText(err)}` })
+			this.setVariableValues({ last_error: lastError })
+			throw new Error(lastError)
 		}
+		// As every other press: blank once it lands, the refusal when it does not (tester report 4).
+		this.setVariableValues({ last_error: lastErrorAfter(json, http) })
+		const rejection = answerRejection(json, http)
+		if (rejection) {
+			this.log('warn', `API switch rejected: ${rejection}`)
+			throw new Error(rejection)
+		}
+		this.log('info', `API master switch → ${enabled ? 'enabled' : 'disabled'}`)
+		// No poll: the PUT emits a change, so a fresh state frame lands over the WS.
 	}
 
 	// --- WebSocket ----------------------------------------------------------
@@ -628,6 +687,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			if (this.authError) this.updateStatus(InstanceStatus.AuthenticationFailure, this.authError)
 			else this.updateStatus(InstanceStatus.Ok)
 			this.setLink('connected')
+			this.watchLink()
 			this.onLinkUp()
 			this.reconnectDelay = 1000
 			// Any inbound frame forces the server to resend current state — belt-and-suspenders resync.
@@ -638,7 +698,12 @@ class YtMiddlewareInstance extends InstanceBase {
 			}
 		})
 
+		// Anything the server sends is a sign of life: a frame, or the ping that rides with each one.
+		ws.on('ping', () => {
+			this.lastFrameAt = performance.now()
+		})
 		ws.on('message', (data) => {
+			this.lastFrameAt = performance.now()
 			let msg
 			try {
 				msg = JSON.parse(data.toString())
@@ -664,7 +729,7 @@ class YtMiddlewareInstance extends InstanceBase {
 		const images = changedImageFeedbacks(this.latest, next)
 		const imageVariables = changedImageVariables(this.latest, next)
 		this.latest = next
-		this.setVariableValues({ ...mapVariables(this.latest, this.presets), ...imageVariables })
+		this.setVariableValues({ ...mapVariables(this.latest, this.presets, this.link), ...imageVariables })
 		this.checkFeedbacks(...STATE_FEEDBACK_IDS, ...images)
 		if (presetsMoved) {
 			this.refreshLists().catch((err) => this.log('warn', `refreshing the preset list failed: ${errText(err)}`))
@@ -681,8 +746,41 @@ class YtMiddlewareInstance extends InstanceBase {
 		if (go) this.setGo({ ...go })
 	}
 
+	/**
+	 * Starts the no-frame watchdog for the socket that just opened. The server sends a frame at
+	 * least every 25 s, so a socket silent for `WATCHDOG_TIMEOUT_MS` is a frozen app process
+	 * (tester report 4). Its close never comes, so without this the link read "connected" over
+	 * variables that never moved. (An old process left behind after a restart keeps sending frames,
+	 * so this does not catch it; the app now closes the socket when it shuts down.)
+	 */
+	watchLink() {
+		this.stopWatchdog()
+		this.lastFrameAt = performance.now()
+		this.watchdogTimer = setInterval(() => {
+			if (frameOverdue(this.lastFrameAt, performance.now())) this.dropSilentLink()
+		}, WATCHDOG_CHECK_MS)
+	}
+
+	stopWatchdog() {
+		if (this.watchdogTimer) {
+			clearInterval(this.watchdogTimer)
+			this.watchdogTimer = undefined
+		}
+		this.lastFrameAt = undefined
+	}
+
+	/** The socket went silent: cut it, show the link down, and reconnect. */
+	dropSilentLink() {
+		const message = `No word from the app for ${Math.round(WATCHDOG_TIMEOUT_MS / 1000)} s — reconnecting`
+		this.log('warn', message)
+		// Terminated, not closed: a close waits for an answer a stopped server never sends.
+		this.closeWs({ terminate: true })
+		this.onWsDown(message)
+	}
+
 	/** @param {string} message */
 	onWsDown(message) {
+		this.stopWatchdog()
 		if (this.destroyed) return
 		this.updateStatus(InstanceStatus.ConnectionFailure, message)
 		this.setLink('disconnected')
@@ -700,8 +798,11 @@ class YtMiddlewareInstance extends InstanceBase {
 	setLink(next) {
 		if (this.link === next) return
 		this.link = next
-		this.setVariableValues(linkVariables(next))
-		this.checkFeedbacks('link_down')
+		// Health goes with the link: while it is down the last frame's reading is as old as the
+		// outage, so it reads unknown (see mapVariables), and the frame's again once the link is up.
+		const { health, health_message } = mapVariables(this.latest, this.presets, next)
+		this.setVariableValues({ ...linkVariables(next), health, health_message })
+		this.checkFeedbacks('link_down', 'health_state', 'health_color')
 	}
 
 	scheduleReconnect() {
@@ -714,12 +815,19 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.reconnectDelay = Math.min(10000, this.reconnectDelay * 2)
 	}
 
-	closeWs() {
+	/** @param {{ terminate?: boolean }} [opts] terminate: drop the socket at once, without a close handshake */
+	closeWs({ terminate = false } = {}) {
+		this.stopWatchdog()
 		if (this.ws) {
 			// Drop listeners first so a close during teardown doesn't schedule a reconnect.
 			this.ws.removeAllListeners()
+			// Then handle errors again: closing a socket that is still connecting emits one ("closed
+			// before the connection was established"), and an unhandled 'error' crashes the module —
+			// on a config save or a disable mid-handshake (tester report 4).
+			this.ws.on('error', () => {})
 			try {
-				this.ws.close()
+				if (terminate) this.ws.terminate()
+				else this.ws.close()
 			} catch {
 				// already closed
 			}
@@ -731,14 +839,14 @@ class YtMiddlewareInstance extends InstanceBase {
 
 	defineVariables() {
 		this.setVariableDefinitions([
-			{ variableId: 'display_label', name: 'Button label (slug / id / Custom)' },
+			{ variableId: 'display_label', name: 'Button label (slug / title / id / Custom)' },
 			{ variableId: 'live_title', name: 'Live broadcast title (may be Arabic)' },
 			{ variableId: 'active_preset_id', name: 'Active preset id' },
 			{ variableId: 'active_preset_title', name: 'Active preset title' },
 			{ variableId: 'is_live', name: 'On Air' },
 			{ variableId: 'no_target', name: 'No broadcast target' },
 			{ variableId: 'privacy', name: 'Privacy status' },
-			{ variableId: 'health', name: 'Health (ok/degraded/offline/auth_error)' },
+			{ variableId: 'health', name: 'Health (ok/degraded/offline/auth_error; unknown while the link is down)' },
 			{ variableId: 'health_message', name: 'Health message' },
 			{ variableId: 'busy', name: 'Action in progress' },
 			{ variableId: 'api_enabled', name: 'API master switch enabled' },
@@ -900,16 +1008,16 @@ class YtMiddlewareInstance extends InstanceBase {
 						],
 					},
 				],
-				callback: (fb) => this.latest?.health === fb.options.which,
+				callback: (fb) => this.healthReading() === fb.options.which,
 			},
 			health_color: {
 				type: 'advanced',
 				name: 'Health color (auto)',
 				description:
-					'Recolors the key to match the current middleware health: green ok, amber degraded, slate offline, red auth_error.',
+					'Recolors the key to match the current middleware health: green ok, amber degraded, slate offline, red auth_error. While the link to the app is down the health is not known, so the key keeps its own colour.',
 				options: [],
 				callback: () => {
-					const health = this.latest?.health
+					const health = this.healthReading()
 					if (!health) return {}
 					return { bgcolor: healthColor(health), color: combineRgb(255, 255, 255) }
 				},
@@ -1311,7 +1419,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			refresh_lists: {
 				name: 'Refresh lists (presets, categories, streams)',
 				options: [],
-				callback: () => this.refreshLists(),
+				callback: () => this.pressRefreshLists(),
 			},
 			api_switch_set: {
 				name: 'API master switch (kill switch): set',

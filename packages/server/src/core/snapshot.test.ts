@@ -193,12 +193,18 @@ describe("resolveDisplayLabel", () => {
     expect(resolveDisplayLabel(storeWith([preset({ slug: "Anwar" })]), "p1")).toBe("Anwar");
   });
 
-  it("falls back to the preset id when the slug is unset", () => {
-    expect(resolveDisplayLabel(storeWith([preset({ slug: "" })]), "p1")).toBe("p1");
+  // A generated id ("V1StGXR8_Z") on a key means nothing to anyone (tester report 4): the title is
+  // what the operator named the preset.
+  it("falls back to the preset title when the slug is unset", () => {
+    expect(resolveDisplayLabel(storeWith([preset({ slug: "", title: "Jumu'ah" })]), "p1")).toBe("Jumu'ah");
   });
 
   it("treats a whitespace-only slug as unset", () => {
-    expect(resolveDisplayLabel(storeWith([preset({ slug: "   " })]), "p1")).toBe("p1");
+    expect(resolveDisplayLabel(storeWith([preset({ slug: "   ", title: "Jumu'ah" })]), "p1")).toBe("Jumu'ah");
+  });
+
+  it("falls back to the id only when the title is blank too", () => {
+    expect(resolveDisplayLabel(storeWith([preset({ slug: "", title: "  " })]), "p1")).toBe("p1");
   });
 });
 

@@ -94,6 +94,19 @@ export class JsonStore {
   }
 
   /**
+   * Resolves once every write queued so far has landed (or failed), including any queued while it
+   * waited. Shutdown waits on this, so a change made just before quitting is on disk when the
+   * process exits.
+   */
+  async settled(): Promise<void> {
+    let seen: Promise<unknown>;
+    do {
+      seen = this.writeChain;
+      await seen;
+    } while (seen !== this.writeChain);
+  }
+
+  /**
    * Called after every write that lands, once `get()` already returns the new store. Not called
    * for a write that fails, or one made with `{ announce: false }`. Listeners run synchronously
    * inside the write chain, before the caller's `update()` resolves: they must be cheap and must

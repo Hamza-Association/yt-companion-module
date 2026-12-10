@@ -22,7 +22,8 @@ import {
 import { type UpdateHost } from "./routes/appInfo.js";
 import { loadChangelog } from "./core/changelog.js";
 import { mountDocsRoutes } from "./routes/docs.js";
-import { attachStateSocket } from "./routes/socket.js";
+import { attachStateSocket, closeServer } from "./routes/socket.js";
+import type { WebSocketServer } from "ws";
 import { Auth } from "./auth/actor.js";
 import { AuditLog } from "./audit/log.js";
 
@@ -152,7 +153,7 @@ async function bootOnce(
 
   // Pieces that only exist once we have credentials — captured for graceful shutdown.
   let services: Services | null = null;
-  let wss: { close(): void } | null = null;
+  let wss: WebSocketServer | null = null;
   let ctx: AppContext | null = null;
 
   if (configured) {
@@ -271,10 +272,9 @@ async function bootOnce(
       if (closed) return;
       closed = true;
       services?.stop();
-      wss?.close();
-      // Drop keep-alive sockets so the port frees immediately for the restart.
-      server.closeAllConnections?.();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      // Closes Companion's socket as well as the HTTP connections, so the port frees for the
+      // restart and the module sees the link go down instead of a socket left open (closeServer).
+      await closeServer(server, wss);
     },
   };
 }
@@ -345,8 +345,9 @@ export async function startServer(options: StartServerOptions = {}): Promise<Boo
       await current?.close();
       // The trail records after the response has gone, so an append can still be in flight when
       // the last request finishes. Waiting here is what keeps the final action of a shutdown —
-      // often the interesting one — from being the entry nobody wrote (issue 050).
-      await audit.settled();
+      // often the interesting one — from being the entry nobody wrote (issue 050). The store the
+      // same: a write the last request queued must land before the process exits.
+      await Promise.all([audit.settled(), store.settled()]);
     },
   };
 }

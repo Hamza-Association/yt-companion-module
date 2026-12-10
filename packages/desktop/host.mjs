@@ -194,3 +194,32 @@ export function onFirstLoadSettled(webContents, settled) {
   webContents.once("did-finish-load", done);
   webContents.once("did-fail-load", done);
 }
+
+/** How long quitting waits for the embedded server to close before exiting anyway. */
+export const QUIT_CLOSE_TIMEOUT_MS = 5000;
+
+/**
+ * Runs a close and waits for it, but never longer than `ms`, and never rejects. Quitting waits
+ * for the server to close and only then calls app.exit; a close that never finished (tester report
+ * 4: an open Companion socket held it) left the old process running, holding the port and the
+ * socket. The answer is for the log: the caller exits whatever it is.
+ * @param {() => unknown} close
+ * @param {number} ms
+ * @returns {Promise<"closed" | "failed" | "timed-out">}
+ */
+export function closeWithin(close, ms) {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  /** @type {Promise<"closed" | "failed">} */
+  const closing = Promise.resolve()
+    .then(close)
+    .then(
+      () => /** @type {const} */ ("closed"),
+      () => /** @type {const} */ ("failed"),
+    );
+  /** @type {Promise<"timed-out">} */
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => resolve("timed-out"), ms);
+  });
+  return Promise.race([closing, deadline]).finally(() => clearTimeout(timer));
+}

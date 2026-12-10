@@ -180,7 +180,8 @@ export function toIngestionReadout(snapshot: IngestionSnapshot | null): Ingestio
 }
 
 /**
- * The label shown on a button: the active preset's slug, its id when the slug is unset, or
+ * The label shown on a button: the active preset's slug, its title when the slug is unset (a
+ * generated id means nothing on a key — tester report 4), its id only when both are blank, or
  * "Custom" when no preset is active (PRD §5.4). Kept out of the cache so editing a preset's
  * slug takes effect immediately without a re-apply.
  */
@@ -188,7 +189,8 @@ export function resolveDisplayLabel(store: JsonStore, activePresetId: string | n
   if (!activePresetId) return "Custom";
   const preset = store.get().presets.find((p) => p.id === activePresetId);
   if (!preset) return "Custom";
-  return preset.slug.trim() ? preset.slug : preset.id;
+  if (preset.slug.trim()) return preset.slug;
+  return preset.title.trim() ? preset.title : preset.id;
 }
 
 /**

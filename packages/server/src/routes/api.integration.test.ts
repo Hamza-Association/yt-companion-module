@@ -15,9 +15,9 @@ import { FillRequests } from "../core/fillRequests.js";
 import { PRESETS_REFUSAL, mountApiRoutes, mountAuditTrail, mountBootRoutes } from "../app.js";
 import { renderTextPng } from "../core/titleImage.js";
 import { AuditLog } from "../audit/log.js";
-import { attachStateSocket } from "./socket.js";
+import { attachStateSocket, closeServer } from "./socket.js";
 import { HEARTBEAT_MS } from "./stream.js";
-import WebSocket from "ws";
+import WebSocket, { type WebSocketServer } from "ws";
 import type { AppContext } from "./context.js";
 import { Auth, SESSION_COOKIE } from "../auth/actor.js";
 import { createAccount } from "../auth/accounts.js";
@@ -180,6 +180,9 @@ interface Harness {
   regionCode: string;
   /** Exposed so a test can wait for the trail: entries are written after the response is sent. */
   audit: AuditLog;
+  /** The HTTP server and its push socket, so the shutdown tests can close them as server.ts does. */
+  server: http.Server;
+  wss: WebSocketServer;
   close: () => Promise<void>;
 }
 
@@ -278,11 +281,12 @@ async function boot(): Promise<Harness> {
     },
     regionCode,
     audit,
+    server,
+    wss,
     close: async () => {
-      // Sockets are dropped first: an open connection keeps server.close from ever calling back.
-      for (const client of wss.clients) client.terminate();
-      await new Promise<void>((r) => wss.close(() => r()));
-      await new Promise<void>((r) => server.close(() => r()));
+      // The same shutdown server.ts runs: an open socket would keep server.close from ever calling
+      // back. Safe to run after a test already closed the server itself.
+      await closeServer(server, wss, { graceMs: 50 });
       // Audit entries are recorded from a response that has already been sent, so the last one is
       // still in flight when the request returns. Without this the rm below races it and fails
       // with ENOTEMPTY — the audit write recreates the file under the directory being removed.
@@ -1614,6 +1618,71 @@ describe("state push socket", () => {
     ws.close();
     // Without the close teardown the subscription (and its heartbeat) leaks for the process life.
     await vi.waitFor(() => expect(h.events.listenerCount("change")).toBe(before), WAIT);
+  });
+});
+
+describe("graceful shutdown (tester report 4)", () => {
+  // ws 8's WebSocketServer.close() leaves existing clients connected, and the HTTP server's
+  // closeAllConnections() does not reach upgraded sockets — so a shutdown that relied on those two
+  // never finished while Companion was connected. The desktop app then never exited, and the old
+  // process kept the socket and kept sending stale frames to a Companion that read "connected".
+
+  /** Resolves with the close code and reason the client saw. */
+  const closedWith = (ws: WebSocket) =>
+    new Promise<{ code: number; reason: string }>((resolve) =>
+      ws.once("close", (code, reason) => resolve({ code, reason: String(reason) })),
+    );
+
+  it("tells a connected Companion the server is restarting, and finishes", async () => {
+    const { ws } = await openSocket("/api/feedback/ws");
+    const seen = closedWith(ws);
+
+    await closeServer(h.server, h.wss);
+
+    // 1012 is "service restart": the module reconnects, and its keys show the link down meanwhile.
+    expect(await seen).toEqual({ code: 1012, reason: "server restarting" });
+    expect(h.wss.clients.size).toBe(0);
+  });
+
+  it("cuts a client that never answers the close, after the grace period", async () => {
+    const { ws } = await openSocket("/api/feedback/ws");
+    // A client that stopped reading (a frozen Companion, a dead network) never sends its half of
+    // the close handshake. It must not hold the shutdown open.
+    (ws as unknown as { _socket: { pause(): void } })._socket.pause();
+    const started = Date.now();
+
+    await closeServer(h.server, h.wss, { graceMs: 100 });
+
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(h.wss.clients.size).toBe(0);
+    ws.terminate();
+  });
+
+  it("frees the port for a restart, and a client connects to the new server", async () => {
+    const { ws } = await openSocket("/api/feedback/ws");
+    const seen = closedWith(ws);
+    const { port } = h.server.address() as { port: number };
+
+    await closeServer(h.server, h.wss);
+    await seen;
+
+    // What the in-process restart (requestRestart) does next: listen again on the same port.
+    const next = http.createServer((_req, res) => res.end());
+    const nextWss = new (await import("ws")).WebSocketServer({ server: next });
+    await new Promise<void>((resolve, reject) => {
+      next.once("error", reject);
+      next.listen(port, resolve);
+    });
+    try {
+      const again = new WebSocket(`ws://127.0.0.1:${port}/`);
+      await new Promise<void>((resolve, reject) => {
+        again.once("open", () => resolve());
+        again.once("error", reject);
+      });
+      again.close();
+    } finally {
+      await closeServer(next, nextWss);
+    }
   });
 });
 

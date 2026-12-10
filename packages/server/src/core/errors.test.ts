@@ -20,6 +20,17 @@ describe("AppError", () => {
     expect(new AppError("MISSING_TEMPLATE_VARS").message).toMatch(/unresolved/i);
   });
 
+  // Companion has its own kill-switch keys, so "switched off from the dashboard" was wrong as often
+  // as not (tester report 4, item 17). The message names neither as the one who did it, and both
+  // as the way back.
+  it("words SERVICE_DISABLED without saying who switched it off", () => {
+    const message = new AppError("SERVICE_DISABLED").message;
+    expect(message).not.toMatch(/off from the dashboard/i);
+    expect(message).toMatch(/switched off/i);
+    expect(message).toMatch(/dashboard/i);
+    expect(message).toMatch(/companion/i);
+  });
+
   it("words TARGET_CHANGED as the dashboard shows it", () => {
     expect(new AppError("TARGET_CHANGED").message).toBe(
       "The target changed \u2014 check and press again.",
