@@ -2,6 +2,9 @@ import { useRef, useState, type ReactNode } from "react";
 
 type AutoFocusHandler = (event: Event) => void;
 
+/** Where focus goes on close: the control that opened the dialog, or its list's landmark. */
+export type ReturnFocusTo = "opener" | "list";
+
 /**
  * The control a dialog should give focus back to: whatever had focus as it opened. A menu item is
  * gone by the time its dialog closes, so for one the menu's own button stands in (Radix labels a
@@ -21,9 +24,20 @@ function openerOf(active: Element | null): HTMLElement | null {
  * takes focus: Radix's own `onOpenAutoFocus` is skipped altogether when a field inside has
  * `autoFocus` (Ad-hoc's title, the preset editor), because focus is already inside by then.
  */
-function NoteOpener({ note }: { note: (opener: HTMLElement | null) => void }): null {
-  useState(() => note(openerOf(document.activeElement)));
+function NoteOpener({ note }: { note: (opener: Opener) => void }): null {
+  useState(() => {
+    const control = openerOf(document.activeElement);
+    // Read now, while the opener is on the page: once its row is deleted it has no ancestors.
+    const landmark = control?.closest<HTMLElement>("[data-return-focus]")?.dataset.returnFocus ?? null;
+    note({ control, landmark });
+  });
   return null;
+}
+
+/** The control that opened the dialog, and the id its list names for when that control is gone. */
+interface Opener {
+  control: HTMLElement | null;
+  landmark: string | null;
 }
 
 /**
@@ -37,21 +51,41 @@ function NoteOpener({ note }: { note: (opener: HTMLElement | null) => void }): n
  * of its own: put `opener` first inside the content and pass `onCloseAutoFocus` to it.
  *
  * A dialog's own `onCloseAutoFocus` runs first, and one that prevents the default keeps its choice
- * (the default-key question puts focus back in its input). An opener that has left the page — a
- * row that was deleted — is not chased: focus is left to Radix.
+ * (the default-key question puts focus back in its input).
+ *
+ * An opener can be gone by the close: a confirmed Delete removes the row its button was in. A list
+ * names where focus goes then with `data-return-focus="<id>"` on an element around its rows, the id
+ * being its heading's (with `tabIndex={-1}`). Without one, focus is left to Radix.
+ *
+ * The row may also go just *after* the close, once the list is read again, taking the focus that was
+ * just returned with it. A dialog that knows its opener is going says so with `to: "list"`, read at
+ * the close, and focus goes to the list's landmark straight away.
  */
-export function useReturnFocus(onCloseAutoFocus?: AutoFocusHandler): {
+export function useReturnFocus(
+  onCloseAutoFocus?: AutoFocusHandler,
+  to: ReturnFocusTo = "opener",
+): {
   opener: ReactNode;
   onCloseAutoFocus: AutoFocusHandler;
 } {
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useRef<Opener | null>(null);
+  // Read at the close through a ref: the wrapper renders with the new value, but the content can
+  // unmount in that same render without rendering again, leaving Radix the previous handler.
+  const where = useRef(to);
+  where.current = to;
   return {
-    opener: <NoteOpener note={(el) => (opener.current = el)} />,
+    opener: <NoteOpener note={(o) => (opener.current = o)} />,
     onCloseAutoFocus: (event: Event) => {
       onCloseAutoFocus?.(event);
-      const back = opener.current;
+      const noted = opener.current;
       opener.current = null;
-      if (event.defaultPrevented || !back?.isConnected) return;
+      if (event.defaultPrevented || !noted) return;
+      const back = noted.control?.isConnected && where.current === "opener"
+        ? noted.control
+        : noted.landmark
+          ? document.getElementById(noted.landmark)
+          : null;
+      if (!back) return;
       event.preventDefault();
       back.focus();
     },

@@ -3,7 +3,7 @@ import { cn } from "cn"
 import { Dialog as SheetPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
-import { useReturnFocus } from "@/lib/returnFocus"
+import { useReturnFocus, type ReturnFocusTo } from "@/lib/returnFocus"
 import { XIcon } from "lucide-react"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
@@ -50,12 +50,15 @@ function SheetContent({
   side = "right",
   showCloseButton = true,
   onCloseAutoFocus,
+  returnFocus = "opener",
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
+  /** Where focus goes on close (lib/returnFocus.tsx). "list" once the opener's row is being removed. */
+  returnFocus?: ReturnFocusTo
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
 }) {
-  const returnFocus = useReturnFocus(onCloseAutoFocus)
+  const focusBack = useReturnFocus(onCloseAutoFocus, returnFocus)
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -67,9 +70,9 @@ function SheetContent({
           className
         )}
         {...props}
-        onCloseAutoFocus={returnFocus.onCloseAutoFocus}
+        onCloseAutoFocus={focusBack.onCloseAutoFocus}
       >
-        {returnFocus.opener}
+        {focusBack.opener}
         {children}
         {showCloseButton && (
           <SheetPrimitive.Close data-slot="sheet-close" asChild>

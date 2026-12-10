@@ -23,7 +23,7 @@ import { useDashboard } from "../../app/dashboard.js";
 import { useNow } from "../../hooks/use-now.js";
 import { useAnnouncement } from "../../lib/announcer.js";
 import { aftermathText, deleteAftermath, type DeleteAftermath } from "../../lib/broadcastList.js";
-import { deletingPinnedHere } from "../../lib/pinGone.js";
+import { deletingPinnedHere, forgetDeletingHere } from "../../lib/pinGone.js";
 import { invalidateBroadcasts, readBroadcasts } from "../../lib/broadcastStore.js";
 import { copyText } from "../../lib/clipboard.js";
 import { flash, messageOf } from "../../lib/flash.js";
@@ -140,10 +140,11 @@ export function MadeHere({ made }: { made: MadeHereRecord }) {
   };
 
   return (
-    <Card aria-labelledby={`${id}-heading`}>
+    // A confirmed Delete takes the row's buttons away, so focus comes back to the heading.
+    <Card aria-labelledby={`${id}-heading`} data-return-focus={`${id}-heading`}>
       <CardHeader>
         <CardTitle>
-          <h2 id={`${id}-heading`} className="text-base font-semibold">
+          <h2 id={`${id}-heading`} tabIndex={-1} className="text-base font-semibold">
             Made here
           </h2>
         </CardTitle>
@@ -219,16 +220,21 @@ function MadeHereRow({
   const d = useDashboard();
   const [asking, setAsking] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [gone, setGone] = useState(false);
   const removed = record.retiredAt !== null;
   const aired = record.airedAt !== null;
   const confirm = deleteConfirmation(subjectOf(record));
 
   const remove = async () => {
     setDeleting(true);
+    setGone(false);
     // This tab says the pin went with it beside the list; the notice above the page need not.
     if (d.state?.targetPin?.id === record.id) deletingPinnedHere(record.id);
     try {
       const res = await api.broadcasts.remove(record.id);
+      if (!res.pinCleared) forgetDeletingHere(record.id);
+      // The row goes once the list is read again: focus goes to the list's heading, not to it.
+      setGone(true);
       setAsking(false);
       flash("Deleted from YouTube");
       onDeleted(deleteAftermath(record.title, res));
@@ -236,6 +242,7 @@ function MadeHereRow({
       invalidateBroadcasts();
       void readBroadcasts();
     } catch (err) {
+      forgetDeletingHere(record.id);
       setAsking(false);
       onDeleted(null);
       flash(messageOf(err), "err");
@@ -289,7 +296,7 @@ function MadeHereRow({
         </p>
       )}
       <AlertDialog open={asking} onOpenChange={(o) => !deleting && setAsking(o)}>
-        <AlertDialogContent>
+        <AlertDialogContent returnFocus={gone ? "list" : "opener"}>
           <AlertDialogHeader>
             <AlertDialogTitle className="break-words">
               Delete “<Bidi>{record.title}</Bidi>” from YouTube?

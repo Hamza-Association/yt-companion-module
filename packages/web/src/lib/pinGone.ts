@@ -15,6 +15,11 @@ export function deletingPinnedHere(id: string): void {
   saidHere.add(id);
 }
 
+/** The Delete failed, or could not clear the pin: nothing was said here, so the notice may say it. */
+export function forgetDeletingHere(id: string): void {
+  saidHere.delete(id);
+}
+
 /** Test seam. */
 export function resetPinGone(): void {
   saidHere.clear();

@@ -144,6 +144,48 @@ describe("closing a dialog gives focus back to the control that opened it", () =
     await waitFor(() => expect(document.activeElement).toBe(more));
   });
 
+  // Review of #107: a confirmed delete removes the row whose button opened the question, and focus
+  // fell to the page body. The list names a landmark to go to instead (`data-return-focus`).
+  it("goes to the list's landmark when the control that opened it has gone", async () => {
+    function List() {
+      const [rows, setRows] = useState(["a", "b"]);
+      const [asking, setAsking] = useState<string | null>(null);
+      return (
+        <section data-return-focus="list-heading">
+          <h2 id="list-heading" tabIndex={-1}>
+            Broadcasts
+          </h2>
+          {rows.map((r) => (
+            <button key={r} type="button" onClick={() => setAsking(r)}>
+              Delete {r}
+            </button>
+          ))}
+          <AlertDialog open={asking !== null} onOpenChange={(o) => !o && setAsking(null)}>
+            <AlertDialogContent>
+              <AlertDialogTitle>Delete?</AlertDialogTitle>
+              <AlertDialogDescription>Gone for good.</AlertDialogDescription>
+              <button
+                type="button"
+                onClick={() => {
+                  setRows((all) => all.filter((x) => x !== asking));
+                  setAsking(null);
+                }}
+              >
+                Delete it
+              </button>
+            </AlertDialogContent>
+          </AlertDialog>
+        </section>
+      );
+    }
+    render(<List />);
+    const opener = screen.getByRole("button", { name: "Delete a" });
+    opener.focus();
+    fireEvent.click(opener);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete it" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Broadcasts" })));
+  });
+
   it("covers every dialog: none is built on Radix directly, past the wrappers", () => {
     const root = join(__dirname, "..", "..");
     const offenders: string[] = [];

@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { canDelete, deleteAftermath, type DeleteAftermath } from "../../lib/broadcastList.js";
-import { deletingPinnedHere } from "../../lib/pinGone.js";
+import { deletingPinnedHere, forgetDeletingHere } from "../../lib/pinGone.js";
 import { invalidateBroadcasts, readBroadcasts } from "../../lib/broadcastStore.js";
 import { copyText } from "../../lib/clipboard.js";
 import { flash, messageOf } from "../../lib/flash.js";
@@ -50,6 +50,7 @@ export function RowActions({
   const [fallback, setFallback] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [gone, setGone] = useState(false);
   const [editing, setEditing] = useState(false);
   const url = watchUrl(entry.id);
   const confirm = deleteConfirmation({
@@ -71,12 +72,16 @@ export function RowActions({
 
   const remove = async () => {
     setDeleting(true);
+    setGone(false);
     // This tab says the pin went with it beside the list; the notice above the page need not.
     if (d.state?.targetPin?.id === entry.id) deletingPinnedHere(entry.id);
     let pinCleared = false;
     try {
       const res = await api.broadcasts.remove(entry.id);
       pinCleared = res.pinCleared;
+      if (!pinCleared) forgetDeletingHere(entry.id);
+      // The row goes once the list is read again: focus goes to the list's heading, not to it.
+      setGone(true);
       setAsking(false);
       flash(`Deleted from YouTube`);
       onDeleted(deleteAftermath(entry.title, res));
@@ -84,6 +89,7 @@ export function RowActions({
       invalidateBroadcasts();
       void readBroadcasts();
     } catch (err) {
+      forgetDeletingHere(entry.id);
       setAsking(false);
       onDeleted(null);
       flash(messageOf(err), "err");
@@ -143,7 +149,7 @@ export function RowActions({
       )}
       {!locked && <EditBroadcastDialog open={editing} onOpenChange={setEditing} entry={entry} />}
       <AlertDialog open={asking} onOpenChange={(o) => !deleting && setAsking(o)}>
-        <AlertDialogContent>
+        <AlertDialogContent returnFocus={gone ? "list" : "opener"}>
           <AlertDialogHeader>
             <AlertDialogTitle>
               Delete “<Bidi>{entry.title}</Bidi>” from YouTube?

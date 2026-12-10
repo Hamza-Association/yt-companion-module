@@ -73,10 +73,11 @@ export function PresetLibrary() {
   };
 
   return (
-    <Card aria-labelledby={headingId}>
+    // A deleted preset's row goes with it, so focus comes back to the heading.
+    <Card aria-labelledby={headingId} data-return-focus={headingId}>
       <CardHeader>
         <CardTitle>
-          <h2 id={headingId} className="text-base font-semibold">
+          <h2 id={headingId} tabIndex={-1} className="text-base font-semibold">
             Presets
           </h2>
         </CardTitle>
@@ -199,7 +200,7 @@ function DeletePreset({
 
   return (
     <AlertDialog open={preset !== null} onOpenChange={(open) => !open && !removing && onDone()}>
-      {/* Focus goes back to the row's "More" button: the menu item that asked is gone by then. */}
+      {/* Focus goes back to the row's "More" button, or to the heading once the row is deleted. */}
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>

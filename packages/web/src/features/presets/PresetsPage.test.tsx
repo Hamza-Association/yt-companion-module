@@ -287,6 +287,17 @@ describe("Duplicate and Delete", () => {
     await waitFor(() => expect(d.applyState).toHaveBeenCalledWith(fresh));
   });
 
+  // Review of #107: the row whose "More" button asked is gone, so focus goes to the heading.
+  it("puts focus on the Presets heading once the preset is deleted", async () => {
+    vi.spyOn(api.presets, "remove").mockResolvedValue({ success: true });
+    withLibrary([preset()]);
+    openMore(/^More for/);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete preset" }));
+    await waitFor(() => expect(screen.queryByRole("listitem")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Presets" })));
+  });
+
   it("does not call a delete that worked a failure when the state read after it fails", async () => {
     vi.spyOn(api.presets, "remove").mockResolvedValue({ success: true });
     const state = vi.spyOn(api, "state").mockRejectedValue(new Error("Could not reach the app."));
