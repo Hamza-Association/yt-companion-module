@@ -40,9 +40,11 @@ export function fillRequestRouter(ctx: AppContext): Router {
       });
       const notify = ctx.store.get().notify;
       if (notify.ntfyTopic.trim()) {
-        // The link has to be openable on the phone, not just on this box — see phoneBaseUrl.
+        // The link has to be openable on the phone, not just on this box — see phoneBaseUrl. The
+        // configured address wins; the host Companion called is only the fallback.
         const base = phoneBaseUrl({
           publicBaseUrl: notify.publicBaseUrl,
+          publicOrigin: ctx.publicOrigin ?? "",
           protocol: req.protocol,
           host: req.get("host"),
         });
@@ -52,8 +54,9 @@ export function fillRequestRouter(ctx: AppContext): Router {
             category: "action",
             code: null,
             message:
-              "Phone push skipped: this host is only reachable over localhost, so the link would " +
-              "point at the phone itself. Set a Public base URL in the dashboard.",
+              "Phone push skipped: Companion called this app over localhost or a container-only name, " +
+              "and no other address of this machine was found, so a phone could not open the link. " +
+              "Set a Public base URL under Settings → Phone push.",
           });
         } else {
           const delivered = await pushFillNotification(notify, preset, base);

@@ -58,6 +58,34 @@ describe("phoneBaseUrl", () => {
     ).toBeNull();
   });
 
+  it("uses PUBLIC_ORIGIN when no Public base URL is set, above the host Companion called (QA CMP-07)", () => {
+    expect(
+      phoneBaseUrl(
+        { publicBaseUrl: "", publicOrigin: "https://yt.example.org", protocol: "http", host: "host.containers.internal:18281" },
+        lan,
+      ),
+    ).toBe("https://yt.example.org");
+    expect(
+      phoneBaseUrl(
+        { publicBaseUrl: "http://studio.ts.net:8080", publicOrigin: "https://yt.example.org", protocol: "http", host: "x" },
+        lan,
+      ),
+    ).toBe("http://studio.ts.net:8080");
+  });
+
+  it("never hands a phone a container-only host name: Companion in podman or docker gets the LAN IP (QA CMP-07)", () => {
+    // Companion in a container calls the app on a name only containers resolve. The push link was
+    // http://host.containers.internal:18281/fill?..., which no phone can open.
+    for (const name of ["host.containers.internal", "host.docker.internal", "gateway.docker.internal", "HOST.CONTAINERS.INTERNAL"]) {
+      expect(phoneBaseUrl({ publicBaseUrl: "", protocol: "http", host: `${name}:18281` }, lan)).toBe(
+        "http://192.168.1.50:18281",
+      );
+    }
+    expect(
+      phoneBaseUrl({ publicBaseUrl: "", protocol: "http", host: "host.containers.internal:18281" }, () => null),
+    ).toBeNull();
+  });
+
   it("handles a host with no port", () => {
     expect(phoneBaseUrl({ publicBaseUrl: "", protocol: "http", host: "localhost" }, lan)).toBe(
       "http://192.168.1.50",

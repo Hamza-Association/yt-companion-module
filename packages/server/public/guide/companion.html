@@ -347,7 +347,10 @@
                     privacy, and the category when that change set a new one —
                     on the broadcast it was made to, never on another one. Once
                     a different broadcast is the target (the show ended, say),
-                    it refuses and changes nothing.
+                    it refuses and changes nothing. It works once: after it
+                    lands, a second press is refused (<code>NO_UNDO_AVAILABLE</code>)
+                    and <code>undo_state</code> reads <code>nothing</code> until
+                    the next change.
                     The <em>Undo</em> preset's second line,
                     <code>$(ytmeta:undo_state)</code>, tells the operator what a
                     press will do before they press it: <code>nothing</code>

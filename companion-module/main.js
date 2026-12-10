@@ -14,6 +14,7 @@ import {
 	COMPANION_COLORS,
 	formatLastError,
 	GO_WORKING,
+	untilRead,
 	goBody,
 	goVariables,
 	hasStudioLeftover,
@@ -144,6 +145,8 @@ class YtMiddlewareInstance extends InstanceBase {
 	authError = undefined
 	/** @type {string} the last prepare-and-go answer (PRD-18): ''/working/ready/refused/failed */
 	goState = ''
+	/** How long a prepare-and-go press waits for Companion to show its `go_state` (see `commitGo`). */
+	goCommitTimeoutMs = 2000
 
 	/**
 	 * Every variable this module sets passes through here, so the server's bidi isolates come out
@@ -400,17 +403,17 @@ class YtMiddlewareInstance extends InstanceBase {
 			if (!res.ok) this.noteAuthFailure(res.status)
 			const go = goVariables(res.status, json)
 			this.log(go.go_state === 'ready' ? 'info' : 'warn', `prepare_and_go: ${go.go_state} — ${go.go_message}`)
-			this.setGo(go)
 			if (go.go_state !== 'ready') {
 				this.setVariableValues({
 					last_error: formatLastError(json?.error ?? { code: 'GO_REFUSED', message: go.go_message }),
 				})
 			}
+			await this.commitGo(go)
 		} catch (err) {
 			const message = errText(err)
 			this.log('error', `${path} failed: ${message}`)
-			this.setGo({ go_state: 'failed', go_message: `Not going live: the app could not be reached (${message}).` })
 			this.setVariableValues({ last_error: formatLastError({ message: `${path} failed: ${message}` }) })
+			await this.commitGo({ go_state: 'failed', go_message: `Not going live: the app could not be reached (${message}).` })
 		}
 	}
 
@@ -419,6 +422,24 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.goState = go.go_state
 		this.setVariableValues(go)
 		this.checkFeedbacks('go_state')
+	}
+
+	/**
+	 * Sets the prepare-and-go answer and waits until Companion itself reads it back, so the Action
+	 * Group's next step (Logic: If `go_state` = ready) sees this press's answer and never the last
+	 * one's. Companion applies a module's variable values up to 20 ms after they arrive, and runs
+	 * the next step as soon as this callback resolves (see `untilRead`). Answers whether Companion
+	 * showed it in time.
+	 * @param {{ go_state: string, go_message: string }} go
+	 */
+	async commitGo(go) {
+		this.setGo(go)
+		const shown = await untilRead(() => this.parseVariablesInString(`$(${this.label}:go_state)`), go.go_state, {
+			timeoutMs: this.goCommitTimeoutMs,
+			intervalMs: 5,
+		})
+		if (!shown) this.log('warn', `prepare_and_go: Companion did not show go_state = ${go.go_state} within ${this.goCommitTimeoutMs} ms`)
+		return shown
 	}
 
 	/**
@@ -1098,8 +1119,15 @@ class YtMiddlewareInstance extends InstanceBase {
 				],
 				callback: async (a) => {
 					// First, before anything can fail: a `ready` left over from the last press must never
-					// be what the next step of the group reads.
-					this.setGo(GO_WORKING)
+					// be what the next step of the group reads. So nothing is sent until Companion itself
+					// reads `working`: a press it cannot confirm that for creates nothing and fails.
+					if (!(await this.commitGo(GO_WORKING))) {
+						const message = `Companion did not show go_state = working within ${this.goCommitTimeoutMs} ms, so nothing was sent.`
+						this.setGo({ go_state: 'failed', go_message: `Not going live: ${message}` })
+						const lastError = formatLastError({ code: 'GO_NOT_CONFIRMED', message })
+						this.setVariableValues({ last_error: lastError })
+						throw new Error(lastError)
+					}
 					const { body, error } = goBody(
 						{
 							presetId: a.options.presetId,
@@ -1110,7 +1138,7 @@ class YtMiddlewareInstance extends InstanceBase {
 						Date.now(),
 					)
 					if (error || !body) {
-						this.setGo({ go_state: 'refused', go_message: error ?? 'Nothing to send.' })
+						await this.commitGo({ go_state: 'refused', go_message: error ?? 'Nothing to send.' })
 						return
 					}
 					await this.prepareAndGo(body)

@@ -192,6 +192,8 @@
                     Broadcasts page to that broadcast is the last change too, so Undo takes back the
                     edit, except that it never makes public again a broadcast the edit hid. Deleting
                     a broadcast also forgets the change waiting to be re-applied to it and its Undo. The preset key that was lit before the change lights again.
+                    Undo works once: after it lands there is nothing to undo until the next change,
+                    so pressing it again never puts back what it just took back.
                   </li>
                   <li>
                     <strong>Toggle privacy</strong> flips the target between private and public.

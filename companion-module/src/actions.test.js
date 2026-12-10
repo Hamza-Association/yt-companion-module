@@ -11,8 +11,16 @@ const captured = vi.hoisted(() => ({ Instance: /** @type {any} */ (null) }));
 vi.mock('@companion-module/base', () => {
   class InstanceBase {
     constructor() {
-      /** @type {Record<string, any>} */
+      this.label = 'ytmeta';
+      /** @type {Record<string, any>} what the module last set */
       this.variables = {};
+      /** @type {Record<string, any>} what Companion's variable store holds, which a Logic: If reads */
+      this.committed = {};
+      /**
+       * How late Companion commits a module's values. 0 commits at once; Companion 5.1.4 holds them
+       * up to 20 ms (its VariableValueBatcher); Infinity never commits.
+       */
+      this.hostDelayMs = 0;
       /** @type {Array<[string, string]>} */
       this.logs = [];
       /** @type {Record<string, any>} */
@@ -20,6 +28,9 @@ vi.mock('@companion-module/base', () => {
     }
     setVariableValues(/** @type {Record<string, any>} */ v) {
       Object.assign(this.variables, v);
+      const values = { ...v };
+      if (this.hostDelayMs === 0) Object.assign(this.committed, values);
+      else if (Number.isFinite(this.hostDelayMs)) setTimeout(() => Object.assign(this.committed, values), this.hostDelayMs);
     }
     setVariableDefinitions() {}
     setActionDefinitions(/** @type {Record<string, any>} */ d) {
@@ -34,7 +45,10 @@ vi.mock('@companion-module/base', () => {
       this.logs.push([level, message]);
     }
     async parseVariablesInString(/** @type {string} */ text) {
-      return text;
+      // Companion answers from its store, so a value it has not committed yet reads as the old one.
+      return text.replace(/\$\(([^:)]+):([^)]+)\)/g, (whole, label, id) =>
+        label === this.label ? String(this.committed[id] ?? '$(NA)') : whole,
+      );
     }
   }
   return {
@@ -226,5 +240,74 @@ describe('the preset dropdowns follow the app', () => {
     m.onState({ presetsVersion: 'b', activePresetId: 'jumuah' });
 
     await vi.waitFor(() => expect(m.variables.active_preset_title).toBe('Friday sermon'));
+  });
+});
+
+describe('Prepare and go: Companion holds the answer before the group’s next step reads it', () => {
+  const READY = { go: { state: 'ready', message: 'Going live on “Tonight”.' } };
+  const REFUSED = {
+    httpOk: false,
+    httpStatus: 409,
+    go: { state: 'refused', message: 'Not going live: no ingestion key.' },
+    error: { code: 'INVALID_REQUEST', message: 'No ingestion key to go live on.' },
+  };
+
+  it('a refused press after a ready one: when the action returns, Companion reads refused, never the old ready', async () => {
+    const m = await moduleWith();
+    m.hostDelayMs = 20;
+    answer = READY;
+    await press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    expect(m.committed.go_state).toBe('ready');
+
+    answer = REFUSED;
+    await press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    expect(m.committed.go_state).toBe('refused');
+  });
+
+  it('a ready press after a refused one: when the action returns, Companion reads ready', async () => {
+    const m = await moduleWith();
+    m.hostDelayMs = 20;
+    answer = REFUSED;
+    await press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    expect(m.committed.go_state).toBe('refused');
+
+    answer = READY;
+    await press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    expect(m.committed.go_state).toBe('ready');
+  });
+
+  it('a press the app never answers reads failed when the action returns', async () => {
+    const m = await moduleWith();
+    m.hostDelayMs = 20;
+    answer = READY;
+    await press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    answer = () => {
+      throw new Error('ECONNREFUSED');
+    };
+    await press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    expect(m.committed.go_state).toBe('failed');
+  });
+
+  it('the old ready is gone from Companion before the request is sent', async () => {
+    const m = await moduleWith();
+    m.hostDelayMs = 20;
+    answer = READY;
+    await press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    /** @type {string[]} */
+    const atRequest = [];
+    answer = () => {
+      atRequest.push(m.committed.go_state);
+      return REFUSED;
+    };
+    await press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' });
+    expect(atRequest).toEqual(['working']);
+  });
+
+  it('when Companion never shows working, sends nothing and fails the action', async () => {
+    const m = await moduleWith();
+    m.goCommitTimeoutMs = 50;
+    m.hostDelayMs = Infinity;
+    await expect(press(m, 'prepare_and_go', { presetId: 'jumuah', privacyStatus: 'private' })).rejects.toThrow(/working/);
+    expect(sent).toEqual([]);
   });
 });

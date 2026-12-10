@@ -118,11 +118,15 @@
               fill page in the phone's browser — no dashboard tab needed. Treat
               the topic name as a secret.
               <br />
-              <strong>Same network?</strong> Leave <em>Public base URL</em> blank
-              — the link points at this machine's LAN address automatically, even
-              when Companion itself talks to <code>localhost</code>. Fill it in
-              only when the LAN address won't reach the phone: a Tailscale
-              hostname, another subnet, or a reverse proxy.
+              <strong>Where the link points.</strong> The <em>Public base URL</em>
+              comes first, then <code>PUBLIC_ORIGIN</code> on a hosted install.
+              With neither set, the link uses the address Companion called this
+              app on, and this machine's LAN address when that was
+              <code>localhost</code> or a container-only name such as
+              <code>host.containers.internal</code> (Companion in podman or
+              docker). So on the same network you can leave it blank. Fill it in
+              when the phone can't reach that address: a Tailscale hostname,
+              another subnet, or a reverse proxy.
             </li>
             <li>
               An unclaimed request expires after <strong>30&nbsp;seconds</strong> —

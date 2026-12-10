@@ -7,6 +7,18 @@ type BaseUrlChoice = BaseUrlInfo["companion"];
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
 /**
+ * Names that only resolve inside a container: what Companion in podman or docker calls the host
+ * on. A phone can never open them, so they are treated like loopback (QA 2026-12-10, CMP-07: the
+ * push link read http://host.containers.internal:18281/fill?...).
+ */
+const CONTAINER_HOSTS = new Set([
+  "host.containers.internal",
+  "gateway.containers.internal",
+  "host.docker.internal",
+  "gateway.docker.internal",
+]);
+
+/**
  * The machine's first non-internal IPv4, preferring the common private LAN ranges over
  * virtual/VPN/container interfaces (Docker's 172.17.x, etc.) so a same-network phone gets the
  * address it can actually reach. null when the host has no non-loopback IPv4 at all.
@@ -38,24 +50,26 @@ function splitHostPort(host: string): { hostname: string; port: string } {
 }
 
 /**
- * The base URL the operator's *phone* should open for a fill link. Priority:
+ * The base URL the operator's *phone* should open for a fill link. The configured address comes
+ * first; the host Companion called is only the fallback when nothing is configured:
  *
- * 1. An explicit `publicBaseUrl` — for anything the LAN address can't cover (a Tailscale
- *    hostname, a reverse proxy, a different subnet).
- * 2. The host Companion reached us on — already correct for the common same-network case where
+ * 1. An explicit `publicBaseUrl` (Settings → Phone push) — for anything the LAN address can't
+ *    cover (a Tailscale hostname, a reverse proxy, a different subnet).
+ * 2. `PUBLIC_ORIGIN`, on a hosted install: the address everyone outside reaches.
+ * 3. The host Companion reached us on — already correct for the common same-network case where
  *    Companion points at the server's LAN IP.
- * 3. If that host is loopback (Companion co-located with the middleware, talking to localhost),
- *    swap the hostname for the machine's LAN IPv4, keeping the port — otherwise the phone would
- *    get a `localhost` link pointing at itself.
+ * 4. If that host is loopback (Companion co-located with the middleware, talking to localhost) or
+ *    a container-only name (Companion in podman or docker), swap the hostname for the machine's
+ *    LAN IPv4, keeping the port — otherwise the phone would get a link it cannot open.
  *
- * Returns null only when the push cannot produce a phone-reachable link (loopback host and no
- * detectable LAN IP); the caller skips the push rather than send a dead link.
+ * Returns null only when the push cannot produce a phone-reachable link (loopback or container
+ * host and no detectable LAN IP); the caller skips the push rather than send a dead link.
  */
 export function phoneBaseUrl(
-  opts: { publicBaseUrl: string; protocol: string; host: string | undefined },
+  opts: { publicBaseUrl: string; publicOrigin?: string; protocol: string; host: string | undefined },
   lookup: () => string | null = lanIPv4,
 ): string | null {
-  return rankBaseUrl({ ...opts, publicOrigin: "" }, lookup).url;
+  return rankBaseUrl({ ...opts, publicOrigin: opts.publicOrigin ?? "" }, lookup).url;
 }
 
 /**
@@ -98,7 +112,8 @@ function hostnameOf(url: string): string | null {
 }
 
 /**
- * The ranking itself: Public base URL, `PUBLIC_ORIGIN`, the request host, the LAN address.
+ * The ranking itself: Public base URL, `PUBLIC_ORIGIN`, the request host, the LAN address (for a
+ * loopback or container-only request host).
  *
  * `phoneHost` is a hostname that, as the request host, is swapped for the LAN address the way
  * loopback is: the phone's own route, which the Companion-facing ranking must not hand out.
@@ -120,7 +135,8 @@ function rankBaseUrl(
   }
 
   const { hostname, port } = splitHostPort(host);
-  if (LOOPBACK.has(hostname) || (phoneHost !== null && hostname.toLowerCase() === phoneHost)) {
+  const name = hostname.toLowerCase();
+  if (LOOPBACK.has(name) || CONTAINER_HOSTS.has(name) || (phoneHost !== null && name === phoneHost)) {
     const ip = lookup();
     if (!ip) return NONE;
     return { url: `${opts.protocol}://${ip}${port ? `:${port}` : ""}`, source: "lan-address" };

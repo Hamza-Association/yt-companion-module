@@ -913,7 +913,8 @@ starts" and the made-here record show, and its answers appear in Activity.
 - **Starting OBS** is Companion's next step. The documented recipe (owner's choice (a), issue 083)
   is a sequential Action Group:
   1. *Prepare and go*;
-  2. **Logic: If** `$(ytmeta:go_state)` = `ready`;
+  2. **Logic: If**, condition the internal *Variable: Check value* `$(ytmeta:go_state)` = `ready`
+     (not the module's feedback, which the module cannot confirm has reached Companion);
   3. **OBS: Start Streaming**.
 
   No OBS credentials are held by this app.
@@ -1179,7 +1180,10 @@ These are on Live.
   - Unavailable while busy, while paused, or with nothing to undo.
   - Its explanation: "Revert the last change (was “{label}”)" or "Nothing to undo yet".
   - Message: "Reverted to previous state".
-  - Server: "No previous state to undo — no change has been made yet".
+  - Server: "Nothing to undo — no change has been made since the last Undo".
+  - Undo is one-shot: a landed Undo spends its point, so a second press answers NO_UNDO_AVAILABLE
+    and `undo_state` reads `nothing`. It never puts back the change it took back (QA 2026-12-10,
+    LIV-03). An Undo that only partly landed keeps its point, so pressing again retries the restore.
   - Today Undo restores title, description, privacy and key binding, but not the category.
     `actionRunner.ts` documents this as deliberate, because the category lived on the video.
   - **[REDESIGN]** (owner's decision, being built on `feat/undo-category-and-fill-redirect`) Undo
@@ -1885,7 +1889,9 @@ from a person. Companion cannot show a prompt (issues 002, 003).
    - If a phone push topic is set, the server also sends an ntfy notification:
      - title `Fill “{title}”`, message "Tap to fill and apply on this phone.";
      - tapping it opens `{base}/fill?preset={id}`, with no redirect;
-     - `{base}` is the public base URL if set, otherwise this machine's LAN address.
+     - `{base}` is the public base URL if set, else `PUBLIC_ORIGIN`, else the host Companion called
+       when a phone can open it, else this machine's LAN address (for a loopback or container-only
+       host such as `host.containers.internal`; QA 2026-12-10, CMP-07).
    - The Activity feed gets a warning if only `localhost` is reachable ("Set a Public base URL in
      the dashboard.") or if the push fails.
 
@@ -1935,8 +1941,9 @@ from a person. Companion cannot show a prompt (issues 002, 003).
   (`phoneBaseUrl` in `packages/server/src/core/baseUrl.ts`):
   1. the "Public base URL" set under Phone push (4.16.8), or `PUBLIC_ORIGIN` on a hosted install;
   2. the host the request reached the server on, when it is not loopback;
-  3. when that host is loopback (the desktop window), the machine's LAN IPv4 (`lanIPv4`), keeping
-     the port.
+  3. when that host is loopback (the desktop window) or a container-only name
+     (`host.containers.internal`, `host.docker.internal`), the machine's LAN IPv4 (`lanIPv4`),
+     keeping the port.
 - **When none is reachable** (loopback only, and no LAN address detected), say so plainly: "This
   app has no address other machines can reach. Set a Public base URL under Phone push." Do not show
   a `localhost` link as if it would work elsewhere.
@@ -1983,6 +1990,11 @@ from a person. Companion cannot show a prompt (issues 002, 003).
   calls `POST /api/dashboard/broadcasts/prepare-and-go` (4.6.1).
   - It sets `go_state`: `working`, then `ready` only on an explicit ready answer. Anything else,
     including an unreachable app, sets `failed` or `refused`.
+  - Each value is confirmed before the action goes on: the module reads `go_state` back through
+    Companion (`parseVariablesInString`) until it shows the value, because Companion 5.1.4 commits a
+    module's variables up to 20 ms late and runs the group's next step as soon as the action
+    resolves. Nothing is sent until `working` is confirmed, and the action resolves only once the
+    answer is. So the Logic: If never reads the previous press's `ready` (QA 2026-12-10, CMP-09).
   - It sets `go_message` to the answer's words.
   - A `go_state` feedback reflects it. The module's ready-made key is "Prepare and go (does not
     start OBS)". Starting OBS is the operator's own Action Group step (4.6.1).
