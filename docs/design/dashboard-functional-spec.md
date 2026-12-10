@@ -895,22 +895,41 @@ starts" and the made-here record show, and its answers appear in Activity.
          “{title}” ({start}), …. Each will start on its own at a later OBS start, after the one
          before it ends.`). The answer is logged to Activity as a warning. Only while every one of
          them is within 3 hours of its start; otherwise it refuses as under *Refuse*.
-       - Under *Use the soonest* it still **refuses**, naming them, when going ahead would air the
-         wrong broadcast: (a) the soonest is public and the press did not ask for public
+       - Under *Use the soonest* it still **refuses**, naming them, when going ahead could air the
+         wrong broadcast or a public one nobody asked for:
+         (a) the first by start is more than 90 minutes past it and never aired (a 7:00 left on the
+         key beside the 10:00 prayer): it may still be what YouTube airs **(exact)**: `Not going
+         live: “{title}” (starts {start}) is more than 90 minutes past its start and never went
+         live, but it is still attached to the same key and starts on its own when OBS does. It
+         starts sooner than the rest, so starting OBS could air it instead. On the Broadcasts page,
+         delete it, or edit it and untick Start when the encoder starts. Then press again.` (plural
+         wording for two or more);
+         (b) **any** of them is public and the press did not ask for public, the soonest or not
          **(exact start)**: `Not going live: {n} broadcasts this app prepared are attached to the
-         same key, … The soonest, “{title}” (starts {start}), is public, and this press did not ask
-         for public, so starting OBS would put it on air publicly.`; (b) the press names another of
-         them, by its start (to the minute) or else its preset **(exact start)**: `Not going live:
-         this press is for “{title}” (starts {start}), but “{soonest}” (starts {start}) is attached
-         to the same key, starts on its own when OBS does, and starts sooner, so starting OBS would
-         air it instead.` The owner's
-         observation, not documented YouTube behaviour: Studio flags every broadcast sharing the
-         key except the one that goes live next, the next in time.
+         same key, and each starts on its own when OBS does: …. “{title}” (starts {start}) is
+         public, and this press did not ask for public, so starting OBS could put it on air
+         publicly.`;
+         (c) the press names another of them, by its start (to the minute) or else its preset
+         **(exact start)**: `Not going live: this press is for “{title}” (starts {start}), but
+         “{soonest}” (starts {start}) is attached to the same key, starts on its own when OBS does,
+         and starts sooner, so starting OBS would air it instead.` The owner's observation, not
+         documented YouTube behaviour: Studio flags every broadcast sharing the key except the one
+         that goes live next, the next in time.
        - *Refuse*: refused, naming each with its start, as before the setting.
        - The public refusals above and the set-aside of far-off ones apply under both.
-       - "Soonest" is the earliest start. The target ranks by closeness to now, so with one 20
-         minutes overdue and one 10 minutes ahead the two differ until OBS starts; they agree
-         whenever none is past its start.
+       - The target agrees: under *Use the soonest* the target's ranking (`orderForAir`, the same-slot window of 4.16.6) puts
+         the broadcasts on one key in start order too, leaving out one more than 90 minutes
+         overdue. So the broadcast the press goes ahead with is the target, the Prepared readout's
+         and the one a Companion edit lands on (a lecture 20 minutes late beside a prayer due in
+         10: the lecture, everywhere), and where the target is a broadcast after a stale one the
+         press refuses (a). Under *Refuse* the target keeps plain closeness and the press never
+         goes ahead.
+     - **A public broadcast prepared from another preset** (either policy): reusing it for a press
+       that names a different preset and did not ask for public is **refused** **(exact start)**:
+       `Not going live: “{title}” is public and is the broadcast on this key, but it was prepared
+       from the preset “{preset}” (or: without a preset), and this press is for the preset
+       “{preset}”, which did not ask for public.` A press that names no preset, or names the one it
+       was prepared from, reuses it as before.
   4. **A recent unbound one** (made in the last 10 minutes, key not attached): **refused** rather
      than making a second link **(exact)**: `Not going live: “{title}”, made a few minutes ago, is
      not attached to the key. Pressing again would make a second one. Delete it on the Broadcasts
@@ -1459,15 +1478,21 @@ Shown only when the server answers the readout, so an older server shows nothing
   fixed 15 minutes; the default widens it to 30. Saves when left (`tieWindowMinutes`).
   The tie window of the target's ranking (`orderForAir`): broadcasts whose start is this much
   further from now than the closest one's count as the same slot, and among them bound beats
-  unbound, then the default key, then the closer. The target, the Prepared readout, the off-air
-  public-press check and the prepare-and-go wake all read it. Described as: "Broadcasts this close
+  unbound, then the default key, then the closer. Under *Use the soonest* (below), the broadcasts
+  on one key then go in start order, leaving out one more than 90 minutes overdue. The target, the
+  Prepared readout, the off-air public-press check and the prepare-and-go press and wake all read
+  the window and the policy. A wider window also widens which prepared broadcast counts as the
+  one named for an off-air public press: at 60 minutes, a test prepared on the default key an hour
+  out can be the readout's broadcast ahead of a show running late on another key. Described as: "Broadcasts this close
   together count as the same slot. The one attached to a stream key wins, then the one on the
   default key. Pinning a broadcast on the Broadcasts page overrides all of this."
 - **Two or more prepared broadcasts on one key.** "Use the soonest (default)" or "Refuse". Saves
   when left (`sharedKeyPolicy`). What Prepare and go does then (4.6.1). Described as: "What
   Companion's Prepare and go does when two or more broadcasts this app prepared wait on the key OBS
-  uses. Use the soonest: go live on the one that starts first, and name the others in its answer.
-  Refuse: stop and ask you to choose. Anything public nobody chose is still refused."
+  uses. Use the soonest: go live on the one that starts first, and name the others in its answer;
+  the target is that one too. Refuse: stop and ask you to choose. Anything public nobody chose is
+  still refused." Under Use the soonest the target ranks the broadcasts on one key by start as well
+  (4.6.1).
 - A store saved before these three loads with Public, 30 minutes and Use the soonest.
 - Note: "The category and the three choices above save when you leave them. The stream key asks
   first."
@@ -2505,7 +2530,12 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 159. Names other leftovers on the key in a ready answer. [PR #76]
 160. Concurrent presses join the one in flight; never two inserts. [PR #76]
 160a. Two or more of ours near their start on the key: the soonest with a warning naming the others
-   (default), or a refusal, by the Settings choice; public refusals and set-aside unchanged. [T]
+   (default), or a refusal, by the Settings choice; public refusals and set-aside unchanged. Under
+   the soonest: refused when any of them is public and not asked for, when the first by start is
+   more than 90 minutes overdue, or when the press names another; the target ranks one key's
+   broadcasts by start too, so the two agree. [T]
+160b. Refuses to reuse a public broadcast prepared from another preset for a press that did not ask
+   for public. [T]
 161. Never starts OBS. Answers `go: {state, message, reused, broadcast, leftovers}` with ready,
    refused or failed, and logs each to Activity. [PR #76]
 

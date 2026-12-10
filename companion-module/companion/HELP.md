@@ -304,16 +304,27 @@ hours of its start (a lecture at 9:00 and a prayer at 10:00, say): what happens 
   own at a later OBS start, after the one before it ends. This follows what the owner sees on his
   channel: YouTube Studio marks every broadcast sharing the key except the one that goes live next,
   and that is the next in time. YouTube does not document which one airs. It refuses instead,
-  naming them, when going ahead would air the wrong broadcast: the soonest is public and the button
-  did not choose public (a public 9:00 show and an unlisted 9:30 test: the test's press would put
-  the show on air), or the button names another of them, by its *Start time* or by its preset. It
-  also refuses when one of them is more than 3 hours from its start (it may be another day's show).
+  naming them, when going ahead could air the wrong broadcast or a public one nobody chose:
+  - any of them is public and the button did not choose public, the soonest or a later one (an
+    unlisted 9:00 lecture and a public 10:00 prayer: if YouTube does not go by the start, the
+    prayer airs now);
+  - the first by start is more than 90 minutes past it and never aired (a 7:00 left on the key
+    beside the 10:00 prayer): delete it on the Broadcasts page, or untick its *Start when the
+    encoder starts*;
+  - the button names another of them, by its *Start time* or by its preset;
+  - one of them is more than 3 hours from its start (it may be another day's show).
+
+  The dashboard's target follows the same rule: under Use the soonest, the broadcast a button like
+  Set title changes, off air, is the first by start on the key (unless it is more than 90 minutes
+  overdue), the one this press goes ahead with and the one OBS airs.
 - **Refuse**: the press refuses, naming each with its start time. Choose the one to air, and on
   the Broadcasts page untick *Start when the encoder starts* on the other. Its link stays the same,
   and a press within 3 hours of its start turns auto-start back on.
 
 Either way the public refusals above still apply first, and one far off is still set aside (outside
-riding mode). It
+riding mode). And under either, a press whose preset is not the one a **public** broadcast on the
+key was prepared from, and which did not choose public, is refused rather than air that broadcast
+for it (a test button finding only tonight's public show). It
 **never starts OBS** itself.
 
 ### Going live from one key
@@ -359,7 +370,10 @@ tomorrow's. Broadcasts within the **same-slot window** of the closest count as e
 minutes unless changed on the dashboard's **Settings → App defaults**: 15, 30, 45 or 60; it was a
 fixed 15 minutes before the setting existed): among
 those, one with a stream key bound beats an empty stub, then the default stream key wins, then the
-closer start. A pin overrides all of this. An empty stub more than 90 minutes past its start, or a broadcast with no start time, comes
+closer start. Under **Two or more prepared broadcasts on one key → Use the soonest** (the default),
+the broadcasts attached to one key then go in start order, since OBS starting on the key airs the
+earliest (one more than 90 minutes past its start and never aired is left out of that); between
+keys nothing changes. A pin overrides all of this. An empty stub more than 90 minutes past its start, or a broadcast with no start time, comes
 last. The press writes to the winner. That may not be the one you start, and from the deck
 the two presses look identical. The **Broadcasts page** on the dashboard shows the same evidence
 and is where the guess is settled: pin the right broadcast and `target_state` reads `pinned`.

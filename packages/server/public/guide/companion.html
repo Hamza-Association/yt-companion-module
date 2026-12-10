@@ -437,10 +437,14 @@
                     <em>Two or more prepared broadcasts on one key</em> to
                     <em>Refuse</em> in the dashboard's Settings to be asked to choose
                     instead. Even under <em>Use the soonest</em> it refuses, naming them,
-                    when the soonest is public and the button did not choose public, or
-                    when the button names a later one by its start time or its preset:
-                    going ahead would air the wrong broadcast. A public broadcast nobody
-                    chose always refuses the press. <code>Privacy</code> left blank takes the preset's, else
+                    when any of them is public and the button did not choose public, when
+                    the first by start is more than 90 minutes past it and never aired
+                    (delete it, or untick its auto-start), or when the button names a later
+                    one by its start time or its preset: going ahead could air the wrong
+                    broadcast. Under <em>Use the soonest</em> the dashboard's target is the
+                    first by start on the key too, so an edit lands on the broadcast that
+                    airs. A public broadcast nobody chose always refuses the press, and so
+                    does a public one prepared from another preset than the button's. <code>Privacy</code> left blank takes the preset's, else
                     <em>Privacy for new broadcasts</em> in Settings; a public that comes
                     only from that setting still refuses. It never starts OBS itself.
                   </td>
@@ -479,7 +483,9 @@
             broadcasts: the start closest to now, where broadcasts within the
             <em>same-slot window</em> of it (30 minutes unless changed in
             Settings) count as one slot, and in it the one attached to a stream
-            key wins, then the one on the default key. A pin overrides this. So a key that would make a broadcast public (a public
+            key wins, then the one on the default key. Under <em>Use the soonest</em>
+            (Settings), the broadcasts on one key then go in start order, as OBS
+            starting on it airs the earliest. A pin overrides this. So a key that would make a broadcast public (a public
             preset, <em>Privacy: set</em> public, the toggle from private, an
             <em>Update</em> that sets public, or an Undo that puts public back)
             only works off air on a broadcast you chose: the one pinned on the

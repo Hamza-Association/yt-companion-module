@@ -355,7 +355,9 @@
                 together count as the same slot, and the one attached to a stream key wins, then
                 the one on the default key (a pin overrides it); and <em>Two or more prepared
                 broadcasts on one key</em>: whether Companion's Prepare and go uses the soonest
-                (default) or refuses.
+                (default) or refuses. Under the soonest, the target is the first by start among
+                the broadcasts on one key too (one more than 90 minutes overdue aside), since
+                that is the one OBS starting airs.
               </li>
               <li>
                 <strong>State webhook</strong>: an address the app POSTs every state change to.
