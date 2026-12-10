@@ -348,8 +348,12 @@ export class Auth {
    *
    * Dormant with the rest of authentication: a deployment with no accounts has no admins either,
    * and the single operator of a desktop install would otherwise be locked out of their own setup.
+   *
+   * `refusal` words the 403 a signed-in user gets, for a mount whose refusal should say what was
+   * refused ("Only an admin can change the app's settings.") rather than the generic FORBIDDEN
+   * text. The code stays FORBIDDEN either way, and a device token keeps its own message.
    */
-  requireAdmin(): RequestHandler {
+  requireAdmin(refusal?: string): RequestHandler {
     return (req: Request, res: Response, next: NextFunction) => {
       void (async () => {
         if (!this.required) {
@@ -373,7 +377,7 @@ export class Auth {
           return;
         }
         if (caller.actor.account.role !== "admin") {
-          res.status(403).json(toErrorBody(new AppError("FORBIDDEN")));
+          res.status(403).json(toErrorBody(new AppError("FORBIDDEN", refusal)));
           return;
         }
         next();

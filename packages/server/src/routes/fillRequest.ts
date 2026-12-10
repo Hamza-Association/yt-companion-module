@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import type { AppContext } from "./context.js";
 import { AppError, toErrorBody } from "../core/errors.js";
@@ -108,13 +108,24 @@ const notifyBody = z.object(notifyFields);
  */
 const notifyPatchBody = z.strictObject(notifyFields).partial();
 
-/** Phone-push (ntfy) config for the fill flow — same GET/PUT shape as the webhook route. */
+/**
+ * Phone-push (ntfy) config for the fill flow, and the Public base URL that decides this app's
+ * reachable address (spec 7.1) — same split as the webhook route. Read by any session
+ * ({@link notifyReadHandler}): the dashboard shows the address it decides. Changed by an admin only
+ * ({@link notifyRouter}, listed in `ADMIN_ONLY`): the base URL is what every fill link and invite
+ * link is built from, and the topic decides whose phone a fill request reaches.
+ */
+
+/** `GET /api/dashboard/notify` — any session. */
+export function notifyReadHandler(ctx: AppContext): RequestHandler {
+  return (_req, res) => {
+    res.json(ctx.store.get().notify);
+  };
+}
+
+/** `PUT` and `PATCH /api/dashboard/notify` — admin only, by the mount. */
 export function notifyRouter(ctx: AppContext): Router {
   const router = Router();
-
-  router.get("/", (_req, res) => {
-    res.json(ctx.store.get().notify);
-  });
 
   /**
    * Replaces the whole record, so every field is required. Kept as it is for the callers that

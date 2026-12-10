@@ -6,7 +6,7 @@ import type { AppContext } from "./routes/context.js";
 import { actionRouter } from "./routes/action.js";
 import { feedbackRouter } from "./routes/feedback.js";
 import { presetsRouter } from "./routes/presets.js";
-import { settingsRouter } from "./routes/settings.js";
+import { settingsReadHandler, settingsRouter } from "./routes/settings.js";
 import { stateRouter } from "./routes/state.js";
 import { baseUrlRouter } from "./routes/baseUrl.js";
 import { categoriesRouter } from "./routes/categories.js";
@@ -15,11 +15,11 @@ import { targetRouter } from "./routes/target.js";
 import { broadcastsRouter } from "./routes/broadcasts.js";
 import { prepareAndGoRouter } from "./routes/prepareAndGo.js";
 import { ingestionRouter } from "./routes/ingestion.js";
-import { webhookRouter } from "./routes/webhook.js";
+import { webhookReadHandler, webhookRouter } from "./routes/webhook.js";
 import { serviceRouter } from "./routes/service.js";
 import { logsRouter } from "./routes/logs.js";
 import { streamHandler } from "./routes/stream.js";
-import { fillRequestRouter, notifyRouter } from "./routes/fillRequest.js";
+import { fillRequestRouter, notifyReadHandler, notifyRouter } from "./routes/fillRequest.js";
 import { companionAddressReadHandler, companionAddressRouter } from "./routes/companionAddress.js";
 import {
   setupCallbackHandler,
@@ -143,6 +143,10 @@ export function requireConnectCallback(auth: Auth): RequestHandler {
  * account is *for*, and a per-feature permission here would be the second workspace PRD-15 §1
  * refuses to build.
  *
+ * The app-wide settings are the one stated exception (owner's decision, 2026-12-10). Getting one
+ * wrong means a bad stream rather than a lost server, but it means that for every operator at
+ * once and for every show after, so *changing* them is an admin's; *reading* them stays open.
+ *
  * Stated once, here, rather than as a guard remembered inside twelve routers: the role audit in
  * `guard.integration.test.ts` walks the real route table against this list, so an admin guard
  * added without an entry — or an entry with no guard — fails CI either way.
@@ -181,6 +185,28 @@ export const ADMIN_ONLY: ReadonlyArray<{ mount: string; why: string }> = [
       "checks redirects against it.",
   },
   {
+    mount: "/api/dashboard/settings",
+    why:
+      "Changing the app's defaults: the default stream key and category, the privacy new " +
+      "broadcasts start on, the same-slot window and the shared-key policy (owner's decision, " +
+      "2026-12-10). They change where every press lands and what it does, for every operator at " +
+      "once. Reading them is mounted separately, ahead of this, and stays open to both roles and " +
+      "to device tokens, because the dashboard and Companion run the show on them.",
+  },
+  {
+    mount: "/api/dashboard/notify",
+    why:
+      "Changing phone push and the Public base URL. The base URL is what every fill link and " +
+      "invite link is built from, and the topic decides whose phone a fill request reaches. " +
+      "Reading it is mounted separately, ahead of this, and stays open to both roles.",
+  },
+  {
+    mount: "/api/dashboard/webhook",
+    why:
+      "Changing the state webhook: whoever sets it decides where every state change is sent. " +
+      "Reading it is mounted separately, ahead of this, and stays open to both roles.",
+  },
+  {
     mount: "/api/dashboard/cross-site",
     why:
       "The switch for cross-site protection and the record of what it refused. Turning it off " +
@@ -195,6 +221,12 @@ export const ADMIN_ONLY: ReadonlyArray<{ mount: string; why: string }> = [
       "to take the server down; reading update state and checking for one stay open to both roles.",
   },
 ];
+
+/**
+ * What a signed-in user is told when they try to change an app-wide setting. FORBIDDEN, like every
+ * admin refusal; worded so a caller that shows the server's message says what was refused.
+ */
+export const SETTINGS_REFUSAL = "Only an admin can change the app's settings.";
 
 /**
  * Mounts the cross-site guard (see auth/crossSite.ts).
@@ -335,7 +367,12 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
   app.use("/api/dashboard", ctx.auth.requireSession());
 
   app.use("/api/dashboard/presets", presetsRouter(ctx));
-  app.use("/api/dashboard/settings", settingsRouter(ctx));
+  // App-wide configuration: read by any session, changed by an admin only, per ADMIN_ONLY above.
+  // Each read is registered ahead of its admin mount so that mount's guard cannot swallow it, as
+  // the Companion address's is below. On an install with no accounts requireAdmin() is a
+  // pass-through, so the desktop operator still changes them as before.
+  app.get("/api/dashboard/settings", settingsReadHandler(ctx));
+  app.use("/api/dashboard/settings", ctx.auth.requireAdmin(SETTINGS_REFUSAL), settingsRouter(ctx));
   app.use("/api/dashboard/state", stateRouter(ctx));
   app.use("/api/dashboard/categories", categoriesRouter(ctx));
   app.use("/api/dashboard/streams", streamsRouter(ctx));
@@ -344,7 +381,8 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
   app.use("/api/dashboard/broadcasts/prepare-and-go", prepareAndGoRouter(ctx));
   app.use("/api/dashboard/broadcasts", broadcastsRouter(ctx));
   app.use("/api/dashboard/ingestion", ingestionRouter(ctx));
-  app.use("/api/dashboard/webhook", webhookRouter(ctx));
+  app.get("/api/dashboard/webhook", webhookReadHandler(ctx));
+  app.use("/api/dashboard/webhook", ctx.auth.requireAdmin(SETTINGS_REFUSAL), webhookRouter(ctx));
   app.use("/api/dashboard/service", serviceRouter(ctx));
   app.use("/api/dashboard/logs", logsRouter(ctx));
   // Roles and the people who hold them — admin only, per ADMIN_ONLY above.
@@ -355,7 +393,8 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
   app.use("/api/dashboard/audit", ctx.auth.requireAdmin(), auditRouter({ audit: ctx.audit }));
   // Companion key → dashboard-popup/phone-push fill flow (issue 003 trigger).
   app.use("/api/dashboard/fill-request", fillRequestRouter(ctx));
-  app.use("/api/dashboard/notify", notifyRouter(ctx));
+  app.get("/api/dashboard/notify", notifyReadHandler(ctx));
+  app.use("/api/dashboard/notify", ctx.auth.requireAdmin(SETTINGS_REFUSAL), notifyRouter(ctx));
   // Where other machines reach this app — fill links and Companion's base URL (spec 7.1).
   app.use("/api/dashboard/base-url", baseUrlRouter(ctx));
   // Where the fill page may return to. Read by any session — the fill page checks its redirect
