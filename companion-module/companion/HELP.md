@@ -119,8 +119,8 @@ key, the usual evening of two shows on one key), `otherKey` (made
 and bound, but to a different key from the one it was prepared for, so the encoder meant for it may
 not reach it), `notEncoderKey` (bound to another key than the encoder's, so starting the encoder on
 its key does not air it), `airsFirst` (another broadcast on the encoder's key airs first and the
-prepared one is not reached: it is on another key, has auto-start off, or is due after an earlier
-broadcast on that key), `unbound` (made, but nothing the encoder sends will reach it) or `none`.
+prepared one is not reached: it is on another key, has auto-start off, is due after an earlier
+broadcast on that key, or YouTube's list does not show it on that key), `unbound` (made, but nothing the encoder sends will reach it) or `none`.
 `prepared_url` is the share link, ready to read off a key the moment the broadcast exists.
 
 `target_state` / `target_title` / `target_label` say **where the next press will land, and how

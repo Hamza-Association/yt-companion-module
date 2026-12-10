@@ -1315,7 +1315,11 @@ describe("the shared-key policy in Settings reaches the ranking", () => {
           const all = Object.values(broadcasts);
           const items = p.id
             ? all.filter((x) => (p.id as string[]).includes(x.id!))
-            : all.filter((x) => (x.status?.lifeCycleStatus === "live") === (p.broadcastStatus === "active"));
+            : all.filter((x) => {
+                // Completed broadcasts are in neither list, as on YouTube.
+                const life = x.status?.lifeCycleStatus;
+                return p.broadcastStatus === "active" ? life === "live" : life !== "live" && life !== "complete";
+              });
           return { data: { items: structuredClone(items) } };
         },
         update: async (p: youtube_v3.Params$Resource$Livebroadcasts$Update) => {
@@ -1440,6 +1444,57 @@ describe("the shared-key policy in Settings reaches the ranking", () => {
     expect(broadcasts.lecture.snippet?.title).toBe("Tonight's lesson");
     expect(broadcasts.prayer.snippet?.title).toBe("prayer");
     expect(writes.filter((w) => w.id === "prayer")).toHaveLength(0);
+  });
+
+  // Review 2 of #118, item 1: only the sweep stamped `airedAt`, so a lecture on air (and, for 90
+  // minutes after, a finished one) stayed "the next broadcast this app prepared". The whole evening,
+  // through the real refresh and the pushed readout: before 9:00, during the lecture, after it.
+  it("follows the whole evening: the lecture, then the prayer while the lecture is on air, then the prayer", async () => {
+    const at = (minutesFromNow: number) => new Date(Date.now() + minutesFromNow * 60_000).toISOString();
+    broadcasts = { lecture: show("lecture", -30), prayer: show("prayer", -90) };
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = KEY;
+      s.preparedBroadcasts = Object.values(broadcasts).map(record);
+    });
+    const client = yt();
+    const cache = new StateCache(client, store, { refreshIntervalMs: 60_000, healthFailureThreshold: 3 });
+    const { ActionRunner } = await import("./actionRunner.js");
+    const runner = new ActionRunner(client, store, cache);
+    const { buildDashboardState } = await import("./snapshot.js");
+    const prepared = () =>
+      buildDashboardState(
+        store,
+        cache,
+        runner,
+        { snapshot: () => ({ date: "2026-12-10", used: 0, limit: 10000, remaining: 10000 }) } as unknown as QuotaTracker,
+        { pending: () => null } as unknown as import("./fillRequests.js").FillRequests,
+      ).prepared;
+
+    // 8:30. Both prepared on the key: green on the lecture, nothing named before it.
+    await cache.refresh();
+    expect(prepared()).toMatchObject({ id: "lecture", state: "prepared", keyColor: "Green", airsFirst: null });
+
+    // 9:00. The lecture goes live. The refresh sees it on air and stamps our record.
+    broadcasts.lecture.status!.lifeCycleStatus = "live";
+    broadcasts.lecture.snippet!.actualStartTime = at(0);
+    await cache.refresh();
+    expect(store.get().preparedBroadcasts.find((r) => r.id === "lecture")?.airedAt).toBe(broadcasts.lecture.snippet!.actualStartTime);
+    expect(prepared()).toMatchObject({
+      id: "prayer",
+      state: "prepared",
+      keyColor: "Green",
+      airsFirst: { id: "lecture", title: "lecture", onAir: true },
+    });
+
+    // 10:05. The lecture ended 65 minutes after its start (under the 90-minute leftover rule), and
+    // the prayer is just due. Green on the prayer, with nothing said about the lecture.
+    broadcasts.lecture.status!.lifeCycleStatus = "complete";
+    broadcasts.lecture.snippet!.scheduledStartTime = at(-65);
+    broadcasts.prayer.snippet!.scheduledStartTime = at(-5);
+    await cache.refresh();
+    const after = prepared();
+    expect(after).toMatchObject({ id: "prayer", state: "prepared", keyColor: "Green", airsFirst: null });
+    expect(after.meaning).not.toMatch(/airs after|airs first/);
   });
 });
 

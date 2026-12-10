@@ -58,7 +58,7 @@ export interface PreparedReadout extends PreparedTerm {
 export type PreparedAirView = Pick<AirSnapshot, "state" | "id" | "title"> & { leftovers?: AirSnapshot["leftovers"] };
 
 /** Why another broadcast airs before the prepared one, for the sentence that names it. */
-type AirsFirstWhy = "otherKey" | "setAside" | "earlier" | "after";
+type AirsFirstWhy = "otherKey" | "setAside" | "earlier" | "notListed" | "after";
 
 /**
  * Reduces the ownership record to the next broadcast still standing, and says whether it is bound.
@@ -99,7 +99,10 @@ export function summarizePrepared(
    */
   air?: PreparedAirView | null,
 ): PreparedReadout {
-  const standing = (records ?? []).filter((r) => isStanding(r, nowMs));
+  // The broadcast on air has aired: the refresh stamps its record (stateCache noteAired), and the
+  // readout does not wait for that write (review 2 of #118, item 1).
+  const onAirId = air?.state === "on-air" ? air.id : null;
+  const standing = (records ?? []).filter((r) => r.id !== onAirId && isStanding(r, nowMs));
   const off = new Set(autoStartOff ?? []);
   const next = orderForAir(
     standing,
@@ -134,7 +137,7 @@ export function summarizePrepared(
   // A contested key names no broadcast, so rank our show against the leftovers competing with it,
   // in the target's own order (orderForAir: soonest on each key, the leftover and stale rules).
   const contender = !named && air?.state === "contested" && def && next.streamId === def
-    ? firstOnContestedKey(next, air.leftovers ?? [], setAside, nowMs, def, tieWindow, policy)
+    ? firstOnContestedKey(next, air.leftovers ?? [], setAside, nowMs, def, tieWindow)
     : null;
   const other: { id: string; title: string | null; onAir: boolean } | null = named
     ? { id: named.id!, title: named.title, onAir: named.state === "on-air" }
@@ -146,14 +149,18 @@ export function summarizePrepared(
   else if (def && next.streamId !== def) {
     state = other ? "airsFirst" : "notEncoderKey";
     why = other ? "otherKey" : null;
-  } else if (other && (setAside || contender)) {
+  } else if (other && (setAside || contender || !other.onAir)) {
     // Set aside, ours does not start with the encoder at all (review of #118, item 3); on a
-    // contested key, the earlier leftover goes first (item 11). Either way the encoder airs the other.
+    // contested key, the earlier leftover goes first (item 11). "Will air" naming another means
+    // ours is not among the auto-start broadcasts on this key at all: with it there, YouTube's list
+    // would show two (contested). So the record is stale (ended, deleted or rebound in Studio) or
+    // the list has not caught up (review 2, item 3). Either way the encoder airs the other.
     state = "airsFirst";
-    why = setAside ? "setAside" : "earlier";
+    why = setAside ? "setAside" : contender ? "earlier" : "notListed";
   } else {
-    // Green. When air names another show on this key, ours is the later one (the 9:00 lecture
-    // before the 10:00 prayer): still "prepared", so every Companion button keyed to it stays lit.
+    // Green. The other is on air on this key now, and ours is the next one after it (the 9:00
+    // lecture before the 10:00 prayer): still "prepared", so every Companion button keyed to it
+    // stays lit.
     state = "prepared";
     why = other ? "after" : null;
   }
@@ -162,7 +169,7 @@ export function summarizePrepared(
   return {
     state,
     ...term,
-    meaning: airsFirst && why ? airsFirstMeaning(why, airsFirst.title ?? airsFirst.id, airsFirst.onAir) : term.meaning,
+    meaning: airsFirst && why ? airsFirstMeaning(why, airsFirst.title ?? airsFirst.id, airsFirst.onAir, next.title) : term.meaning,
     id: next.id,
     title: next.title,
     watchUrl: next.watchUrl,
@@ -174,8 +181,12 @@ export function summarizePrepared(
 
 /**
  * On a contested key: the leftover the encoder airs before our show, or null when ours goes first.
- * Ranked by `orderForAir` itself, with the same tie window and policy as the target, so this never
- * grows a rule of its own. Leftovers with auto-start off never start with the encoder.
+ * Ranked by `orderForAir` itself, so this never grows a rule of its own, with the target's tie
+ * window, and always as YouTube airs a shared key: the soonest first. The `refuse` policy is the
+ * app's rule for its own presses, not YouTube's for what airs (review 2 of #118, item 4).
+ * Leftovers with auto-start off never start with the encoder, and are never read as YouTube's
+ * fresh mint: their creation time is not known, and a leftover due a few minutes after ours would
+ * otherwise jump the queue (review 2, item 2).
  */
 function firstOnContestedKey(
   next: PreparedBroadcast,
@@ -184,9 +195,8 @@ function firstOnContestedKey(
   nowMs: number,
   key: string,
   tieWindow: number | undefined,
-  policy: SharedKeyPolicy | undefined,
 ): { id: string; title: string | null; onAir: boolean } | null {
-  type Row = { id: string; title: string | null; startMs: number; createdMs: number; autoStart: boolean };
+  type Row = { id: string; title: string | null; startMs: number; createdMs: number; autoStart: boolean; leftover?: boolean };
   const rows: Row[] = [
     {
       id: next.id,
@@ -197,7 +207,7 @@ function firstOnContestedKey(
     },
     ...leftovers
       .filter((l) => l.autoStart && l.id !== next.id)
-      .map((l) => ({ id: l.id, title: l.title, startMs: Date.parse(l.scheduledStartTime ?? ""), createdMs: NaN, autoStart: true })),
+      .map((l) => ({ id: l.id, title: l.title, startMs: Date.parse(l.scheduledStartTime ?? ""), createdMs: NaN, autoStart: true, leftover: true })),
   ];
   const [first] = orderForAir(
     rows,
@@ -206,19 +216,22 @@ function firstOnContestedKey(
       createdMs: r.createdMs,
       key,
       bound: true,
-      mint: isAutoStartMint(r.startMs, r.createdMs, nowMs),
+      mint: !r.leftover && isAutoStartMint(r.startMs, r.createdMs, nowMs),
       autoStart: r.autoStart ? undefined : false,
     }),
     nowMs,
     key,
     tieWindow,
-    policy,
+    "soonest",
   );
   return first && first.id !== next.id ? { id: first.id, title: first.title, onAir: false } : null;
 }
 
 /** The glossary's sentence with the broadcast that airs first named, as a key and a panel show it. */
-function airsFirstMeaning(why: AirsFirstWhy, title: string, live: boolean): string {
+function airsFirstMeaning(why: AirsFirstWhy, title: string, live: boolean, ours: string): string {
+  if (why === "notListed") {
+    return `YouTube's list shows “${isolate(title)}” as the one that airs when the encoder starts; “${isolate(ours)}” is not among the broadcasts on this key with auto-start on. Refresh, or check it in YouTube Studio under Content.`;
+  }
   const lead = live
     ? `“${isolate(title)}” is on air on the encoder's key.`
     : `“${isolate(title)}” airs first when the encoder starts.`;
@@ -231,6 +244,8 @@ function airsFirstMeaning(why: AirsFirstWhy, title: string, live: boolean): stri
       return `${lead} It is due earlier on the same key, before the next broadcast this app prepared. Delete it if you are not using it.`;
     case "after":
       return `${lead} The next broadcast this app prepared is on the same key and airs after it, at a later start.`;
+    default:
+      return lead;
   }
 }
 

@@ -521,7 +521,7 @@ export const PREPARED_GLOSSARY: Record<PreparedState, PreparedTerm> = {
   airsFirst: {
     label: "Prepared, another airs first",
     meaning:
-      "Another broadcast on the encoder's key airs first when the encoder starts, and the next broadcast this app prepared is not the one it reaches: it is on another key, has auto-start off, or is due after an earlier broadcast on the same key.",
+      "Another broadcast on the encoder's key airs first when the encoder starts, and the next broadcast this app prepared is not the one it reaches: it is on another key, has auto-start off, is due after an earlier broadcast on the same key, or YouTube's list does not show it there.",
     keyColor: "Yellow",
     remedy:
       "Check which one should air. Fix the prepared one with Edit on the Broadcasts page, or delete the other on the Broadcasts page if it is not the show.",

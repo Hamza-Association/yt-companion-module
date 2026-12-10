@@ -655,8 +655,9 @@ describe("buildDashboardState: the prepared key and the signal key", () => {
     const air = { state: "will-air", id: "pub", title: "Public show", leftovers: [] };
     const on = build({ defaultKey: "stream-main", record: record("stream-main"), air });
     expect(on.air?.id).toBe("pub");
-    // Same key, a show before ours: still "prepared" (review of #118), with the other named.
-    expect(on.prepared.state).toBe("prepared");
+    // Same key, and YouTube's list names another to air and not ours: our record is stale
+    // (review 2 of #118, item 3), so yellow, with the other named.
+    expect(on.prepared.state).toBe("airsFirst");
     expect(on.prepared.airsFirst?.id).toBe("pub");
     const paused = build({ defaultKey: "stream-main", record: record("stream-main"), air, apiEnabled: false });
     expect(paused.air).toBeNull();

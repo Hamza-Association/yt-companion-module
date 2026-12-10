@@ -237,14 +237,37 @@ describe("summarizePrepared (issue 063)", () => {
       // lecture. The state stays "prepared"; the other broadcast rides in `airsFirst`.
       it("keeps the 10:00 \"prepared\" and green during the 9:00 lecture, naming the lecture", () => {
         const onAir = { state: "on-air" as const, id: "lecture", title: "Lecture" };
-        for (const air of [willAir("lecture", "Lecture"), onAir]) {
-          const readout = summarizePrepared([prayer], NOW, "stream-main", undefined, undefined, null, air);
-          expect(readout.state).toBe("prepared");
-          expect(readout.keyColor).toBe("Green");
-          expect(readout.label).toBe("Prepared and bound");
-          expect(readout.airsFirst).toEqual({ id: "lecture", title: "Lecture", onAir: air.state === "on-air" });
-          expect(readout.meaning).toMatch(/same key and airs after it/);
-        }
+        const readout = summarizePrepared([prayer], NOW, "stream-main", undefined, undefined, null, onAir);
+        expect(readout.state).toBe("prepared");
+        expect(readout.keyColor).toBe("Green");
+        expect(readout.label).toBe("Prepared and bound");
+        expect(readout.airsFirst).toEqual({ id: "lecture", title: "Lecture", onAir: true });
+        expect(readout.meaning).toMatch(/is on air on the encoder's key/);
+        expect(readout.meaning).toMatch(/airs after it/);
+      });
+
+      // Review 2 of #118, item 1: the lecture on air is not "the next broadcast prepared", stamped
+      // or not: the refresh stamps it, but the readout must not wait for that write.
+      it("skips the broadcast on air, even before its record is stamped", () => {
+        const readout = summarizePrepared([lecture, prayer], NOW, "stream-main", undefined, undefined, null, {
+          state: "on-air",
+          id: "lecture",
+          title: "Lecture",
+        });
+        expect(readout).toMatchObject({ id: "prayer", state: "prepared", keyColor: "Green" });
+        expect(readout.airsFirst).toEqual({ id: "lecture", title: "Lecture", onAir: true });
+      });
+
+      // Review 2 of #118, item 3: ours on the default key with auto-start on would be a second
+      // contender (contested). "Will air" naming another means our record is stale.
+      it("is yellow, and says so plainly, when YouTube's list names another to air and not ours", () => {
+        const readout = summarizePrepared([prayer], NOW, "stream-main", undefined, undefined, null, willAir("studio", "Studio stream"));
+        expect(readout.state).toBe("airsFirst");
+        expect(readout.keyColor).toBe("Yellow");
+        expect(readout.airsFirst).toEqual({ id: "studio", title: "Studio stream", onAir: false });
+        expect(readout.meaning).toMatch(/YouTube's list shows/);
+        expect(readout.meaning).toMatch(/Refresh, or check it in YouTube Studio/);
+        expect(readout.meaning).not.toMatch(/airs after/);
       });
 
       // Review of #118, item 3: set aside (auto-start off), the 10:00 does not start with the
@@ -283,6 +306,30 @@ describe("summarizePrepared (issue 063)", () => {
             expect(readout.state).toBe("prepared");
             expect(readout.airsFirst).toBeNull();
           }
+        });
+
+        // Review 2 of #118, item 2: a leftover read as YouTube's fresh mint (no creation time) jumped
+        // the queue: ours at 21:00, a leftover at 21:03, and at 21:00 the panel read "due earlier".
+        it("does not read a leftover starting a few minutes after ours as a fresh mint", () => {
+          const soon = { ...leftover("soon", 21), scheduledStartTime: new Date(Date.parse(at(21)) + 3 * 60_000).toISOString() };
+          const nine = Date.parse(at(21));
+          const readout = summarizePrepared([lecture], nine, "stream-main", undefined, undefined, null, contested(soon));
+          expect(readout).toMatchObject({ id: "lecture", state: "prepared", airsFirst: null });
+        });
+
+        // Review 2 of #118, item 4: YouTube airs the soonest on the key whatever the app's own
+        // policy for presses, so the contested ranking goes by start time under `refuse` too.
+        it("ranks by start time under refuse too: no false green, no false yellow", () => {
+          const ours = Date.parse(at(21));
+          const min = (m: number) => new Date(ours + m * 60_000).toISOString();
+          const lo = (id: string, m: number) => ({ ...leftover(id, 21), scheduledStartTime: min(m) });
+          // Now 20:55; a leftover due 20:20 (35 minutes late) is earlier than ours: yellow, though
+          // ours is closer to now.
+          const early = summarizePrepared([lecture], ours - 5 * 60_000, "stream-main", undefined, "refuse", null, contested(lo("early", -40)));
+          expect(early).toMatchObject({ state: "airsFirst", airsFirst: { id: "early" } });
+          // Now 21:20; a leftover due 21:30 is closer to now, but later than ours: green.
+          const late = summarizePrepared([lecture], ours + 20 * 60_000, "stream-main", undefined, "refuse", null, contested(lo("late", 30)));
+          expect(late).toMatchObject({ id: "lecture", state: "prepared", airsFirst: null });
         });
 
         it("judges an undated leftover as orderForAir does: behind the dated show", () => {
