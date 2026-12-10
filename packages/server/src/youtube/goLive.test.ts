@@ -876,4 +876,372 @@ describe("decideGo", () => {
     const old = record("old-1", { createdAt: new Date(NOW - FRESH_RECORD_MS - 1000).toISOString(), streamId: null });
     expect(decideGo({ ...base, upcoming: [], records: [old] }).kind).toBe("insert");
   });
+
+  // The #111 docs review's probe2: a lecture at 9:00 and a prayer at 10:00 on one key, both made
+  // here. The operator unticked the lecture's auto-start, as an earlier refusal told them to, so
+  // that they could air it. A 9:05 press that names the lecture went ahead on the prayer: with one
+  // auto-start broadcast left there was no contest, and nothing checked what the press named.
+  // The #112 review's probes (P1 to P8, probe3) are pinned here too. Each refusal's advice is
+  // followed by the next press, which has to do what the advice said.
+  describe("a press that names one of ours set aside, while another of ours on the key has auto-start on", () => {
+    const at = (id: string, title: string, start: string, over: Parameters<typeof broadcast>[2] = {}) => ({
+      ...broadcast(id, title, over),
+      snippet: { title, scheduledStartTime: start },
+    });
+    /** The list after the operator unticks Start when the encoder starts on `ids`. */
+    const untick = (upcoming: youtube_v3.Schema$LiveBroadcast[], ...ids: string[]) =>
+      upcoming.map((b) => (ids.includes(b.id!) ? { ...b, contentDetails: { ...b.contentDetails, enableAutoStart: false } } : b));
+    const LECTURE_START = "2026-12-13T09:00:00Z";
+    const PRAYER_START = "2026-12-13T10:00:00Z";
+    const AT_0905 = Date.parse("2026-12-13T09:05:00Z");
+    const lectureAside = at("lec", "Lecture", LECTURE_START, { autoStart: false });
+    const prayer = at("pra", "Prayer", PRAYER_START);
+    const records = [
+      record("lec", { title: "Lecture", scheduledStartTime: LECTURE_START, presetId: "p-lec" }),
+      record("pra", { title: "Prayer", scheduledStartTime: PRAYER_START, presetId: "p-pra" }),
+    ];
+    const probe = { ...base, nowMs: AT_0905, upcoming: [lectureAside, prayer], records };
+    const POLICIES = ["soonest", "refuse"] as const;
+    const LECTURE = "“⁨Lecture⁩” (starts 2026-12-13 09:00 UTC)";
+    const PRAYER = "“⁨Prayer⁩” (starts 2026-12-13 10:00 UTC)";
+
+    it("refuses a press naming the lecture by its start, naming both with their starts, under either policy", () => {
+      for (const sharedKeyPolicy of POLICIES) {
+        // To the minute, as the set-aside matches it: the press's time can carry seconds.
+        const decision = decideGo({ ...probe, sharedKeyPolicy, requestedStart: "2026-12-13T09:00:30.000Z" });
+        expect(decision, sharedKeyPolicy).toMatchObject({ kind: "refuse", reason: "named-set-aside" });
+        if (decision.kind !== "refuse") throw new Error("unreachable");
+        expect(decision.message).toBe(
+          `Not going live: this press is for ${LECTURE}, which is set aside on this key with its auto-start off, but ${PRAYER} is attached to the same key with its auto-start on, so starting OBS would air it instead. If this press is for ${LECTURE}: on the Broadcasts page, edit ${PRAYER} and untick Start when the encoder starts (its link stays the same, and a press within 3 hours of its start turns it back on), then press again. If ${PRAYER} is what should air, press for it instead: its start time or its preset.`,
+        );
+      }
+    });
+
+    it("refuses a press naming the lecture by its preset, under either policy", () => {
+      for (const sharedKeyPolicy of POLICIES) {
+        const decision = decideGo({ ...probe, sharedKeyPolicy, presetId: "p-lec" });
+        expect(decision, sharedKeyPolicy).toMatchObject({ kind: "refuse", reason: "named-set-aside" });
+        if (decision.kind !== "refuse") throw new Error("unreachable");
+        expect(decision.message).toContain(`this press is for ${LECTURE}, which is set aside`);
+      }
+    });
+
+    it("does what its advice says: untick the prayer and press again wakes the lecture; press for the prayer airs it", () => {
+      for (const sharedKeyPolicy of POLICIES) {
+        for (const press of [{ requestedStart: LECTURE_START }, { presetId: "p-lec" }]) {
+          expect(decideGo({ ...probe, sharedKeyPolicy, ...press }).kind).toBe("refuse");
+          expect(decideGo({ ...probe, sharedKeyPolicy, ...press, upcoming: untick(probe.upcoming, "pra") }), sharedKeyPolicy).toMatchObject({
+            kind: "wake",
+            broadcast: { id: "lec" },
+          });
+        }
+        for (const press of [{ requestedStart: PRAYER_START }, { presetId: "p-pra" }]) {
+          expect(decideGo({ ...probe, sharedKeyPolicy, ...press })).toMatchObject({ kind: "reuse", broadcast: { id: "pra" } });
+        }
+      }
+    });
+
+    it("wakes the lecture once nothing else of ours on the key has auto-start on, as before", () => {
+      for (const sharedKeyPolicy of POLICIES) {
+        for (const press of [{ requestedStart: LECTURE_START }, { presetId: "p-lec" }]) {
+          // The prayer deleted rather than set aside: the same.
+          expect(decideGo({ ...probe, sharedKeyPolicy, ...press, upcoming: [lectureAside] }), sharedKeyPolicy).toMatchObject({
+            kind: "wake",
+            broadcast: { id: "lec" },
+          });
+        }
+      }
+    });
+
+    it("goes ahead on the prayer for a press that names nothing, as before", () => {
+      for (const sharedKeyPolicy of POLICIES) {
+        for (const press of [{}, { presetId: null, requestedStart: null }, { presetId: "another" }, { requestedStart: "2026-12-13T11:00:00Z" }]) {
+          expect(decideGo({ ...probe, sharedKeyPolicy, ...press }), JSON.stringify(press)).toMatchObject({
+            kind: "reuse",
+            broadcast: { id: "pra" },
+          });
+        }
+      }
+    });
+
+    it("goes by the start first when the start and the preset name different ones (P2)", () => {
+      for (const sharedKeyPolicy of POLICIES) {
+        expect(decideGo({ ...probe, sharedKeyPolicy, presetId: "p-lec", requestedStart: PRAYER_START })).toMatchObject({
+          kind: "reuse",
+          broadcast: { id: "pra" },
+        });
+        expect(decideGo({ ...probe, sharedKeyPolicy, presetId: "p-pra", requestedStart: LECTURE_START })).toMatchObject({
+          kind: "refuse",
+          reason: "named-set-aside",
+        });
+      }
+    });
+
+    it("still gives an existing refusal first: a public prayer nobody asked for", () => {
+      const publicPrayer = at("pra", "Prayer", PRAYER_START, { privacy: "public" });
+      expect(decideGo({ ...probe, presetId: "p-lec", upcoming: [lectureAside, publicPrayer] })).toMatchObject({
+        kind: "refuse",
+        reason: "public-unasked",
+      });
+    });
+
+    it("gives first the refusal the named one would meet once woken, so the advice holds (P4)", () => {
+      // The lecture is public, prepared public, and set aside; a test button set to private names
+      // it by its start. Unticking the prayer would only lead to this refusal on the next press.
+      const publicLecture = at("lec", "Lecture", LECTURE_START, { autoStart: false, privacy: "public" });
+      const pub = {
+        ...probe,
+        upcoming: [publicLecture, prayer],
+        records: [{ ...records[0], privacyStatus: "public" as const }, records[1]],
+        requestedStart: LECTURE_START,
+        presetId: "test",
+      };
+      expect(decideGo({ ...pub, requestedPrivacy: "private" })).toMatchObject({ kind: "refuse", reason: "public-asked-otherwise" });
+      // Its advice: choose public on the button. Then the prayer is in the way, and once unticked,
+      // the lecture is woken.
+      const asPublic = { ...pub, requestedPrivacy: "public", askedPublic: true };
+      expect(decideGo(asPublic)).toMatchObject({ kind: "refuse", reason: "named-set-aside" });
+      expect(decideGo({ ...asPublic, upcoming: untick(pub.upcoming, "pra") })).toMatchObject({ kind: "wake", broadcast: { id: "lec" } });
+    });
+
+    it("refuses beside a single broadcast 3 h overdue, and its advice holds (P4)", () => {
+      const AT_1200 = Date.parse("2026-12-13T12:00:00Z");
+      const overdue = at("pra", "Prayer", LECTURE_START);
+      const noon = at("noon", "Noon", "2026-12-13T12:00:00Z", { autoStart: false });
+      const s = {
+        ...base,
+        nowMs: AT_1200,
+        presetId: "p-noon",
+        upcoming: [overdue, noon],
+        records: [record("pra", { scheduledStartTime: LECTURE_START }), record("noon", { scheduledStartTime: "2026-12-13T12:00:00Z", presetId: "p-noon" })],
+      };
+      expect(decideGo(s)).toMatchObject({ kind: "refuse", reason: "named-set-aside" });
+      expect(decideGo({ ...s, upcoming: untick(s.upcoming, "pra") })).toMatchObject({ kind: "wake", broadcast: { id: "noon" } });
+      // Naming nothing, the overdue one is reused, as before.
+      expect(decideGo({ ...s, presetId: null })).toMatchObject({ kind: "reuse", broadcast: { id: "pra" } });
+    });
+
+    it("refuses the same way when the prayer is a record the list does not show yet, and its advice holds", () => {
+      const fresh = record("pra", {
+        title: "Prayer",
+        scheduledStartTime: PRAYER_START,
+        presetId: "p-pra",
+        createdAt: new Date(AT_0905 - 20_000).toISOString(),
+      });
+      const lagging = { ...probe, upcoming: [lectureAside], records: [records[0], fresh] };
+      expect(decideGo({ ...lagging, requestedStart: LECTURE_START })).toMatchObject({ kind: "refuse", reason: "named-set-aside" });
+      expect(decideGo({ ...lagging, presetId: "p-lec" })).toMatchObject({ kind: "refuse", reason: "named-set-aside" });
+      // Unticked, the prayer shows on the list with auto-start off, and the lecture is woken.
+      expect(decideGo({ ...lagging, presetId: "p-lec", upcoming: [lectureAside, untick([prayer], "pra")[0]] })).toMatchObject({
+        kind: "wake",
+        broadcast: { id: "lec" },
+      });
+      // Naming nothing, or the prayer, reuses it as before.
+      expect(decideGo(lagging)).toMatchObject({ kind: "reuse", broadcast: { id: "pra" } });
+      expect(decideGo({ ...lagging, presetId: "p-pra" })).toMatchObject({ kind: "reuse", broadcast: { id: "pra" } });
+    });
+
+    it("refuses a press naming a fresh record the list does not show yet, while a listed one has auto-start on (P6)", () => {
+      // The 9:00 lecture is listed with auto-start on; the prayer was made seconds ago, unlisted.
+      const lecture = at("lec", "Lecture", LECTURE_START);
+      const fresh = record("pra", {
+        title: "Prayer",
+        scheduledStartTime: PRAYER_START,
+        presetId: "p-pra",
+        createdAt: new Date(AT_0905 - 30_000).toISOString(),
+      });
+      const s = { ...probe, upcoming: [lecture], records: [records[0], fresh] };
+      for (const press of [{ presetId: "p-pra" }, { requestedStart: PRAYER_START }]) {
+        const decision = decideGo({ ...s, ...press });
+        expect(decision, JSON.stringify(press)).toMatchObject({ kind: "refuse", reason: "named-set-aside" });
+        if (decision.kind !== "refuse") throw new Error("unreachable");
+        expect(decision.message).toContain(`this press is for ${PRAYER}, which this app made moments ago`);
+        expect(decision.message).toContain(`edit ${LECTURE} and untick`);
+        // Its advice: untick the lecture, press again, and the prayer is used.
+        expect(decideGo({ ...s, ...press, upcoming: untick(s.upcoming, "lec") })).toMatchObject({ kind: "reuse", broadcast: { id: "pra" } });
+      }
+      // Naming nothing, or the lecture, goes ahead on the lecture, as before.
+      expect(decideGo(s)).toMatchObject({ kind: "reuse", broadcast: { id: "lec" } });
+      expect(decideGo({ ...s, presetId: "p-lec" })).toMatchObject({ kind: "reuse", broadcast: { id: "lec" } });
+    });
+
+    it("refuses in riding mode too, with Studio's Content page as the remedy", () => {
+      const decision = decideGo({ ...probe, riding: true, requestedStart: LECTURE_START });
+      expect(decision).toMatchObject({ kind: "refuse", reason: "named-set-aside" });
+      if (decision.kind !== "refuse") throw new Error("unreachable");
+      expect(decision.message).toContain(`in YouTube Studio under Content (Live tab), untick auto-start on ${PRAYER}, then press again`);
+      expect(decision.message).not.toContain("Broadcasts page");
+      expect(decideGo({ ...probe, riding: true, requestedStart: LECTURE_START, upcoming: untick(probe.upcoming, "pra") })).toMatchObject({
+        kind: "wake",
+        broadcast: { id: "lec" },
+      });
+    });
+
+    describe("with two others of ours on the key with auto-start on, under Use the soonest", () => {
+      // The contest alone would go ahead with the 10:00 prayer, a broadcast the press did not name.
+      const evening = at("eve", "Evening", "2026-12-13T11:00:00Z");
+      const three = {
+        ...probe,
+        sharedKeyPolicy: "soonest" as const,
+        upcoming: [lectureAside, prayer, evening],
+        records: [...records, record("eve", { title: "Evening", scheduledStartTime: "2026-12-13T11:00:00Z", presetId: "p-eve" })],
+      };
+      const EVENING = "“⁨Evening⁩” (starts 2026-12-13 11:00 UTC)";
+
+      it("refuses, naming every one to untick, and its advice holds", () => {
+        const decision = decideGo({ ...three, presetId: "p-lec" });
+        expect(decision).toMatchObject({ kind: "refuse", reason: "named-set-aside" });
+        if (decision.kind !== "refuse") throw new Error("unreachable");
+        expect(decision.message).toContain(`but ${PRAYER} and ${EVENING} are attached to the same key with their auto-start on, so starting OBS would air one of them instead.`);
+        expect(decision.message).toContain(`edit each of ${PRAYER} and ${EVENING} and untick`);
+        expect(decision.message).toContain(`If ${PRAYER} is what should air, press for it instead`);
+        // Both unticked: the lecture is woken. One only: still refused, naming the other.
+        expect(decideGo({ ...three, presetId: "p-lec", upcoming: untick(three.upcoming, "pra", "eve") })).toMatchObject({
+          kind: "wake",
+          broadcast: { id: "lec" },
+        });
+        const half = decideGo({ ...three, presetId: "p-lec", upcoming: untick(three.upcoming, "pra") });
+        expect(half).toMatchObject({ kind: "refuse", reason: "named-set-aside" });
+        // Pressing for the prayer instead goes ahead on it.
+        expect(decideGo({ ...three, presetId: "p-pra" })).toMatchObject({ kind: "reuse", broadcast: { id: "pra" } });
+        expect(decideGo(three)).toMatchObject({ kind: "reuse", broadcast: { id: "pra" } });
+      });
+
+      it("reads what the press names once: a set-aside one named by its start wins over a preset among the others (P5)", () => {
+        const x = at("x", "X", "2026-12-13T09:30:00Z", { autoStart: false });
+        const s = { ...three, upcoming: [x, prayer, evening], records: [...three.records, record("x", { scheduledStartTime: "2026-12-13T09:30:00Z" })] };
+        for (const presetId of ["p-eve", "p-pra"]) {
+          expect(decideGo({ ...s, requestedStart: "2026-12-13T09:30:00Z", presetId }), presetId).toMatchObject({
+            kind: "refuse",
+            reason: "named-set-aside",
+          });
+        }
+        // Without the start, the preset names the evening, and the contest refuses as before.
+        expect(decideGo({ ...s, presetId: "p-eve" })).toMatchObject({ kind: "refuse", reason: "contested" });
+      });
+    });
+
+    describe("one weekly preset: a far-off broadcast is never what a press names by its preset", () => {
+      // This Friday's at 12:00 and next Friday's, made early so its link could be shared. Pressed
+      // at 11:50 on Friday.
+      const FRI = "2026-12-11T12:00:00Z";
+      const NEXT_FRI = "2026-12-18T12:00:00Z";
+      const LAST_FRI = "2026-12-04T12:00:00Z";
+      const AT_1150 = Date.parse("2026-12-11T11:50:00Z");
+      const fri = { ...base, nowMs: AT_1150, presetId: "p" };
+
+      it("goes ahead on this Friday's from the preset, setting next Friday's aside (P1)", () => {
+        for (const sharedKeyPolicy of POLICIES) {
+          const decision = decideGo({
+            ...fri,
+            sharedKeyPolicy,
+            upcoming: [at("a", "Khutbah", FRI), at("b", "Khutbah", NEXT_FRI)],
+            records: [record("a", { scheduledStartTime: FRI, presetId: "p" }), record("b", { scheduledStartTime: NEXT_FRI, presetId: "p" })],
+          });
+          expect(decision, sharedKeyPolicy).toMatchObject({ kind: "reuse", broadcast: { id: "a" }, park: [{ id: "b" }] });
+        }
+      });
+
+      it("goes ahead on this Friday's made without the preset, not naming next Friday's made from it (P1c)", () => {
+        for (const bOn of [true, false]) {
+          for (const thisPreset of [null, "other"]) {
+            const decision = decideGo({
+              ...fri,
+              upcoming: [at("a", "Khutbah", FRI), at("b", "Khutbah", NEXT_FRI, { autoStart: bOn })],
+              records: [record("a", { scheduledStartTime: FRI, presetId: thisPreset }), record("b", { scheduledStartTime: NEXT_FRI, presetId: "p" })],
+            });
+            expect(decision, `${bOn} ${thisPreset}`).toMatchObject({ kind: "reuse", broadcast: { id: "a" }, park: bOn ? [{ id: "b" }] : [] });
+          }
+        }
+      });
+
+      it("does not name last week's never-aired broadcast from the preset (P1e)", () => {
+        const decision = decideGo({
+          ...fri,
+          upcoming: [at("x", "Khutbah", LAST_FRI), at("a", "Khutbah", FRI)],
+          records: [record("x", { scheduledStartTime: LAST_FRI, presetId: "p" }), record("a", { scheduledStartTime: FRI, presetId: null })],
+        });
+        expect(decision).toMatchObject({ kind: "reuse", broadcast: { id: "a" }, park: [{ id: "x" }] });
+      });
+
+      it("in riding mode, names this Friday's set aside rather than reuse next Friday's (P7), and its advice holds", () => {
+        const s = {
+          ...fri,
+          riding: true,
+          upcoming: [at("a", "Khutbah", FRI, { autoStart: false }), at("b", "Khutbah", NEXT_FRI)],
+          records: [record("a", { scheduledStartTime: FRI, presetId: "p" }), record("b", { scheduledStartTime: NEXT_FRI, presetId: "p" })],
+        };
+        for (const press of [{}, { presetId: null, requestedStart: FRI }]) {
+          const decision = decideGo({ ...s, ...press });
+          expect(decision, JSON.stringify(press)).toMatchObject({ kind: "refuse", reason: "named-set-aside" });
+          if (decision.kind !== "refuse") throw new Error("unreachable");
+          // The same title, told apart by the start.
+          expect(decision.message).toContain(
+            "this press is for “⁨Khutbah⁩” (starts 2026-12-11 12:00 UTC), which is set aside on this key with its auto-start off, but “⁨Khutbah⁩” (starts 2026-12-18 12:00 UTC) is attached",
+          );
+          expect(decision.message).toContain("untick auto-start on “⁨Khutbah⁩” (starts 2026-12-18 12:00 UTC)");
+          expect(decideGo({ ...s, ...press, upcoming: untick(s.upcoming, "b") })).toMatchObject({ kind: "wake", broadcast: { id: "a" } });
+        }
+        // Outside riding mode next Friday's is set aside by the press, and this Friday's woken.
+        expect(decideGo({ ...s, riding: false })).toMatchObject({ kind: "wake", broadcast: { id: "a" }, park: [{ id: "b" }] });
+      });
+    });
+
+    describe("on a wake, with nothing of ours on the key with auto-start on", () => {
+      const prayerAside = at("pra", "Prayer", PRAYER_START, { autoStart: false });
+      const AT_0930 = Date.parse("2026-12-13T09:30:00Z");
+
+      it("wakes the one the press names by its start, not the target's pick", () => {
+        // At 9:30 both are 30 minutes from their start, so the target's order picks one of them
+        // for a press that names neither. A press for 9:00 is for the lecture, and one for 10:00
+        // for the prayer, whichever that is.
+        for (const sharedKeyPolicy of POLICIES) {
+          const both = { ...probe, sharedKeyPolicy, nowMs: AT_0930, upcoming: [lectureAside, prayerAside] };
+          expect(decideGo({ ...both, requestedStart: LECTURE_START }), sharedKeyPolicy).toMatchObject({ kind: "wake", broadcast: { id: "lec" } });
+          expect(decideGo({ ...both, requestedStart: PRAYER_START })).toMatchObject({ kind: "wake", broadcast: { id: "pra" } });
+        }
+      });
+
+      it("wakes the one it names by its start however far off, as one with auto-start on is reused (P8)", () => {
+        // Set to 19:30 and pressed at 13:00, then set aside; pressed again for 19:30. Making a new
+        // one would leave its link dead.
+        const S = "2026-12-13T19:30:00Z";
+        const decision = decideGo({
+          ...base,
+          nowMs: Date.parse("2026-12-13T13:00:00Z"),
+          requestedStart: S,
+          presetId: "p",
+          upcoming: [at("x", "Evening", S, { autoStart: false })],
+          records: [record("x", { scheduledStartTime: S, presetId: "p" })],
+        });
+        expect(decision).toMatchObject({ kind: "wake", broadcast: { id: "x" } });
+      });
+
+      it("wakes it rather than the near one when it is far off, and refuses first while another is on (probe3)", () => {
+        const S = "2026-12-13T19:30:00Z";
+        const x = at("x", "Evening", S, { autoStart: false });
+        const s = {
+          ...probe,
+          requestedStart: S,
+          upcoming: [x, prayer],
+          records: [record("x", { title: "Evening", scheduledStartTime: S, presetId: "p" }), records[1]],
+        };
+        const decision = decideGo(s);
+        expect(decision).toMatchObject({ kind: "refuse", reason: "named-set-aside" });
+        if (decision.kind !== "refuse") throw new Error("unreachable");
+        expect(decision.message).toContain(`edit ${PRAYER} and untick`);
+        // Its advice: untick the prayer, press again, and the 19:30 one is woken, not a new one made.
+        expect(decideGo({ ...s, upcoming: untick(s.upcoming, "pra") })).toMatchObject({ kind: "wake", broadcast: { id: "x" } });
+        // With the lecture near and set aside too, the press for 19:30 still wakes the 19:30 one.
+        expect(decideGo({ ...s, upcoming: [lectureAside, x] })).toMatchObject({ kind: "wake", broadcast: { id: "x" } });
+      });
+
+      it("treats a start that matches none of them as naming nothing: the target's pick, or the preset's (probe3)", () => {
+        const s = { ...probe, upcoming: [lectureAside], requestedStart: "2026-12-13T11:00:00Z" };
+        expect(decideGo(s)).toMatchObject({ kind: "wake", broadcast: { id: "lec" } });
+        expect(decideGo({ ...s, presetId: "p-lec" })).toMatchObject({ kind: "wake", broadcast: { id: "lec" } });
+        expect(decideGo({ ...s, presetId: "another" })).toMatchObject({ kind: "insert" });
+      });
+    });
+  });
 });
