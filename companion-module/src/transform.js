@@ -140,6 +140,55 @@ export function hasStudioLeftover(state) {
 /** Set before every prepare-and-go press, so a `ready` from an earlier press can never carry over. */
 export const GO_WORKING = Object.freeze({ go_state: 'working', go_message: 'Preparing the broadcast…' });
 
+/**
+ * Waits until the host reads back `expected`, polling `read` every `intervalMs`, for up to
+ * `timeoutMs`. Answers whether it did.
+ *
+ * Why prepare-and-go needs it: a module's `setVariableValues` is not applied the moment it is
+ * called. Companion 5.1.4 (ChildHandlerLegacy) passes a module's values through a per-connection
+ * VariableValueBatcher that commits them up to 20 ms later when values arrived in the last 20 ms,
+ * and it answers the action as done when the callback resolves. So a sequential Action Group's
+ * Logic: If could read `go_state` before this press's answer was in, and see the last press's
+ * instead. Reading the variable back through Companion (`parseVariablesInString` answers from the
+ * same store the If reads) before the callback resolves is the only ordering the module can prove.
+ *
+ * A read that throws counts as "not yet". Each read is raced against the time left, so a read
+ * that never answers (a stalled IPC call) cannot hold the press past `timeoutMs`. `stop` ends the
+ * wait early, answering false: the value it waits for has been replaced by another.
+ * @param {() => Promise<string>} read
+ * @param {string} expected
+ * @param {{ timeoutMs: number, intervalMs: number, stop?: () => boolean, now?: () => number, sleep?: (ms: number) => Promise<void> }} opts
+ * @returns {Promise<boolean>}
+ */
+export async function untilRead(read, expected, opts) {
+  const now = opts.now ?? (() => Date.now());
+  const sleep = opts.sleep ?? ((/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const deadline = now() + opts.timeoutMs;
+  const TIMED_OUT = Symbol('timed out');
+  for (;;) {
+    if (opts.stop?.()) return false;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let timer;
+    try {
+      const left = Math.max(0, deadline - now());
+      const got = await Promise.race([
+        read(),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(TIMED_OUT), left);
+        }),
+      ]);
+      if (got === TIMED_OUT) return false;
+      if (got === expected) return true;
+    } catch {
+      // Not readable yet: same as not there yet.
+    } finally {
+      clearTimeout(timer);
+    }
+    if (now() >= deadline) return false;
+    await sleep(opts.intervalMs);
+  }
+}
+
 const GO_STATES = new Set(['ready', 'refused', 'failed']);
 
 /**

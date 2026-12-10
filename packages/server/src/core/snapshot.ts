@@ -124,7 +124,8 @@ export function undoReadout(
   c: Pick<CacheState, "undoSnapshot" | "status">,
 ): DashboardState["undo"] {
   const point = c.undoSnapshot;
-  if (!point?.targetId || point.targetId !== c.status.broadcastId) return null;
+  // A spent point (Undo already used it) offers nothing to undo.
+  if (!point?.targetId || point.spent || point.targetId !== c.status.broadcastId) return null;
   return { label: point.label, capturedAt: point.capturedAt, privacy: point.payload.privacyStatus ?? null };
 }
 

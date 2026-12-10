@@ -15,6 +15,7 @@ import {
   authErrorMessage,
   goBody,
   GO_WORKING,
+  untilRead,
   goVariables,
   hasStudioLeftover,
   nothingWillAir,
@@ -928,6 +929,61 @@ describe('goVariables (PRD-18)', () => {
 
   it('starts every press at working, so a stale ready can never carry over', () => {
     expect(GO_WORKING.go_state).toBe('working');
+  });
+});
+
+describe('untilRead: wait until Companion holds a value the module set', () => {
+  /** A clock that only moves when the helper sleeps, so the timeout is exact and the test instant. */
+  function fakeClock() {
+    let t = 0;
+    return { now: () => t, sleep: async (/** @type {number} */ ms) => void (t += ms) };
+  }
+
+  it('answers true at once when the value is already there', async () => {
+    const clock = fakeClock();
+    let reads = 0;
+    const read = async () => (reads++, 'refused');
+    expect(await untilRead(read, 'refused', { timeoutMs: 1000, intervalMs: 10, ...clock })).toBe(true);
+    expect(reads).toBe(1);
+  });
+
+  it('keeps reading until the host has it (Companion 5.1.4 commits a module value up to 20 ms late)', async () => {
+    const clock = fakeClock();
+    const read = async () => (clock.now() >= 20 ? 'refused' : 'ready');
+    expect(await untilRead(read, 'refused', { timeoutMs: 1000, intervalMs: 5, ...clock })).toBe(true);
+    expect(clock.now()).toBe(20);
+  });
+
+  it('gives up, answering false, when the host never shows it', async () => {
+    const clock = fakeClock();
+    const read = async () => 'ready';
+    expect(await untilRead(read, 'working', { timeoutMs: 100, intervalMs: 10, ...clock })).toBe(false);
+    expect(clock.now()).toBeGreaterThanOrEqual(100);
+  });
+
+  it('treats a read that fails like one that has not caught up yet', async () => {
+    const clock = fakeClock();
+    const read = async () => {
+      if (clock.now() < 10) throw new Error('IPC busy');
+      return 'working';
+    };
+    expect(await untilRead(read, 'working', { timeoutMs: 100, intervalMs: 10, ...clock })).toBe(true);
+  });
+
+  it('never runs past its deadline on a read that stalls (review of #108)', async () => {
+    const read = () => new Promise(() => {});
+    const started = Date.now();
+    expect(await untilRead(read, 'working', { timeoutMs: 60, intervalMs: 5 })).toBe(false);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it('stops, answering false, once told to (another answer replaced the one it waits for)', async () => {
+    const clock = fakeClock();
+    let reads = 0;
+    const read = async () => (reads++, 'ready');
+    const stop = () => reads >= 2;
+    expect(await untilRead(read, 'working', { timeoutMs: 1000, intervalMs: 10, stop, ...clock })).toBe(false);
+    expect(reads).toBe(2);
   });
 });
 

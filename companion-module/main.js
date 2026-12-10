@@ -14,6 +14,7 @@ import {
 	COMPANION_COLORS,
 	formatLastError,
 	GO_WORKING,
+	untilRead,
 	goBody,
 	goVariables,
 	hasStudioLeftover,
@@ -144,6 +145,14 @@ class YtMiddlewareInstance extends InstanceBase {
 	authError = undefined
 	/** @type {string} the last prepare-and-go answer (PRD-18): ''/working/ready/refused/failed */
 	goState = ''
+	/** How long a prepare-and-go press waits for Companion to show its `go_state` (see `commitGo`). */
+	goCommitTimeoutMs = 2000
+	/**
+	 * The prepare-and-go presses, one after another. Two presses at once let one's Logic: If read the
+	 * other's answer; queued, each press's callback returns with its own answer shown (review of #108).
+	 * @type {Promise<unknown>}
+	 */
+	goQueue = Promise.resolve()
 
 	/**
 	 * Every variable this module sets passes through here, so the server's bidi isolates come out
@@ -400,17 +409,17 @@ class YtMiddlewareInstance extends InstanceBase {
 			if (!res.ok) this.noteAuthFailure(res.status)
 			const go = goVariables(res.status, json)
 			this.log(go.go_state === 'ready' ? 'info' : 'warn', `prepare_and_go: ${go.go_state} — ${go.go_message}`)
-			this.setGo(go)
 			if (go.go_state !== 'ready') {
 				this.setVariableValues({
 					last_error: formatLastError(json?.error ?? { code: 'GO_REFUSED', message: go.go_message }),
 				})
 			}
+			await this.commitGo(go)
 		} catch (err) {
 			const message = errText(err)
 			this.log('error', `${path} failed: ${message}`)
-			this.setGo({ go_state: 'failed', go_message: `Not going live: the app could not be reached (${message}).` })
 			this.setVariableValues({ last_error: formatLastError({ message: `${path} failed: ${message}` }) })
+			await this.commitGo({ go_state: 'failed', go_message: `Not going live: the app could not be reached (${message}).` })
 		}
 	}
 
@@ -419,6 +428,81 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.goState = go.go_state
 		this.setVariableValues(go)
 		this.checkFeedbacks('go_state')
+	}
+
+	/**
+	 * Sets the prepare-and-go answer and waits until Companion itself reads it back, so the Action
+	 * Group's next step (Logic: If `go_state` = ready) sees this press's answer and never the last
+	 * one's. Companion applies a module's variable values up to 20 ms after they arrive, and runs
+	 * the next step as soon as this callback resolves (see `untilRead`). Answers whether Companion
+	 * showed it in time.
+	 * @param {{ go_state: string, go_message: string }} go
+	 */
+	async commitGo(go) {
+		this.setGo(go)
+		const replaced = () => this.goState !== go.go_state
+		const shown = await untilRead(() => this.parseVariablesInString(`$(${this.label}:go_state)`), go.go_state, {
+			timeoutMs: this.goCommitTimeoutMs,
+			intervalMs: 5,
+			stop: replaced,
+		})
+		if (!shown && replaced()) {
+			this.log('warn', `prepare_and_go: stopped waiting for go_state = ${go.go_state}: it was replaced by "${this.goState}"`)
+		} else if (!shown) {
+			this.log('warn', `prepare_and_go: Companion did not show go_state = ${go.go_state} within ${this.goCommitTimeoutMs} ms`)
+		}
+		return shown
+	}
+
+	/**
+	 * Runs one prepare-and-go press after any still running (see `goQueue`).
+	 * @param {Record<string, any>} options
+	 */
+	pressGo(options) {
+		const run = this.goQueue.then(() => this.runGo(options))
+		this.goQueue = run.catch(() => {})
+		return run
+	}
+
+	/**
+	 * One prepare-and-go press, from `working` to its answer.
+	 * @param {Record<string, any>} options
+	 */
+	async runGo(options) {
+		// First, before anything can fail: a `ready` left over from the last press must never
+		// be what the next step of the group reads. So nothing is sent until Companion itself
+		// reads `working`: a press it cannot confirm that for creates nothing and fails.
+		if (!(await this.commitGo(GO_WORKING))) {
+			const message = `Companion did not show go_state = working within ${this.goCommitTimeoutMs} ms, so nothing was sent.`
+			this.setGo({ go_state: 'failed', go_message: `Not going live: ${message}` })
+			const lastError = formatLastError({ code: 'GO_NOT_CONFIRMED', message })
+			this.setVariableValues({ last_error: lastError })
+			throw new Error(lastError)
+		}
+		// From here on `working` is what Companion shows, so every way out ends on an answer: a throw
+		// that skipped this left the GO key on `working` for good (review of #108).
+		try {
+			const { body, error } = goBody(
+				{
+					presetId: options.presetId,
+					privacyStatus: options.privacyStatus,
+					streamId: options.streamId,
+					start: await this.parseVariablesInString(String(options.start ?? '')),
+				},
+				Date.now(),
+			)
+			if (error || !body) {
+				await this.commitGo({ go_state: 'refused', go_message: error ?? 'Nothing to send.' })
+				return
+			}
+			await this.prepareAndGo(body)
+		} catch (err) {
+			const message = errText(err)
+			this.log('error', `prepare_and_go failed: ${message}`)
+			this.setVariableValues({ last_error: formatLastError({ message: `prepare_and_go failed: ${message}` }) })
+			await this.commitGo({ go_state: 'failed', go_message: `Not going live: ${message}` })
+			throw err
+		}
 	}
 
 	/**
@@ -1096,25 +1180,7 @@ class YtMiddlewareInstance extends InstanceBase {
 					},
 					{ type: 'dropdown', id: 'streamId', label: 'Ingestion key OBS pushes to', default: '', choices: streamChoices(this.streams) },
 				],
-				callback: async (a) => {
-					// First, before anything can fail: a `ready` left over from the last press must never
-					// be what the next step of the group reads.
-					this.setGo(GO_WORKING)
-					const { body, error } = goBody(
-						{
-							presetId: a.options.presetId,
-							privacyStatus: a.options.privacyStatus,
-							streamId: a.options.streamId,
-							start: await this.parseVariablesInString(String(a.options.start ?? '')),
-						},
-						Date.now(),
-					)
-					if (error || !body) {
-						this.setGo({ go_state: 'refused', go_message: error ?? 'Nothing to send.' })
-						return
-					}
-					await this.prepareAndGo(body)
-				},
+				callback: (a) => this.pressGo(a.options),
 			},
 			update: {
 				name: 'Update live metadata',

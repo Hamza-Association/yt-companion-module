@@ -85,7 +85,8 @@ standing dashboard warning, and that window closes on evidence.
 the label picture for it), `live_title`, `active_preset_id`,
 `active_preset_title`, `is_live`, `no_target`, `privacy`, `health` (`ok`/`degraded`/`offline`/`auth_error`), `health_message`, `busy`,
 `api_enabled`, `quota_used`, `quota_limit`, `quota_remaining`, `undo_label`, `undo_state` (`nothing`,
-`ready`, or `to public` and so on when undo would change the privacy), `last_error`, `dashboard_url`,
+`ready`, or `to public` and so on when undo would change the privacy; Undo works once, so it reads
+`nothing` again after an Undo lands), `last_error`, `dashboard_url`,
 `link`, `link_up`, `slug_png`, `title_png`.
 
 `slug_png` and `title_png` are the two Arabic-safe pictures (the same ones the image feedbacks
@@ -292,11 +293,28 @@ Companion 4.0 or later and the OBS module connected:
 1. Drop **Prepare and go** from the presets and set its preset and privacy.
 2. On that key, replace its press action with an internal **Action Group** set to **Sequential**.
    Put *Prepare and go* inside it first. A sequential group waits for each action to finish.
-3. Inside the group, after it, add an internal **Logic: If** whose condition checks that
-   `$(ytmeta:go_state)` equals `ready`, with **OBS: Start Streaming** as its action.
+3. Inside the group, after it, add an internal **Logic: If** whose condition is the internal
+   **Variable: Check value** feedback: `$(ytmeta:go_state)` equals `ready`, with **OBS: Start
+   Streaming** as its action. Use that variable check, not this module's *Prepare-and-go answer*
+   feedback: the module cannot hold the action open until a feedback has reached Companion, but it
+   can for a variable (below).
 
 Never put *Start Streaming* straight after *Prepare and go* without the *If*: a refusal would not
-stop it. Anything but `ready` (refused, failed, the app unreachable) leaves OBS alone.
+stop it (Companion 5.1 runs the next step of a sequential group even after an action fails).
+Anything but `ready` (refused, failed, the app unreachable) leaves OBS alone.
+
+**Why the If always reads this press's answer (module 2.11.1 and later).** Companion applies a
+module's variable values a few milliseconds after they arrive (5.1.4 batches them every 20 ms), and
+starts the group's next step as soon as the action finishes. So before 2.11.1 the *If* could read
+the **previous** press's `go_state`: a refused press after a `ready` one started OBS (11 of 30
+trials in Companion 5.1.4 while presets were being edited; 0 of 60 with 2.11.1). Now *Prepare and
+go* sets `working` and waits until Companion itself reads `working` back before it sends anything,
+then sets the answer and waits until Companion reads that back before the action finishes. A press
+Companion cannot confirm `working` for sends nothing and fails, and any error after `working` ends
+on `failed`, never stuck on `working`. Presses made while one is still running wait their turn, so
+each group's *If* reads its own press's answer. Companion
+waits at most 5 s for a module action: if the app takes longer, the *If* reads `working` and OBS
+stays off; press again once `go_state` shows the answer (a second press reuses the broadcast).
 
 ### Where a press lands
 

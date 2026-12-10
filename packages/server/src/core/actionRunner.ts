@@ -477,7 +477,8 @@ export class ActionRunner {
    * Restores the metadata captured before the most recent change (PRD feature: undo): title,
    * description, privacy, stream binding, and the category when that change replaced it.
    * Recovers a misfired ad-hoc update or preset on a live stream. Throws NO_UNDO_AVAILABLE
-   * if nothing has been changed yet. Puts back the active preset the point recorded, so the
+   * if nothing has been changed yet, or since the last Undo: Undo is one-shot, and a landed Undo
+   * spends its point rather than saving the misfire it took back (see applyPayload). Puts back the active preset the point recorded, so the
    * preset key that was lit before the undone change lights again; none recorded, none is lit.
    *
    * Only ever onto the broadcast the point was saved on. When another broadcast is the target
@@ -506,9 +507,8 @@ export class ActionRunner {
    * the dashboard re-reads, sees the new target, and its Undo readout goes null on its own, which
    * says the rest. The point's refusal would name a broadcast the dashboard was not showing.
    *
-   * Pressed again while an Undo is running or queued, it joins that one and returns its result.
-   * Queued as a second Undo it would read the point the first one saves — the misfire just taken
-   * back — and put it on again; a double press on a Companion key did exactly that. Not when a
+   * Pressed again while an Undo is running or queued, it joins that one and returns its result,
+   * so a double press on a Companion key undoes once and answers as one. Not when a
    * newer action already waits behind the running Undo: that press is for the newer action, so it
    * is told the queue is full like any other. A press naming its point is exempt: it says which
    * change it is for.
@@ -541,7 +541,8 @@ export class ActionRunner {
         return await this.undoNow(opts, found, undo);
       } catch (err) {
         // Still inside the queue slot, so no later change has saved a point yet.
-        undo.pointWhenRefused = this.store.get().cache.undoSnapshot?.capturedAt ?? null;
+        const saved = this.store.get().cache.undoSnapshot;
+        undo.pointWhenRefused = saved && !saved.spent ? saved.capturedAt : null;
         throw err;
       }
     });
@@ -639,7 +640,9 @@ export class ActionRunner {
    * it must also be the point the caller saw, else UNDO_CHANGED (see {@link UndoOptions}).
    */
   private undoablePoint(expectUndoAt?: string): UndoablePoint {
-    const point = this.store.get().cache.undoSnapshot;
+    const saved = this.store.get().cache.undoSnapshot;
+    // A spent point is no point: Undo has already used it (see spendUndoPoint).
+    const point = saved?.spent ? null : saved;
     if (expectUndoAt !== undefined && point?.capturedAt !== expectUndoAt) {
       throw this.refused(
         point
@@ -661,6 +664,15 @@ export class ActionRunner {
       );
     }
     return { ...point, targetId: point.targetId };
+  }
+
+  /**
+   * Marks the saved undo point used, keeping which broadcast it names (see recordEdit). Undo is
+   * one-shot: the next Undo answers NO_UNDO_AVAILABLE until something new is changed.
+   */
+  private async spendUndoPoint(): Promise<void> {
+    const point = this.store.get().cache.undoSnapshot;
+    await this.cache.setUndoSnapshot(point ? { ...point, spent: true } : null);
   }
 
   /**
@@ -1053,8 +1065,12 @@ export class ActionRunner {
       // carries the later timestamp and is never mistaken for superseded by its own action.
       if (!opts.replay && editsMetadata) this.lastAppliedAt = Date.now();
       // Saved before the latch step, so a store failure there cannot cost the point of a write
-      // that is already on YouTube.
-      await undo.save();
+      // that is already on YouTube. Undo is one-shot: a landed Undo spends its point instead of
+      // saving the state it just took back. Saved, that state was the misfire, and the next Undo
+      // put it back on, public included, without a question (QA 2026-12-10, LIV-03). Spent, not
+      // cleared: it still names the broadcast, so a Broadcasts-page edit of it records a new point.
+      if (opts.undoing) await this.spendUndoPoint();
+      else await undo.save();
       // Before the cache write below, so the state push it sends names the broadcast by the title
       // it has now (`prepared`), not the one it was prepared with. The whole plan landed, so a
       // re-bind did too: the record's key follows it (only here, not after a partial failure,

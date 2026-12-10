@@ -731,7 +731,8 @@ export class StateCache {
     const listed = new Set([...lists.active, ...lists.upcoming].map((b) => b.id));
     const missing = [
       ...new Set(
-        [c.pendingMetadata?.targetId, c.undoSnapshot?.targetId].filter(
+        // A spent undo point is not worth a YouTube read to check (see actionRunner.spendUndoPoint).
+        [c.pendingMetadata?.targetId, c.undoSnapshot?.spent ? undefined : c.undoSnapshot?.targetId].filter(
           (id): id is string => !!id && !listed.has(id) && !this.stillOnYouTube.has(id),
         ),
       ),
@@ -749,7 +750,7 @@ export class StateCache {
     const gone = new Set(missing.filter((id) => !found.has(id)));
     if (gone.size === 0) return;
     const latched = gone.has(c.pendingMetadata?.targetId ?? "");
-    const undoPoint = gone.has(c.undoSnapshot?.targetId ?? "");
+    const undoPoint = !c.undoSnapshot?.spent && gone.has(c.undoSnapshot?.targetId ?? "");
     await this.store.update((s) => {
       if (gone.has(s.cache.pendingMetadata?.targetId ?? "")) s.cache.pendingMetadata = null;
       if (gone.has(s.cache.undoSnapshot?.targetId ?? "")) s.cache.undoSnapshot = null;

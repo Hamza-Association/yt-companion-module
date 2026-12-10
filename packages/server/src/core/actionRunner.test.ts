@@ -458,6 +458,11 @@ describe("ActionRunner target precondition (expectTargetId)", () => {
     const result = await c.runner.runUndo({ expectTargetId: "bc2" });
     expect(result).toMatchObject({ target: { id: "bc2" }, status: { title: "Before" } });
     expect(c.writes).toEqual(["bc2"]);
+    // That Undo spent the point (Undo is one-shot), so the next press needs a point of its own.
+    expect(store.get().cache.undoSnapshot?.spent).toBe(true);
+    await store.update((s) => {
+      s.cache.undoSnapshot = undoPoint;
+    });
 
     // Absent, as Companion sends it: the undo runs exactly as it always has.
     await c.runner.runUndo();
@@ -1358,6 +1363,26 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     expect(store.get().cache.undoSnapshot?.targetId).toBe("bc1");
   });
 
+  it("is one-shot: a second Undo is refused and never puts back the change it took back (QA LIV-03)", async () => {
+    // QA 2026-12-10: unlisted, a public preset, Undo (unlisted again), Undo again: public, with no
+    // question, because the Undo saved the misfire it had just taken back as the next point.
+    broadcasts.bc1.status!.privacyStatus = "unlisted";
+    const r = runner();
+    await r.runUpdate({ title: "QA Public Talk", privacyStatus: "public" });
+    expect(broadcasts.bc1.status?.privacyStatus).toBe("public");
+    await r.runUndo();
+    expect(broadcasts.bc1.status?.privacyStatus).toBe("unlisted");
+    const writesBefore = writes.length;
+
+    const err = await r.runUndo().catch((e: unknown) => e);
+
+    expect((err as AppError).code).toBe("NO_UNDO_AVAILABLE");
+    expect(broadcasts.bc1.status?.privacyStatus).toBe("unlisted");
+    expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
+    expect(writes.length).toBe(writesBefore);
+    expect(store.get().cache.undoSnapshot?.spent).toBe(true);
+  });
+
   it("still undoes on the broadcast the change was made to", async () => {
     const r = runner();
     await r.runUpdate({ title: "Mistake", privacyStatus: "unlisted" });
@@ -1368,8 +1393,8 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     expect(broadcasts.bc1.snippet?.title).toBe("Jumu'ah Khutbah");
     expect(broadcasts.bc1.status?.privacyStatus).toBe("public");
     expect(writes.every((w) => w.id === "bc1")).toBe(true);
-    // Undo saves its own point on the same broadcast, so pressing it again still lands there.
-    expect(store.get().cache.undoSnapshot?.targetId).toBe("bc1");
+    // The point is spent: there is nothing left to undo.
+    expect(store.get().cache.undoSnapshot?.spent).toBe(true);
   });
 
   it("treats a point saved before points named their broadcast as nothing to undo, before asking YouTube", async () => {
