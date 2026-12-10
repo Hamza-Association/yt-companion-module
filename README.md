@@ -99,7 +99,10 @@ Full module reference — every action, feedback, variable, and the Arabic-safe 
 ### Learn the app
 
 - **Operator manual** — served by the running app at `http://<host>:8080/guide`: how targeting
-  works, the dashboard, the Companion keys, suggested Stream Deck layouts.
+  works, the dashboard, the Companion keys, suggested Stream Deck layouts. Its
+  [How YouTube live works](packages/server/public/guide/how-youtube-live-works.html) page explains
+  stream keys and broadcasts, what airs when OBS starts, and why the app picks and guards the way it
+  does, with every claim sourced.
 - **API console** — at `http://<host>:8080/docs`: every route, documented, with a tester that fires
   real requests against your own server.
 
