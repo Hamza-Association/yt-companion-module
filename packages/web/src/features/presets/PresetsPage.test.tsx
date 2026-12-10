@@ -11,6 +11,7 @@ import { resetPresets, setPresets } from "../../lib/presetStore.js";
 import { PresetsPage } from "../../pages/PresetsPage.js";
 import { CLIPBOARD_FAILED } from "./CopyField.js";
 import { NO_REACHABLE_ADDRESS, noReachableAddress } from "../../lib/settings.js";
+import { PRESETS_ADMIN_ONLY } from "../../lib/presetLibrary.js";
 import { PresetFillHost } from "./PresetFillHost.js";
 
 /**
@@ -487,5 +488,85 @@ describe("Export", () => {
     });
     await waitFor(() => expect(ok).toHaveBeenCalledWith("Exported 1 preset", expect.anything()));
     expect(clicked).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * Changing presets is an admin's (owner's decision, 2026-12-10). A user on an install with
+ * accounts still sees every preset and runs the show with them: Apply now, the fill step,
+ * Companion setup and Export. New, Edit, Duplicate, Delete and Import are not offered, and the page
+ * says why. The server refuses those writes too.
+ */
+describe("for a user, who applies presets but cannot change them", () => {
+  const user = () =>
+    fakeDashboard({
+      admin: false,
+      session: { authenticated: true, authRequired: true, account: { role: "user" } } as unknown as Dashboard["session"],
+    });
+
+  it("shows the library read-only, and says only an admin can change it", () => {
+    withLibrary([preset(), lesson], user());
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    // Once on the library, once under Import.
+    const library = screen.getByRole("heading", { name: "Presets" }).closest("[data-slot=card]") as HTMLElement;
+    expect(within(library).getByText(PRESETS_ADMIN_ONLY)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New preset" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Edit: / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^More for / })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Apply now/ })).toHaveLength(2);
+  });
+
+  it("applies a preset without variables, as an admin would", async () => {
+    const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
+    withLibrary([preset()], user());
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    await waitFor(() => expect(run).toHaveBeenCalledWith("isha", undefined, "b1"));
+  });
+
+  it("still opens the fill step for a preset with variables", async () => {
+    withLibrary([lesson], user());
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("lesson")).toBeTruthy();
+  });
+
+  it("still opens Companion setup, with the API body to copy", () => {
+    withLibrary([preset()], user());
+    fireEvent.click(screen.getByRole("button", { name: /^Companion setup/ }));
+    expect(screen.getByRole("button", { name: "Copy JSON" })).toBeTruthy();
+    expect(screen.getByText("Preset id").nextElementSibling?.textContent).toBe("isha");
+  });
+
+  it("offers no New preset in an empty library, and says who can add one", async () => {
+    vi.spyOn(api.presets, "list").mockResolvedValue([]);
+    show(user());
+    expect(await screen.findByText("No presets yet")).toBeTruthy();
+    expect(screen.getByText("Ask an admin to create one.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New preset" })).toBeNull();
+  });
+
+  it("does not offer editing as the way round a paused API", () => {
+    withLibrary([preset()], fakeDashboard({ ...user(), apiEnabled: false }));
+    const button = screen.getByRole("button", { name: /^Apply now/ }) as HTMLButtonElement;
+    const why = document.getElementById(button.getAttribute("aria-describedby")!)?.textContent ?? "";
+    expect(why).toMatch(/YouTube API is paused/);
+    expect(why).not.toMatch(/Editing still works/);
+  });
+
+  it("disables Import with the reason, and a file chosen anyway is not sent", async () => {
+    const send = vi.spyOn(api.presets, "import");
+    withLibrary([preset()], user());
+    const button = screen.getByRole("button", { name: /^Import/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(PRESETS_ADMIN_ONLY);
+    choose(JSON.stringify([{ title: "A" }]));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("still exports: a backup is a read", () => {
+    withLibrary([preset()], user());
+    expect((screen.getByRole("button", { name: "Export" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

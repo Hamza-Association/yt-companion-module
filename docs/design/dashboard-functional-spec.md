@@ -164,7 +164,8 @@ never see admin controls, not even for an instant while the dashboard is still a
 | Capability | No accounts (desktop, LAN) | Admin | User |
 |---|---|---|---|
 | Sign in | not asked | yes | yes |
-| Run the show: presets, on-air actions, target, prepare, edit, delete broadcasts, signal check, audience view | yes | yes | yes |
+| Run the show: see, apply and export presets, on-air actions, target, prepare, edit, delete broadcasts, signal check, audience view | yes | yes | yes |
+| Create, edit, duplicate, delete and import presets | yes | yes | no. Sees the library with no New, Edit, Duplicate or Delete, Import disabled, and "Only an admin can change presets." The server refuses the write (403 `FORBIDDEN`, same words), and refuses a device key too. |
 | See app defaults, state webhook, phone push | yes | yes | yes |
 | Change app defaults, state webhook, phone push (the Public base URL included) | yes | yes | no. Sees the values read-only with "Only an admin can change this." The server refuses the save (403 `FORBIDDEN`), and refuses a device key too. |
 | See connection status | yes | yes | yes |
@@ -1120,6 +1121,20 @@ Logic in `lib/watch.ts` (`describeWatch`).
 
 **Purpose.** The library of one-press updates, each mapped to a Companion key.
 
+**Who changes it** (owner's decision, 2026-12-10). Creating, editing, duplicating, deleting and
+importing presets is an admin's, or anyone's on an install without accounts. A user sees every
+preset and still runs the show with them: "Apply now", the fill step, "Companion setup" and
+"Export" work as they do for an admin. "New preset", "Edit" and the "More" menu (Duplicate,
+Delete) are not shown, "Import" is disabled with "Only an admin can change presets." under it, and
+the library says **(exact)** "Only an admin can change presets." The empty library says "Ask an
+admin to create one." instead of inviting a new preset, and a paused-API notice leaves off
+"Editing still works." The server refuses a user's or a device key's `POST`, `PUT` or `DELETE`
+under `/api/dashboard/presets` (import included, in either mode) with 403 `FORBIDDEN` ("Only an
+admin can change presets."). `GET /api/dashboard/presets` and `GET /api/dashboard/presets/export`
+stay open to any session and to device keys, and applying a preset is an action route
+(`/api/action/preset`, `/api/dashboard/action/preset`, the fill request, prepare), open to both
+roles.
+
 **Library actions.**
 - "Export" ("Download all presets as a JSON backup"). Unavailable when there are no presets.
   - Downloads `presets-YYYY-MM-DD.json`.
@@ -1721,8 +1736,8 @@ Nothing is offered that would be refused.
   - "Set up your sign-in". "Choose a username and password. Nobody else knows them, and nobody shares
     a login here."
   - What it grants, before anything is typed:
-    - "This invite grants Admin": "Run the show, and manage people and the YouTube connection."
-    - or "User": "Run the show: presets, titles, going live and ending the stream."
+    - "This invite grants Admin": "Run the show, and manage people, presets and the YouTube connection."
+    - or "User": "Run the show: applying presets, titles, going live and ending the stream."
   - Username, and Password with the hint "At least 12 characters.".
   - "Create account" ("Setting up…") is unavailable below 12 characters.
   - Refusals: `Someone here is already called "{name}".`, "Choose a username.", and others from the
@@ -2705,6 +2720,8 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 201. Duplicate makes "{title} (copy)".
 202. Delete asks first; deleting the active preset clears the active fields.
 203. Descriptions take direction per line. [PR #70]
+203a. Only an admin (or anyone without accounts) creates, edits, duplicates, deletes or imports
+   presets; a user sees the library read-only and still applies, fills and exports. [T]
 
 ### Preset editor
 

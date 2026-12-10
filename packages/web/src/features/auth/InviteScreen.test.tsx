@@ -58,14 +58,14 @@ describe("InviteScreen", () => {
       screen.getByText("Choose a username and password. Nobody else knows them, and nobody shares a login here."),
     ).toBeTruthy();
     expect(screen.getByText("This invite grants User")).toBeTruthy();
-    expect(screen.getByText("Run the show: presets, titles, going live and ending the stream.")).toBeTruthy();
+    expect(screen.getByText("Run the show: applying presets, titles, going live and ending the stream.")).toBeTruthy();
   });
 
   it("names Admin as admin", async () => {
     inspect.mockResolvedValue(valid("admin"));
     show();
     expect(await screen.findByText("This invite grants Admin")).toBeTruthy();
-    expect(screen.getByText("Run the show, and manage people and the YouTube connection.")).toBeTruthy();
+    expect(screen.getByText("Run the show, and manage people, presets and the YouTube connection.")).toBeTruthy();
   });
 
   it.each([

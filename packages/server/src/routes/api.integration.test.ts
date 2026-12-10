@@ -12,7 +12,7 @@ import { QuotaTracker } from "../core/quota.js";
 import { StateEvents, announceStoreWrites } from "../core/events.js";
 import { Logger } from "../core/logger.js";
 import { FillRequests } from "../core/fillRequests.js";
-import { mountApiRoutes, mountAuditTrail, mountBootRoutes } from "../app.js";
+import { PRESETS_REFUSAL, mountApiRoutes, mountAuditTrail, mountBootRoutes } from "../app.js";
 import { renderTextPng } from "../core/titleImage.js";
 import { AuditLog } from "../audit/log.js";
 import { attachStateSocket } from "./socket.js";
@@ -1930,6 +1930,186 @@ describe("the Companion address setting", () => {
     expect(forbidden).toMatchObject({ action: "tried to change the Companion address", outcome: "refused", status: 403 });
     expect(invalid).toMatchObject({ action: "tried to change the Companion address", outcome: "failed", status: 400 });
     for (const entry of [forbidden, invalid]) expect(entry.action).not.toMatch(/^(changed|set|cleared)\b/);
+  });
+});
+
+/**
+ * Who may change presets (owner's decision, 2026-12-10). Reading them stays open to any session
+ * and to a device token — Companion builds its dropdowns and Presets tab from the list — and so
+ * does applying one, which is an action route, not a presets route. Creating, editing, deleting
+ * and importing are an admin's. With no accounts, the operator is the admin.
+ */
+describe("who may change presets", () => {
+  const ADMIN = { name: "operator", password: "a-long-enough-secret" };
+  const USER = { name: "camera", password: "another-long-secret", role: "user" as const };
+  const SEEDED = {
+    id: "seeded01",
+    title: "Friday Khutbah",
+    slug: "",
+    description: "",
+    privacyStatus: "unlisted" as const,
+    category: null,
+    streamBoundId: null,
+    titleFallback: null,
+    descriptionFallback: null,
+  };
+
+  async function cookieOf(who: { name: string; password: string }): Promise<string> {
+    const res = await fetch(`${h.url}/api/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: who.name, password: who.password }),
+    });
+    expect(res.status).toBe(200);
+    return res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`))!.split(";")[0];
+  }
+
+  async function mint(): Promise<string> {
+    const admin = h.store.get().accounts.find((a) => a.role === "admin")!;
+    return (await h.auth.devices.create({ name: "companion machine", createdBy: admin.id })).token;
+  }
+
+  async function as(
+    headers: Record<string, string>,
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+    route: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: any }> {
+    const res = await fetch(`${h.url}${route}`, {
+      method,
+      headers: { ...headers, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+  }
+
+  /** Every write the presets route takes, each one a change from the seeded list. */
+  const WRITES: ReadonlyArray<{ method: "POST" | "PUT" | "PATCH" | "DELETE"; route: string; body?: unknown }> = [
+    { method: "POST", route: "/api/dashboard/presets", body: { title: "Planted", privacyStatus: "private" } },
+    { method: "PUT", route: `/api/dashboard/presets/${SEEDED.id}`, body: { title: "Renamed", privacyStatus: "private" } },
+    { method: "DELETE", route: `/api/dashboard/presets/${SEEDED.id}` },
+    {
+      method: "POST",
+      route: "/api/dashboard/presets/import",
+      body: { presets: [{ title: "Merged", privacyStatus: "private" }], mode: "merge" },
+    },
+    {
+      method: "POST",
+      route: "/api/dashboard/presets/import",
+      body: { presets: [{ id: "swap", title: "Replaced", privacyStatus: "private" }], mode: "replace" },
+    },
+    // A method or path the router does not serve is refused at the mount, before it can 404.
+    { method: "PATCH", route: `/api/dashboard/presets/${SEEDED.id}`, body: { title: "Patched" } },
+  ];
+
+  const saved = () => JSON.stringify(h.store.get().presets);
+
+  beforeEach(async () => {
+    await h.store.update((s) => {
+      s.presets = [{ ...SEEDED }];
+    });
+  });
+
+  describe("with accounts", () => {
+    beforeEach(async () => {
+      await h.auth.seed(ADMIN);
+      await createAccount(h.store, USER);
+    });
+
+    it("lets an admin create, edit, import and delete", async () => {
+      const cookie = { cookie: await cookieOf(ADMIN) };
+      const created = await as(cookie, "POST", "/api/dashboard/presets", { title: "Planted", privacyStatus: "private" });
+      expect(created.status).toBe(201);
+      const edited = await as(cookie, "PUT", `/api/dashboard/presets/${SEEDED.id}`, { title: "Renamed", privacyStatus: "private" });
+      expect(edited.status).toBe(200);
+      const merged = await as(cookie, "POST", "/api/dashboard/presets/import", {
+        presets: [{ title: "Merged", privacyStatus: "private" }],
+        mode: "merge",
+      });
+      expect(merged.status).toBe(200);
+      expect(h.store.get().presets.map((p) => p.title)).toEqual(["Renamed", "Planted", "Merged"]);
+      expect((await as(cookie, "DELETE", `/api/dashboard/presets/${created.body.id}`)).status).toBe(200);
+      const replaced = await as(cookie, "POST", "/api/dashboard/presets/import", {
+        presets: [{ id: "swap", title: "Replaced", privacyStatus: "private" }],
+        mode: "replace",
+      });
+      expect(replaced.status).toBe(200);
+      expect(h.store.get().presets.map((p) => [p.id, p.title])).toEqual([["swap", "Replaced"]]);
+    });
+
+    it("refuses a user with FORBIDDEN and says what was refused, and nothing is written", async () => {
+      const cookie = { cookie: await cookieOf(USER) };
+      const before = saved();
+      for (const w of WRITES) {
+        const res = await as(cookie, w.method, w.route, w.body);
+        expect(res.status, `${w.method} ${w.route}`).toBe(403);
+        expect(res.body.error, `${w.method} ${w.route}`).toEqual({ code: "FORBIDDEN", message: PRESETS_REFUSAL });
+      }
+      expect(saved()).toBe(before);
+    });
+
+    it("refuses a device token, and nothing is written", async () => {
+      const bearer = { authorization: `Bearer ${await mint()}` };
+      const before = saved();
+      for (const w of WRITES) {
+        const res = await as(bearer, w.method, w.route, w.body);
+        expect(res.status, `${w.method} ${w.route}`).toBe(403);
+        expect(res.body.error.code, `${w.method} ${w.route}`).toBe("FORBIDDEN");
+      }
+      expect(saved()).toBe(before);
+    });
+
+    it("refuses a caller with no credential with a 401, not a 403", async () => {
+      for (const w of WRITES) {
+        expect((await as({}, w.method, w.route, w.body)).status, `${w.method} ${w.route}`).toBe(401);
+      }
+      expect(h.store.get().presets).toEqual([SEEDED]);
+    });
+
+    it("still lets a user and a device token read the list and the export", async () => {
+      const callers: Array<Record<string, string>> = [{ cookie: await cookieOf(USER) }, { authorization: `Bearer ${await mint()}` }];
+      for (const headers of callers) {
+        const list = await as(headers, "GET", "/api/dashboard/presets");
+        expect(list).toEqual({ status: 200, body: [SEEDED] });
+        const exported = await as(headers, "GET", "/api/dashboard/presets/export");
+        expect(exported.status).toBe(200);
+        expect(exported.body.presets).toEqual([SEEDED]);
+      }
+    });
+
+    it("still lets a user and a device token apply a preset", async () => {
+      const user = { cookie: await cookieOf(USER) };
+      const applied = await as(user, "POST", "/api/dashboard/action/preset", { presetId: SEEDED.id });
+      expect(applied.status).toBe(200);
+      expect(applied.body).toMatchObject({ success: true, status: { title: "Friday Khutbah", privacyStatus: "unlisted" } });
+      expect(h.state.broadcast?.snippet?.title).toBe("Friday Khutbah");
+
+      await h.store.update((s) => {
+        s.presets[0].title = "Lesson";
+      });
+      const bearer = { authorization: `Bearer ${await mint()}` };
+      const pressed = await as(bearer, "POST", "/api/action/preset", { presetId: SEEDED.id });
+      expect(pressed.status).toBe(200);
+      expect(pressed.body).toMatchObject({ success: true, status: { title: "Lesson" } });
+      expect(h.state.broadcast?.snippet?.title).toBe("Lesson");
+    });
+  });
+
+  describe("with no accounts — the desktop and LAN install", () => {
+    it("lets the operator change them as before: with no accounts there is no one else to be admin", async () => {
+      expect(h.auth.required).toBe(false);
+      const created = await call("POST", "/api/dashboard/presets", { title: "Planted", privacyStatus: "private" });
+      expect(created.status).toBe(201);
+      expect((await call("PUT", `/api/dashboard/presets/${SEEDED.id}`, { title: "Renamed", privacyStatus: "private" })).status).toBe(200);
+      expect((await call("DELETE", `/api/dashboard/presets/${created.body.id}`)).status).toBe(200);
+      const imported = await call("POST", "/api/dashboard/presets/import", {
+        presets: [{ title: "Merged", privacyStatus: "private" }],
+        mode: "merge",
+      });
+      expect(imported.status).toBe(200);
+      expect(h.store.get().presets.map((p) => p.title)).toEqual(["Renamed", "Merged"]);
+    });
   });
 });
 

@@ -21,10 +21,11 @@ import { api, type Preset } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { useAnnouncement } from "../../lib/announcer.js";
 import { flash, messageOf } from "../../lib/flash.js";
-import { applyBlockedReason, duplicateOf } from "../../lib/presetLibrary.js";
+import { PRESETS_ADMIN_ONLY, applyBlockedReason, duplicateOf } from "../../lib/presetLibrary.js";
 import { removePreset, upsertPreset, usePresets } from "../../lib/presetStore.js";
 import { templateLabel } from "../../lib/template.js";
 import { ConfirmPublic } from "../live/ConfirmPublic.js";
+import { AdminOnlyNote } from "../settings/parts.js";
 import { AppAddress } from "./CompanionDetails.js";
 import { PresetEditor } from "./PresetEditor.js";
 import { PresetRow } from "./PresetRow.js";
@@ -36,9 +37,15 @@ export const READ_FAILED = "Couldn't read the presets. Reload the page. Nothing 
 /**
  * The preset library (spec 4.10): every one-press update, each mapped to a Companion key. "New
  * preset" is the card's action; each preset applies, edits, duplicates and deletes from its row.
+ *
+ * Changing presets is an admin's (owner's decision, 2026-12-10): anyone else — a user on an install
+ * with accounts — sees the library and applies from it, fill step included, with no New, Edit,
+ * Duplicate or Delete and {@link PRESETS_ADMIN_ONLY} in their place. The server refuses their
+ * writes too; the guards below only keep a stray event from sending one.
  */
 export function PresetLibrary() {
   const d = useDashboard();
+  const canChange = d.admin;
   const store = usePresets();
   const headingId = useId();
   const blockedId = useId();
@@ -47,6 +54,7 @@ export function PresetLibrary() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditingPreset] = useState<Preset | null>(null);
   const setEditing = (preset: Preset | "new") => {
+    if (!canChange) return;
     setEditingPreset(preset === "new" ? null : preset);
     setEditorOpen(true);
   };
@@ -61,6 +69,7 @@ export function PresetLibrary() {
   const blocked = applyBlockedReason(d.state, d) ?? (apply.applyingId !== null ? "Another preset is still being applied" : null);
 
   const duplicate = async (preset: Preset) => {
+    if (!canChange) return;
     setDuplicating(preset.id);
     try {
       upsertPreset(await api.presets.create(duplicateOf(preset)));
@@ -82,14 +91,17 @@ export function PresetLibrary() {
           </h2>
         </CardTitle>
         <CardDescription>One-press title updates. Each one is a Companion key.</CardDescription>
-        <CardAction>
-          <Button size="sm" onClick={() => setEditing("new")}>
-            <Plus data-icon="inline-start" aria-hidden />
-            New preset
-          </Button>
-        </CardAction>
+        {canChange && (
+          <CardAction>
+            <Button size="sm" onClick={() => setEditing("new")}>
+              <Plus data-icon="inline-start" aria-hidden />
+              New preset
+            </Button>
+          </CardAction>
+        )}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        {!canChange && <AdminOnlyNote>{PRESETS_ADMIN_ONLY}</AdminOnlyNote>}
         <AppAddress />
         {firstRead ? (
           <ListSkeleton />
@@ -106,21 +118,26 @@ export function PresetLibrary() {
                 <ListPlus aria-hidden />
               </EmptyMedia>
               <EmptyTitle className="text-base">No presets yet</EmptyTitle>
-              <EmptyDescription>Create one to map it to a Stream Deck button.</EmptyDescription>
+              <EmptyDescription>
+                {canChange ? "Create one to map it to a Stream Deck button." : "Ask an admin to create one."}
+              </EmptyDescription>
             </EmptyHeader>
-            <EmptyContent>
-              <Button size="sm" onClick={() => setEditing("new")}>
-                <Plus data-icon="inline-start" aria-hidden />
-                New preset
-              </Button>
-            </EmptyContent>
+            {canChange && (
+              <EmptyContent>
+                <Button size="sm" onClick={() => setEditing("new")}>
+                  <Plus data-icon="inline-start" aria-hidden />
+                  New preset
+                </Button>
+              </EmptyContent>
+            )}
           </Empty>
         ) : (
           <>
             {blocked && (
               <p id={blockedId} className="text-sm text-muted-foreground">
                 Can't apply now: {blocked}
-                {/[.…!?]$/.test(blocked) ? "" : "."} Editing still works.
+                {/[.…!?]$/.test(blocked) ? "" : "."}
+                {canChange && " Editing still works."}
               </p>
             )}
             <ul aria-label="Presets" className="grid gap-3">
@@ -136,6 +153,7 @@ export function PresetLibrary() {
                   applyBlocked={blocked}
                   applyBlockedId={blockedId}
                   busy={duplicating === p.id}
+                  canChange={canChange}
                   onApply={() => apply.start(p)}
                   onEdit={() => setEditing(p)}
                   onDuplicate={() => void duplicate(p)}
@@ -147,12 +165,12 @@ export function PresetLibrary() {
         )}
       </CardContent>
 
-      <PresetEditor
-        open={editorOpen}
-        onOpenChange={setEditorOpen}
-        preset={editing}
-      />
-      <DeletePreset preset={deleting} onDone={() => setDeleting(null)} />
+      {canChange && (
+        <>
+          <PresetEditor open={editorOpen} onOpenChange={setEditorOpen} preset={editing} />
+          <DeletePreset preset={deleting} onDone={() => setDeleting(null)} />
+        </>
+      )}
       <ConfirmPublic
         open={apply.question.open}
         onOpenChange={(open) => !open && apply.dismiss()}
@@ -178,7 +196,7 @@ function DeletePreset({
   if (preset && preset !== shown) setShown(preset);
 
   const remove = async () => {
-    if (!preset) return;
+    if (!preset || !d.admin) return;
     setRemoving(true);
     let removed = false;
     try {

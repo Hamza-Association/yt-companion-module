@@ -5,7 +5,7 @@ import path from "node:path";
 import type { AppContext } from "./routes/context.js";
 import { actionRouter } from "./routes/action.js";
 import { feedbackRouter } from "./routes/feedback.js";
-import { presetsRouter } from "./routes/presets.js";
+import { presetsExportHandler, presetsListHandler, presetsRouter } from "./routes/presets.js";
 import { settingsReadHandler, settingsRouter } from "./routes/settings.js";
 import { stateRouter } from "./routes/state.js";
 import { baseUrlRouter } from "./routes/baseUrl.js";
@@ -144,9 +144,10 @@ export function requireConnectCallback(auth: Auth): RequestHandler {
  * account is *for*, and a per-feature permission here would be the second workspace PRD-15 §1
  * refuses to build.
  *
- * The app-wide settings are the one stated exception (owner's decision, 2026-12-10). Getting one
- * wrong means a bad stream rather than a lost server, but it means that for every operator at
- * once and for every show after, so *changing* them is an admin's; *reading* them stays open.
+ * The app-wide settings and the presets are the two stated exceptions (owner's decisions,
+ * 2026-12-10). Getting one wrong means a bad stream rather than a lost server, but it means that
+ * for every operator at once and for every show after, so *changing* them is an admin's;
+ * *reading* them — and applying a preset — stays open.
  *
  * Stated once, here, rather than as a guard remembered inside twelve routers: the role audit in
  * `guard.integration.test.ts` walks the real route table against this list, so an admin guard
@@ -184,6 +185,16 @@ export const ADMIN_ONLY: ReadonlyArray<{ mount: string; why: string }> = [
       "after applying. Whoever sets it decides where every fill link returns to. Reading it is " +
       "mounted separately, ahead of this, and stays open to both roles, because the fill page " +
       "checks redirects against it.",
+  },
+  {
+    mount: "/api/dashboard/presets",
+    why:
+      "Creating, editing, deleting and importing presets (owner's decision, 2026-12-10). A " +
+      "preset decides the title, description, privacy, category and stream key of every press " +
+      "that names it, for every operator at once, and an import in replace mode swaps the whole " +
+      "set. Reading the list and the export is mounted separately, ahead of this, and stays open " +
+      "to both roles and to device tokens, because Companion and the dashboard run the show on " +
+      "them; applying a preset goes through the action routes, which stay open.",
   },
   {
     mount: "/api/dashboard/settings",
@@ -228,6 +239,9 @@ export const ADMIN_ONLY: ReadonlyArray<{ mount: string; why: string }> = [
  * admin refusal; worded so a caller that shows the server's message says what was refused.
  */
 export const SETTINGS_REFUSAL = "Only an admin can change the app's settings.";
+
+/** What a signed-in user is told when they try to create, edit, delete or import a preset. */
+export const PRESETS_REFUSAL = "Only an admin can change presets.";
 
 /**
  * Mounts the cross-site guard (see auth/crossSite.ts).
@@ -367,7 +381,12 @@ export function mountApiRoutes(app: Express, ctx: AppContext): void {
   // reach is anything in ADMIN_ONLY — requireAdmin() refuses a device token outright.
   app.use("/api/dashboard", ctx.auth.requireSession());
 
-  app.use("/api/dashboard/presets", presetsRouter(ctx));
+  // Presets: read by any session or device token, changed by an admin only, per ADMIN_ONLY
+  // above. The reads go first so the admin mount's guard cannot swallow them. Applying a preset
+  // is not under this prefix — it is an action route — so a user still runs the show with them.
+  app.get("/api/dashboard/presets", presetsListHandler(ctx));
+  app.get("/api/dashboard/presets/export", presetsExportHandler(ctx));
+  app.use("/api/dashboard/presets", ctx.auth.requireAdmin(PRESETS_REFUSAL), presetsRouter(ctx));
   // App-wide configuration: read by any session, changed by an admin only, per ADMIN_ONLY above.
   // Each read is registered ahead of its admin mount so that mount's guard cannot swallow it, as
   // the Companion address's is below. On an install with no accounts requireAdmin() is a

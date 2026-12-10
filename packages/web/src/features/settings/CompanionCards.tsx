@@ -193,6 +193,9 @@ function PresetLinkList({ baseUrl }: { baseUrl: BaseUrlInfo | null }) {
     );
   }
   if (presets.length === 0) {
+    if (!admin) {
+      return <p className="text-muted-foreground">No presets yet. Ask an admin to create one.</p>;
+    }
     return (
       <p className="text-muted-foreground">
         No presets yet.{" "}

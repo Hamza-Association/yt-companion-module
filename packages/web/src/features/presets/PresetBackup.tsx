@@ -17,6 +17,7 @@ import { announce } from "../../lib/announcer.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import {
   NO_PRESETS_ARRAY,
+  PRESETS_ADMIN_ONLY,
   countOf,
   exportFileName,
   exportedMessage,
@@ -25,6 +26,7 @@ import {
   type ImportMode,
 } from "../../lib/presetLibrary.js";
 import { readPresets, setPresets, usePresets } from "../../lib/presetStore.js";
+import { useDashboard } from "../../app/dashboard.js";
 
 /** A file read and understood, waiting on the operator's answer. */
 interface PendingImport {
@@ -37,8 +39,12 @@ interface PendingImport {
  * takes a backup or a bare array; when presets already exist it asks Replace, Merge or Cancel —
  * three separate answers, and dismissing the question is Cancel. Nothing is sent until Replace or
  * Merge is chosen.
+ *
+ * Export is a read, open to anyone who can see the list. Import changes presets, so it is an
+ * admin's: anyone else gets the button disabled with {@link PRESETS_ADMIN_ONLY} beneath it.
  */
 export function PresetBackup() {
+  const { admin } = useDashboard();
   const id = useId();
   const store = usePresets();
   const file = useRef<HTMLInputElement>(null);
@@ -49,7 +55,7 @@ export function PresetBackup() {
   const existing = store.presets?.length ?? 0;
   const known = store.presets !== null;
   const exportReason = !known ? "Waiting for the presets to be read" : existing === 0 ? "No presets to export yet" : null;
-  const importReason = !known ? "Waiting for the presets to be read" : null;
+  const importReason = !admin ? PRESETS_ADMIN_ONLY : !known ? "Waiting for the presets to be read" : null;
 
   const exportAll = async () => {
     setExporting(true);
@@ -76,7 +82,7 @@ export function PresetBackup() {
     const picked = e.target.files?.[0];
     // Cleared so choosing the same file again still fires.
     e.target.value = "";
-    if (!picked) return;
+    if (!picked || !admin) return;
     const items = parsePresetImport(await picked.text());
     if (!items) {
       flash(NO_PRESETS_ARRAY, "err");
@@ -94,6 +100,7 @@ export function PresetBackup() {
   };
 
   const run = async (job: PendingImport, mode: ImportMode) => {
+    if (!admin) return;
     setImporting(mode);
     try {
       const res = await api.presets.import(job.items, mode);
@@ -157,6 +164,7 @@ export function PresetBackup() {
             type="file"
             accept="application/json,.json"
             className="sr-only"
+            disabled={!!importReason}
             tabIndex={-1}
             aria-hidden
             // Hidden and out of the tab order (the Import button opens it), but named anyway: an

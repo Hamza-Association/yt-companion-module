@@ -79,10 +79,11 @@ export function useCanChange(id: SettingsSectionId | SettingsBlockId | SettingsF
 
 /**
  * The line a non-admin sees on a part they can read but not change, as the YouTube connection
- * says it. The fields under it are disabled; the server refuses the save too.
+ * says it. The fields under it are disabled; the server refuses the save too. `children` words it
+ * for a page that is not Settings (the Presets page says what cannot be changed).
  */
-export function AdminOnlyNote() {
-  return <p className="text-muted-foreground">{ADMIN_ONLY_CHANGE}</p>;
+export function AdminOnlyNote({ children = ADMIN_ONLY_CHANGE }: { children?: ReactNode }) {
+  return <p className="text-muted-foreground">{children}</p>;
 }
 
 /**

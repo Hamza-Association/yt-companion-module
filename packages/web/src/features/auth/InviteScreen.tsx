@@ -16,8 +16,8 @@ export const MIN_PASSWORD_LENGTH = 12;
 
 /** What each role lets the invitee do, said before they type anything (spec 4.21). */
 export const GRANTS: Record<Person["role"], { label: string; does: string }> = {
-  admin: { label: "Admin", does: "Run the show, and manage people and the YouTube connection." },
-  user: { label: "User", does: "Run the show: presets, titles, going live and ending the stream." },
+  admin: { label: "Admin", does: "Run the show, and manage people, presets and the YouTube connection." },
+  user: { label: "User", does: "Run the show: applying presets, titles, going live and ending the stream." },
 };
 
 type State =

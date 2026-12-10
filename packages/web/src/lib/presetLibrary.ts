@@ -11,6 +11,13 @@ import type { Liveness } from "./liveness.js";
  * come from, and when applying one has to ask first.
  */
 
+/**
+ * Said on the Presets page to anyone who may apply presets but not change them: a user on an
+ * install with accounts (owner's decision, 2026-12-10). The server's refusal says the same, so a
+ * write that slips past the page reads the same either way.
+ */
+export const PRESETS_ADMIN_ONLY = "Only an admin can change presets.";
+
 /** Spec 4.10: the refusal for a file that is neither `{presets: [...]}` nor a bare array. */
 export const NO_PRESETS_ARRAY = "File has no presets array";
 

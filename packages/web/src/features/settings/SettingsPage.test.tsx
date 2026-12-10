@@ -142,6 +142,22 @@ describe("what each session sees", () => {
     expect(screen.queryByText(/people|audit|cross-site/i)).toBeNull();
     expect(screen.getByText(/An admin creates them\./)).toBeTruthy();
   });
+
+  // Presets are an admin's to create (owner's decision, 2026-12-10, PR #116): a user with none is
+  // not sent to a Presets page that has no New button.
+  it("tells a user with no presets to ask an admin, and an admin where to create one", async () => {
+    const openList = async () =>
+      fireEvent.click(await screen.findByRole("button", { name: /Fill URLs and API bodies for each preset/ }));
+    page("user");
+    await openList();
+    expect(await screen.findByText("No presets yet. Ask an admin to create one.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Create one on Presets" })).toBeNull();
+    cleanup();
+    page("admin");
+    await openList();
+    expect(await screen.findByRole("link", { name: "Create one on Presets" })).toBeTruthy();
+    expect(screen.queryByText(/Ask an admin to create one/)).toBeNull();
+  });
 });
 
 /**

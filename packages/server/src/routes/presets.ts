@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { nanoid } from "nanoid";
 import type { AppContext } from "./context.js";
@@ -29,22 +29,44 @@ const importBody = z.object({
 
 const EXPORT_VERSION = 2;
 
-/** Preset CRUD for the dashboard (PRD §4, §8.1). */
-export function presetsRouter(ctx: AppContext): Router {
-  const router = Router();
+/**
+ * Presets for the dashboard and Companion (PRD §4, §8.1).
+ *
+ * Two halves, mounted apart in app.ts the way the settings are (owner's decision, 2026-12-10):
+ *
+ * - **Reading** is open to any session and device token ({@link presetsListHandler},
+ *   {@link presetsExportHandler}). Companion builds its dropdowns and Presets tab from the list,
+ *   and a user account runs the show with them. Applying one is not here at all: it goes through
+ *   the action routes (`/api/action/preset`, the fill request, prepare), which stay open.
+ * - **Changing** is admin only ({@link presetsRouter}, listed in `ADMIN_ONLY`): create, edit,
+ *   delete and import. A preset decides the title, privacy and stream key of every press that
+ *   names it, for every operator at once.
+ */
 
-  router.get("/", (_req, res) => {
+/** `GET /api/dashboard/presets` — any session or device token. */
+export function presetsListHandler(ctx: AppContext): RequestHandler {
+  return (_req, res) => {
     res.json(ctx.store.get().presets);
-  });
+  };
+}
 
-  // Download all presets as a portable backup (PRD feature: bulk export).
-  router.get("/export", (_req, res) => {
+/**
+ * `GET /api/dashboard/presets/export` — any session or device token. Download all presets as a
+ * portable backup (PRD feature: bulk export). A read: it hands back what the list already shows.
+ */
+export function presetsExportHandler(ctx: AppContext): RequestHandler {
+  return (_req, res) => {
     res.json({
       version: EXPORT_VERSION,
       exportedAt: new Date().toISOString(),
       presets: ctx.store.get().presets,
     });
-  });
+  };
+}
+
+/** `POST`, `PUT` and `DELETE /api/dashboard/presets…` — admin only, by the mount. */
+export function presetsRouter(ctx: AppContext): Router {
+  const router = Router();
 
   // Restore or clone presets from a backup (PRD feature: bulk import).
   router.post("/import", async (req, res) => {
