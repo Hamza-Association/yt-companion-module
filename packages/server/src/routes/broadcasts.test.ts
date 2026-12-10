@@ -577,6 +577,48 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
     };
   }
 
+  it("takes a key chosen in Edit as the intended key, so a deliberate move does not read 'on another key'", async () => {
+    const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
+    const yt = editableYt(edited, {
+      id: "b1",
+      snippet: { title: "Sunday service", scheduledStartTime: "2030-01-01T18:00:00Z" },
+      status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+      contentDetails: { boundStreamId: "s1" },
+    });
+    const prepared = [
+      {
+        id: "b1",
+        title: "Sunday service",
+        privacyStatus: "private",
+        scheduledStartTime: "2030-01-01T18:00:00Z",
+        streamId: "s1",
+        watchUrl: "https://youtu.be/b1",
+        createdAt: "2020-01-01T00:00:00Z",
+        presetId: null,
+        airedAt: null,
+        retiredAt: null,
+        retiredReason: null,
+        intendedStreamId: "s1",
+      },
+    ];
+    const ctx = ctxWithStore(yt, prepared);
+    const m = await mount(ctx);
+    close = m.close;
+
+    const res = await fetch(`${m.url}/b1`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ streamId: "s2" }),
+    });
+
+    expect(res.status).toBe(200);
+    const record = (ctx.store as unknown as { get: () => { preparedBroadcasts: Array<Record<string, unknown>> } })
+      .get()
+      .preparedBroadcasts[0];
+    expect(record.streamId).toBe("s2");
+    expect(record.intendedStreamId).toBe("s2");
+  });
+
   it("moves the ownership record with the broadcast, so the next sweep does not delete what was just rescheduled", async () => {
     const edited: Edited = { updates: [], binds: [], videoUpdates: [] };
     const yt = editableYt(edited, {
@@ -598,6 +640,7 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
         airedAt: null,
         retiredAt: null,
         retiredReason: null,
+        intendedStreamId: null,
       },
     ];
     const ctx = ctxWithStore(yt, prepared);
@@ -694,6 +737,7 @@ describe("PATCH /api/dashboard/broadcasts/:id", () => {
         airedAt: null,
         retiredAt: null,
         retiredReason: null,
+        intendedStreamId: null,
       },
     ];
     const ctx = ctxWithStore(yt, prepared);

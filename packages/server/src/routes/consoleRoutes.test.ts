@@ -170,3 +170,32 @@ describe("the API console lists the route table", () => {
     }
   });
 });
+
+/**
+ * The console's confirm question before a live write. The dashboard's Ad-hoc entry asked "…and
+ * binds it to the default key from Settings" when no key was named, but the Action-bus entry for
+ * the same handler asked a fixed sentence that never mentioned a key — so pressing Send on a
+ * title-only body moved the broadcast to the default key without the question saying so.
+ */
+describe("the console's confirm question for an update names the key it binds", () => {
+  type Change = string | ((body: Record<string, unknown>) => string);
+  const changesOf = (m: string, p: string): Change | undefined => {
+    const sandbox = { window: {} as { BUSES?: Array<{ endpoints: Array<{ m: string; path: string; changes?: Change }> }> } };
+    vm.runInNewContext(readFileSync(busesFile, "utf8"), sandbox);
+    return (sandbox.window.BUSES ?? []).flatMap((b) => b.endpoints).find((e) => e.m === m && e.path === p)?.changes;
+  };
+  const ask = (change: Change | undefined, body: Record<string, unknown>) =>
+    typeof change === "function" ? change(body) : change;
+
+  for (const p of ["/api/action/update", "/api/dashboard/action/update"]) {
+    it(`${p}: says it binds the default key when no key is named`, () => {
+      expect(ask(changesOf("POST", p), { title: "T" })).toMatch(/default key/);
+    });
+    it(`${p}: names the key it binds when one is named`, () => {
+      expect(ask(changesOf("POST", p), { title: "T", streamBoundId: "stream-9" })).toMatch(/stream-9/);
+    });
+    it(`${p}: says nothing about a key when keepStream is sent`, () => {
+      expect(ask(changesOf("POST", p), { title: "T", keepStream: true })).not.toMatch(/key/);
+    });
+  }
+});

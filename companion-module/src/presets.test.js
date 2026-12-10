@@ -142,6 +142,19 @@ describe('preset feedbacks', () => {
     }
   });
 
+  // The prepared key lit nothing for "Prepared, on another key": its feedback was offered, but the
+  // preset never used it, so a bind that landed on the wrong key read as plain idle grey.
+  it('lights the prepared key yellow for every state that needs a look: unbound and on another key', () => {
+    const lit = presets.prepared_indicator.feedbacks
+      .filter((/** @type {any} */ fb) => fb.feedbackId === 'prepared_state')
+      .map((/** @type {any} */ fb) => [fb.options.which, fb.style.bgcolor]);
+    expect(lit).toEqual([
+      ['prepared', expect.any(Number)],
+      ['otherKey', COMPANION_COLORS.apiOff],
+      ['unbound', COMPANION_COLORS.apiOff],
+    ]);
+  });
+
   it('puts the link-down look on both image keys', () => {
     for (const id of ['live_title_image', 'slug_label_image']) {
       expect(presets[id].feedbacks.map((/** @type {any} */ fb) => fb.feedbackId).at(-1)).toBe('link_down');

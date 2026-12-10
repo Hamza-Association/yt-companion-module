@@ -299,6 +299,11 @@ const fakeYouTube = {
       const b = broadcasts.find((x) => x.id === p.id);
       if (!b) throw apiError(404, "liveBroadcastNotFound");
       b.contentDetails.boundStreamId = p.streamId ?? undefined;
+      // As YouTube does: binding a key moves a `created` broadcast to `ready`, and unbinding moves
+      // a `ready` one back. Leaving it `created` made every broadcast prepared here lose the
+      // readiness tiebreak to the seeded ones, which no real channel would show.
+      if (p.streamId && b.status.lifeCycleStatus === "created") b.status.lifeCycleStatus = "ready";
+      else if (!p.streamId && b.status.lifeCycleStatus === "ready") b.status.lifeCycleStatus = "created";
       return { data: clone(b) };
     },
     delete: async (/** @type {any} */ p) => {

@@ -35,7 +35,7 @@
  * with no client and no clock but the one passed in.
  */
 import type { youtube_v3 } from "googleapis";
-import { isolate, RETIRE_GRACE_MS, type AirLeftover, type PreparedBroadcast } from "@app/shared";
+import { isolate, orderForAir, RETIRE_GRACE_MS, type AirLeftover, type PreparedBroadcast } from "@app/shared";
 import { watchUrlFor } from "./prepare.js";
 
 /**
@@ -215,11 +215,23 @@ export function decideGo(input: GoInput): GoDecision {
   // make a new one, which would leave its shared link dead. A press that names a preset wakes only
   // one made from that preset: another preset's (or one made without a preset) is another show's,
   // and waking it would air this show on that link, so the press makes its own as before. Only a
-  // press that names no preset takes the soonest. Waking it makes it air, so it passes the same
-  // public check as the rest.
-  const parked = input.upcoming
-    .filter((b) => onKey(b) && !autoStart(b) && standing.has(b.id ?? "") && nearStart(b, input.nowMs))
-    .sort((a, b) => startKey(a).localeCompare(startKey(b)));
+  // press that names no preset takes the one going to air in the target's own order (airOrder.ts),
+  // so the broadcast woken is the one Companion's next press edits, and a show running late beats
+  // a later one. Every candidate is on this key, so the default-key preference has nothing to
+  // decide. Waking it makes it air, so it passes the same public check as the rest.
+  const parked = orderForAir(
+    input.upcoming.filter(
+      (b) => onKey(b) && !autoStart(b) && standing.has(b.id ?? "") && nearStart(b, input.nowMs),
+    ),
+    (b) => ({
+      startMs: Date.parse(b.snippet?.scheduledStartTime ?? ""),
+      createdMs: Date.parse(standing.get(b.id!)!.createdAt),
+      key: input.streamId,
+      bound: true,
+      mint: false,
+    }),
+    input.nowMs,
+  );
   const toWake =
     input.presetId != null
       ? parked.find((b) => standing.get(b.id!)!.presetId === input.presetId)

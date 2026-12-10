@@ -128,6 +128,7 @@ const record = (id: string, over: Partial<PreparedBroadcast> = {}): PreparedBroa
   airedAt: null,
   retiredAt: null,
   retiredReason: null,
+  intendedStreamId: null,
   ...over,
 });
 
@@ -157,6 +158,8 @@ async function mount(ch: Channel) {
     cache: { refresh: refreshed },
     audit: { record: vi.fn(async () => {}) },
     quota: { snapshot: () => ({ used: 0 }) },
+    // The sweep before a preparation runs in the action queue; a pass-through queue here.
+    runner: { runBroadcastDelete: (task: () => Promise<unknown>) => task(), noteDeleted: () => {} },
   } as unknown as AppContext;
   const app = express();
   app.use(express.json());
@@ -217,6 +220,7 @@ describe("POST /api/dashboard/broadcasts/prepare-and-go", () => {
     expect(ch.binds[0]).toMatchObject({ id: "new-1", streamId: KEY });
     // Ours from the moment it exists, so the sweep may clean it up and the next press reuses it.
     expect(store.get().preparedBroadcasts.map((p) => p.id)).toEqual(["new-1"]);
+    expect(store.get().preparedBroadcasts[0]).toMatchObject({ streamId: KEY, intendedStreamId: KEY });
   });
 
   it("reuses the broadcast already prepared and bound, and creates nothing", async () => {

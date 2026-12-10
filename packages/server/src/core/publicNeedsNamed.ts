@@ -10,7 +10,7 @@
  *
  * The dashboard names its broadcast on every press (`expectTargetId`), so this never applies to it.
  */
-import { summarizePrepared } from "@app/shared";
+import { AUTO_START_MINT_MS, summarizePrepared } from "@app/shared";
 import type { PreparedBroadcast, TargetPin } from "../storage/schema.js";
 import type { BroadcastResource, MetadataPayload } from "./resolve.js";
 import { AppError } from "./errors.js";
@@ -22,22 +22,53 @@ import { AppError } from "./errors.js";
  * - `pinned`: the pin on the Broadcasts page, and the pin is that broadcast (a pin whose broadcast
  *   is gone makes resolveTarget fall back to a guess, which is not this).
  * - `prepared`: the broadcast the prepared readout names (`summarizePrepared`): made by this app on
- *   Schedule or by prepare-and-go, still standing, next due. In riding mode the app makes none, so
- *   only on-air and pinned remain.
+ *   Schedule or by prepare-and-go, still standing, next due — and not yet past its start (by more
+ *   than the auto-start mint's five minutes). Past it, the readout still names a broadcast that
+ *   never aired, and that is how a "TEST delete me" due at 18:00 became the target at 18:30 next to
+ *   the 21:00 show. A test left behind is exactly the broadcast a stray public press must not
+ *   reach, so once overdue it takes a pin. In riding mode the app makes none, so only on-air and
+ *   pinned remain.
  * - `inferred`: none of these. The app ranked the upcoming broadcasts and picked one.
  */
 export type TargetNaming = "on-air" | "pinned" | "prepared" | "inferred";
 
 export function namedBy(
-  target: { id: string; isLive: boolean },
-  state: { targetPin: TargetPin | null; preparedBroadcasts: PreparedBroadcast[] },
+  target: {
+    id: string;
+    isLive: boolean;
+    /**
+     * The start YouTube reports for it now (the press's fresh GET). Studio can move a start after
+     * the app recorded it, and "past its start" is about the broadcast as it is. Absent: the
+     * recorded start is all there is.
+     */
+    scheduledStartTime?: string | null;
+  },
+  state: {
+    targetPin: TargetPin | null;
+    preparedBroadcasts: PreparedBroadcast[];
+    defaults?: { defaultStreamBoundId: string | null } | null;
+  },
   nowMs: number,
 ): TargetNaming {
   if (target.isLive) return "on-air";
   if (state.targetPin?.id === target.id) return "pinned";
-  if (summarizePrepared(state.preparedBroadcasts, nowMs).id === target.id) return "prepared";
+  const readout = summarizePrepared(state.preparedBroadcasts, nowMs, state.defaults?.defaultStreamBoundId ?? null);
+  const start = target.scheduledStartTime !== undefined ? target.scheduledStartTime : readout.scheduledStartTime;
+  if (readout.id === target.id && !pastStart(start, nowMs)) return "prepared";
   return "inferred";
 }
+
+/**
+ * Past its start by the auto-start mint's window or more. An undated record is not past anything:
+ * the prepare route always dates one, so only a hand-edited store has none.
+ */
+function pastStart(scheduledStartTime: string | null, nowMs: number): boolean {
+  const start = Date.parse(scheduledStartTime ?? "");
+  return !Number.isNaN(start) && nowMs - start >= PAST_START_MS;
+}
+
+/** The auto-start mint's window: a show starting about now is not yet past its start. */
+const PAST_START_MS = AUTO_START_MINT_MS;
 
 /**
  * True when writing `payload` onto `current` makes it public: the payload sets public and the

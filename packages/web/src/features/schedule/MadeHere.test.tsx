@@ -42,6 +42,7 @@ function record(over: Partial<PreparedBroadcast> = {}): PreparedBroadcast {
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    intendedStreamId: null,
     ...over,
   } as PreparedBroadcast;
 }

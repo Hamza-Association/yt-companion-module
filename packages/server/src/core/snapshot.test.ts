@@ -49,6 +49,7 @@ function state(over: Partial<DashboardState> = {}): DashboardState {
       null,
     ),
     ingestion: null,
+    signalKey: null,
     liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
     prepared: summarizePrepared([], Date.parse("2026-07-03T00:00:00.000Z")),
     busy: false,
@@ -227,6 +228,7 @@ describe("changeSignature and the prepared readout (issue 063)", () => {
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    intendedStreamId: null,
     ...over,
   });
 
@@ -391,7 +393,7 @@ describe("buildDashboardState and the armed latch (spec 5.6)", () => {
             preparedBroadcasts: [],
           }) as unknown as Store,
       } as JsonStore,
-      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false } as unknown as StateCache,
+      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false, signalKey: () => null } as unknown as StateCache,
       { isBusy: () => false } as unknown as ActionRunner,
       {
         snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }),
@@ -462,7 +464,7 @@ describe("buildDashboardState and what undo would restore", () => {
             preparedBroadcasts: [],
           }) as unknown as Store,
       } as JsonStore,
-      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false } as unknown as StateCache,
+      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false, signalKey: () => null } as unknown as StateCache,
       { isBusy: () => false } as unknown as ActionRunner,
       {
         snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }),
@@ -559,5 +561,76 @@ describe("undoReadout", () => {
 
   it("hides Undo when there is no point at all", () => {
     expect(undoReadout({ undoSnapshot: null, status: on("bc1") })).toBeNull();
+  });
+});
+
+// A tester made a broadcast days ahead on the Vertical key, and the Prepared panel went green with
+// "on the key the encoder uses". The readout now checks the record's key against the key the press
+// asked for (not the default key: a Vertical broadcast made on purpose is prepared), and the state
+// names the key "Signal in" reads.
+describe("buildDashboardState: the prepared key and the signal key", () => {
+  const record = (streamId: string | null, intendedStreamId: string | null = streamId): PreparedBroadcast => ({
+    id: "made-here",
+    title: "Friday vertical",
+    privacyStatus: "unlisted",
+    scheduledStartTime: new Date(Date.now() + 72 * 3_600_000).toISOString(),
+    streamId,
+    watchUrl: "https://www.youtube.com/watch?v=made-here",
+    createdAt: new Date().toISOString(),
+    presetId: null,
+    airedAt: null,
+    retiredAt: null,
+    retiredReason: null,
+    intendedStreamId,
+  });
+  const build = (opts: { defaultKey: string | null; record: PreparedBroadcast; signal?: unknown }) => {
+    const cache = cacheSchema.parse({ status: { title: null, privacyStatus: null, isLive: false } });
+    return buildDashboardState(
+      {
+        get: () =>
+          ({
+            presets: [],
+            service: { apiEnabled: true },
+            targetPin: null,
+            defaults: { defaultStreamBoundId: opts.defaultKey },
+            liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
+            preparedBroadcasts: [opts.record],
+          }) as unknown as Store,
+      } as JsonStore,
+      {
+        snapshot: () => cache,
+        activePresetId: () => null,
+        failurePersists: () => false,
+        signalKey: () => opts.signal ?? null,
+      } as unknown as StateCache,
+      { isBusy: () => false } as unknown as ActionRunner,
+      { snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }) } as unknown as QuotaTracker,
+      { pending: () => null } as unknown as FillRequests,
+    );
+  };
+
+  it("calls a broadcast prepared on purpose for another key prepared, not yellow", () => {
+    expect(build({ defaultKey: "stream-main", record: record("stream-vertical") }).prepared.state).toBe("prepared");
+  });
+
+  it("calls it another key when the bind landed somewhere other than the key asked for", () => {
+    const s = build({ defaultKey: "stream-main", record: record("stream-vertical", "stream-main") });
+    expect(s.prepared.state).toBe("otherKey");
+    expect(s.prepared.keyColor).toBe("Yellow");
+  });
+
+  it("is prepared and bound when the broadcast is on the default key", () => {
+    expect(build({ defaultKey: "stream-main", record: record("stream-main") }).prepared.state).toBe("prepared");
+  });
+
+  it("carries the key Signal in reads, as the cache names it", () => {
+    const signal = { streamId: "stream-vertical", source: "target" };
+    expect(build({ defaultKey: "stream-main", record: record("stream-main"), signal }).signalKey).toEqual(signal);
+  });
+
+  it("pushes when the signal key moves", () => {
+    expect(changeSignature(state({ signalKey: { streamId: "a", source: "target" } }))).not.toBe(
+      changeSignature(state({ signalKey: { streamId: "a", source: "default" } })),
+    );
   });
 });

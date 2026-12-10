@@ -1,3 +1,4 @@
+import { summarizePrepared } from "@app/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -692,6 +693,7 @@ describe("ActionRunner.runUndo — the category", () => {
           airedAt: null,
           retiredAt: null,
           retiredReason: null,
+          intendedStreamId: null,
         },
       ];
     });
@@ -705,6 +707,34 @@ describe("ActionRunner.runUndo — the category", () => {
     ).rejects.toThrow();
     expect(c.state.title).toBe("New");
     expect(store.get().preparedBroadcasts[0]).toMatchObject({ title: "New", privacyStatus: "unlisted" });
+  });
+
+  // otherKey was unreachable: nothing moved a record's key after its bind. A press binds the
+  // default key (resolve: preset key, else the default), so a broadcast prepared on purpose for
+  // the Vertical key that a Companion press moved onto the main key is on another key than the one
+  // it was prepared for: the record follows YouTube, the intended key stays, and the readout says so.
+  it("moves the Made-here record's key when a press rebinds it, keeps the intended key, and reads otherKey", async () => {
+    await madeHere();
+    await store.update((s) => {
+      s.preparedBroadcasts[0].streamId = "stream-vertical";
+      s.preparedBroadcasts[0].intendedStreamId = "stream-vertical";
+      s.defaults.defaultStreamBoundId = "stream-main";
+    });
+    const c = channel(true);
+    await c.runner.runUpdate({ title: "New" });
+    expect(store.get().preparedBroadcasts[0]).toMatchObject({
+      streamId: "stream-main",
+      intendedStreamId: "stream-vertical",
+    });
+    const readout = summarizePrepared(store.get().preparedBroadcasts, Date.now(), "stream-main");
+    expect(readout).toMatchObject({ state: "otherKey", keyColor: "Yellow" });
+  });
+
+  it("leaves the Made-here record's key alone when the bind did not land", async () => {
+    await madeHere();
+    const c = channel(true, { bindFails: true });
+    await expect(c.runner.runUpdate({ title: "New", streamBoundId: "stream-2" })).rejects.toThrow();
+    expect(store.get().preparedBroadcasts[0].streamId).toBeNull();
   });
 
   it("does not fail a press whose write landed when only the Made-here record cannot be saved", async () => {

@@ -102,7 +102,9 @@ live or a title is waiting to land, and go blank when the dashboard has read not
 
 `prepared_state` / `prepared_label` / `prepared_title` / `prepared_url` / `prepared_start` /
 `prepared_id` describe the next broadcast **this app created** — `prepared` (made and bound to the
-ingestion key), `unbound` (made, but nothing the encoder sends will reach it) or `none`.
+key it was prepared for), `otherKey` (made and bound, but to a different key from the one it was
+prepared for, so the encoder meant for it may not reach it), `unbound` (made, but nothing the
+encoder sends will reach it) or `none`.
 `prepared_url` is the share link, ready to read off a key the moment the broadcast exists.
 
 `target_state` / `target_title` / `target_label` say **where the next press will land, and how
@@ -158,7 +160,10 @@ never touch it.
   "receiving video" from twenty minutes ago is a fact about twenty minutes ago.
 - **Prepared broadcast is…** — the pre-show question, answered on a key: is tonight's broadcast
   made, and will the encoder reach it? The dropdown picks the state that lights: *Prepared and
-  bound*, *Prepared, not bound*, *Nothing prepared*. The middle one is the one worth a key —
+  bound*, *Prepared, on another key*, *Prepared, not bound*, *Nothing prepared*. *On another key*
+  means it is now bound to a key other than the one it was prepared for — usually because a press
+  bound it to the default stream key (a broadcast made on purpose for another key, such as a
+  Vertical one, reads *Prepared and bound* until something moves it). The middle one is the one worth a key —
   the broadcast exists and its link works, but no ingestion key is bound, so nothing arrives.
   Attach its key with Edit on the Broadcasts page, or in YouTube Studio if YouTube refused the
   bind or the app is riding along (Live Control Room, Manage tab, then the broadcast). Opening
@@ -211,7 +216,10 @@ long text; use the image feedbacks there.
 
 Apply preset (dropdown + optional template-vars JSON), Update live metadata (title required),
 Privacy toggle, Privacy set, Undo, Refresh from YouTube, Refresh lists — all hit the middleware's
-`/api/action/*` bus (Refresh lists re-fetches the preset/category/stream dropdowns).
+`/api/action/*` bus. The preset dropdowns and Presets tab follow the app on their own: a preset
+saved, renamed or deleted on the dashboard reaches them with the next state push. Refresh lists is
+for the category and stream dropdowns (a stream key added on YouTube, say), and re-reads the presets
+with them.
 
 Update live metadata's **Stream key** starts on **Keep current key** for a new action: the
 broadcast stays on the key it has. **Default key from Settings** moves it to the app's default key
@@ -231,7 +239,7 @@ the Action Group, which must run to see `refused` and keep OBS from starting.
 into. A key cannot prompt for input, so this asks the middleware to surface the fill page: any
 open dashboard instantly pops the fill dialog for the chosen preset, and if a **ntfy topic** is
 configured in the dashboard (*Phone push* panel) the operator's phone also gets a tap-to-open
-notification carrying the `/fill` deep link. Unclaimed requests expire after 60 s.
+notification carrying the `/fill` deep link. Unclaimed requests expire after 30 s.
 
 There is no on-demand connection-check action: the module holds a live WebSocket, so health arrives
 in the pushed state frame (the `health` variable / *Health color* feedback) and a dropped link is
@@ -295,17 +303,22 @@ stop it. Anything but `ready` (refused, failed, the app unreachable) leaves OBS 
 **On air**, a press lands on the broadcast that is airing. That is not a heuristic: the encoder
 feeds exactly one broadcast, so there is nothing to disambiguate.
 
-**Off air**, it lands on the app's **best guess**. The middleware drops upcoming broadcasts left
-over from more than 12 hours ago, then ranks what remains — a broadcast YouTube just minted for
-this session first, then still-to-start over past-due, then encoder-bound over an empty stub, then
-soonest scheduled — and writes to the winner. That may not be the one you start, and from the deck
+**Off air**, it lands on the app's **best guess**. It ignores broadcasts more than 12 hours past
+their start. A broadcast YouTube just made for an auto-start session goes first. Otherwise the start
+closest to now wins, early or late counted the same, so a show running 20 minutes late beats
+tomorrow's. Broadcasts within 15 minutes of the closest count as equally close: among those, one
+with a stream key bound beats an empty stub, then the default stream key wins, then the closer
+start. An empty stub more than 90 minutes past its start, or a broadcast with no start time, comes
+last. The press writes to the winner. That may not be the one you start, and from the deck
 the two presses look identical. The **Broadcasts page** on the dashboard shows the same evidence
 and is where the guess is settled: pin the right broadcast and `target_state` reads `pinned`.
 
 **Making a broadcast public off air needs a chosen broadcast.** A public preset, *Privacy set*
 public, a *Privacy toggle* from private, an *Update* that sets public, or an *Undo* that would put
 public back: off air, these go ahead only on the broadcast pinned on the Broadcasts page or the one
-this app prepared (Schedule, or *Prepare and go*). On a guess the whole press is refused, nothing is
+this app prepared (Schedule, or *Prepare and go*) while it has not passed its start by 5 minutes or
+more. A prepared broadcast that never aired (a test left behind) is still the target as a show
+running late, so once past its start it needs a pin too. On a guess the whole press is refused, nothing is
 written (not even the title), and `$(ytmeta:last_error)` reads `PUBLIC_NEEDS_NAMED_TARGET: Not made
 public: nothing is on air and no broadcast is chosen. Choose one on Broadcasts, or go live first.`
 On air they work as before, so starting unlisted and pressing public once live still works. When the

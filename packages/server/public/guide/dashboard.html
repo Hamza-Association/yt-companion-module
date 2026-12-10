@@ -108,7 +108,12 @@
                   </tr>
                   <tr>
                     <td>Prepared</td>
-                    <td>Whether this app has a broadcast ready for the show ahead.</td>
+                    <td>
+                      Whether this app has a broadcast ready for the show ahead, and whether it is
+                      bound to the key it was prepared for. <em>Prepared, on another key</em>
+                      means the bind landed on a different key, so the encoder meant for it may
+                      not reach it.
+                    </td>
                   </tr>
                   <tr>
                     <td>Health</td>
@@ -203,6 +208,8 @@
               </li>
               <li>
                 <strong>Signal in</strong>: is the encoder's video reaching YouTube on the key?
+                The key is the one the target broadcast is bound to, or the default stream key
+                from Settings when it has none; the button's hint names it.
                 <strong>Check now</strong> costs 1 quota unit. While a broadcast is live the app
                 also checks once a minute by itself.
               </li>

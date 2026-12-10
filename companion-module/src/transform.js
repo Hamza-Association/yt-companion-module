@@ -212,13 +212,25 @@ export function offAirRefusal(options, state, link) {
     return 'Not on air \u2014 this key is set to press only while a broadcast is airing, and the link to the app is down, so what it last said about the channel may be minutes old. Wait for the link to come back, or clear "Only when on air" on this key.';
   if (state?.status?.isLive === true) return undefined;
   const target = state?.target ?? null;
+  const lead = 'Not on air \u2014 this key is set to press only while a broadcast is airing'
+  const clear = 'clear "Only when on air" on this key'
+  // A pin is the operator's own answer to "which broadcast": nothing on the dashboard needs
+  // settling, the broadcast is simply not live yet.
+  if (target?.state === 'pinned') {
+    const named = target.title ? `\u201c${target.title}\u201d, the broadcast pinned on the Broadcasts page,` : 'the broadcast pinned on the Broadcasts page'
+    return `${lead}, and ${named} is not live yet. Press again once it is on air, or ${clear}.`
+  }
+  // Before the first refresh the app has not read the channel: it has picked nothing yet.
+  if (target?.state === 'unknown') {
+    return `${lead}, and the app has not read the channel yet, so where the write would land is not known yet. Wait a moment, or ${clear}.`
+  }
   const where =
     target?.state === 'none'
       ? 'there is nothing on the channel to edit'
       : target?.title
         ? `the write would land on \u201c${target.title}\u201d, which the app chose for you`
         : 'the write would land on whichever broadcast the app picks';
-  return `Not on air \u2014 this key is set to press only while a broadcast is airing, and ${where}. Settle the target on the dashboard, or clear "Only when on air" on this key.`;
+  return `${lead}, and ${where}. Settle the target on the dashboard, or ${clear}.`;
 }
 
 /**

@@ -654,7 +654,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'ingestion_label', name: 'Signal in, in words ("Receiving video")' },
 			{ variableId: 'ingestion_key', name: 'Ingestion key the reading is about' },
 			{ variableId: 'ingestion_checked_at', name: 'When the signal was last read (ISO)' },
-			{ variableId: 'prepared_state', name: 'Prepared broadcast (prepared/unbound/none)' },
+			{ variableId: 'prepared_state', name: 'Prepared broadcast (prepared/otherKey/unbound/none)' },
 			{ variableId: 'prepared_label', name: 'Prepared, in words ("Prepared and bound")' },
 			{ variableId: 'prepared_title', name: 'Prepared broadcast title' },
 			{ variableId: 'prepared_url', name: 'Prepared broadcast share link' },
@@ -705,7 +705,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				type: 'advanced',
 				name: 'Image: a preset\u2019s label',
 				description:
-					'Draws the chosen preset\u2019s label (its slug, or its title when it has none) as a PNG, Arabic-safe. The apply keys of presets with an Arabic label use it. Read with the preset list, so after renaming a preset press Refresh lists.',
+					'Draws the chosen preset\u2019s label (its slug, or its title when it has none) as a PNG, Arabic-safe. The apply keys of presets with an Arabic label use it. Read with the preset list, which follows the app on its own when a preset is saved or renamed.',
 				options: [
 					{
 						type: 'dropdown',
@@ -837,6 +837,7 @@ class YtMiddlewareInstance extends InstanceBase {
 						default: 'unbound',
 						choices: [
 							{ id: 'prepared', label: 'Prepared and bound' },
+							{ id: 'otherKey', label: 'Prepared, on another key' },
 							{ id: 'unbound', label: 'Prepared, not bound' },
 							{ id: 'none', label: 'Nothing prepared' },
 						],
@@ -1359,13 +1360,14 @@ class YtMiddlewareInstance extends InstanceBase {
 				style: { text: 'NEXT SHOW\\n$(ytmeta:prepared_label)', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [
-					// Green only when the encoder will actually reach it; amber for the half-finished
-					// preparation, which is the reading this key exists for.
+					// Green only when it is bound to the key it was prepared for; amber for the half-finished
+					// preparation and for a bind that landed on another key, the readings this key exists for.
 					{
 						feedbackId: 'prepared_state',
 						options: { which: 'prepared' },
 						style: { bgcolor: healthColor('ok'), color: white },
 					},
+					{ feedbackId: 'prepared_state', options: { which: 'otherKey' }, style: attention },
 					{ feedbackId: 'prepared_state', options: { which: 'unbound' }, style: attention },
 					linkDownOverlay,
 				],

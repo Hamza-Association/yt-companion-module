@@ -33,6 +33,8 @@ import { createAccount } from "../auth/accounts.js";
 interface FakeState {
   /** The one broadcast the channel has, or null for an idle channel (→ NO_TARGET_FOUND). */
   broadcast: youtube_v3.Schema$LiveBroadcast | null;
+  /** Broadcasts that ended: in neither status list, but a by-id read still finds them. */
+  completed?: youtube_v3.Schema$LiveBroadcast[];
   /** Thrown by every call when set — used to drive the mapYouTubeError paths. */
   error?: unknown;
   /** Awaited inside liveBroadcasts.list, so a test can hold an action in flight (busy/queue). */
@@ -68,7 +70,7 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
         if (params.broadcastStatus === "upcoming")
           return { data: { items: state.upcoming ?? [] } };
         if (params.id != null) {
-          const byId = [...items(), ...(state.upcoming ?? [])].filter(
+          const byId = [...items(), ...(state.upcoming ?? []), ...(state.completed ?? [])].filter(
             (b) => b.id === params.id![0],
           );
           return { data: { items: byId } };
@@ -392,6 +394,8 @@ describe("action routes: always 200, success/error in the body (PRD-01 §7)", ()
       status: { privacyStatus: "private", lifeCycleStatus: "ready" },
       contentDetails: { boundStreamId: "s1" },
     };
+    // Ended, not deleted: YouTube still has it, under neither status list.
+    h.state.completed = [{ ...h.state.broadcast, status: { privacyStatus: "public", lifeCycleStatus: "complete" } }];
     h.state.broadcast = null;
     h.state.upcoming = [test];
     await call("POST", "/api/action/refresh");
@@ -1701,6 +1705,7 @@ describe("the record of a broadcast made here follows the action runner's writes
     airedAt: null,
     retiredAt: null,
     retiredReason: null,
+    intendedStreamId: null,
   });
   const prepared = async (id = "bc1") =>
     ((await call("GET", "/api/dashboard/broadcasts/prepared")).body as Array<{ id: string; title: string; privacyStatus: string }>).find(
@@ -2103,6 +2108,7 @@ describe("review of #101: an edit's undo point never makes a broadcast public", 
           airedAt: null,
           retiredAt: null,
           retiredReason: null,
+          intendedStreamId: null,
         },
       ];
     });
@@ -2411,6 +2417,7 @@ describe("review of #101: deleting a broadcast forgets what was waiting for it",
           airedAt: null,
           retiredAt: null,
           retiredReason: null,
+          intendedStreamId: null,
         },
       ];
     });

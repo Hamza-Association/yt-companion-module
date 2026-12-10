@@ -43,10 +43,17 @@ export function buildDashboardState(
     // key can read where a press will land on every push without spending quota (issue 076).
     target: describeTargetState(c.status, store.get().targetPin),
     ingestion: toIngestionReadout(c.ingestion),
+    signalKey: cache.signalKey(),
     liveEligibility: store.get().liveEligibility,
     // Read from the ownership record, not from YouTube: it is free, so the answer to "is tonight
     // ready?" can ride every push instead of being a button somebody has to remember to press.
-    prepared: summarizePrepared(store.get().preparedBroadcasts, Date.now()),
+    // Checked against the default stream key, the operator's statement of the key OBS pushes to:
+    // a broadcast bound to some other key is prepared, but not "on the key the encoder uses".
+    prepared: summarizePrepared(
+      store.get().preparedBroadcasts,
+      Date.now(),
+      store.get().defaults?.defaultStreamBoundId ?? null,
+    ),
     air: airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt),
     // The latch, read with the replay's own lifetime, so "a title is waiting to land" means
     // exactly what would land it: applied while idle, still fresh enough to replay (six hours),
@@ -195,7 +202,12 @@ export function changeSignature(s: DashboardState): string {
     // The state and the broadcast it is about. Both, because preparing a second broadcast while
     // one already stands leaves the state unchanged while the link on the key — and the thing the
     // operator is about to send the audience — is a different one.
-    [s.prepared.state, s.prepared.id],
+    // The meaning too: with no default key set, "prepared" says the key could not be checked, and
+    // setting the default changes those words without moving the state.
+    [s.prepared.state, s.prepared.id, s.prepared.meaning],
+    // Which key "Signal in" names. The target moving to a broadcast on another key changes the key
+    // the panel and Check now are about before any reading of it arrives.
+    s.signalKey ? [s.signalKey.streamId, s.signalKey.source] : null,
     // The state, the broadcast and its title, and which leftovers sit on the key with theirs. A
     // leftover appearing under an unchanged state (still "contested") is exactly what the deck must
     // hear about, and so is a retitle: the key shows the title.

@@ -1,4 +1,6 @@
 import type { IngestionReadout } from "../api.js";
+import { isolate, type SignalKey, type StreamInfo } from "@app/shared";
+import { bindingLabel } from "./streamBinding.js";
 
 /** The newer of two readings: a push and an on-demand check can disagree, and the newer wins. */
 export function newerOf(a: IngestionReadout | null, b: IngestionReadout | null): IngestionReadout | null {
@@ -20,4 +22,16 @@ export function readAgo(checkedAt: string, now: number): string {
 export const SIGNAL_COST_NOTE =
   "Updates by itself every minute during a show.";
 
-export const CHECK_HINT = "Asks YouTube what it sees on the default stream key.";
+/**
+ * What Check now asks, naming the key it asks about (the server's `signalKey`): the target
+ * broadcast's bound key, else the default stream key. It used to say "the default stream key"
+ * whatever key the server read.
+ */
+export function checkHint(key: SignalKey | null | undefined, streams: StreamInfo[]): string {
+  if (!key) return "Asks YouTube what it sees on the key OBS pushes to. There is no key to ask about yet: the target broadcast has none, and no default stream key is set in Settings.";
+  // Isolated, so an Arabic key name keeps its quotes on its own side of the sentence.
+  const name = `“${isolate(bindingLabel(key.streamId, streams))}”`;
+  return key.source === "target"
+    ? `Asks YouTube what it sees on ${name}, the key the target broadcast is bound to.`
+    : `Asks YouTube what it sees on ${name}, the default stream key in Settings.`;
+}

@@ -73,7 +73,7 @@ window.BUSES = [
           {k:"expectTargetId", t:"text", hint:"target id you saw (state's status.broadcastId) — refuses with TARGET_CHANGED if another broadcast is the target now"},
         ],
         resp:'{ success, status: { broadcastId, title, privacyStatus, isLive, noTarget }, target: { id, isLive }, resolvedVars: [{ name, value, source }], warning? }' },
-      { m:"POST", path:"/api/action/update", changes:"it rewrites the broadcast's title and details on YouTube", cost:"live", auth:false,
+      { m:"POST", path:"/api/action/update", changes:updateChange, cost:"live", auth:false,
         desc:"Ad-hoc metadata override. Only <code>title</code> is required; blank optional fields inherit app defaults — a blank <code>streamBoundId</code> binds the default key from Settings, which moves the broadcast off the key it is on. Send <code>keepStream: true</code> to leave the broadcast on the key it has (the default category still applies); sending it with a <code>streamBoundId</code> is refused with <code>INVALID_REQUEST</code>. Applied while nothing is live, it is re-applied to a broadcast YouTube starts by itself on the same stream key — never as public (see the guide's <em>Changes made before going live</em>). Setting public off air needs a chosen broadcast (<code>PUBLIC_NEEDS_NAMED_TARGET</code>, see the bus).",
         body:[
           {k:"title", t:"text", req:true},

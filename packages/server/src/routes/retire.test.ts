@@ -66,6 +66,7 @@ const record = (over: Partial<PreparedBroadcast> = {}): PreparedBroadcast => ({
   airedAt: null,
   retiredAt: null,
   retiredReason: null,
+  intendedStreamId: null,
   ...over,
 });
 
@@ -74,10 +75,13 @@ let store: JsonStore;
 let close: (() => Promise<void>) | null = null;
 let logger: { push: ReturnType<typeof vi.fn> };
 let audit: { record: ReturnType<typeof vi.fn> };
+/** What the routes asked of the action queue: a task run through it, and the ids noted deleted. */
+let runner: { queued: number; noted: string[] };
 
 async function mount(state: FakeState) {
   logger = { push: vi.fn() };
   audit = { record: vi.fn(async () => {}) };
+  runner = { queued: 0, noted: [] };
   const ctx = {
     yt: fakeYt(state),
     store,
@@ -87,7 +91,15 @@ async function mount(state: FakeState) {
     quota: { snapshot: () => ({ used: 0 }) },
     // A confirmed delete runs in the action queue; these tests are about the YouTube calls, and
     // the queue is covered against the real runner in api.integration.test.ts.
-    runner: { runBroadcastDelete: (task: () => Promise<unknown>) => task(), noteDeleted: () => {} },
+    runner: {
+      runBroadcastDelete: (task: () => Promise<unknown>) => {
+        runner.queued += 1;
+        return task();
+      },
+      noteDeleted: (id: string) => {
+        runner.noted.push(id);
+      },
+    },
   } as unknown as AppContext;
   const app = express();
   app.use(express.json());
@@ -141,6 +153,121 @@ describe("POST /api/dashboard/broadcasts/retire", () => {
     expect(state.deleted).toEqual(["ours-1"]);
     expect(body.retired).toHaveLength(1);
     expect(body.quotaUnits).toBe(2);
+  });
+
+  // A tester's report: the sweep deleted broadcasts outside the action queue and never cleared a
+  // go-live latch or undo point naming one, as a Delete press does. A latch for a deleted test
+  // broadcast puts its title on the next broadcast YouTube starts on that key.
+  it("deletes in the action queue and forgets the latch and undo point for what it deleted", async () => {
+    const now = new Date().toISOString();
+    await store.update((s) => {
+      s.preparedBroadcasts = [record()];
+      s.cache.pendingMetadata = { payload: { title: "TEST delete me" }, targetId: "ours-1", capturedAt: now, boundStreamId: "stream-9" };
+      s.cache.undoSnapshot = { payload: { title: "Before" }, label: "Before", capturedAt: now, targetId: "ours-1" };
+      s.cache.lastTargetId = "ours-1";
+    });
+    const state: FakeState = { channel: [idle("ours-1")], deleted: [], inserts: [] };
+    const url = await mount(state);
+
+    const res = await fetch(`${url}/retire`, { method: "POST" });
+    expect(res.status).toBe(200);
+    expect(state.deleted).toEqual(["ours-1"]);
+    expect(runner.queued).toBe(1);
+    expect(runner.noted).toEqual(["ours-1"]);
+    expect(store.get().cache.pendingMetadata).toBeNull();
+    expect(store.get().cache.undoSnapshot).toBeNull();
+    expect(store.get().cache.lastTargetId).toBeNull();
+  });
+
+  it("leaves a latch and undo point for another broadcast alone", async () => {
+    const now = new Date().toISOString();
+    await store.update((s) => {
+      s.preparedBroadcasts = [record()];
+      s.cache.pendingMetadata = { payload: { title: "Tonight" }, targetId: "tonight", capturedAt: now, boundStreamId: "stream-9" };
+      s.cache.undoSnapshot = { payload: { title: "Before" }, label: "Before", capturedAt: now, targetId: "tonight" };
+    });
+    const url = await mount({ channel: [idle("ours-1")], deleted: [], inserts: [] });
+
+    await fetch(`${url}/retire`, { method: "POST" });
+    expect(store.get().cache.pendingMetadata?.targetId).toBe("tonight");
+    expect(store.get().cache.undoSnapshot?.targetId).toBe("tonight");
+  });
+
+  it("forgets what waited for a broadcast the sweep found already gone from YouTube", async () => {
+    const now = new Date().toISOString();
+    await store.update((s) => {
+      // Two records, so the read answers about one of them: a read that names none of the ids is
+      // inconclusive, and the sweep stamps nothing gone on it.
+      s.preparedBroadcasts = [record(), record({ id: "ours-2" })];
+      s.cache.pendingMetadata = { payload: { title: "Gone" }, targetId: "ours-1", capturedAt: now, boundStreamId: "stream-9" };
+    });
+    const state: FakeState = { channel: [idle("ours-2")], deleted: [], inserts: [] };
+    const url = await mount(state);
+
+    await fetch(`${url}/retire`, { method: "POST" });
+    expect(state.deleted).toEqual(["ours-2"]);
+    expect(runner.noted.sort()).toEqual(["ours-1", "ours-2"]);
+    expect(store.get().cache.pendingMetadata).toBeNull();
+  });
+
+  // A full disk: YouTube deleted the broadcast, then writing its record failed. The runner must
+  // already know it is gone, or a latch naming it is applied to the next show on its key while
+  // this process runs; and the operator is told it was deleted, not just that something failed.
+  it("tells the runner about each deletion before the record write, so a full disk cannot skip it", async () => {
+    const now = new Date().toISOString();
+    await store.update((s) => {
+      s.preparedBroadcasts = [record(), record({ id: "ours-2" })];
+      s.cache.pendingMetadata = { payload: { title: "TEST delete me" }, targetId: "ours-1", capturedAt: now, boundStreamId: "stream-9" };
+    });
+    const state: FakeState = { channel: [idle("ours-1"), idle("ours-2")], deleted: [], inserts: [] };
+    const url = await mount(state);
+    store.update = async () => {
+      throw new Error("ENOSPC: no space left on device, write");
+    };
+
+    const res = await fetch(`${url}/retire`, { method: "POST" });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    // The first delete landed, its write failed, and the sweep stopped there.
+    expect(state.deleted).toEqual(["ours-1"]);
+    expect(runner.noted).toEqual(["ours-1"]);
+    const logged = logger.push.mock.calls.map(([e]) => (e as { message: string }).message);
+    expect(logged.some((m) => /Deleted 1 broadcast from YouTube/.test(m) && /ENOSPC/.test(m))).toBe(true);
+  });
+
+  // The cleanup in the sweep's `finally` failing too (here: the feed itself throws) must not
+  // replace the sweep's own error, which is the one the operator has to act on.
+  it("answers with the sweep's own error when clearing what waited fails as well", async () => {
+    const now = new Date().toISOString();
+    await store.update((s) => {
+      s.preparedBroadcasts = [record()];
+      s.cache.pendingMetadata = { payload: { title: "TEST delete me" }, targetId: "ours-1", capturedAt: now, boundStreamId: "stream-9" };
+    });
+    const url = await mount({ channel: [idle("ours-1")], deleted: [], inserts: [] });
+    logger.push.mockImplementation((e: { message: string }) => {
+      if (/could not clear what was waiting/.test(e.message)) throw new Error("feed down");
+    });
+    store.update = async () => {
+      throw new Error("ENOSPC: no space left on device, write");
+    };
+
+    const res = await fetch(`${url}/retire`, { method: "POST" });
+    const body = (await res.json()) as { error: { message: string } };
+    expect(body.error.message).toMatch(/ENOSPC/);
+    expect(body.error.message).not.toMatch(/feed down/);
+  });
+
+  it("runs the sweep before a preparation in the action queue too", async () => {
+    await store.update((s) => {
+      s.preparedBroadcasts = [record()];
+    });
+    const url = await mount({ channel: [idle("ours-1")], deleted: [], inserts: [] });
+    await fetch(`${url}/prepare`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Tonight", scheduledStartTime: "2026-09-04T18:00:00.000Z" }),
+    });
+    expect(runner.queued).toBe(1);
+    expect(runner.noted).toEqual(["ours-1"]);
   });
 
   // The guard issue 071 deliberately did *not* relax. An operator pressing Delete on a row they
