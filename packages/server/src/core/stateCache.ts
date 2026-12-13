@@ -248,8 +248,8 @@ export class StateCache {
     /** The target the refresh resolved (a press with no key to create with lands there). */
     target: { id: string; title: string | null } | null;
   } | null = null;
-  /** Broadcasts a preset press created, until the upcoming list shows them (see rememberCreated). */
-  private created = new Map<string, { broadcast: PressBroadcast; at: number; listed: boolean; key: string | null }>();
+  /** Broadcasts a preset press created, for {@link CREATED_MEMORY_MS} (see rememberCreated). */
+  private created = new Map<string, { broadcast: PressBroadcast; at: number; key: string | null }>();
   /**
    * Broadcasts a by-id read found that the status lists no longer show — completed ones. Asked
    * about once, so a latch or undo point for a finished show does not cost a unit every refresh.
@@ -324,14 +324,16 @@ export class StateCache {
   /**
    * Remembers a broadcast a preset press just created, so the next press and the readout see it
    * even before YouTube's upcoming list does (rule 6: a second press updates it, never makes a
-   * second one). The press looks it up by id whenever the list lacks it, for
-   * {@link CREATED_MEMORY_MS}: a list can show it once and miss it the next time. The readout stops
-   * adding it once a list has shown it, and goes by the list from then on.
+   * second one). For {@link CREATED_MEMORY_MS}, whenever the upcoming list lacks it, the press
+   * looks it up by id and the readout adds it as remembered: one rule, so the two agree (third
+   * review of #121, item 4; a list can show it once and miss it the next time). It is forgotten
+   * early when it is seen on air, when a press's by-id read finds it aired or gone, or when it is
+   * deleted ({@link forgetCreated}).
    */
   rememberCreated(broadcast: PressBroadcast, now = Date.now(), key: string | null = broadcast.key): void {
     // `key` is the key the create meant to bind, which a failed bind leaves off the broadcast: the
     // next press made for that key updates it and binds it again (shared/presetPress.ts, rule 3).
-    this.created.set(broadcast.id, { broadcast, at: now, listed: false, key });
+    this.created.set(broadcast.id, { broadcast, at: now, key });
     if (this.pressLists && !this.pressLists.live && !this.pressLists.upcoming.some((b) => b.id === broadcast.id)) {
       this.pressLists = { ...this.pressLists, upcoming: [...this.pressLists.upcoming, broadcast] };
     }
@@ -352,6 +354,21 @@ export class StateCache {
     };
     const made = this.created.get(id);
     if (made) made.broadcast = { ...made.broadcast, title, startMs: startMs ?? made.broadcast.startMs };
+  }
+
+  /**
+   * Stops remembering `id` (see rememberCreated): it was deleted, or a press read it aired or gone.
+   * Taken off the readout's lists too, so the next press is said at once, not after a refresh.
+   */
+  forgetCreated(id: string): void {
+    this.created.delete(id);
+    if (!this.pressLists) return;
+    const { live, upcoming, target } = this.pressLists;
+    this.pressLists = {
+      live,
+      upcoming: upcoming.filter((b) => b.id !== id),
+      target: target?.id === id ? null : target,
+    };
   }
 
   /** The ids a press must look up by id when the upcoming list lacks them (see rememberCreated). */
@@ -380,7 +397,7 @@ export class StateCache {
     const made = this.rememberedMade(now);
     const remembered = made
       .map(({ id }) => this.created.get(id)!)
-      .filter((c) => !c.listed && !listed.some((b) => b.id === c.broadcast.id))
+      .filter((c) => !listed.some((b) => b.id === c.broadcast.id))
       .map((c) => c.broadcast);
     return decidePress({
       live: this.pressLists.live,
@@ -404,10 +421,8 @@ export class StateCache {
     target: { id: string; title: string | null } | null,
   ): void {
     const upcoming = (lists.upcoming ?? []).map(pressBroadcastOf);
-    for (const b of upcoming) {
-      const c = this.created.get(b.id);
-      if (c) c.listed = true;
-    }
+    // One a press made that is now on air has aired: nothing remembered to update any more.
+    for (const b of lists.active ?? []) if (b.id) this.created.delete(b.id);
     this.pressLists = { live, upcoming, target };
   }
 

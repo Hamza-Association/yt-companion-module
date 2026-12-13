@@ -13,8 +13,15 @@ import {
 import { AppError } from "../core/errors.js";
 import { chooseTarget, getBroadcast, isBound, readBroadcasts, type TargetResolution } from "./broadcasts.js";
 
-/** The lifecycle states YouTube lists as upcoming: made, and not yet testing or live. */
-const UPCOMING_STATES = new Set(["created", "ready"]);
+/**
+ * A remembered broadcast a press made, read by id, still counts while it has not aired (third
+ * review of #121, item 3): made, ready, or in its preview (`testStarting`, `testing`) it is
+ * upcoming; starting to go live (`liveStarting`) or live it is the live one. Only complete, revoked
+ * or gone is it forgotten. Otherwise a second press while the first broadcast was starting
+ * created another.
+ */
+const PRE_LIVE_STATES = new Set(["created", "ready", "testStarting", "testing"]);
+const GOING_LIVE_STATES = new Set(["liveStarting", "live"]);
 
 /** What the rule reads off one broadcast resource. */
 export function pressBroadcastOf(b: youtube_v3.Schema$LiveBroadcast): PressBroadcast {
@@ -60,6 +67,11 @@ export async function readPress(
     anyKey: boolean;
     /** Broadcasts earlier presses created and the app remembers, newest first, with their keys. */
     made: readonly { id: string; key: string | null }[];
+    /**
+     * Told about a remembered broadcast a by-id read found aired or gone, so the app stops
+     * remembering it: the readout keeps remembered broadcasts by the same memory (stateCache).
+     */
+    forget?: (id: string) => void;
   },
 ): Promise<PressRead> {
   const active = (await readBroadcasts(yt, { broadcastStatus: "active" })).items;
@@ -84,13 +96,26 @@ export async function readPress(
   const upcoming = [...(await readBroadcasts(yt, { broadcastStatus: "upcoming" })).items];
   for (const { id } of opts.made) {
     if (upcoming.some((b) => b.id === id)) continue;
+    let b: youtube_v3.Schema$LiveBroadcast;
     try {
-      const b = await getBroadcast(yt, id);
-      if (UPCOMING_STATES.has(b.status?.lifeCycleStatus ?? "")) upcoming.push(b);
+      b = await getBroadcast(yt, id);
     } catch (err) {
       // Gone (deleted in Studio): nothing to update. Any other failure is the press's own.
       if (!(err instanceof AppError && err.code === "NO_TARGET_FOUND")) throw err;
+      opts.forget?.(id);
+      continue;
     }
+    const life = b.status?.lifeCycleStatus ?? "";
+    if (PRE_LIVE_STATES.has(life)) upcoming.push(b);
+    else if (GOING_LIVE_STATES.has(life)) {
+      // Going live before the active list shows it: it is the live one, and the press updates it.
+      return {
+        active,
+        upcoming,
+        target: { id, isLive: true, conflict: null, autoStartMint: false },
+        decision: decidePress({ ...facts(opts, []), live: { id, title: b.snippet?.title ?? null } }),
+      };
+    } else opts.forget?.(id);
   }
   const target = choose(upcoming);
   // A press with no key to create with lands on the target (shared presetPress.ts, rule 5).

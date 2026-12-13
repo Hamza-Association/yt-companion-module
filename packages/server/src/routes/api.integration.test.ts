@@ -98,7 +98,9 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
         // one: with several upcoming events on the channel, "which one did the write land on" is
         // the entire question these tests exist to answer.
         const index = (state.upcoming ?? []).findIndex((b) => b.id === body.id);
-        if (index >= 0) state.upcoming![index] = body;
+        // YouTube keeps when a broadcast was made across an update (the write does not send it).
+        const made = (state.upcoming ?? [])[index]?.snippet?.publishedAt;
+        if (index >= 0) state.upcoming![index] = made ? { ...body, snippet: { ...body.snippet, publishedAt: made } } : body;
         else state.broadcast = body;
         return { data: body };
       },
@@ -3492,5 +3494,148 @@ describe("a preset press after the second review of #121", () => {
     const res = await call("POST", "/api/action/preset", { presetId: id });
     expect(res.body).toMatchObject({ success: false, error: { code: "PUBLIC_NEEDS_NAMED_TARGET" } });
     expect(h.state.inserts).toHaveLength(0);
+  });
+});
+
+/** Third review of #121. */
+describe("a preset press after the third review of #121", () => {
+  const MIN = 60_000;
+  const on = (id: string, key: string, inMs: number, life = "ready"): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    snippet: {
+      title: `Title of ${id}`,
+      description: "",
+      scheduledStartTime: new Date(Date.now() + inMs).toISOString(),
+      // Made two days ago: a broadcast moved to now is not then mistaken for an auto-start mint.
+      publishedAt: new Date(Date.now() - 2 * 24 * 60 * MIN).toISOString(),
+    },
+    status: { privacyStatus: "private", lifeCycleStatus: life },
+    contentDetails: { boundStreamId: key, enableAutoStart: true },
+  });
+  const state = async () => (await call("GET", "/api/dashboard/state")).body;
+  const pinTo = (id: string | null) =>
+    h.store.update((s) => {
+      s.targetPin = id ? { id, label: null, pinnedAt: new Date().toISOString() } : null;
+    });
+  /** Takes `id` out of the status lists, as a lagging list or a starting broadcast does, keeping it findable by id. */
+  const offTheList = (id: string, life: string) => {
+    const b = h.state.upcoming!.find((u) => u.id === id)!;
+    h.state.upcoming = h.state.upcoming!.filter((u) => u.id !== id);
+    h.state.completed = [{ ...b, status: { ...b.status, lifeCycleStatus: life } }];
+  };
+
+  beforeEach(async () => {
+    h.state.broadcast = null;
+    h.state.upcoming = [];
+    h.state.completed = [];
+    h.state.binds = [];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-obs" });
+  });
+  afterEach(async () => {
+    await h.refreshesSettled();
+  });
+
+  it("1: a create replaces an older go-live latch, so it cannot replay over the new broadcast", async () => {
+    h.state.upcoming = [on("x", "s-obs", 3 * 24 * 60 * MIN)];
+    const a = await createPreset({ title: "Preset A", privacyStatus: "private" });
+    const b = await createPreset({ title: "Preset B", privacyStatus: "private" });
+    await pinTo("x");
+    expect((await call("POST", "/api/action/preset", { presetId: a })).body.press).toMatchObject({ action: "updated", id: "x" });
+    expect(h.store.get().cache.pendingMetadata).toMatchObject({ targetId: "x", payload: { title: "Preset A" } });
+    await pinTo(null);
+
+    expect((await call("POST", "/api/action/preset", { presetId: b })).body.press).toMatchObject({ action: "created", id: "made-1" });
+    expect(h.store.get().cache.pendingMetadata).toMatchObject({ targetId: "made-1", payload: { title: "Preset B" } });
+  });
+
+  it("2: moving an overdue broadcast's start to now is no drift", async () => {
+    // The target is "main" (45 minutes out). "late" is on the women's key, 100 minutes overdue, so
+    // further from now: a press of a preset on that key moves its start to now, and with that it
+    // becomes the target. The app did that, so it is no drift.
+    h.state.upcoming = [on("main", "s-obs", 45 * MIN), on("late", "s-vertical", -100 * MIN)];
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private", streamBoundId: "s-vertical" });
+    await call("POST", "/api/action/refresh");
+    await call("POST", "/api/action/refresh");
+    expect((await state()).status.broadcastId).toBe("main");
+
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+    expect(res.body.press).toMatchObject({ action: "updated", id: "late" });
+    await h.refreshesSettled();
+    // No second refresh: the one the press started is where a banner would appear (the next one
+    // records the new target and clears it). Two upcoming broadcasts are left, so the refresh says
+    // that ambiguity, which drift never overrides; and nothing says the operator's show drifted.
+    const after = await state();
+    expect(after.status.broadcastId).toBe("late");
+    expect(after.targetConflict?.code ?? null).not.toBe("TARGET_DRIFT");
+  });
+
+  it("2: creating a broadcast while another is the target is no drift either", async () => {
+    h.state.upcoming = [on("friday", "s-obs", 3 * 24 * 60 * MIN)];
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/refresh");
+    await call("POST", "/api/action/refresh");
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.press).toMatchObject({ action: "created" });
+    await h.refreshesSettled();
+    await call("POST", "/api/action/refresh");
+    const after = await state();
+    expect(after.status.broadcastId).toBe("made-1");
+    expect(after.targetConflict?.code ?? null).not.toBe("TARGET_DRIFT");
+  });
+
+  it.each(["testStarting", "testing"])("3: a second press while the first broadcast is %s updates it", async (life) => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.press).toMatchObject({ action: "created", id: "made-1" });
+    offTheList("made-1", life);
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.press).toMatchObject({ action: "updated", id: "made-1" });
+    expect(h.state.inserts).toHaveLength(1);
+  });
+
+  it("3: a second press while the first broadcast is starting live updates it as live", async () => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    offTheList("made-1", "liveStarting");
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+    expect(res.body).toMatchObject({ success: true, press: { action: "updated", id: "made-1" } });
+    expect(h.state.inserts).toHaveLength(1);
+  });
+
+  it("4: the readout keeps a remembered broadcast a list showed once and then missed, as the press does", async () => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    await call("POST", "/api/action/refresh");
+    expect((await state()).presetPress[id]).toMatchObject({ action: "update", id: "made-1" });
+
+    offTheList("made-1", "ready");
+    await call("POST", "/api/action/refresh");
+    expect((await state()).presetPress[id]).toMatchObject({ action: "update", id: "made-1" });
+    // And the dashboard's press, expecting that, is not refused.
+    const res = await call("POST", "/api/dashboard/action/preset", { presetId: id, expectTargetId: "made-1" });
+    expect(res.body).toMatchObject({ success: true, press: { action: "updated", id: "made-1" } });
+  });
+
+  it("5: a press on a broadcast that is not the target keeps the undo point of the change before", async () => {
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN), on("y", "s-vertical", 20 * MIN)];
+    const plain = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const own = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    await call("POST", "/api/action/refresh");
+    expect((await call("POST", "/api/action/preset", { presetId: plain })).body.press).toMatchObject({ id: "x" });
+    expect((await call("POST", "/api/action/preset", { presetId: own })).body.press).toMatchObject({ id: "y" });
+    await h.refreshesSettled();
+
+    expect(h.store.get().cache.undoSnapshot).toMatchObject({ targetId: "x" });
+    expect((await state()).undo).not.toBeNull();
+    const undo = await call("POST", "/api/action/undo", {});
+    expect(undo.body).toMatchObject({ success: true, status: { title: "Title of x" } });
+    expect(h.state.upcoming!.find((b) => b.id === "y")!.snippet!.title).toBe("Women");
+  });
+
+  it("6: a deleted broadcast a press made is forgotten at once", async () => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    const del = await call("DELETE", "/api/dashboard/broadcasts/made-1", { confirm: true });
+    expect(del.status).toBe(200);
+    await h.refreshesSettled();
+    await call("POST", "/api/action/refresh");
+    expect((await state()).presetPress[id]).toMatchObject({ action: "create" });
   });
 });

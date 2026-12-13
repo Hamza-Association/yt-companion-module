@@ -1246,7 +1246,11 @@ outside cancels.
   2026-12-13; `shared/presetPress.ts`)**. In order: the live broadcast; else the pinned one, while
   upcoming; else one an earlier press created (remembered 15 minutes) for the key this press
   would create on, even if its bind failed (the update binds it again, and a refusal is a warning,
-  never a second broadcast); else one waiting on the key this press would create on (the preset's
+  never a second broadcast). A remembered one counts while it has not aired: in its preview
+  (`testStarting`, `testing`) as upcoming, starting to go live (`liveStarting`) as the live one;
+  it is forgotten once seen on air, found complete or gone, or deleted here (Broadcasts page or the
+  sweep). The press reads it by id and the readout keeps it whenever the current list lacks it,
+  by the same memory, so the two never disagree; else one waiting on the key this press would create on (the preset's
   own key, else the default key; any key for a "Keep the broadcast's key" preset, the default key
   first in a tie) with auto-start on, starting no later than the reuse window (Settings, default
   120 minutes) and no more than 12 hours late, its start moved to now when it is late; else a new
@@ -1256,6 +1260,12 @@ outside cancels.
   none), the press lands on the target every other edit lands on, as presses did before they
   created; only with no target either is it refused, saying to set the key OBS uses in Settings.
   Presses are serialized on the server, so two presses never make two broadcasts on one key.
+  A press that creates replaces the go-live latch with its own, for the new broadcast on its key,
+  as an update arms one: a latch from an earlier press on another broadcast can no longer replay
+  its title over the new one when OBS starts it, even after a restart. A press that lands on a
+  broadcast that is not the target (its own key, a Keep preset, an overdue one) keeps the undo
+  point of the change before, as a Broadcasts-page edit of another broadcast does: Undo acts on
+  the target, so a point for the other broadcast could never be used.
   - **Each preset reads with its own key** (second review of #121). The state push carries
     `presetPress`, what a press of each preset would do, decided with that preset's keys
     (`pressSpecOf`), beside `nextPress`, which reads as a preset on the default key (Companion's

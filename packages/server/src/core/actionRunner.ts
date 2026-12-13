@@ -552,6 +552,8 @@ export class ActionRunner {
         // preset reuses one waiting on any key (second review, item C).
         ...this.pressSpecFor(preset),
         made: this.cache.rememberedMade(),
+        // Aired or gone: forgotten, so the readout stops naming it as the press does.
+        forget: (id) => this.cache.forgetCreated(id),
       });
     } catch (err) {
       throw this.failed(err);
@@ -585,6 +587,16 @@ export class ActionRunner {
     }, now, this.pressSpecFor(preset).pressKey);
     // The newest thing the operator asked for: an older latch must not be replayed over it.
     this.lastAppliedAt = now;
+    // Nor after a restart, when lastAppliedAt is gone: the go-live latch is replaced by this
+    // press's own, for the new broadcast on its key, as an update arms one (third review of #121,
+    // item 1). Left standing, a latch from a press on another broadcast on this key replayed its
+    // title over this one's when OBS started it. With no key bound it never replays: cleared.
+    const resolved = resolvePresetText(preset, vars);
+    const latched = presetToPayload(preset);
+    latched.title = made.title;
+    latched.description = resolved.descriptionMissing.length > 0 ? undefined : resolved.description;
+    if (made.privacyStatus) latched.privacyStatus = made.privacyStatus;
+    await this.cache.setPendingMetadata(pendingFrom(latched, made.id, made.streamId));
     await this.cache.setActivePreset(preset.id, made.title, made.id);
     const status = { broadcastId: made.id, title: made.title, privacyStatus: made.privacyStatus, isLive: false };
     // The channel had no target: the new broadcast is it now, said at once rather than after the
@@ -938,6 +950,9 @@ export class ActionRunner {
    */
   noteDeleted(id: string): void {
     this.deleted.add(id);
+    // A broadcast a press made, deleted: the next press and the readout stop naming it at once
+    // (third review of #121, item 6). Both the delete route and the sweep's onDeleted come here.
+    this.cache.forgetCreated(id);
   }
 
   /**
@@ -1258,12 +1273,20 @@ export class ActionRunner {
       // changed nothing, and must not replace the point of the press before it — the one an Undo
       // queued behind it is waiting to read. Saved even when a later step (the bind) then fails,
       // since what landed is on YouTube and Undo must be able to take it back.
-      const undo = this.undoPointHooks(
+      const hooks = this.undoPointHooks(
         current as BroadcastResource,
         plan.categoryId,
         payload,
         (plan.broadcast.snippet?.title as string | null | undefined) ?? null,
       );
+      // A preset press that lands on a broadcast that is not the target (third review of #121,
+      // item 5): Undo acts on the target, so a point for this one would be hidden and refused, and
+      // would have replaced the target's, leaving neither change undoable. The point of the change
+      // before stays, as a Broadcasts-page edit of another broadcast leaves it (recordEdit); only a
+      // point that already names this broadcast is replaced.
+      const point = this.store.get().cache.undoSnapshot;
+      const keepsPoint = opts.pressed !== undefined && !opts.pressed.isTarget && !!point && point.targetId !== target.id;
+      const undo = keepsPoint ? { ...hooks, save: async () => {} } : hooks;
       // The key the broadcast is on once the plan lands, and whether this press says anything a
       // latch could carry. A bare re-bind does not, so it does not overtake one (see lastAppliedAt).
       let boundStreamId = rebind ?? plan.streamBoundId ?? currentKey;
