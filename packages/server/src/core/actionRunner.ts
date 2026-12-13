@@ -8,12 +8,12 @@ import type {
   UndoSnapshot,
 } from "../storage/schema.js";
 import { AppError } from "./errors.js";
-import { applyPlan, autoStartOffIn, getBroadcast, resolveTarget, toStatus } from "../youtube/broadcasts.js";
-import { resolve, presetToPayload, type BroadcastResource, type MetadataPayload } from "./resolve.js";
+import { applyPlan, autoStartOffIn, bindStream, getBroadcast, resolveTarget, toStatus } from "../youtube/broadcasts.js";
+import { resolve, presetKeyForNew, presetToPayload, type BroadcastResource, type MetadataPayload } from "./resolve.js";
 import { resolvePresetText, type ResolvedVar } from "./template.js";
 import { hasReplayableField, ReplayRefused, replayablePayload, type StateCache } from "./stateCache.js";
 import type { StateEvents } from "./events.js";
-import { categoryForCode, isRefusal, levelForCode, noteLogged, type Logger } from "./logger.js";
+import { categoryForCode, isRefusal, levelForCode, noteLogged, wasLogged, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
 import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
 import { isolate, reuseWindowMs, sharedKeyPolicyOf, tieWindowMs, type PressOutcome } from "@app/shared";
@@ -452,7 +452,7 @@ export class ActionRunner {
     const resolved = resolvePresetText(preset, vars);
     if (resolved.titleMissing.length > 0) throw this.refused(missingTitleVars(preset, resolved.titleMissing));
     return this.enqueue(async () => {
-      const press = await this.readPressNow();
+      const press = await this.readPressNow(preset);
       const decision = press.decision;
       const missed = this.expected(opts).find((guard) => guard.id !== (decision.action === "update" ? decision.id : null));
       if (missed) throw this.refused(missed.refusal());
@@ -480,6 +480,9 @@ export class ActionRunner {
         },
         // Overdue: moved to now in the same write, so YouTube starts it when OBS does.
         moveStartTo,
+        // A broadcast a press made whose bind failed: bound again, and a second refusal is said
+        // beside the update rather than failing it (review of #121, item 2).
+        rebindTo: decision.rebindTo,
       });
       this.cache.notePressed(
         result.target.id,
@@ -504,10 +507,16 @@ export class ActionRunner {
         title: result.status.title,
         url: watchUrlFor(result.target.id),
       };
-      if (resolved.descriptionMissing.length > 0) {
-        return { ...result, resolvedVars: resolved.resolvedVars, warning: this.descriptionWarning(preset, resolved.descriptionMissing), press: outcome };
-      }
-      return { ...result, resolvedVars: resolved.resolvedVars, press: outcome };
+      const warnings = [
+        ...(result.warning ? [result.warning] : []),
+        ...(resolved.descriptionMissing.length > 0 ? [this.descriptionWarning(preset, resolved.descriptionMissing)] : []),
+      ];
+      return {
+        ...result,
+        resolvedVars: resolved.resolvedVars,
+        ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
+        press: outcome,
+      };
     });
   }
 
@@ -518,8 +527,13 @@ export class ActionRunner {
     return warning;
   }
 
+  /** The key a press of `preset` would create on: its own, else the default key in Settings. */
+  private pressKeyFor(preset: Preset): string | null {
+    return presetKeyForNew(preset) ?? this.store.get().defaults?.defaultStreamBoundId ?? null;
+  }
+
   /** Reads the channel for one preset press, saying a failure on the feed as applyPayload does. */
-  private async readPressNow(): Promise<PressRead> {
+  private async readPressNow(preset: Preset): Promise<PressRead> {
     const defaults = this.store.get().defaults;
     try {
       return await readPress(this.yt, {
@@ -529,7 +543,10 @@ export class ActionRunner {
         tieWindow: tieWindowMs(defaults),
         policy: sharedKeyPolicyOf(defaults),
         reuseWindowMs: reuseWindowMs(defaults),
-        remembered: this.cache.rememberedIds(),
+        // The key this press would create on, so a preset with its own key reuses the broadcast
+        // it made there rather than making another each press (review of #121, item 1).
+        pressKey: this.pressKeyFor(preset),
+        made: this.cache.rememberedMade(),
       });
     } catch (err) {
       throw this.failed(err);
@@ -547,8 +564,9 @@ export class ActionRunner {
     try {
       made = await this.creator({ preset, vars });
     } catch (err) {
-      // The creator says its own refusals on the feed, as the prepare route does.
-      throw noteLogged(err);
+      // Said once: a refusal the prepare flow already put on the feed (public by Settings only, no
+      // key) as it is; anything else (YouTube refusing the insert, a quota or limit error) here.
+      throw wasLogged(err) ? err : this.failed(err);
     }
     const now = Date.now();
     this.cache.rememberCreated({
@@ -559,7 +577,7 @@ export class ActionRunner {
       key: made.streamId,
       bound: made.streamId !== null,
       autoStart: true,
-    }, now);
+    }, now, this.pressKeyFor(preset));
     // The newest thing the operator asked for: an older latch must not be replayed over it.
     this.lastAppliedAt = now;
     await this.cache.setActivePreset(preset.id, made.title, made.id);
@@ -1147,6 +1165,11 @@ export class ActionRunner {
       };
       /** A new scheduled start for the same write (an overdue broadcast a preset press reuses). */
       moveStartTo?: string;
+      /**
+       * The key a broadcast a preset press made should be on, when its bind failed. Bound after the
+       * write, on its own: a refusal leaves the update standing and comes back as `warning`.
+       */
+      rebindTo?: string;
     } = {},
   ): Promise<ActionResult> {
     try {
@@ -1218,6 +1241,9 @@ export class ActionRunner {
             ? { ...this.store.get().defaults, defaultStreamBoundId: null }
             : this.store.get().defaults;
       const plan = resolve(current as BroadcastResource, payload, defaults);
+      // Bound below, apart from the write, so a bind YouTube refuses again does not fail the press.
+      const rebind = opts.rebindTo !== undefined && opts.rebindTo !== currentKey ? opts.rebindTo : null;
+      if (rebind !== null) plan.streamBoundId = null;
       if (opts.moveStartTo !== undefined) {
         plan.broadcast.snippet = { ...(plan.broadcast.snippet ?? {}), scheduledStartTime: opts.moveStartTo };
       }
@@ -1235,7 +1261,7 @@ export class ActionRunner {
       );
       // The key the broadcast is on once the plan lands, and whether this press says anything a
       // latch could carry. A bare re-bind does not, so it does not overtake one (see lastAppliedAt).
-      const boundStreamId = plan.streamBoundId ?? currentKey;
+      let boundStreamId = rebind ?? plan.streamBoundId ?? currentKey;
       const editsMetadata = pendingFrom(payload, target.id, boundStreamId) !== null;
       try {
         await applyPlan(this.yt, plan, undo.hooks);
@@ -1248,6 +1274,18 @@ export class ActionRunner {
           await this.syncPrepared(target.id, plan.broadcast).catch((e: unknown) => this.unsynced(e));
         }
         throw err;
+      }
+      let bindWarning: string | null = null;
+      if (rebind !== null) {
+        try {
+          await bindStream(this.yt, target.id, rebind);
+        } catch (err) {
+          boundStreamId = currentKey;
+          bindWarning =
+            `Updated, but the stream key still could not be bound to it (${mapYouTubeError(err).message}). ` +
+            `Press again, or attach the key with Edit on the Broadcasts page. Nothing else was created.`;
+          this.logger?.push({ level: "warn", category: "action", code: null, message: bindWarning });
+        }
       }
       // Stamped before the latch is armed below, so the latch this very action creates always
       // carries the later timestamp and is never mistaken for superseded by its own action.
@@ -1263,7 +1301,11 @@ export class ActionRunner {
       // it has now (`prepared`), not the one it was prepared with. The whole plan landed, so a
       // re-bind did too: the record's key follows it (only here, not after a partial failure,
       // where the bind is the step that may not have landed).
-      await this.syncPrepared(target.id, plan.broadcast, plan.streamBoundId).catch((e: unknown) => this.unsynced(e));
+      await this.syncPrepared(
+        target.id,
+        plan.broadcast,
+        rebind !== null && bindWarning === null ? rebind : plan.streamBoundId,
+      ).catch((e: unknown) => this.unsynced(e));
 
       // Applying while idle writes to a broadcast that may not be the one YouTube ends up
       // airing, so remember the intent — but only once the write actually landed. Arming ahead
@@ -1310,7 +1352,7 @@ export class ActionRunner {
         code: null,
         message: `Updated broadcast${status.title ? ` — “${isolate(status.title)}”` : ""}`,
       });
-      return { status, target };
+      return { status, target, ...(bindWarning ? { warning: bindWarning } : {}) };
     } catch (err) {
       // Nothing went wrong and nothing was written: the cache decides whether to look again.
       if (err instanceof ReplayRefused) throw err;

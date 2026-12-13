@@ -190,3 +190,64 @@ describe("describePress", () => {
     ).toMatchObject({ action: "update", id: "x" });
   });
 });
+
+describe("decidePress: the key a press would create on (review of #121, item 1)", () => {
+  const VERTICAL = "key-vertical";
+
+  it("reuses one waiting on the preset's own key, the key its create would bind", () => {
+    const f = facts({ pressKey: VERTICAL, upcoming: [waiting("a", 5 * MIN, { key: VERTICAL })] });
+    expect(decidePress(f)).toMatchObject({ action: "update", id: "a", why: "waiting" });
+  });
+
+  it("leaves one on the default key alone when the preset creates on its own key", () => {
+    expect(decidePress(facts({ pressKey: VERTICAL, upcoming: [waiting("obs", 5 * MIN)] }))).toEqual({ action: "create" });
+  });
+
+  it("reads the default key when no preset is named (the readout)", () => {
+    expect(decidePress(facts({ upcoming: [waiting("a", 5 * MIN, { key: VERTICAL })] }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ upcoming: [waiting("obs", 5 * MIN)] }))).toMatchObject({ action: "update", id: "obs" });
+  });
+});
+
+describe("decidePress: a broadcast a press made wins the next press (review of #121, item 2)", () => {
+  it("updates the one a press made even when its bind failed, and binds it again to the key it was made for", () => {
+    const made = waiting("made", -2 * MIN, { key: null, bound: false });
+    expect(decidePress(facts({ upcoming: [made], made: [{ id: "made", key: OBS }] }))).toEqual({
+      action: "update",
+      id: "made",
+      title: "made",
+      why: "waiting",
+      moveStart: true,
+      rebindTo: OBS,
+    });
+  });
+
+  it("binds nothing again when it is already on its key", () => {
+    const made = waiting("made", -2 * MIN);
+    const decision = decidePress(facts({ upcoming: [made], made: [{ id: "made", key: OBS }] }));
+    expect(decision).toMatchObject({ action: "update", id: "made" });
+    expect(decision).not.toHaveProperty("rebindTo");
+  });
+
+  it("prefers it over another one waiting in the window, newest made first", () => {
+    const upcoming = [waiting("soon", 1 * MIN), waiting("older", -5 * MIN, { bound: false, key: null }), waiting("newer", -1 * MIN, { bound: false, key: null })];
+    const made = [
+      { id: "newer", key: OBS },
+      { id: "older", key: OBS },
+    ];
+    expect(decidePress(facts({ upcoming, made }))).toMatchObject({ action: "update", id: "newer" });
+  });
+
+  it("is not one made for another key, nor one no longer upcoming", () => {
+    const other = waiting("vertical", -1 * MIN, { key: null, bound: false });
+    expect(decidePress(facts({ upcoming: [other], made: [{ id: "vertical", key: "key-vertical" }] }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ upcoming: [], made: [{ id: "gone", key: OBS }] }))).toEqual({ action: "create" });
+  });
+
+  it("still loses to live and to a pin", () => {
+    const made = waiting("made", -1 * MIN, { key: null, bound: false });
+    const pinned = waiting("friday", 3 * DAY);
+    expect(decidePress(facts({ live: { id: "live", title: "L" }, upcoming: [made], made: [{ id: "made", key: OBS }] }))).toMatchObject({ id: "live" });
+    expect(decidePress(facts({ pinnedId: "friday", upcoming: [made, pinned], made: [{ id: "made", key: OBS }] }))).toMatchObject({ id: "friday" });
+  });
+});

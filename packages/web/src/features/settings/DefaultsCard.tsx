@@ -319,7 +319,7 @@ function ReuseWindowSetting({
         <FieldDescription id={`${id}-desc`}>
           {saving
             ? "Saving…"
-            : `A preset press updates one waiting on the key OBS uses that starts within this many minutes; otherwise it creates a new broadcast, starting now. ${DEFAULT_REUSE_WINDOW_MINUTES} by default.`}
+            : `A preset press updates one waiting on its key (the preset's own, else the key OBS uses) that starts within this many minutes; otherwise it creates a new broadcast, starting now. ${DEFAULT_REUSE_WINDOW_MINUTES} by default.`}
         </FieldDescription>
       )}
     </Field>

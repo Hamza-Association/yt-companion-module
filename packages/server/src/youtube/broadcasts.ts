@@ -532,7 +532,8 @@ export async function applyPlan(
   }
 }
 
-async function bindStream(
+/** Binds `streamId` to the broadcast, on its own: `liveBroadcasts.bind`, mapped on failure. */
+export async function bindStream(
   yt: youtube_v3.Youtube,
   broadcastId: string,
   streamId: string,

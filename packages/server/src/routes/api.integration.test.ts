@@ -49,6 +49,10 @@ interface FakeState {
   categoryRegions: string[];
   /** Every stream liveBroadcasts.bind was asked to bind, in order. Unset: not recorded. */
   binds?: string[];
+  /** Thrown by liveBroadcasts.bind (after it is recorded) while set: a bind YouTube refuses. */
+  bindError?: unknown;
+  /** Thrown by liveBroadcasts.insert while set: an insert YouTube refuses. */
+  insertError?: unknown;
   /**
    * Latency on one write: the next liveBroadcasts.update waits here, after its caller's read and
    * before it lands, then the hold is used up. `reached` is set once a write is waiting on it.
@@ -100,6 +104,7 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
       },
       bind: async (params: youtube_v3.Params$Resource$Livebroadcasts$Bind) => {
         state.binds?.push(params.streamId!);
+        if (state.bindError) throw state.bindError;
         // Only while a test records binds, so the tests that never asked keep the channel as it was.
         if (state.binds) {
           const bound = [...items(), ...(state.upcoming ?? [])].find((b) => b.id === params.id);
@@ -115,6 +120,7 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
       },
       insert: async (params: youtube_v3.Params$Resource$Livebroadcasts$Insert) => {
         await guard();
+        if (state.insertError) throw state.insertError;
         const body = (params.requestBody ?? {}) as youtube_v3.Schema$LiveBroadcast;
         state.inserts.push(body);
         const created = { ...body, id: `made-${state.inserts.length}` };
@@ -3334,5 +3340,60 @@ describe("the next-press readout after a press updates", () => {
     expect((await call("POST", "/api/action/preset", { presetId: second })).body.press).toMatchObject({ action: "updated" });
     expect((await call("GET", "/api/dashboard/state")).body.nextPress).toMatchObject({ action: "update", title: "Second title" });
     await h.refreshesSettled();
+  });
+});
+
+/** Review of #121: three ways a press could make a second broadcast, or fail without a word. */
+describe("a preset press after review of #121", () => {
+  beforeEach(async () => {
+    h.state.broadcast = null;
+    h.state.upcoming = [];
+    h.state.binds = [];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-obs" });
+  });
+  afterEach(async () => {
+    await h.refreshesSettled();
+  });
+  const press = (presetId: string) => call("POST", "/api/action/preset", { presetId });
+
+  it("makes one broadcast for a preset with its own key pressed twice, on that key", async () => {
+    const id = await createPreset({ title: "Women's section", privacyStatus: "private", streamBoundId: "s-vertical" });
+    expect((await press(id)).body.press).toMatchObject({ action: "created", id: "made-1" });
+    expect((await press(id)).body.press).toMatchObject({ action: "updated", id: "made-1" });
+    expect(h.state.inserts).toHaveLength(1);
+    expect(h.state.binds).toEqual(["s-vertical"]);
+  });
+
+  it("updates the broadcast whose bind failed, binding it again, and never creates a second", async () => {
+    h.state.bindError = httpError(500);
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    const first = await press(id);
+    expect(first.body).toMatchObject({ success: true, press: { action: "created", id: "made-1" } });
+    expect(first.body.warning).toMatch(/could not be bound/);
+
+    // The bind fails again: the press still lands on it, and says so.
+    const second = await press(id);
+    expect(second.body).toMatchObject({ success: true, press: { action: "updated", id: "made-1" } });
+    expect(second.body.warning).toMatch(/could not be bound/);
+    expect(h.state.upcoming!.find((b) => b.id === "made-1")!.snippet!.title).toBe("Tonight");
+
+    // YouTube takes the bind now: the same broadcast ends up on the key.
+    h.state.bindError = undefined;
+    const third = await press(id);
+    expect(third.body).toMatchObject({ success: true, press: { action: "updated", id: "made-1" } });
+    expect(third.body.warning).toBeUndefined();
+    expect(h.state.inserts).toHaveLength(1);
+    expect(h.state.binds).toEqual(["s-obs", "s-obs", "s-obs"]);
+    expect(h.state.upcoming!.find((b) => b.id === "made-1")!.contentDetails?.boundStreamId).toBe("s-obs");
+  });
+
+  it("says a failed create on the activity feed once", async () => {
+    h.state.insertError = httpError(403, "quotaExceeded");
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    const res = await press(id);
+    expect(res.body.success).toBe(false);
+    const code = res.body.error.code as string;
+    expect(h.logger.list().filter((e) => e.code === code)).toHaveLength(1);
+    expect(h.state.inserts).toHaveLength(0);
   });
 });

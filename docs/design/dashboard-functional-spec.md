@@ -1244,14 +1244,18 @@ outside cancels.
 - A preset with variables opens the fill step.
 - **A preset press updates the broadcast that will air, or creates one** **(owner's decision,
   2026-12-13; `shared/presetPress.ts`)**. In order: the live broadcast; else the pinned one, while
-  upcoming; else one waiting on the default key with auto-start on, starting no later than the
-  reuse window (Settings, default 120 minutes) and no more than 12 hours late, its start moved to
-  now when it is late; else a new broadcast made as Prepare makes one, starting now, bound to the
-  preset's key or the default key, with auto-start and auto-stop. Nothing is created while
-  something is live. With no key to create with, the press is refused and says to set the key OBS
-  uses in Settings. Presses are serialized on the server, so two presses never make two
-  broadcasts. The Presets page says what the next press does: "Next preset press updates “X”" or
-  "creates a new broadcast, starting now".
+  upcoming; else one an earlier press created (remembered 15 minutes) for the key this press
+  would create on, even if its bind failed (the update binds it again, and a refusal is a warning,
+  never a second broadcast); else one waiting on the key this press would create on (the preset's
+  own key, else the default key) with auto-start on, starting no later than the reuse window
+  (Settings, default 120 minutes) and no more than 12 hours late, its start moved to now when it
+  is late; else a new broadcast made as Prepare makes one, starting now, bound to that key, with
+  auto-start and auto-stop. Nothing is created while something is live. With no key to create
+  with, the press is refused and says to set the key OBS uses in Settings. Presses are serialized
+  on the server, so two presses never make two broadcasts on one key. The Presets page says what
+  the next press does: "Next preset press updates “X”" or "creates a new broadcast, starting
+  now". It names no preset, so it reads as a press on the default key: a preset with its own key
+  may do otherwise.
 
 **The fill step: `Fill “{title}”`.**
 - Note: "Fill the variables, then apply. Blank uses the greyed default or the field’s fallback."
@@ -1590,8 +1594,8 @@ change the app's settings."); `GET` stays open to any session and to device keys
   exists."
 - **Preset presses reuse a broadcast starting within** (2026-12-13). Whole minutes, 0–1440,
   default 120; admin-only writes; saves when left (`reuseWindowMinutes`). A preset press updates
-  one waiting on the default key with auto-start on that starts within this many minutes (or up to
-  12 hours late); otherwise it creates one, starting now (4.10). Something live or a pin wins.
+  one waiting on its key (the preset's own, else the default key) with auto-start on that starts
+  within this many minutes (or up to 12 hours late); otherwise it creates one, starting now (4.10). Something live or a pin wins.
 - **Same-slot window.** 15, 30 (default), 45 or 60 minutes. Before the setting the window was a
   fixed 15 minutes; the default widens it to 30. Saves when left (`tieWindowMinutes`).
   The tie window of the target's ranking (`orderForAir`): broadcasts whose start is this much

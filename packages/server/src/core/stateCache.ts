@@ -242,7 +242,7 @@ export class StateCache {
    */
   private pressLists: { live: { id: string; title: string | null } | null; upcoming: PressBroadcast[] } | null = null;
   /** Broadcasts a preset press created, until the upcoming list shows them (see rememberCreated). */
-  private created = new Map<string, { broadcast: PressBroadcast; at: number; listed: boolean }>();
+  private created = new Map<string, { broadcast: PressBroadcast; at: number; listed: boolean; key: string | null }>();
   /**
    * Broadcasts a by-id read found that the status lists no longer show — completed ones. Asked
    * about once, so a latch or undo point for a finished show does not cost a unit every refresh.
@@ -321,8 +321,10 @@ export class StateCache {
    * {@link CREATED_MEMORY_MS}: a list can show it once and miss it the next time. The readout stops
    * adding it once a list has shown it, and goes by the list from then on.
    */
-  rememberCreated(broadcast: PressBroadcast, now = Date.now()): void {
-    this.created.set(broadcast.id, { broadcast, at: now, listed: false });
+  rememberCreated(broadcast: PressBroadcast, now = Date.now(), key: string | null = broadcast.key): void {
+    // `key` is the key the create meant to bind, which a failed bind leaves off the broadcast: the
+    // next press made for that key updates it and binds it again (shared/presetPress.ts, rule 3).
+    this.created.set(broadcast.id, { broadcast, at: now, listed: false, key });
     if (this.pressLists && !this.pressLists.live && !this.pressLists.upcoming.some((b) => b.id === broadcast.id)) {
       this.pressLists = { ...this.pressLists, upcoming: [...this.pressLists.upcoming, broadcast] };
     }
@@ -346,8 +348,13 @@ export class StateCache {
 
   /** The ids a press must look up by id when the upcoming list lacks them (see rememberCreated). */
   rememberedIds(now = Date.now()): string[] {
+    return this.rememberedMade(now).map((m) => m.id);
+  }
+
+  /** The broadcasts presses created that are still remembered, newest first, with their keys. */
+  rememberedMade(now = Date.now()): { id: string; key: string | null }[] {
     for (const [id, c] of this.created) if (now - c.at > CREATED_MEMORY_MS) this.created.delete(id);
-    return [...this.created.keys()];
+    return [...this.created.entries()].sort((a, b) => b[1].at - a[1].at).map(([id, c]) => ({ id, key: c.key }));
   }
 
   /**
@@ -359,8 +366,9 @@ export class StateCache {
     if (!this.pressLists) return null;
     const defaults = this.store.get().defaults;
     const listed = this.pressLists.upcoming;
-    const remembered = this.rememberedIds(now)
-      .map((id) => this.created.get(id)!)
+    const made = this.rememberedMade(now);
+    const remembered = made
+      .map(({ id }) => this.created.get(id)!)
       .filter((c) => !c.listed && !listed.some((b) => b.id === c.broadcast.id))
       .map((c) => c.broadcast);
     return decidePress({
@@ -368,6 +376,8 @@ export class StateCache {
       upcoming: [...listed, ...remembered],
       pinnedId: this.store.get().targetPin?.id ?? null,
       defaultKey: defaults?.defaultStreamBoundId ?? null,
+      // No preset is named here: the readout reads as a press on the default key would.
+      made,
       reuseWindowMs: reuseWindowMs(defaults),
       nowMs: now,
       tieWindow: tieWindowMs(defaults),

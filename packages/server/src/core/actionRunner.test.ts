@@ -1205,6 +1205,10 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     // point had become the misfired state, so pressing Undo again made the broadcast public.
     broadcasts.bc1.status!.lifeCycleStatus = "complete";
     await addEidPreset({ privacyStatus: "public", streamBoundId: "stream-backup" });
+    // The preset has its own key, so only a pin sends its press to bc2, on the default key.
+    await store.update((s) => {
+      s.targetPin = { id: "bc2", label: null, pinnedAt: new Date().toISOString() };
+    });
     const r = runner();
     // Pressed on the dashboard, naming bc2: a Companion press could not make an inferred target
     // public off air (PUBLIC_NEEDS_NAMED_TARGET).
@@ -1543,6 +1547,10 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
       // Review of 5d4025f: when Undo's re-bind failed, the latch step never ran, and the Eid latch
       // replayed onto the auto-started broadcast.
       await addEidPreset({ streamBoundId: "stream-backup" });
+      // The preset has its own key, so only a pin sends its press to bc2, on the default key.
+      await store.update((s) => {
+        s.targetPin = { id: "bc2", label: null, pinnedAt: new Date().toISOString() };
+      });
       const r = runner();
       await r.runPreset("eid");
       refuseNextBind = new Error("bind refused");

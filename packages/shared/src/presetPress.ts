@@ -9,11 +9,18 @@
  * 1. **Live:** the broadcast on air. Never create while live.
  * 2. **Pinned:** the broadcast pinned on the Broadcasts page, while it is still upcoming. A pin
  *    always wins, wherever and whenever it is scheduled.
- * 3. **Waiting:** an upcoming broadcast that airs when OBS starts: bound to the default key in
- *    Settings (the key OBS uses), auto-start on, scheduled no later than now + the reuse window
- *    (Settings) and no earlier than {@link STALE_OVERDUE_MS} ago. Among several, the one that airs
- *    first by {@link orderForAir}. One whose start has passed is moved to now by the same update.
- * 4. **Otherwise create** a new broadcast, starting now, the way prepare does.
+ * 3. **Made by a press:** a broadcast an earlier press created, still remembered and still
+ *    upcoming, made for the key this press would create on. It wins even when its bind failed: the
+ *    update binds it again (`rebindTo`), so a failed bind never makes a press create a second one.
+ * 4. **Waiting:** an upcoming broadcast that airs when OBS starts: bound to the key this press
+ *    would create on (the preset's own key, else the default key in Settings, the key OBS uses),
+ *    auto-start on, scheduled no later than now + the reuse window (Settings) and no earlier than
+ *    {@link STALE_OVERDUE_MS} ago. Among several, the one that airs first by {@link orderForAir}.
+ *    One whose start has passed is moved to now by the same update.
+ * 5. **Otherwise create** a new broadcast, starting now, the way prepare does.
+ *
+ * The readout names no preset, so it reads with the default key: for a preset with its own key
+ * it can say "creates" where that preset's press updates the one on its key, or the reverse.
  *
  * So a press never touches Friday's broadcast whose link is already shared, a broadcast on another
  * key, one set aside (auto-start off) or an old leftover: the one it creates is sooner, so it airs
@@ -81,6 +88,16 @@ export interface PressFacts {
   pinnedId: string | null;
   /** The default stream key in Settings (the key OBS uses), or null when none is set. */
   defaultKey: string | null;
+  /**
+   * The key this press would create on: the preset's own (`presetKeyForNew`), else the default
+   * key. Left out (the readout, which names no preset), it is the default key.
+   */
+  pressKey?: string | null;
+  /**
+   * Broadcasts earlier presses created and the app still remembers, newest first, each with the
+   * key its create meant to bind. Rule 3: the one made for this press's key wins.
+   */
+  made?: readonly { id: string; key: string | null }[];
   /** The reuse window in Settings, in ms ({@link reuseWindowMs}). */
   reuseWindowMs: number;
   nowMs: number;
@@ -98,14 +115,25 @@ export type PressDecision =
       id: string;
       title: string | null;
       why: PressWhy;
-      /** Its start has passed: the update moves it to now (rule 3 only). */
+      /** Its start has passed: the update moves it to now (rules 3 and 4). */
       moveStart: boolean;
+      /** A broadcast a press made that is not on its key (its bind failed): bind it to this. */
+      rebindTo?: string;
     }
   | { action: "create" };
 
-/** Whether `b` is a broadcast a press may reuse under rule 3 (see the module note). */
-export function reusable(b: PressBroadcast, f: Pick<PressFacts, "defaultKey" | "reuseWindowMs" | "nowMs">): boolean {
-  if (f.defaultKey === null || b.key !== f.defaultKey || !b.bound) return false;
+/** The key a press would create on, and the one rule 4 reuses on (see {@link PressFacts.pressKey}). */
+export function pressKeyOf(f: Pick<PressFacts, "defaultKey" | "pressKey">): string | null {
+  return f.pressKey !== undefined ? f.pressKey : f.defaultKey;
+}
+
+/** Whether `b` is a broadcast a press may reuse under rule 4 (see the module note). */
+export function reusable(
+  b: PressBroadcast,
+  f: Pick<PressFacts, "defaultKey" | "pressKey" | "reuseWindowMs" | "nowMs">,
+): boolean {
+  const key = pressKeyOf(f);
+  if (key === null || b.key !== key || !b.bound) return false;
   if (b.autoStart === false) return false;
   if (!Number.isFinite(b.startMs)) return false;
   return b.startMs <= f.nowMs + f.reuseWindowMs && b.startMs >= f.nowMs - STALE_OVERDUE_MS;
@@ -116,6 +144,20 @@ export function decidePress(f: PressFacts): PressDecision {
   if (f.live) return { action: "update", id: f.live.id, title: f.live.title, why: "live", moveStart: false };
   const pinned = f.pinnedId ? f.upcoming.find((b) => b.id === f.pinnedId) : undefined;
   if (pinned) return { action: "update", id: pinned.id, title: pinned.title, why: "pinned", moveStart: false };
+  const key = pressKeyOf(f);
+  for (const m of f.made ?? []) {
+    if (key === null || m.key !== key) continue;
+    const mine = f.upcoming.find((b) => b.id === m.id);
+    if (!mine) continue;
+    return {
+      action: "update",
+      id: mine.id,
+      title: mine.title,
+      why: "waiting",
+      moveStart: Number.isFinite(mine.startMs) && mine.startMs < f.nowMs,
+      ...(mine.bound && mine.key === key ? {} : { rebindTo: key }),
+    };
+  }
   const candidates = f.upcoming.filter((b) => reusable(b, f));
   const [first] = orderForAir(
     candidates,
@@ -128,7 +170,7 @@ export function decidePress(f: PressFacts): PressDecision {
       autoStart: b.autoStart,
     }),
     f.nowMs,
-    f.defaultKey,
+    key,
     f.tieWindow ?? DEFAULT_TIE_WINDOW_MS,
     f.policy ?? DEFAULT_SHARED_KEY_POLICY,
   );

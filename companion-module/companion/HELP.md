@@ -144,7 +144,8 @@ flags them and has the delete.
 
 `press_action` / `press_title` / `press_text` say **what the next preset press would do** —
 `update` (it updates the broadcast that will air: the live one, the pinned one, or the one about to
-start on the default key; `press_title` names it), `create` (none will air, so a press creates one
+start on the default key; `press_title` names it. It reads as a press on the default key: a
+preset with its own stream key follows that key instead), `create` (none will air, so a press creates one
 starting now) or `none` (it would do nothing: `press_text` reads *Paused*, *Not known*, *Can't
 create* or *No key set*). Like `health`, they read `unknown` / *Not known* while the link is down.
 `last_press` says what the last **Apply preset** press did: "Created “…” — link" or "Updated “…”",
@@ -258,8 +259,10 @@ for the category and stream dropdowns (a stream key added on YouTube, say), and 
 with them.
 
 **Apply preset** is one press: it updates the broadcast that will air (the live one, the pinned one,
-or one on the default key with auto-start on that starts within the reuse window, 120 minutes unless
-changed, or started up to 12 hours ago, in which case its start moves to now), or creates one starting now when none will.
+the one an earlier press made for the same key, or one on the preset's key — else the default key —
+with auto-start on that starts within the reuse window, 120 minutes unless changed, or started up
+to 12 hours ago, in which case its start moves to now), or creates one starting now on that key
+when none will.
 `$(ytmeta:press_text)` says which before you press; `$(ytmeta:last_press)` says which it did.
 
 Update live metadata's **Stream key** starts on **Keep current key** for a new action: the

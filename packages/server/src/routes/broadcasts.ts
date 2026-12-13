@@ -673,8 +673,10 @@ export function presetCreator(ctx: AppContext): PresetCreator {
     const body = prepareBody.parse({ presetId: preset.id, vars, scheduledStartTime: new Date().toISOString() });
     const done = await prepareNow(ctx, body, { inQueue: true, verb: `Created by the preset ${presetLabel(preset)}:` });
     if (!done.ok) {
-      // Each refusal before the insert is said where the prepare flow says it; YouTube's own are
-      // said by the runner (it maps and logs what reaches it unlogged).
+      // Only the public-by-Settings refusal is already on the feed (prepareNow says it, and marks
+      // it said). Everything else (a field the prepare flow refuses, YouTube refusing the insert,
+      // the broadcast limit, a channel that may not create) reaches the runner unsaid, and
+      // createForPreset says it there, once.
       throw done.error;
     }
     const p = done.prepared;

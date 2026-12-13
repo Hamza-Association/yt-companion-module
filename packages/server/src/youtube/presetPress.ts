@@ -41,7 +41,7 @@ export interface PressRead {
 
 /**
  * Reads the channel and decides one press. Two list calls, as `resolveTarget` makes, plus one read
- * by id for each broadcast a press created that the upcoming list does not show yet (`remembered`):
+ * by id for each broadcast a press created that the upcoming list does not show yet (`made`):
  * YouTube's list can lag an insert, and a second press must update the broadcast the first one made,
  * not make another (rule 6).
  */
@@ -54,7 +54,10 @@ export async function readPress(
     tieWindow: number;
     policy: SharedKeyPolicy;
     reuseWindowMs: number;
-    remembered: readonly string[];
+    /** The key this press would create on (shared PressFacts.pressKey). */
+    pressKey: string | null;
+    /** Broadcasts earlier presses created and the app remembers, newest first, with their keys. */
+    made: readonly { id: string; key: string | null }[];
   },
 ): Promise<PressRead> {
   const active = (await readBroadcasts(yt, { broadcastStatus: "active" })).items;
@@ -77,7 +80,7 @@ export async function readPress(
     };
   }
   const upcoming = [...(await readBroadcasts(yt, { broadcastStatus: "upcoming" })).items];
-  for (const id of opts.remembered) {
+  for (const { id } of opts.made) {
     if (upcoming.some((b) => b.id === id)) continue;
     try {
       const b = await getBroadcast(yt, id);
@@ -104,6 +107,8 @@ function facts(
     upcoming,
     pinnedId: opts.pinnedId,
     defaultKey: opts.defaultKey,
+    pressKey: opts.pressKey,
+    made: opts.made,
     reuseWindowMs: opts.reuseWindowMs,
     nowMs: opts.now,
     tieWindow: opts.tieWindow,

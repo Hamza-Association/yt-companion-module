@@ -369,7 +369,7 @@ function TargetLanding({ target, checking }: { target: DecidedPress; checking: b
 
 const NO_TARGET_TITLE = "Nothing waits to air";
 const NO_TARGET_HINT =
-  "Pressing Create broadcast creates a new broadcast from this preset, starting now, on the key OBS uses. It goes live when OBS starts streaming.";
+  "Pressing Create broadcast creates a new broadcast from this preset, starting now, on the preset's stream key or else the key OBS uses. It goes live when OBS starts streaming.";
 
 /** The YouTube API switch is off: what the page says, up front and under a held Apply. */
 const PAUSED_TITLE = "The YouTube API is paused";
