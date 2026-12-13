@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { PRESS_NO_KEY } from "@app/shared";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
@@ -206,9 +207,28 @@ describe("Apply now", () => {
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toMatch(/Busy with a change/);
   });
 
+  it("stays on with no broadcast when a press would create one, and says what the next press does", () => {
+    const creates = fakeState({
+      status: { broadcastId: null, noTarget: true },
+      nextPress: { action: "create", id: null, title: null, why: null, reason: null },
+    });
+    withLibrary([preset()], fakeDashboard({ state: creates }));
+    expect((screen.getByRole("button", { name: /^Apply now/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText("Next preset press creates a new broadcast, starting now")).toBeTruthy();
+  });
+
+  it("names the broadcast the next press updates", () => {
+    withLibrary([preset()]);
+    expect(screen.getByText(/^Next preset press updates “\u2068?Friday khutbah\u2069?” \(pinned\)$/)).toBeTruthy();
+  });
+
   // PRE-06 (QA 2026-12-10): "…or go live.. Editing still works." The reason already ends a sentence.
   it.each([
-    ["on an empty channel", fakeState({ status: { broadcastId: null, noTarget: true } }), "Can't apply now: No broadcast. Prepare one on Schedule, or go live. Editing still works."],
+    [
+      "on an empty channel with no key to create with",
+      fakeState({ status: { broadcastId: null, noTarget: true }, nextPress: { action: "none", id: null, title: null, why: null, reason: PRESS_NO_KEY } }),
+      `Can't apply now: ${PRESS_NO_KEY} Editing still works.`,
+    ],
     ["while busy", fakeState({ busy: true }), "Can't apply now: Busy with a change. Wait a moment. Editing still works."],
     ["while waiting", null, "Can't apply now: Waiting for the connection… Editing still works."],
   ])("says why Apply is off in one clean sentence %s", (_, state, sentence) => {

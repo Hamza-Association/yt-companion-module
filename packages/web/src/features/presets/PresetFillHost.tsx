@@ -1,11 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { BellRing } from "lucide-react";
-import { FILL_REQUEST_TTL_MS, isolate, type FillRequest } from "@app/shared";
+import { FILL_REQUEST_TTL_MS, isolate, type FillRequest, type PressOutcome } from "@app/shared";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { Preset } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { announce } from "../../lib/announcer.js";
-import { decidedTarget, type DecidedTarget } from "../../lib/decidedTarget.js";
+import { decidedPress, pressLanding, PRESS_NOT_READ, type DecidedPress } from "../../lib/decidedTarget.js";
 import { fillPopupsOn } from "../../lib/fillPopups.js";
 import { toast } from "sonner";
 import { FLASH_MS, flash } from "../../lib/flash.js";
@@ -25,7 +25,7 @@ import { applyBlockedReason, makesPublic } from "../../lib/presetLibrary.js";
 import { ensurePresets, getPresets, readPresets } from "../../lib/presetStore.js";
 import { resolvePresetText, templateLabel } from "../../lib/template.js";
 import { FillStep, FillTitle, applyPresetVars, fillTitleText } from "../fill/FillStep.js";
-import { adHocLanding } from "../live/AdHocDialog.js";
+import { pressFlash } from "./useApplyPreset.js";
 import { ConfirmPublic } from "../live/ConfirmPublic.js";
 
 /** Spec 4.12, for a request naming a preset this dashboard cannot find even after re-reading. */
@@ -161,9 +161,9 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
   stateRef.current = d.state;
   const livenessRef = useRef(d.liveness);
   livenessRef.current = d.liveness;
-  // The broadcast the apply was decided for, captured at the press, before any question: the
-  // question names it and the apply carries its id, so a target that moves meanwhile is refused.
-  const [decided, setDecided] = useState<DecidedTarget>({ id: null, title: null });
+  // What the apply was decided to do, captured at the press, before any question: the question
+  // names it and the apply carries it, so a decision that moves meanwhile is refused.
+  const [decided, setDecided] = useState<DecidedPress>({ action: "none", id: null, title: null, reason: PRESS_NOT_READ });
   const decidedRef = useRef(decided);
 
   const settle = (go: boolean) => {
@@ -183,7 +183,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
   const fromCompanion = session?.origin.kind === "request";
 
   const confirmApply = (p: Preset) => () => {
-    const target = decidedTarget(stateRef.current);
+    const target = decidedPress(stateRef.current);
     decidedRef.current = target;
     setDecided(target);
     if (!makesPublic(p.privacyStatus, stateRef.current, livenessRef.current)) return Promise.resolve(true);
@@ -194,10 +194,11 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
   };
 
   const apply = (p: Preset, request: boolean) => async (vars: Record<string, string>) => {
-    const outcome = await applyPresetVars(p.id, vars, decidedRef.current.id);
+    let landed: PressOutcome | undefined;
+    const outcome = await applyPresetVars(p.id, vars, decidedRef.current, (o) => (landed = o));
     if (outcome === "applied") {
       const title = resolvePresetText(p, vars).title || p.title;
-      flash(request ? "Preset applied to YouTube" : `Applied “${isolate(title)}” to YouTube`);
+      flash(request && landed?.action !== "created" ? "Preset applied to YouTube" : pressFlash({ title }, landed));
       closeFill();
     }
     return outcome;
@@ -217,7 +218,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
             <DialogTitle className="font-normal">
               <FillTitle title={preset.title} />
             </DialogTitle>
-            {d.state && <p className="text-sm font-medium">{adHocLanding(d.state)}</p>}
+            {d.state && <p className="text-sm font-medium">{pressLanding(decidedPress(d.state))}</p>}
           </DialogHeader>
           <FillStep
             key={session.key}
@@ -228,6 +229,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
             onCancel={closeFill}
             onDirty={() => markFillDirty(true)}
             unavailable={applyBlockedReason(d.state, d)}
+            creates={decidedPress(d.state).action === "create"}
           />
           <ConfirmPublic
             open={asking}
@@ -236,6 +238,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
               if (!open) settle(false);
             }}
             title={decided.title}
+            creates={decided.action === "create"}
             onConfirm={() => settle(true)}
           />
         </DialogContent>

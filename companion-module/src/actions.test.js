@@ -469,3 +469,22 @@ describe('the kill switch and Refresh lists set last_error (tester report 4, ite
     expect(m.variables.last_error).toBe('Could not read /api/dashboard/streams (HTTP 500)');
   });
 });
+
+describe('Apply preset says what the press did (one-click press)', () => {
+  it('puts a created broadcast and its link on last_press', async () => {
+    const m = await moduleWith();
+    answer = { success: true, press: { action: 'created', id: 'abc', title: 'Tonight', url: 'https://www.youtube.com/watch?v=abc' } };
+    await press(m, 'apply_preset', { presetId: 'jumuah' });
+    expect(m.variables.last_press).toBe('Created “Tonight” — https://www.youtube.com/watch?v=abc');
+  });
+
+  it('puts an update on last_press, and blanks it when the next press is refused', async () => {
+    const m = await moduleWith();
+    answer = { success: true, press: { action: 'updated', id: 'abc', title: 'Tonight', url: 'u' } };
+    await press(m, 'apply_preset', { presetId: 'jumuah' });
+    expect(m.variables.last_press).toBe('Updated “Tonight”');
+    answer = { success: false, error: { code: 'NO_KEY_TO_CREATE', message: 'no key' } };
+    await expect(press(m, 'apply_preset', { presetId: 'jumuah' })).rejects.toThrow();
+    expect(m.variables.last_press).toBe('');
+  });
+});

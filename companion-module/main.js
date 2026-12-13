@@ -34,6 +34,8 @@ import {
 	offAirRefusal,
 	prepareAnswer,
 	prepareBody,
+	pressAnswer,
+	pressVariables,
 	LIST_FEEDBACK_IDS,
 	LINK_DOWN_HEALTH,
 	PRESET_TEXT_SIZE,
@@ -276,7 +278,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				width: 12,
 				label: 'Where a press lands',
 				value:
-					'On air, a press lands on the broadcast that is airing \u2014 the encoder feeds exactly one, so there is nothing to disambiguate. Off air, it lands on the app\u2019s best guess among the upcoming broadcasts on the channel, which may not be the one you start; the Broadcasts page is where that guess is settled, by pinning the right one. $(ytmeta:target_state) says which of the two you are in, $(ytmeta:target_title) names the broadcast, and any action can be set to refuse an off-air press with "Only when on air".',
+					'On air, a press lands on the broadcast that is airing \u2014 the encoder feeds exactly one, so there is nothing to disambiguate. Off air, it lands on the app\u2019s best guess among the upcoming broadcasts on the channel, which may not be the one you start; the Broadcasts page is where that guess is settled, by pinning the right one. $(ytmeta:target_state) says which of the two you are in, $(ytmeta:target_title) names the broadcast, and any action can be set to refuse an off-air press with "Only when on air". Apply preset follows its own rule: it updates the broadcast that will air when OBS starts (live, else pinned, else one waiting on the default key with auto-start on, starting within the app\u2019s reuse window), or creates one starting now when none will. $(ytmeta:press_text) says which.',
 			},
 			{
 				type: 'static-text',
@@ -353,6 +355,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			throw new Error(rejection)
 		}
 		if (json?.warning) this.log('warn', `${path}: ${json.warning}`)
+		return json
 	}
 
 	/**
@@ -800,9 +803,10 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.link = next
 		// Health goes with the link: while it is down the last frame's reading is as old as the
 		// outage, so it reads unknown (see mapVariables), and the frame's again once the link is up.
+		// So does what the next preset press would do.
 		const { health, health_message } = mapVariables(this.latest, this.presets, next)
-		this.setVariableValues({ ...linkVariables(next), health, health_message })
-		this.checkFeedbacks('link_down', 'health_state', 'health_color')
+		this.setVariableValues({ ...linkVariables(next), health, health_message, ...pressVariables(this.latest, next) })
+		this.checkFeedbacks('link_down', 'health_state', 'health_color', 'press_action')
 	}
 
 	scheduleReconnect() {
@@ -878,6 +882,10 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'air_title', name: 'Title of the broadcast that would air' },
 			{ variableId: 'studio_leftovers', name: 'Broadcasts on the OBS key that this app did not make (count)' },
 			{ variableId: 'studio_leftover_title', name: 'Title of the first one (auto-start first)' },
+			{ variableId: 'press_action', name: 'What a preset press would do (update/create/none; unknown while the link is down)' },
+			{ variableId: 'press_title', name: 'Title of the broadcast a preset press would update' },
+			{ variableId: 'press_text', name: 'What a preset press would do, short ("Updates: …", "Creates new", "Paused")' },
+			{ variableId: 'last_press', name: 'What the last preset press did ("Created “…” — link" / "Updated “…”")' },
 			{ variableId: 'go_state', name: 'Last prepare-and-go answer (working/ready/refused/failed)' },
 			{ variableId: 'go_message', name: 'Last prepare-and-go answer, in words' },
 			{ variableId: 'last_error', name: 'Last action error (code + message)' },
@@ -1100,6 +1108,28 @@ class YtMiddlewareInstance extends InstanceBase {
 				],
 				callback: (fb) => (this.latest?.air?.state ?? 'unknown') === fb.options.which,
 			},
+			press_action: {
+				type: 'boolean',
+				name: 'A preset press would… (update/create/none)',
+				description:
+					'True when the next preset press would do the selected thing: update the broadcast that will air, create a new one starting now (none will air), or nothing (the API is paused, the channel is not read yet, or there is no key to create with). Not known while the link to the app is down.',
+				defaultStyle: { bgcolor: COMPANION_COLORS.apiOff, color: combineRgb(0, 0, 0) },
+				options: [
+					{
+						type: 'dropdown',
+						id: 'which',
+						label: 'Press would',
+						default: 'none',
+						choices: [
+							{ id: 'update', label: 'Update a broadcast' },
+							{ id: 'create', label: 'Create a new one' },
+							{ id: 'none', label: 'Do nothing' },
+							{ id: 'unknown', label: 'Not known' },
+						],
+					},
+				],
+				callback: (fb) => pressVariables(this.latest, this.link).press_action === fb.options.which,
+			},
 			nothing_will_air: {
 				type: 'boolean',
 				name: 'Nothing will air (PRD-18)',
@@ -1163,6 +1193,8 @@ class YtMiddlewareInstance extends InstanceBase {
 		this.setActionDefinitions({
 			apply_preset: {
 				name: 'Apply preset',
+				description:
+					'One press: updates the broadcast that will air (the live one, the pinned one, or the one about to start on the default key), or creates one starting now when none will. $(ytmeta:last_press) says which.',
 				options: [
 					{
 						type: 'dropdown',
@@ -1194,7 +1226,13 @@ class YtMiddlewareInstance extends InstanceBase {
 							this.log('warn', `apply_preset: ignoring invalid vars JSON: ${errText(err)}`)
 						}
 					}
-					return this.postAction('/api/action/preset', body)
+					// What the press did, on a key: blank while it is in flight or when it is refused, so
+					// "Created" from an earlier press never reads as this one's answer.
+					this.setVariableValues({ last_press: '' })
+					const json = await this.postAction('/api/action/preset', body)
+					const done = pressAnswer(json)
+					if (done) this.log('info', `apply_preset: ${done}`)
+					this.setVariableValues({ last_press: done ?? '' })
 				},
 			},
 			request_fill: {
@@ -1600,6 +1638,18 @@ class YtMiddlewareInstance extends InstanceBase {
 					{ feedbackId: 'studio_leftover', options: {}, style: attention },
 					{ feedbackId: 'nothing_will_air', options: {}, style: attention },
 					{ feedbackId: 'air_state', options: { which: 'contested' }, style: attention },
+					linkDownOverlay,
+				],
+			},
+			press_indicator: {
+				type: 'button',
+				category: 'State & controls',
+				name: 'What a preset press does',
+				style: { text: 'PRESET\\n$(ytmeta:press_text)', size, color: white, bgcolor: idle },
+				steps: [{ down: [], up: [] }],
+				feedbacks: [
+					// Amber when a press would do nothing: that is the reading the key exists for.
+					{ feedbackId: 'press_action', options: { which: 'none' }, style: attention },
 					linkDownOverlay,
 				],
 			},

@@ -52,12 +52,25 @@ vi.mock("../../api.js", () => ({
   },
 }));
 
-/** The state the page reads: just what it uses, the target and when the cache was last refreshed. */
-const stateWith = (broadcastId: string | null, title: string | null = "Friday khutbah", at = "2026-12-07T18:00:00.000Z") =>
+/**
+ * The state the page reads: just what it uses, what a preset press does and when the cache was
+ * last refreshed. With no broadcast a press creates one, unless `none` gives why it cannot.
+ */
+const stateWith = (
+  broadcastId: string | null,
+  title: string | null = "Friday khutbah",
+  at = "2026-12-07T18:00:00.000Z",
+  none: string | null = null,
+) =>
   ({
     lastRefreshedAt: at,
     status: { broadcastId, title, privacyStatus: "private", isLive: false, noTarget: broadcastId === null },
     target: { state: broadcastId ? "pinned" : "none", label: "Pinned", title },
+    nextPress: broadcastId
+      ? { action: "update", id: broadcastId, title, why: "pinned", reason: null }
+      : none
+        ? { action: "none", id: null, title: null, why: null, reason: none }
+        : { action: "create", id: null, title: null, why: null, reason: null },
   }) as unknown as DashboardState;
 
 function memoryStorage(): Storage {
@@ -517,11 +530,46 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
     await waitFor(() => expect(apply).toHaveBeenCalledWith("fiqh", { topic: "الصبر" }, "b1"));
   });
 
-  it.each(["khutbah", "lesson", "isha"])("applies nothing when there is no broadcast, and says so (%s)", async (presetId) => {
+  it.each(["khutbah", "isha"])(
+    "says a new broadcast will be created, starting now, and creates it only on Create broadcast (%s)",
+    async (presetId) => {
+      readState.mockResolvedValue(stateWith(null, null));
+      apply.mockResolvedValue({
+        success: true,
+        press: { action: "created", id: "new1", title: "x", url: "https://www.youtube.com/watch?v=new1" },
+      } as PresetActionResult);
+      show({ presetId, redirect: null });
+      expect(await screen.findByRole("heading", { name: /Nothing waits to air/ })).toBeTruthy();
+      expect(await onScreen(/^Will create a new broadcast, starting now$/)).toBeTruthy();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(apply).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Create broadcast" }));
+      if (presetId === "isha") {
+        const question = await screen.findByRole("alertdialog");
+        expect(within(question).getByRole("heading").textContent).toBe("Create a public broadcast?");
+        fireEvent.click(within(question).getByRole("button", { name: "Create public broadcast" }));
+      }
+      await waitFor(() => expect(apply).toHaveBeenCalledWith(presetId, {}, null));
+      expect(await onScreen(/Created on YouTube, starting now/)).toBeTruthy();
+    },
+  );
+
+  it("fills a preset with blanks, then creates on Create broadcast, sending no broadcast's id", async () => {
     readState.mockResolvedValue(stateWith(null, null));
-    show({ presetId, redirect: null });
-    expect(await screen.findByRole("heading", { name: /No broadcast to change/ })).toBeTruthy();
-    expect(screen.queryByRole("alertdialog")).toBeNull();
+    show({ presetId: "lesson", redirect: null });
+    fireEvent.change(await screen.findByLabelText("topic"), { target: { value: "الصبر" } });
+    expect(screen.getByText("Will create a new broadcast, starting now")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create broadcast" }));
+    await waitFor(() => expect(apply).toHaveBeenCalledWith("lesson", { topic: "الصبر" }, null));
+  });
+
+  it("applies nothing when a press could do nothing, and says why", async () => {
+    readState.mockResolvedValue(stateWith(null, null, undefined, "No key to create with."));
+    show({ presetId: "khutbah", redirect: null });
+    expect(await screen.findByRole("heading", { name: /Can’t apply/ })).toBeTruthy();
+    expect(await onScreen(/No key to create with/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply now" }).disabled).toBe(true);
     expect(apply).not.toHaveBeenCalled();
   });
 
@@ -618,12 +666,23 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
       expect(apply.mock.calls.map((c) => c[2])).toEqual(["b1", "b2"]);
     });
 
-    it("offers no Apply when there is no broadcast any more", async () => {
+    it("offers Create broadcast when there is no broadcast any more, and sends no id with it", async () => {
       // On open, and beside the apply; then the refresh lands.
       readState.mockResolvedValueOnce(stateWith("b1")).mockResolvedValueOnce(stateWith("b1"));
       readState.mockResolvedValue(stateWith(null, null, LATER));
       show({ presetId: "khutbah", redirect: null });
-      expect(await onScreen(/No broadcast. Prepare one on Schedule, or go live/)).toBeTruthy();
+      const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create broadcast" });
+      expect(await onScreen(/^Will create a new broadcast, starting now$/)).toBeTruthy();
+      expect(create.disabled).toBe(false);
+      fireEvent.click(create);
+      await waitFor(() => expect(apply.mock.calls.map((c) => c[2])).toEqual(["b1", null]));
+    });
+
+    it("offers no Apply when a press could do nothing any more", async () => {
+      readState.mockResolvedValueOnce(stateWith("b1")).mockResolvedValueOnce(stateWith("b1"));
+      readState.mockResolvedValue(stateWith(null, null, LATER, "No key to create with."));
+      show({ presetId: "khutbah", redirect: null });
+      expect(await onScreen(/No key to create with/)).toBeTruthy();
       expect(applyButton().disabled).toBe(true);
     });
   });

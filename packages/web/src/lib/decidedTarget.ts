@@ -1,3 +1,4 @@
+import { isolate } from "@app/shared";
 import type { DashboardState } from "../api.js";
 
 /**
@@ -43,3 +44,36 @@ export const NO_BROADCAST = "There is no broadcast to change — prepare one on 
 
 /** Said, with nothing sent, when an Undo has no undo point to name. */
 export const NO_UNDO_POINT = "There is nothing to undo on this broadcast. Nothing was sent.";
+
+/**
+ * What a preset press was decided on (shared/presetPress.ts), captured like {@link DecidedTarget}:
+ * update the broadcast named, create a new one, or nothing (`none`, with the reason). The write
+ * carries `id` as `expectTargetId`, null for a create, so the server refuses (TARGET_CHANGED) a
+ * press whose decision moved meanwhile rather than doing something else.
+ */
+export interface DecidedPress {
+  action: "update" | "create" | "none";
+  id: string | null;
+  title: string | null;
+  /** Why the press does nothing, for `none`. */
+  reason: string | null;
+}
+
+/** Said, with nothing sent, while the state has not said what a press would do. */
+export const PRESS_NOT_READ = "Not known yet what a preset press would do. Nothing was sent.";
+
+export function decidedPress(state: DashboardState | null): DecidedPress {
+  const next = state?.nextPress;
+  if (!next) return { action: "none", id: null, title: null, reason: PRESS_NOT_READ };
+  return { action: next.action, id: next.id, title: next.title, reason: next.reason };
+}
+
+/** Where a preset press lands, in one line: "Will update “X”", "Will create …", or why not. */
+export function pressLanding(press: DecidedPress): string {
+  if (press.action === "update") return press.title ? `Will update “${isolate(press.title)}”` : "Will update the broadcast that will air";
+  if (press.action === "create") return CREATES_NOW;
+  return press.reason ?? PRESS_NOT_READ;
+}
+
+/** What a press that creates says before it is pressed. */
+export const CREATES_NOW = "Will create a new broadcast, starting now";

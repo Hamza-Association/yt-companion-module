@@ -730,10 +730,11 @@ It is the afternoon's job, done once, at a keyboard (issue 062).
 **Safety rules (exact intent):**
 - Creating a broadcast is only ever an explicit press of an action made for that purpose:
   - this page's create action;
-  - Companion's "Prepare" or "Prepare and go" key (4.6.1).
+  - Companion's "Prepare" or "Prepare and go" key (4.6.1);
+  - a preset press when nothing will air (owner's decision, 2026-12-13; below).
 
-  Nothing creates one as a side effect: not applying a preset, not picking a target, not an ad-hoc
-  update, not any other Companion key.
+  Nothing else creates one as a side effect: not picking a target, not an ad-hoc update, not any
+  other Companion key.
 - Preparing never creates an ingestion key. It binds to an existing one.
 - A new broadcast opens on **public** unless a preset says otherwise. An untouched control must not
   put a service out unlisted (issue 074).
@@ -1241,8 +1242,16 @@ outside cancels.
 - A preset with no variables is applied at once: `POST /api/dashboard/action/preset {presetId}`.
   - Message: `Applied “{title}” to YouTube`, or the error.
 - A preset with variables opens the fill step.
-- **Applying a preset never creates a broadcast** **(exact intent)**. It edits the target. With no
-  target there is nothing to edit.
+- **A preset press updates the broadcast that will air, or creates one** **(owner's decision,
+  2026-12-13; `shared/presetPress.ts`)**. In order: the live broadcast; else the pinned one, while
+  upcoming; else one waiting on the default key with auto-start on, starting no later than the
+  reuse window (Settings, default 120 minutes) and no more than 12 hours late, its start moved to
+  now when it is late; else a new broadcast made as Prepare makes one, starting now, bound to the
+  preset's key or the default key, with auto-start and auto-stop. Nothing is created while
+  something is live. With no key to create with, the press is refused and says to set the key OBS
+  uses in Settings. Presses are serialized on the server, so two presses never make two
+  broadcasts. The Presets page says what the next press does: "Next preset press updates “X”" or
+  "creates a new broadcast, starting now".
 
 **The fill step: `Fill “{title}”`.**
 - Note: "Fill the variables, then apply. Blank uses the greyed default or the field’s fallback."
@@ -1287,9 +1296,9 @@ outside cancels.
   - "Will update “{title}” (the broadcast on air)"; or
   - "Will update “{title}” (pinned)"; or
   - "Will update “{title}” (the app's best guess: pin it on Broadcasts to be sure)"; or, with no
-    target, the meaning: "This channel has nothing on air and nothing scheduled, so there is
-    nothing to edit — create a broadcast or go live on YouTube first." It never promises a write it
-    cannot make.
+    broadcast that will air, "Will create a new broadcast, starting now", and Apply reads "Create
+    broadcast". When a press could do nothing (paused, not read yet, no key to create with) it says
+    why. It never promises a write it cannot make.
 - **Inputs:**
   - Title: required, has focus, direction from content;
   - Description;
@@ -1304,8 +1313,8 @@ outside cancels.
   - Failure: the error message.
 - **Availability.**
   - Unavailable while paused: "YouTube API is paused".
-  - **[PR #70]** Also unavailable with no target: "No broadcast to update — prepare one on Schedule,
-    or go live".
+  - **[PR #70, changed 2026-12-13]** Also unavailable when a press could do nothing (the reason the
+    state's `nextPress` gives). With no broadcast to update it stays available and creates one.
 - Escape, a press outside, or Cancel closes it.
 
 ### 4.14 On-air actions: Undo and Toggle privacy
@@ -1579,6 +1588,10 @@ change the app's settings."); `GET` stays open to any session and to device keys
   before Public. A Companion button whose own privacy and preset's are blank uses it too, but is
   refused rather than made public by this setting alone. It never changes a broadcast that already
   exists."
+- **Preset presses reuse a broadcast starting within** (2026-12-13). Whole minutes, 0–1440,
+  default 120; admin-only writes; saves when left (`reuseWindowMinutes`). A preset press updates
+  one waiting on the default key with auto-start on that starts within this many minutes (or up to
+  12 hours late); otherwise it creates one, starting now (4.10). Something live or a pin wins.
 - **Same-slot window.** 15, 30 (default), 45 or 60 minutes. Before the setting the window was a
   fixed 15 minutes; the default widens it to 30. Saves when left (`tieWindowMinutes`).
   The tie window of the target's ranking (`orderForAir`): broadcasts whose start is this much
@@ -2133,7 +2146,9 @@ from a person. Companion cannot show a prompt (issues 002, 003).
 - **Failure.** "Can’t apply", the error, and "Open dashboard". The page stays put; it never
   redirects after a failure.
 - The current phase is announced as status.
-- Applying edits the target and never creates a broadcast.
+- Applying follows the preset-press rule (4.10): with nothing that will air, the page says "Will
+  create a new broadcast, starting now" and creates it on "Create broadcast", never just by
+  opening the link.
 
 ---
 
@@ -2752,7 +2767,7 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 ### Apply and fill
 
 212. A preset without variables applies at once; a preset with variables opens the fill step.
-213. Applying never creates a broadcast.
+213. A preset press updates the broadcast that will air, or creates one starting now (2026-12-13).
 214. One input per variable. [T]
 215. The default shown as example text; a bare variable marked required. [T]
 216. A variable with a whole-sentence fallback counts as optional. [T]

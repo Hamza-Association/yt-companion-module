@@ -24,6 +24,7 @@ export function ConfirmPublic({
   title,
   detail,
   actsOn = "It is the target shown in Status.",
+  creates = false,
   onConfirm,
 }: {
   open: boolean;
@@ -34,6 +35,8 @@ export function ConfirmPublic({
   detail?: string;
   /** Where the broadcast it acts on is named, for a page with no Status panel (the fill page). */
   actsOn?: string;
+  /** The press creates a new broadcast, starting now, rather than changing one (a preset press). */
+  creates?: boolean;
   onConfirm: () => unknown;
 }) {
   const { busy, locked, guardOpenChange, confirm } = useConfirmOnce(open, onConfirm, onOpenChange);
@@ -42,7 +45,9 @@ export function ConfirmPublic({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {title ? (
+            {creates ? (
+              "Create a public broadcast?"
+            ) : title ? (
               <>
                 Make “<Bidi>{title}</Bidi>” public?
               </>
@@ -51,14 +56,20 @@ export function ConfirmPublic({
             )}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {detail ? `${detail} ` : null}Anyone can find and watch it on YouTube straight away. {actsOn}
+            {creates
+              ? "Nothing waits to air, so this press creates a new broadcast, starting now. Anyone can find and watch it on YouTube straight away."
+              : (
+                <>
+                  {detail ? `${detail} ` : null}Anyone can find and watch it on YouTube straight away. {actsOn}
+                </>
+              )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={locked}>Keep it as it is</AlertDialogCancel>
           <AlertDialogAction disabled={locked} onClick={confirm}>
             {busy && <Spinner data-icon="inline-start" />}
-            Make public
+            {creates ? "Create public broadcast" : "Make public"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

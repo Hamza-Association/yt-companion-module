@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { PRESS_NO_KEY, isolate, type PressReadout } from "@app/shared";
 import type { Category, DashboardState, DefaultSettings, Preset, StreamInfo } from "../api.js";
 import {
   INHERIT,
   KEEP,
   NO_PRESETS_ARRAY,
   applyBlockedReason,
+  nextPressLine,
   buttonLabel,
   categoryLine,
   countOf,
@@ -50,6 +52,7 @@ const settings = (over: Partial<DefaultSettings> = {}): DefaultSettings => ({
   tieWindowMinutes: 30,
   sharedKeyPolicy: "soonest",
   latencyPreference: null,
+  reuseWindowMinutes: 120,
   ...over,
 });
 
@@ -300,14 +303,39 @@ describe("applyBlockedReason", () => {
   it("waits for the connection before anything else", () => {
     expect(applyBlockedReason(null, { apiKnown: false, apiEnabled: true })).toBe("Waiting for the connection…");
   });
-  it("is locked while paused or busy, and with nothing to edit", () => {
+  it("is locked while paused or busy, and with nothing to edit from a server that sends no readout", () => {
     expect(applyBlockedReason(state(), { apiKnown: true, apiEnabled: false })).toBe("YouTube API is paused");
     expect(applyBlockedReason(state({}, { busy: true }), on)).toBe("Busy with a change. Wait a moment.");
     expect(applyBlockedReason(state({ noTarget: true }), on)).toBe(
       "No broadcast. Prepare one on Schedule, or go live.",
     );
   });
+  it("follows what the next press does: free to update or create, held with the reason when it would do nothing", () => {
+    const press = (nextPress: PressReadout) => state({ noTarget: true, broadcastId: null }, { nextPress });
+    expect(applyBlockedReason(press({ action: "create", id: null, title: null, why: null, reason: null }), on)).toBeNull();
+    expect(applyBlockedReason(press({ action: "update", id: "b1", title: "t", why: "waiting", reason: null }), on)).toBeNull();
+    expect(applyBlockedReason(press({ action: "none", id: null, title: null, why: null, reason: PRESS_NO_KEY }), on)).toBe(PRESS_NO_KEY);
+  });
   it("is free otherwise", () => {
     expect(applyBlockedReason(state(), on)).toBeNull();
+  });
+});
+
+describe("nextPressLine", () => {
+  it("says what the next preset press does, and nothing when it would do nothing", () => {
+    expect(nextPressLine({ action: "create", id: null, title: null, why: null, reason: null })).toBe(
+      "Next preset press creates a new broadcast, starting now",
+    );
+    expect(nextPressLine({ action: "update", id: "b1", title: "Isha", why: "waiting", reason: null })).toBe(
+      `Next preset press updates “${isolate("Isha")}”`,
+    );
+    expect(nextPressLine({ action: "update", id: "b1", title: "Isha", why: "live", reason: null })).toBe(
+      `Next preset press updates “${isolate("Isha")}” (on air)`,
+    );
+    expect(nextPressLine({ action: "update", id: "b1", title: null, why: "pinned", reason: null })).toBe(
+      "Next preset press updates the broadcast that will air (pinned)",
+    );
+    expect(nextPressLine({ action: "none", id: null, title: null, why: null, reason: PRESS_NO_KEY })).toBeNull();
+    expect(nextPressLine(undefined)).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import type { BaseUrlInfo } from "@app/shared";
+import { isolate, type BaseUrlInfo, type PressReadout } from "@app/shared";
 import type { Category, DashboardState, DefaultSettings, Preset, PresetInput, PrivacyStatus, StreamInfo } from "../api.js";
 import { NO_BROADCAST_HINT } from "./decidedTarget.js";
 import { buildFillUrl } from "./fillRoute.js";
@@ -208,7 +208,9 @@ export function makesPublic(privacy: PrivacyStatus | undefined, state: Dashboard
 
 /**
  * Why "Apply now" cannot be pressed, or null when it can (spec 4.10: unavailable while busy or
- * paused). With no broadcast at all there is nothing to edit: applying never creates one.
+ * paused). With no broadcast to update a press creates one (shared/presetPress.ts), so only a
+ * press that would do nothing (`nextPress.action` "none": not known, the channel cannot create
+ * here, no key to create with) is held, with its reason.
  */
 export function applyBlockedReason(
   state: DashboardState | null,
@@ -217,7 +219,21 @@ export function applyBlockedReason(
   if (!state || !api.apiKnown) return "Waiting for the connection…";
   if (!api.apiEnabled) return "YouTube API is paused";
   if (state.busy) return "Busy with a change. Wait a moment.";
-  // No id is "no broadcast" too, known or not yet read (the cache before its first refresh).
-  if (state.status.noTarget || !state.status.broadcastId) return NO_BROADCAST_HINT;
+  // A server from before presses created sends no readout: no broadcast is no press then.
+  if (!state.nextPress) return state.status.noTarget || !state.status.broadcastId ? NO_BROADCAST_HINT : null;
+  if (state.nextPress.action === "none") return state.nextPress.reason ?? NO_BROADCAST_HINT;
   return null;
+}
+
+/**
+ * What the next preset press will do, in one line for where presets are applied: "Next preset
+ * press updates “X”", or "… creates a new broadcast, starting now". Null when it would do nothing:
+ * {@link applyBlockedReason} says why there.
+ */
+export function nextPressLine(press: PressReadout | null | undefined): string | null {
+  if (!press || press.action === "none") return null;
+  if (press.action === "create") return "Next preset press creates a new broadcast, starting now";
+  const named = press.title ? `“${isolate(press.title)}”` : "the broadcast that will air";
+  const why = press.why === "live" ? " (on air)" : press.why === "pinned" ? " (pinned)" : "";
+  return `Next preset press updates ${named}${why}`;
 }

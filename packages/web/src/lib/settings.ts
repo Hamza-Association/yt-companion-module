@@ -529,6 +529,11 @@ export const SETTING_HELP = {
     body: "A broadcast counts as the same slot as the closest one when its start is no more than this many minutes further from now, early or late counted alike. Inside a slot, one attached to a stream key wins, then one on the default key. Make it longer if your shows often start late. A broadcast pinned on the Broadcasts page wins unless something is already live.",
     byDefault: "30 minutes.",
   },
+  reuseWindow: {
+    title: "Preset presses reuse a broadcast starting within",
+    body: "A preset press updates the broadcast that will air when OBS starts: one waiting on the key OBS uses, with auto-start on, starting no later than this many minutes from now (or up to 12 hours late; its start then moves to now). When none does, the press creates a new broadcast, starting now. A broadcast further ahead, on another key or with auto-start off is left alone. 0 means only one already due. Something live, or a pin on the Broadcasts page, always wins.",
+    byDefault: "120 minutes.",
+  },
   sharedKey: {
     title: "Two or more prepared broadcasts on one key",
     body: "When two or more broadcasts this app prepared wait on the key OBS uses, YouTube decides which one goes live when OBS starts, and this setting also decides which of them Companion's buttons change. Use the soonest lets Prepare and go go ahead with the one that starts first and names the others, but still refuses if that one is more than 90 minutes past its start; Refuse stops and names them, so you choose. Either way it refuses if a public broadcast nobody chose could go on air, or if the press is for one that wouldn't air.",

@@ -39,7 +39,7 @@ function show(
       status: { title: "Friday khutbah", privacyStatus: "private", ...over.status },
       target: { state: "pinned", label: "Pinned", title: "Friday khutbah", ...over.target },
     }),
-    settings: { defaultCategory: null, defaultStreamBoundId: over.defaultStreamBoundId ?? "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null },
+    settings: { defaultCategory: null, defaultStreamBoundId: over.defaultStreamBoundId ?? "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 },
     streams,
   });
   render(
@@ -109,7 +109,7 @@ describe("Ad-hoc opens fresh every time", () => {
   it("starts on Keep again after a push that chose another privacy and key", async () => {
     const d = fakeDashboard({
       state: fakeState({ status: { title: "Friday khutbah", privacyStatus: "private" } }),
-      settings: { defaultCategory: null, defaultStreamBoundId: "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null },
+      settings: { defaultCategory: null, defaultStreamBoundId: "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 },
       streams,
     });
     const view = render(
@@ -147,7 +147,7 @@ describe("Ad-hoc prefill follows the target until it is edited", () => {
   const dash = (id: string, title: string) =>
     fakeDashboard({
       state: fakeState({ status: { broadcastId: id, title, privacyStatus: "private" }, target: { state: "pinned", label: "Pinned", title } }),
-      settings: { defaultCategory: null, defaultStreamBoundId: "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null },
+      settings: { defaultCategory: null, defaultStreamBoundId: "s-obs", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 },
       streams,
     });
   const at = (d: Dashboard) => (

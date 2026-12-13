@@ -9,13 +9,13 @@ import { Bidi } from "@/components/bidi";
 import { cn } from "@/lib/utils";
 import { api, type DashboardState, type Preset } from "../../api.js";
 import { announce, useAnnouncement, type Politeness } from "../../lib/announcer.js";
-import { NO_BROADCAST_HINT, type DecidedTarget } from "../../lib/decidedTarget.js";
+import { CREATES_NOW, PRESS_NOT_READ, decidedPress, pressLanding, type DecidedPress } from "../../lib/decidedTarget.js";
 import { messageOf } from "../../lib/flash.js";
 import { alreadyFilled, fillOnceKey, markFilled, navigationKind, releaseFill, sessionStore } from "../../lib/fillOnce.js";
 import { decideReturn, needsSavedAddress, returnLabel } from "../../lib/fillReturn.js";
 import type { FillRoute } from "../../lib/fillRoute.js";
 import { plainTemplate } from "../../lib/fillStep.js";
-import { freshTarget, targetOf } from "../../lib/freshTarget.js";
+import { freshPress, pressKey } from "../../lib/freshTarget.js";
 import { extractVars, resolvePresetText } from "../../lib/template.js";
 import { GateFrame } from "../../boot/GateFrame.js";
 import { ConfirmPublic } from "../live/ConfirmPublic.js";
@@ -34,12 +34,13 @@ type Phase =
   | { kind: "loading" }
   | { kind: "no-preset" }
   | { kind: "unknown"; id: string }
-  | { kind: "no-target" }
+  /** Nothing waits to air: pressing creates a new broadcast, starting now (shared/presetPress.ts). */
+  | { kind: "no-target"; preset: Preset }
   | { kind: "paused"; preset: Preset }
   | { kind: "fill"; preset: Preset }
   | { kind: "confirm"; preset: Preset }
-  | { kind: "applying"; title: string }
-  | { kind: "applied"; title: string; checking: boolean; refused: Refusal | null; again: boolean }
+  | { kind: "applying"; title: string; creates: boolean }
+  | { kind: "applied"; title: string; checking: boolean; refused: Refusal | null; again: boolean; created?: boolean }
   | { kind: "returning"; title: string; to: string }
   /** `preset` is the one to try again; null when the page never got as far as one. */
   | { kind: "failed"; preset: Preset | null; message: string };
@@ -73,9 +74,10 @@ export function FillPage({
   origin = window.location.origin,
 }: FillPageProps) {
   const [phase, setPhase] = useState<Phase>(route ? { kind: "loading" } : { kind: "no-preset" });
-  // The broadcast named on the page. Read on open, and again only after a TARGET_CHANGED refusal,
-  // with Apply held meanwhile, so the name never changes under a press.
-  const [target, setTarget] = useState<DecidedTarget>({ id: null, title: null });
+  // What a press does, named on the page: the broadcast it updates, or a new one. Read on open, and
+  // again only after a TARGET_CHANGED refusal, with Apply held meanwhile, so it never changes under
+  // a press.
+  const [target, setTarget] = useState<DecidedPress>({ action: "none", id: null, title: null, reason: PRESS_NOT_READ });
   const targetRef = useRef(target);
   targetRef.current = target;
   const [checking, setChecking] = useState(false);
@@ -107,13 +109,13 @@ export function FillPage({
   }, []);
 
   /** After a successful apply: return if the link asks and the rule allows, otherwise stay and say. */
-  const afterApply = async (title: string) => {
+  const afterApply = async (title: string, created = false) => {
     const redirect = route?.redirect ?? null;
     if (!redirect) {
-      setPhase({ kind: "applied", title, checking: false, refused: null, again: false });
+      setPhase({ kind: "applied", title, checking: false, refused: null, again: false, created });
       return;
     }
-    setPhase({ kind: "applied", title, checking: true, refused: null, again: false });
+    setPhase({ kind: "applied", title, checking: true, refused: null, again: false, created });
     const verdict = await decideReturn(redirect, {
       origin,
       address: address.current ?? (() => api.companionAddress.get()),
@@ -124,12 +126,12 @@ export function FillPage({
       setPhase({ kind: "returning", title, to: returnLabel(verdict) });
       leave.current(verdict.url);
     } else {
-      setPhase({ kind: "applied", title, checking: false, refused: { target: verdict.target, reason: verdict.reason }, again: false });
+      setPhase({ kind: "applied", title, checking: false, refused: { target: verdict.target, reason: verdict.reason }, again: false, created });
     }
   };
 
   /** Asks before making `about` public. False when the question is closed any other way. */
-  const ask = (about: DecidedTarget) =>
+  const ask = (about: DecidedPress) =>
     new Promise<boolean>((resolve) => {
       answer.current?.(false);
       answer.current = resolve;
@@ -141,26 +143,28 @@ export function FillPage({
     answer.current = null;
   };
 
-  /** Sends the apply for the broadcast decided on. */
-  const send = async (preset: Preset, vars: Record<string, string>, to: DecidedTarget): Promise<FillApplyOutcome> => {
+  // Whether the last apply that landed created its broadcast, for the note it ends on.
+  const created = useRef(false);
+
+  /** Sends the apply as decided: to the broadcast it updates, or creating one. */
+  const send = async (preset: Preset, vars: Record<string, string>, to: DecidedPress): Promise<FillApplyOutcome> => {
     // Read beside the apply, never before it: only its stamp is used, to tell the cache that got
     // a write refused from the one the server's refresh brings.
     const before = api.state().catch(() => null);
-    const outcome = await applyPresetVars(preset.id, vars, to.id);
-    if (typeof outcome === "object" && outcome.code === "TARGET_CHANGED") void lookAgain(to.id, before);
+    created.current = false;
+    const outcome = await applyPresetVars(preset.id, vars, to, (o) => (created.current = o.action === "created"));
+    if (typeof outcome === "object" && outcome.code === "TARGET_CHANGED") void lookAgain(pressKey(to), before);
     return outcome;
   };
 
-  /** Holds Apply until the page can name the broadcast the next press would change. */
-  const lookAgain = async (refused: string | null, before: Promise<DashboardState | null>) => {
+  /** Holds Apply until the page can say again what the next press would do. */
+  const lookAgain = async (refused: string, before: Promise<DashboardState | null>) => {
     setChecking(true);
-    const found = await freshTarget({ refused, before, read: api.state, alive: () => alive.current, timeoutMs: targetTimeoutMs });
+    const found = await freshPress({ refused, before, read: api.state, alive: () => alive.current, timeoutMs: targetTimeoutMs });
     if (!alive.current) return;
     if (found) setTarget(found);
     setChecking(false);
-    const now = found ?? targetRef.current;
-    if (!now.id) announce(NO_TARGET_TITLE);
-    else announce(now.title ? `Will update “${isolate(now.title)}”` : "Will update the target broadcast");
+    announce(pressLanding(found ?? targetRef.current));
   };
 
   /** Applies a preset that needs no values to the broadcast on the page, asking first if it is public. */
@@ -176,11 +180,11 @@ export function FillPage({
   const askAndApply = async (preset: Preset) => {
     const to = targetRef.current;
     if (preset.privacyStatus === "public" && !(await ask(to))) return;
-    setPhase({ kind: "applying", title: preset.title });
+    setPhase({ kind: "applying", title: preset.title, creates: to.action === "create" });
     if (route) markFilled(fillOnceKey(route), sessionStore());
     const outcome = await send(preset, {}, to);
     if (outcome === "applied") {
-      await afterApply(preset.title);
+      await afterApply(preset.title, created.current);
       return;
     }
     if (route) releaseFill(fillOnceKey(route), sessionStore());
@@ -202,14 +206,14 @@ export function FillPage({
     }
     void (async () => {
       let presets: Preset[];
-      let found: DecidedTarget;
+      let found: DecidedPress;
       let off = false;
       try {
-        // The broadcast is read with the presets: nothing is applied before the page can say which
-        // broadcast it would change.
+        // What a press does is read with the presets: nothing is applied before the page can say
+        // which broadcast it would change, or that it creates one.
         const [list, state] = await Promise.all([api.presets.list(), api.state()]);
         presets = list;
-        found = targetOf(state);
+        found = decidedPress(state);
         off = state.apiEnabled === false;
       } catch (err) {
         setPhase({ kind: "failed", preset: null, message: messageOf(err) });
@@ -233,14 +237,20 @@ export function FillPage({
         setPhase({ kind: "paused", preset });
         return;
       }
-      // No broadcast: nothing is applied. Sent without an id, the server would pick whatever
-      // resolves by then.
-      if (!found.id) {
-        setPhase({ kind: "no-target" });
-        return;
-      }
       if (fills) {
         setPhase({ kind: "fill", preset });
+        return;
+      }
+      // A press that would do nothing (no key to create with, not known yet): nothing is sent, and
+      // the page says why, with Apply held.
+      if (found.action === "none") {
+        setPhase({ kind: "failed", preset, message: found.reason ?? PRESS_NOT_READ });
+        return;
+      }
+      // Nothing waits to air: the page says a new broadcast will be created, starting now, and
+      // creates it on "Create broadcast". Nothing is created just by opening a link.
+      if (found.action === "create") {
+        setPhase({ kind: "no-target", preset });
         return;
       }
       if (preset.privacyStatus === "public") setPhase({ kind: "confirm", preset });
@@ -269,7 +279,7 @@ export function FillPage({
           apply={async (preset, vars) => {
             const outcome = await send(preset, vars, decided.current);
             // Say what went out: the title as filled in, not the template it came from.
-            if (outcome === "applied") void afterApply(resolvePresetText(preset, vars).title || preset.title);
+            if (outcome === "applied") void afterApply(resolvePresetText(preset, vars).title || preset.title, created.current);
             return outcome;
           }}
         />
@@ -282,6 +292,7 @@ export function FillPage({
           if (!open) settle(false);
         }}
         title={asked.title}
+        creates={asked.action === "create"}
         actsOn="It is the broadcast named on this page."
         onConfirm={() => settle(true)}
       />
@@ -302,7 +313,7 @@ function phaseAnnouncement(phase: Phase): [string, Politeness] {
     case "unknown":
       return [`No preset matches “${isolate(phase.id)}”. Check the button’s preset id.`, "assertive"];
     case "no-target":
-      return [`Can’t apply. ${NO_TARGET_TITLE}. ${NO_TARGET_HINT}`, "assertive"];
+      return [`${CREATES_NOW}. Apply “${spoken(phase.preset.title)}”?`, "polite"];
     case "paused":
       return [`Can’t apply. ${PAUSED_TITLE}. ${PAUSED_HINT}`, "assertive"];
     case "fill":
@@ -310,11 +321,11 @@ function phaseAnnouncement(phase: Phase): [string, Politeness] {
     case "confirm":
       return [`Apply “${spoken(phase.preset.title)}”? It makes the broadcast public, so it asks first.`, "polite"];
     case "applying":
-      return [`Applying “${spoken(phase.title)}”…`, "polite"];
+      return [phase.creates ? `Creating “${spoken(phase.title)}”…` : `Applying “${spoken(phase.title)}”…`, "polite"];
     case "returning":
       return [`Returning to ${phase.to}…`, "polite"];
     case "applied": {
-      const head = `Applied “${spoken(phase.title)}”. ${phase.again ? AGAIN_NOTE : APPLIED_NOTE}`;
+      const head = `Applied “${spoken(phase.title)}”. ${phase.again ? AGAIN_NOTE : phase.created ? CREATED_NOTE : APPLIED_NOTE}`;
       if (phase.refused) {
         return [
           `${head} Not returning to Companion. ${phase.refused.reason} The link asked to return to ${isolate(phase.refused.target)}.`,
@@ -329,6 +340,7 @@ function phaseAnnouncement(phase: Phase): [string, Politeness] {
 }
 
 const APPLIED_NOTE = "Updated on YouTube.";
+const CREATED_NOTE = "Created on YouTube, starting now. It goes live when OBS starts streaming.";
 const AGAIN_NOTE = "Already applied in this tab. Reloading didn't apply it again.";
 const NO_PRESET_TITLE = "This link names no preset";
 const NO_PRESET_HINT = "Copy the fill link again from the Presets page. It ends with ?preset= and the preset id.";
@@ -338,16 +350,15 @@ const NO_PRESET_HINT = "Copy the fill link again from the Presets page. It ends 
  * line of its own, isolated, with no quotes round it. Wrapped on a phone, a right-to-left title in
  * quotes set left to right strands a quote mark at the wrong end of a line (as `FillTitle` avoids).
  */
-function TargetLanding({ target, checking }: { target: DecidedTarget; checking: boolean }) {
+function TargetLanding({ target, checking }: { target: DecidedPress; checking: boolean }) {
   if (checking) {
     return (
       <span className="flex items-center gap-2">
-        <Spinner aria-hidden role={undefined} /> Checking which broadcast is the target…
+        <Spinner aria-hidden role={undefined} /> Checking what a press would do…
       </span>
     );
   }
-  if (!target.id) return <>{NO_TARGET_TITLE}</>;
-  if (!target.title) return <>Will update the target broadcast</>;
+  if (target.action !== "update" || !target.title) return <>{pressLanding(target)}</>;
   return (
     <span className="grid gap-0.5">
       <span>Will update</span>{" "}
@@ -356,8 +367,9 @@ function TargetLanding({ target, checking }: { target: DecidedTarget; checking: 
   );
 }
 
-const NO_TARGET_TITLE = "No broadcast to change";
-const NO_TARGET_HINT = "Nothing was applied. Prepare a broadcast on Schedule or go live, then press the button again.";
+const NO_TARGET_TITLE = "Nothing waits to air";
+const NO_TARGET_HINT =
+  "Pressing Create broadcast creates a new broadcast from this preset, starting now, on the key OBS uses. It goes live when OBS starts streaming.";
 
 /** The YouTube API switch is off: what the page says, up front and under a held Apply. */
 const PAUSED_TITLE = "The YouTube API is paused";
@@ -365,11 +377,14 @@ const PAUSED_HINT =
   "Nothing is sent to YouTube while it is paused. Turn it on in the dashboard's Status panel, then press the button again.";
 
 /** Why Apply is held, or null when it can be pressed. */
-function applyHeld(target: DecidedTarget, checking: boolean, paused: boolean): string | null {
+function applyHeld(target: DecidedPress, checking: boolean, paused: boolean): string | null {
   if (paused) return PAUSED_HINT;
-  if (checking) return "Apply comes back once the broadcast is named above";
-  return target.id ? null : NO_BROADCAST_HINT;
+  if (checking) return "Apply comes back once the page says above what a press would do";
+  return target.action === "none" ? (target.reason ?? PRESS_NOT_READ) : null;
 }
+
+/** The button's word for what it does. */
+const applyLabel = (target: DecidedPress) => (target.action === "create" ? "Create broadcast" : "Apply now");
 
 function FillCard({
   phase,
@@ -382,7 +397,7 @@ function FillCard({
   apply,
 }: {
   phase: Phase;
-  target: DecidedTarget;
+  target: DecidedPress;
   /** Reading the target again after a refusal. */
   checking: boolean;
   /** The YouTube API switch is off. */
@@ -437,11 +452,29 @@ function FillCard({
     case "no-target":
       return (
         <>
-          <Heading icon={<Tv aria-hidden />} tone="destructive" status="Can’t apply" title={NO_TARGET_TITLE} />
-          <CardContent>
-            <p className="text-sm text-muted-foreground">{NO_TARGET_HINT}</p>
+          <Heading icon={<Tv aria-hidden />} status={NO_TARGET_TITLE} name={phase.preset.title} />
+          <CardContent className="grid gap-2">
+            <p className="text-sm font-medium">
+              <TargetLanding target={target} checking={checking} />
+            </p>
+            <p id={landingId} className="text-sm text-muted-foreground">
+              {held ?? NO_TARGET_HINT}
+            </p>
           </CardContent>
-          <DashboardFooter />
+          <CardFooter className="flex flex-wrap gap-2">
+            <Button
+              size="lg"
+              className="w-full sm:w-auto"
+              disabled={!!held}
+              aria-describedby={landingId}
+              onClick={() => onApply(phase.preset)}
+            >
+              {applyLabel(target)}
+            </Button>
+            <Button size="lg" variant="outline" className="w-full sm:w-auto" onClick={onCancel}>
+              Cancel
+            </Button>
+          </CardFooter>
         </>
       );
 
@@ -482,6 +515,7 @@ function FillCard({
               roomy
               landing={<TargetLanding target={target} checking={checking} />}
               unavailable={held}
+              creates={target.action === "create"}
               onCancel={onCancel}
               confirmApply={() => confirmApply(phase.preset)}
               apply={(vars) => apply(phase.preset, vars)}
@@ -503,8 +537,8 @@ function FillCard({
             </p>
           </CardContent>
           <CardFooter className="flex flex-wrap gap-2">
-            <Button size="lg" className="w-full sm:w-auto" onClick={() => onApply(phase.preset)}>
-              Apply now
+            <Button size="lg" className="w-full sm:w-auto" disabled={!!held} onClick={() => onApply(phase.preset)}>
+              {applyLabel(target)}
             </Button>
             <Button size="lg" variant="outline" className="w-full sm:w-auto" onClick={onCancel}>
               Cancel
@@ -518,7 +552,9 @@ function FillCard({
         <>
           <Heading icon={<Spinner aria-hidden role={undefined} />} tone="muted" status="Applying…" name={phase.title} />
           <CardContent>
-            <p className="text-sm text-muted-foreground">Updating the live target on YouTube.</p>
+            <p className="text-sm text-muted-foreground">
+              {phase.creates ? "Creating the broadcast on YouTube, starting now." : "Updating the broadcast on YouTube."}
+            </p>
           </CardContent>
         </>
       );
@@ -540,7 +576,9 @@ function FillCard({
         <>
           <Heading icon={<CircleCheck aria-hidden />} tone="success" status="Applied" name={phase.title} />
           <CardContent className="grid gap-4">
-            <p className="text-sm text-muted-foreground">{phase.again ? AGAIN_NOTE : APPLIED_NOTE}</p>
+            <p className="text-sm text-muted-foreground">
+              {phase.again ? AGAIN_NOTE : phase.created ? CREATED_NOTE : APPLIED_NOTE}
+            </p>
             {phase.checking && (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Spinner aria-hidden role={undefined} /> Checking where to return…
@@ -560,7 +598,11 @@ function FillCard({
             <p className="text-sm">{phase.message}</p>
             {phase.preset && (
               <p id={landingId} className="text-sm font-medium">
-                {checking || target.id ? <TargetLanding target={target} checking={checking} /> : held}
+                {checking || target.action !== "none" ? (
+                  <TargetLanding target={target} checking={checking} />
+                ) : held !== phase.message ? (
+                  held
+                ) : null}
               </p>
             )}
           </CardContent>
@@ -573,7 +615,7 @@ function FillCard({
                 aria-describedby={landingId}
                 onClick={() => phase.preset && onApply(phase.preset)}
               >
-                Apply now
+                {applyLabel(target)}
               </Button>
             )}
           </DashboardFooter>

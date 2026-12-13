@@ -21,7 +21,7 @@ import { api, type Preset } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { useAnnouncement } from "../../lib/announcer.js";
 import { flash, messageOf } from "../../lib/flash.js";
-import { PRESETS_ADMIN_ONLY, applyBlockedReason, duplicateOf } from "../../lib/presetLibrary.js";
+import { PRESETS_ADMIN_ONLY, applyBlockedReason, duplicateOf, nextPressLine } from "../../lib/presetLibrary.js";
 import { removePreset, upsertPreset, usePresets } from "../../lib/presetStore.js";
 import { templateLabel } from "../../lib/template.js";
 import { ConfirmPublic } from "../live/ConfirmPublic.js";
@@ -67,6 +67,7 @@ export function PresetLibrary() {
   useAnnouncement(firstRead ? "Reading the presets…" : null, "polite");
   // While one preset is being applied no other Apply is offered: pressing one would be refused.
   const blocked = applyBlockedReason(d.state, d) ?? (apply.applyingId !== null ? "Another preset is still being applied" : null);
+  const nextLine = nextPressLine(d.state?.nextPress);
 
   const duplicate = async (preset: Preset) => {
     if (!canChange) return;
@@ -90,7 +91,10 @@ export function PresetLibrary() {
             Presets
           </h2>
         </CardTitle>
-        <CardDescription>One-press title updates. Each one is a Companion key.</CardDescription>
+        <CardDescription>
+          One press updates the broadcast that will air, or creates one starting now when none will. Each preset is a
+          Companion key.
+        </CardDescription>
         {canChange && (
           <CardAction>
             <Button size="sm" onClick={() => setEditing("new")}>
@@ -133,6 +137,11 @@ export function PresetLibrary() {
           </Empty>
         ) : (
           <>
+            {!blocked && nextLine && (
+              <p className="text-sm font-medium" aria-live="polite">
+                {nextLine}
+              </p>
+            )}
             {blocked && (
               <p id={blockedId} className="text-sm text-muted-foreground">
                 Can't apply now: {blocked}
@@ -175,6 +184,7 @@ export function PresetLibrary() {
         open={apply.question.open}
         onOpenChange={(open) => !open && apply.dismiss()}
         title={apply.question.title}
+        creates={apply.question.creates}
         onConfirm={apply.confirm}
       />
     </Card>

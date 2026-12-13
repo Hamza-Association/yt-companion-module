@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { api, type DashboardState, type Preset } from "../api.js";
 import { fakeDashboard, fakeState, WithDashboard } from "../app/dashboard-fixture.js";
 import { DashboardProvider, useDashboard, type Dashboard } from "../app/dashboard.js";
+import { PRESS_NO_KEY, PRESS_NOT_KNOWN } from "@app/shared";
 import { NO_BROADCAST } from "../lib/decidedTarget.js";
 import { setPresets } from "../lib/presetStore.js";
 import { PresetsPage } from "../pages/PresetsPage.js";
@@ -90,10 +91,23 @@ describe("a write with no decided broadcast is never sent", () => {
     expect(privacy).not.toHaveBeenCalled();
   });
 
-  it("the fill dialog's apply sends nothing with no broadcast", async () => {
+  it("the fill dialog's apply sends nothing when a press would do nothing, and says why", async () => {
     const preset = vi.spyOn(api.action, "preset");
-    expect(await applyPresetVars("fiqh", { lesson: "12" }, null)).toEqual({ error: NO_BROADCAST });
+    const none = { action: "none" as const, id: null, title: null, reason: PRESS_NO_KEY };
+    expect(await applyPresetVars("fiqh", { lesson: "12" }, none)).toEqual({ error: PRESS_NO_KEY });
     expect(preset).not.toHaveBeenCalled();
+  });
+
+  it("the fill dialog's apply sends a create as an expectation of no broadcast", async () => {
+    const preset = vi.spyOn(api.action, "preset").mockResolvedValue({
+      success: true,
+      press: { action: "created", id: "new1", title: "Fiqh 12", url: "https://www.youtube.com/watch?v=new1" },
+    } as never);
+    const heard = vi.fn();
+    const create = { action: "create" as const, id: null, title: null, reason: null };
+    expect(await applyPresetVars("fiqh", { lesson: "12" }, create, heard)).toBe("applied");
+    expect(preset).toHaveBeenCalledWith("fiqh", { lesson: "12" }, null);
+    expect(heard).toHaveBeenCalledWith(expect.objectContaining({ action: "created", id: "new1" }));
   });
 });
 
@@ -120,7 +134,21 @@ describe("nothing that writes is offered while no broadcast is known", () => {
     show(<PresetsPage />, fakeDashboard({ state: unread() }));
     const apply = screen.getByRole("button", { name: /^Apply now/ }) as HTMLButtonElement;
     expect(apply.disabled).toBe(true);
-    expect(reasonOf(apply)).toMatch(/No broadcast\. Prepare one on Schedule, or go live/);
+    expect(reasonOf(apply)).toContain(PRESS_NOT_KNOWN);
+  });
+
+  it("Apply now stays on with no broadcast, when a press would create one, and says so", async () => {
+    const isha = { id: "isha", title: "صلاة العشاء", slug: "ISHA", description: "", privacyStatus: "unlisted" } as Preset;
+    setPresets([isha]);
+    vi.spyOn(api.presets, "list").mockResolvedValue([isha]);
+    const creates = fakeState({
+      status: { broadcastId: null, title: null, privacyStatus: null, isLive: false, noTarget: true },
+      nextPress: { action: "create", id: null, title: null, why: null, reason: null },
+    });
+    show(<PresetsPage />, fakeDashboard({ state: creates }));
+    const apply = screen.getByRole("button", { name: /^Apply now/ }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(false);
+    expect(screen.getByText("Next preset press creates a new broadcast, starting now")).toBeTruthy();
   });
 
   it("the open Ad-hoc dialog stops offering Push once the target goes away", () => {

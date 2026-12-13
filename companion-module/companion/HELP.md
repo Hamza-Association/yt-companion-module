@@ -58,7 +58,8 @@ Open the **Presets** tab for ready-made buttons — the quickest way to build a 
   prepare key after dropping it: it ships with neither, because a button that guessed them would
   create a public broadcast from a guess. Also here: *Will anything air?* (amber when nothing will,
   when two broadcasts could air, or when a broadcast this app did not make is on the OBS key; its
-  second line says which), *Undo* (its second line says what a press would do: `nothing`, `ready`,
+  second line says which), *What a preset press does* (its second line reads *Updates: …*,
+  *Creates new*, or why a press would do nothing, amber then), *Undo* (its second line says what a press would do: `nothing`, `ready`,
   or `to public` when it would also change the privacy) and the
   *Prepare and go* key (see **Going live from one key** below).
 
@@ -97,7 +98,7 @@ the label picture for it), `live_title`, `active_preset_id`,
 `api_enabled`, `quota_used`, `quota_limit`, `quota_remaining`, `undo_label`, `undo_state` (`nothing`,
 `ready`, or `to public` and so on when undo would change the privacy; Undo works once, so it reads
 `nothing` again after an Undo lands), `last_error`, `dashboard_url`,
-`link`, `link_up`, `slug_png`, `title_png`.
+`link`, `link_up`, `press_action`, `press_title`, `press_text`, `last_press`, `slug_png`, `title_png`.
 
 `slug_png` and `title_png` are the two Arabic-safe pictures (the same ones the image feedbacks
 draw) as `data:image/png;base64,…` text, for an **Image element** on a Companion 5 button. They
@@ -140,6 +141,15 @@ default ingestion key set). Only a broadcast on OBS's key with auto-start on air
 app **did not make** — usually YouTube Studio's, made when its Stream tab was opened, carrying the
 previous show's title and often public. The app never deletes them for you; the Broadcasts page
 flags them and has the delete.
+
+`press_action` / `press_title` / `press_text` say **what the next preset press would do** —
+`update` (it updates the broadcast that will air: the live one, the pinned one, or the one about to
+start on the default key; `press_title` names it), `create` (none will air, so a press creates one
+starting now) or `none` (it would do nothing: `press_text` reads *Paused*, *Not known*, *Can't
+create* or *No key set*). Like `health`, they read `unknown` / *Not known* while the link is down.
+`last_press` says what the last **Apply preset** press did: "Created “…” — link" or "Updated “…”",
+blank while a press is in flight or when it is refused. An app from before module 2.15.0 sends no
+reading for these, so they stay `unknown`: update the app first.
 
 `go_state` / `go_message` hold the last **Prepare and go** answer: `working`, `ready`, `refused`
 or `failed`, and why. Only `ready` means starting OBS airs this app's broadcast. Both go back to
@@ -208,6 +218,8 @@ never touch it.
   OBS's key. Pair it with `$(ytmeta:studio_leftover_title)`.
 - **Will anything air? is…** — lights on the air state you pick. *Two could air* (the default) is
   the one worth a colour: two broadcasts are on OBS's key and YouTube, not this app, picks which.
+- **A preset press would…** — lights on what the next preset press would do: *Update a
+  broadcast*, *Create a new one*, *Do nothing* (the default, amber) or *Not known* (the link is down).
 - **Prepare-and-go answer is…** — lights on the last *Prepare and go* answer you pick: *Working*,
   *Ready*, *Refused*, *Failed*.
 - **Health color (auto)** — recolors a key to the current middleware health, no config:
@@ -245,6 +257,11 @@ saved, renamed or deleted on the dashboard reaches them with the next state push
 for the category and stream dropdowns (a stream key added on YouTube, say), and re-reads the presets
 with them.
 
+**Apply preset** is one press: it updates the broadcast that will air (the live one, the pinned one,
+or one on the default key with auto-start on that starts within the reuse window, 120 minutes unless
+changed, or started up to 12 hours ago, in which case its start moves to now), or creates one starting now when none will.
+`$(ytmeta:press_text)` says which before you press; `$(ytmeta:last_press)` says which it did.
+
 Update live metadata's **Stream key** starts on **Keep current key** for a new action: the
 broadcast stays on the key it has. **Default key from Settings** moves it to the app's default key
 (what buttons added before 2.10.0 do). **Privacy set** starts on `private` for a new action; keys
@@ -279,7 +296,8 @@ no screen. The *Start time* option takes `19:30` (tonight, in this machine's tim
 past by under an hour it stays today, past by more it rolls to tomorrow), `+45m`, `+2h`, `now`, or
 a full date and time; YouTube requires a start on every broadcast it creates. Costs 2 quota units
 (51 more if YouTube needs the category set on the video instead). It is a deliberate press that puts a public link into the world, and
-never a side effect of applying a preset. *Privacy* left on its blank choice takes the preset's
+it makes a broadcast at the time you choose. An **Apply preset** press makes one only when none
+will air, starting now. *Privacy* left on its blank choice takes the preset's
 privacy, else the dashboard's **Settings → New broadcasts → Privacy for new broadcasts** (Public
 unless changed). A press that would be public only because of that setting is refused, with
 nothing made (`last_error` says so): choose Public on the button or the preset to make one public.

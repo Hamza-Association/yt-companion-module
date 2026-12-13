@@ -577,8 +577,10 @@ export const api = {
   },
   action: {
     /**
-     * `expectTargetId` is the broadcast the operator decided on: the server refuses with
-     * TARGET_CHANGED, writing nothing, when the target it resolves at write time is another one.
+     * `expectTargetId` is what the operator decided the press does (shared/presetPress.ts): the
+     * broadcast it updates, or null for a press that creates one. The server refuses with
+     * TARGET_CHANGED, writing nothing, when its own decision at write time is another. Left out
+     * (undefined), the press goes wherever the server decides, as a Companion press does.
      */
     preset: (presetId: string, vars?: Record<string, string>, expectTargetId?: string | null) =>
       req<PresetActionResult>("/api/dashboard/action/preset", {
@@ -586,7 +588,7 @@ export const api = {
         body: JSON.stringify({
           presetId,
           ...(vars && Object.keys(vars).length > 0 ? { vars } : {}),
-          ...(expectTargetId ? { expectTargetId } : {}),
+          ...(expectTargetId !== undefined ? { expectTargetId } : {}),
         }),
       }),
     update: (payload: {
