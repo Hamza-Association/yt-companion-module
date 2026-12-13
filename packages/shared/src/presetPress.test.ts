@@ -4,7 +4,9 @@ import {
   REUSE_WINDOW_MAX_MINUTES,
   decidePress,
   describePress,
+  pressSpecOf,
   reuseWindowMs,
+  PRESS_NO_KEY,
   type PressBroadcast,
   type PressFacts,
 } from "./presetPress.js";
@@ -150,7 +152,7 @@ describe("decidePress", () => {
 });
 
 describe("describePress", () => {
-  const base = { apiEnabled: true, known: true, riding: false, defaultKey: OBS };
+  const base = { apiEnabled: true, known: true, riding: false, createKey: OBS };
 
   it("says update with the title and id", () => {
     expect(describePress({ ...base, decision: { action: "update", id: "x", title: "Tonight", why: "waiting", moveStart: false } })).toEqual({
@@ -178,7 +180,7 @@ describe("describePress", () => {
     expect(describePress({ ...base, known: false, decision: create })).toMatchObject({ action: "none", reason: expect.stringMatching(/not known/i) });
     expect(describePress({ ...base, decision: null })).toMatchObject({ action: "none", reason: expect.stringMatching(/not known/i) });
     expect(describePress({ ...base, riding: true, decision: create })).toMatchObject({ action: "none", reason: expect.stringMatching(/create/i) });
-    expect(describePress({ ...base, defaultKey: null, decision: create })).toMatchObject({
+    expect(describePress({ ...base, createKey: null, decision: create })).toMatchObject({
       action: "none",
       reason: expect.stringMatching(/Settings/),
     });
@@ -249,5 +251,63 @@ describe("decidePress: a broadcast a press made wins the next press (review of #
     const pinned = waiting("friday", 3 * DAY);
     expect(decidePress(facts({ live: { id: "live", title: "L" }, upcoming: [made], made: [{ id: "made", key: OBS }] }))).toMatchObject({ id: "live" });
     expect(decidePress(facts({ pinnedId: "friday", upcoming: [made, pinned], made: [{ id: "made", key: OBS }] }))).toMatchObject({ id: "friday" });
+  });
+});
+
+describe("pressSpecOf: the keys one preset's press reads with (second review of #121)", () => {
+  it("is the preset's own key, else the default key; a Keep preset reuses on any key and creates on the default", () => {
+    expect(pressSpecOf({ keepStream: false, streamBoundId: "key-vertical" }, OBS)).toEqual({ pressKey: "key-vertical", anyKey: false });
+    expect(pressSpecOf({ keepStream: false, streamBoundId: null }, OBS)).toEqual({ pressKey: OBS, anyKey: false });
+    expect(pressSpecOf({ keepStream: true, streamBoundId: null }, OBS)).toEqual({ pressKey: OBS, anyKey: true });
+    expect(pressSpecOf(null, OBS)).toEqual({ pressKey: OBS, anyKey: false });
+    expect(pressSpecOf({ keepStream: false, streamBoundId: null }, null)).toEqual({ pressKey: null, anyKey: false });
+  });
+});
+
+describe("decidePress: a Keep preset (second review of #121, item C)", () => {
+  it("reuses one waiting on another key, as it did before presses created", () => {
+    const vertical = waiting("bc-v", 10 * MIN, { key: "key-vertical" });
+    expect(decidePress(facts({ anyKey: true, upcoming: [vertical] }))).toMatchObject({ action: "update", id: "bc-v" });
+  });
+
+  it("still keeps to auto-start, the window and the 12 hours, and ranks the default key first in a tie", () => {
+    const upcoming = [
+      waiting("off", 5 * MIN, { key: "key-vertical", autoStart: false }),
+      waiting("far", 3 * DAY, { key: "key-vertical" }),
+      waiting("old", -13 * HOUR, { key: "key-vertical" }),
+    ];
+    expect(decidePress(facts({ anyKey: true, upcoming }))).toEqual({ action: "create" });
+    const tie = [waiting("vertical", 10 * MIN, { key: "key-vertical" }), waiting("obs", 10 * MIN)];
+    expect(decidePress(facts({ anyKey: true, upcoming: tie }))).toMatchObject({ id: "obs" });
+  });
+});
+
+describe("decidePress: no key to create with (second review of #121, item B)", () => {
+  it("lands on the target, as presses did before they created", () => {
+    const other = waiting("t", 3 * DAY, { key: "key-vertical" });
+    expect(decidePress(facts({ defaultKey: null, upcoming: [other], target: { id: "t", title: "T" } }))).toEqual({
+      action: "update",
+      id: "t",
+      title: "T",
+      why: "target",
+      moveStart: false,
+    });
+  });
+
+  it("decides create (which the server refuses for want of a key) only when there is no target either", () => {
+    expect(decidePress(facts({ defaultKey: null, target: null }))).toEqual({ action: "create" });
+  });
+
+  it("does not use the target while there is a key to create with", () => {
+    const friday = waiting("friday", 3 * DAY);
+    expect(decidePress(facts({ upcoming: [friday], target: { id: "friday", title: "F" } }))).toEqual({ action: "create" });
+  });
+
+  it("is said as a refusal only when the press would create with no key", () => {
+    const base = { apiEnabled: true, known: true, riding: false };
+    expect(describePress({ ...base, decision: { action: "create" }, createKey: null })).toMatchObject({ action: "none", reason: PRESS_NO_KEY });
+    expect(
+      describePress({ ...base, decision: { action: "update", id: "t", title: "T", why: "target", moveStart: false }, createKey: null }),
+    ).toMatchObject({ action: "update", id: "t", why: "target" });
   });
 });

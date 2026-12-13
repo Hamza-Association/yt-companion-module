@@ -1,6 +1,6 @@
 import { isolate, type BaseUrlInfo, type PressReadout } from "@app/shared";
 import type { Category, DashboardState, DefaultSettings, Preset, PresetInput, PrivacyStatus, StreamInfo } from "../api.js";
-import { NO_BROADCAST_HINT } from "./decidedTarget.js";
+import { NO_BROADCAST_HINT, pressReadoutFor } from "./decidedTarget.js";
 import { buildFillUrl } from "./fillRoute.js";
 import { bindingLabel, isStaleBinding } from "./streamBinding.js";
 import type { Liveness } from "./liveness.js";
@@ -207,22 +207,52 @@ export function makesPublic(privacy: PrivacyStatus | undefined, state: Dashboard
 }
 
 /**
- * Why "Apply now" cannot be pressed, or null when it can (spec 4.10: unavailable while busy or
- * paused). With no broadcast to update a press creates one (shared/presetPress.ts), so only a
- * press that would do nothing (`nextPress.action` "none": not known, the channel cannot create
- * here, no key to create with) is held, with its reason.
+ * Why no preset can be applied now, whatever it is (spec 4.10: unavailable while busy or paused),
+ * or null. {@link applyBlockedReason} adds what one preset's press would do.
  */
-export function applyBlockedReason(
+export function applyHeldReason(
   state: DashboardState | null,
   api: { apiKnown: boolean; apiEnabled: boolean },
 ): string | null {
   if (!state || !api.apiKnown) return "Waiting for the connection…";
   if (!api.apiEnabled) return "YouTube API is paused";
   if (state.busy) return "Busy with a change. Wait a moment.";
-  // A server from before presses created sends no readout: no broadcast is no press then.
-  if (!state.nextPress) return state.status.noTarget || !state.status.broadcastId ? NO_BROADCAST_HINT : null;
-  if (state.nextPress.action === "none") return state.nextPress.reason ?? NO_BROADCAST_HINT;
   return null;
+}
+
+/**
+ * Why "Apply now" cannot be pressed, or null when it can. With no broadcast to update a press
+ * creates one (shared/presetPress.ts), so only a press that would do nothing (its readout's action
+ * "none": not known, the channel cannot create here, no key to create with) is held, with its
+ * reason. `presetId` reads that preset's own readout (`presetPress`, its own keys); without it,
+ * a preset on the default key's (`nextPress`).
+ */
+export function applyBlockedReason(
+  state: DashboardState | null,
+  api: { apiKnown: boolean; apiEnabled: boolean },
+  presetId?: string,
+): string | null {
+  const held = applyHeldReason(state, api);
+  if (held || !state) return held;
+  const press = pressReadoutFor(state, presetId);
+  // A server from before presses created sends no readout: no broadcast is no press then.
+  if (!press) return state.status.noTarget || !state.status.broadcastId ? NO_BROADCAST_HINT : null;
+  if (press.action === "none") return press.reason ?? NO_BROADCAST_HINT;
+  return null;
+}
+
+/**
+ * A line for one preset whose press does something else than the line above the list says (that
+ * line reads as a preset on the default key: {@link nextPressLine}): one with its own key creates
+ * there, a Keep preset updates one on another key, or it cannot be applied. Null when it does the same.
+ */
+export function presetPressNote(state: DashboardState | null, presetId: string): string | null {
+  const own = state?.presetPress?.[presetId];
+  const next = state?.nextPress;
+  if (!own || !next) return null;
+  if (own.action === next.action && own.id === next.id && own.reason === next.reason) return null;
+  if (own.action === "none") return `Can't apply: ${own.reason ?? NO_BROADCAST_HINT}`;
+  return pressLine("This preset's press", own);
 }
 
 /**
@@ -232,8 +262,12 @@ export function applyBlockedReason(
  */
 export function nextPressLine(press: PressReadout | null | undefined): string | null {
   if (!press || press.action === "none") return null;
-  if (press.action === "create") return "Next preset press creates a new broadcast, starting now";
+  return pressLine("Next preset press", press);
+}
+
+function pressLine(subject: string, press: PressReadout): string {
+  if (press.action === "create") return `${subject} creates a new broadcast, starting now`;
   const named = press.title ? `“${isolate(press.title)}”` : "the broadcast that will air";
   const why = press.why === "live" ? " (on air)" : press.why === "pinned" ? " (pinned)" : "";
-  return `Next preset press updates ${named}${why}`;
+  return `${subject} updates ${named}${why}`;
 }

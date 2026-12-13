@@ -14,12 +14,14 @@ import { airedAtOf } from "../youtube/retire.js";
 import {
   decidePress,
   isolate,
+  pressSpecOf,
   reuseWindowMs,
   sharedKeyPolicyOf,
   tieWindowMs,
   type AirSnapshot,
   type PressBroadcast,
   type PressDecision,
+  type PressSpec,
   type SignalKey,
 } from "@app/shared";
 import { pressBroadcastOf } from "../youtube/presetPress.js";
@@ -240,7 +242,12 @@ export class StateCache {
    * broadcast on air, and the upcoming list (empty while live: it is not read then). Null until a
    * refresh has read the channel. Kept in memory: the first refresh after a start reads it again.
    */
-  private pressLists: { live: { id: string; title: string | null } | null; upcoming: PressBroadcast[] } | null = null;
+  private pressLists: {
+    live: { id: string; title: string | null } | null;
+    upcoming: PressBroadcast[];
+    /** The target the refresh resolved (a press with no key to create with lands there). */
+    target: { id: string; title: string | null } | null;
+  } | null = null;
   /** Broadcasts a preset press created, until the upcoming list shows them (see rememberCreated). */
   private created = new Map<string, { broadcast: PressBroadcast; at: number; listed: boolean; key: string | null }>();
   /**
@@ -337,9 +344,10 @@ export class StateCache {
    */
   notePressed(id: string, title: string | null, startMs?: number): void {
     if (!this.pressLists) return;
-    const { live, upcoming } = this.pressLists;
+    const { live, upcoming, target } = this.pressLists;
     this.pressLists = {
       live: live?.id === id ? { id, title } : live,
+      target: target?.id === id ? { id, title } : target,
       upcoming: upcoming.map((b) => (b.id === id ? { ...b, title, startMs: startMs ?? b.startMs } : b)),
     };
     const made = this.created.get(id);
@@ -361,8 +369,11 @@ export class StateCache {
    * What the next preset press would do, from the lists the last refresh read: the same rule the
    * press decides with (shared/presetPress.ts). Null until the channel has been read. The press
    * itself reads the lists afresh, so a readout one refresh behind never decides a write.
+   *
+   * `spec` is the keys one preset reads with (shared `pressSpecOf`); left out, a preset on the
+   * default key (Companion's `nextPress`).
    */
-  pressDecision(now = Date.now()): PressDecision | null {
+  pressDecision(now = Date.now(), spec?: PressSpec): PressDecision | null {
     if (!this.pressLists) return null;
     const defaults = this.store.get().defaults;
     const listed = this.pressLists.upcoming;
@@ -376,7 +387,8 @@ export class StateCache {
       upcoming: [...listed, ...remembered],
       pinnedId: this.store.get().targetPin?.id ?? null,
       defaultKey: defaults?.defaultStreamBoundId ?? null,
-      // No preset is named here: the readout reads as a press on the default key would.
+      ...(spec ?? pressSpecOf(null, defaults?.defaultStreamBoundId ?? null)),
+      target: this.pressLists.target,
       made,
       reuseWindowMs: reuseWindowMs(defaults),
       nowMs: now,
@@ -386,13 +398,17 @@ export class StateCache {
   }
 
   /** Keeps what a refresh read for the preset-press readout, noting the creations the list shows. */
-  private notePressLists(lists: ListsRead, live: { id: string; title: string | null } | null): void {
+  private notePressLists(
+    lists: ListsRead,
+    live: { id: string; title: string | null } | null,
+    target: { id: string; title: string | null } | null,
+  ): void {
     const upcoming = (lists.upcoming ?? []).map(pressBroadcastOf);
     for (const b of upcoming) {
       const c = this.created.get(b.id);
       if (c) c.listed = true;
     }
-    this.pressLists = { live, upcoming };
+    this.pressLists = { live, upcoming, target };
   }
 
   /** Whether refreshes have been failing long enough that cached readings are stale (`health.ts`). */
@@ -481,7 +497,11 @@ export class StateCache {
       // Skipping the reconcile leaves the preset lit; if the replay fails, activePresetId stops
       // reporting it, because the preset is not on this broadcast.
       const replaying = this.replayEligible(previous, onAir);
-      this.notePressLists(lists, target.isLive ? { id: target.id, title: status.title } : null);
+      this.notePressLists(
+        lists,
+        target.isLive ? { id: target.id, title: status.title } : null,
+        { id: target.id, title: status.title },
+      );
       await this.writeCache({
         status: { ...status, noTarget: false },
         health: "ok",
@@ -515,7 +535,7 @@ export class StateCache {
       if (mapped.code === "NO_TARGET_FOUND") {
         // No broadcast, so nothing is bound to anything; fall back to the named default key.
         this.boundStreamId = null;
-        this.notePressLists(lists, null);
+        this.notePressLists(lists, null, null);
         this.health = onSuccess(this.health);
         this.logRecovery(wasUnhealthy);
         await this.writeCache({

@@ -20,8 +20,10 @@ import {
   presetApiBody,
   presetFillUrl,
   presetInputOf,
+  presetPressNote,
   streamLine,
 } from "./presetLibrary.js";
+import { decidedPress } from "./decidedTarget.js";
 
 const preset = (over: Partial<Preset> = {}): Preset => ({
   id: "jumuah",
@@ -337,5 +339,40 @@ describe("nextPressLine", () => {
     );
     expect(nextPressLine({ action: "none", id: null, title: null, why: null, reason: PRESS_NO_KEY })).toBeNull();
     expect(nextPressLine(undefined)).toBeNull();
+  });
+});
+
+// Second review of #121, item A: each preset reads with its own key, so the dashboard expects for a
+// preset what the server decides for it.
+describe("a preset's own readout (presetPress)", () => {
+  const on = { apiKnown: true, apiEnabled: true };
+  const X: PressReadout = { action: "update", id: "x", title: "X", why: "waiting", reason: null };
+  const CREATE: PressReadout = { action: "create", id: null, title: null, why: null, reason: null };
+  const NO_KEY: PressReadout = { action: "none", id: null, title: null, why: null, reason: PRESS_NO_KEY };
+  const withReadouts = (nextPress: PressReadout, presetPress: Record<string, PressReadout>) =>
+    state({ noTarget: true, broadcastId: null }, { nextPress, presetPress });
+
+  it("decides the press for that preset, else the default key's", () => {
+    const s = withReadouts(X, { own: CREATE, plain: X });
+    expect(decidedPress(s, "own")).toMatchObject({ action: "create", id: null });
+    expect(decidedPress(s, "plain")).toMatchObject({ action: "update", id: "x" });
+    expect(decidedPress(s, "unknown")).toMatchObject({ action: "update", id: "x" });
+    expect(decidedPress(s)).toMatchObject({ action: "update", id: "x" });
+  });
+
+  it("lets a preset with its own key be applied when the default key has none", () => {
+    const s = withReadouts(NO_KEY, { own: CREATE, plain: NO_KEY });
+    expect(applyBlockedReason(s, on, "own")).toBeNull();
+    expect(applyBlockedReason(s, on, "plain")).toBe(PRESS_NO_KEY);
+    expect(applyBlockedReason(s, on)).toBe(PRESS_NO_KEY);
+  });
+
+  it("notes a preset whose press differs from the line above the list, and only then", () => {
+    const s = withReadouts(X, { own: CREATE, plain: X, keep: { ...X, id: "v", title: "Vertical" } });
+    expect(presetPressNote(s, "plain")).toBeNull();
+    expect(presetPressNote(s, "own")).toBe("This preset's press creates a new broadcast, starting now");
+    expect(presetPressNote(s, "keep")).toBe(`This preset's press updates “${isolate("Vertical")}”`);
+    expect(presetPressNote(withReadouts(CREATE, { plain: NO_KEY }), "plain")).toBe(`Can't apply: ${PRESS_NO_KEY}`);
+    expect(presetPressNote(state(), "plain")).toBeNull();
   });
 });

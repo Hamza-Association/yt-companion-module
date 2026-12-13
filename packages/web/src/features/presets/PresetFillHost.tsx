@@ -183,7 +183,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
   const fromCompanion = session?.origin.kind === "request";
 
   const confirmApply = (p: Preset) => () => {
-    const target = decidedPress(stateRef.current);
+    const target = decidedPress(stateRef.current, p.id);
     decidedRef.current = target;
     setDecided(target);
     if (!makesPublic(p.privacyStatus, stateRef.current, livenessRef.current)) return Promise.resolve(true);
@@ -218,7 +218,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
             <DialogTitle className="font-normal">
               <FillTitle title={preset.title} />
             </DialogTitle>
-            {d.state && <p className="text-sm font-medium">{pressLanding(decidedPress(d.state))}</p>}
+            {d.state && <p className="text-sm font-medium">{pressLanding(decidedPress(d.state, preset.id))}</p>}
           </DialogHeader>
           <FillStep
             key={session.key}
@@ -228,8 +228,8 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
             confirmApply={confirmApply(preset)}
             onCancel={closeFill}
             onDirty={() => markFillDirty(true)}
-            unavailable={applyBlockedReason(d.state, d)}
-            creates={decidedPress(d.state).action === "create"}
+            unavailable={applyBlockedReason(d.state, d, preset.id)}
+            creates={decidedPress(d.state, preset.id).action === "create"}
           />
           <ConfirmPublic
             open={asking}

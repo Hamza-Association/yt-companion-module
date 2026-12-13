@@ -56,6 +56,8 @@ export async function readPress(
     reuseWindowMs: number;
     /** The key this press would create on (shared PressFacts.pressKey). */
     pressKey: string | null;
+    /** A "Keep the broadcast's key" preset: reuses a broadcast waiting on any key (PressFacts.anyKey). */
+    anyKey: boolean;
     /** Broadcasts earlier presses created and the app remembers, newest first, with their keys. */
     made: readonly { id: string; key: string | null }[];
   },
@@ -90,11 +92,14 @@ export async function readPress(
       if (!(err instanceof AppError && err.code === "NO_TARGET_FOUND")) throw err;
     }
   }
+  const target = choose(upcoming);
+  // A press with no key to create with lands on the target (shared presetPress.ts, rule 5).
+  const named = target ? { id: target.id, title: upcoming.find((b) => b.id === target.id)?.snippet?.title ?? null } : null;
   return {
     active,
     upcoming,
-    target: choose(upcoming),
-    decision: decidePress(facts(opts, upcoming.map(pressBroadcastOf))),
+    target,
+    decision: decidePress({ ...facts(opts, upcoming.map(pressBroadcastOf)), target: named }),
   };
 }
 
@@ -108,6 +113,7 @@ function facts(
     pinnedId: opts.pinnedId,
     defaultKey: opts.defaultKey,
     pressKey: opts.pressKey,
+    anyKey: opts.anyKey,
     made: opts.made,
     reuseWindowMs: opts.reuseWindowMs,
     nowMs: opts.now,

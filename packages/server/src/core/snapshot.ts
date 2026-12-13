@@ -11,7 +11,7 @@ export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
 import { sharedKeyPolicyOf, summarizePrepared, tieWindowMs, type IngestionSnapshot } from "@app/shared";
 import { describeAir, type AirReadout, type AirSnapshot, type CacheState } from "@app/shared";
-import { describePress } from "@app/shared";
+import { describePress, pressSpecOf, type PressReadout, type PressSpec } from "@app/shared";
 
 /** Assembles the current state from its sources — the single source of truth for the state
  *  route, the SSE stream, and webhook payloads. */
@@ -81,13 +81,7 @@ export function buildDashboardState(
     pinGone: pinGoneFor(store).read({ targetId: c.status.broadcastId, pinnedId: store.get().targetPin?.id ?? null }),
     // From the lists the last refresh read, by the rule the press itself decides with — so a
     // Companion key can say "Updates “X”" or "Creates new" before the press, at no quota.
-    nextPress: describePress({
-      decision: cache.pressDecision(),
-      apiEnabled: store.get().service.apiEnabled,
-      known: !cache.failurePersists(),
-      riding: store.get().liveEligibility.mode === "riding",
-      defaultKey: store.get().defaults?.defaultStreamBoundId ?? null,
-    }),
+    ...pressReadouts(store, cache),
   };
 }
 
@@ -279,5 +273,40 @@ export function changeSignature(s: DashboardState): string {
     s.pinGone?.id ?? null,
     // What the next preset press does: a deck key shows it, so a change pushes on its own.
     [s.nextPress.action, s.nextPress.id, s.nextPress.title, s.nextPress.reason],
+    JSON.stringify(s.presetPress),
   ]);
+}
+
+/**
+ * What a preset press would do: for a preset on the default key (`nextPress`, Companion's readout),
+ * and for each preset with its own keys (`presetPress`), so the dashboard and the fill page expect
+ * what the server decides for that preset (second review of #121). Decided once per distinct set of
+ * keys, from the lists the last refresh read: no quota.
+ */
+function pressReadouts(
+  store: JsonStore,
+  cache: Pick<StateCache, "pressDecision" | "failurePersists">,
+): { nextPress: PressReadout; presetPress: Record<string, PressReadout> } {
+  const s = store.get();
+  const defaultKey = s.defaults?.defaultStreamBoundId ?? null;
+  const now = Date.now();
+  const bySpec = new Map<string, PressReadout>();
+  const read = (spec: PressSpec): PressReadout => {
+    const key = `${spec.anyKey ? "any" : "own"}:${spec.pressKey ?? ""}`;
+    let readout = bySpec.get(key);
+    if (!readout) {
+      readout = describePress({
+        decision: cache.pressDecision(now, spec),
+        apiEnabled: s.service.apiEnabled,
+        known: !cache.failurePersists(),
+        riding: s.liveEligibility.mode === "riding",
+        createKey: spec.pressKey,
+      });
+      bySpec.set(key, readout);
+    }
+    return readout;
+  };
+  const presetPress: Record<string, PressReadout> = {};
+  for (const p of s.presets) presetPress[p.id] = read(pressSpecOf(p, defaultKey));
+  return { nextPress: read(pressSpecOf(null, defaultKey)), presetPress };
 }

@@ -109,4 +109,20 @@ describe("freshPress: what a preset press does, after a TARGET_CHANGED refusal",
     await vi.advanceTimersByTimeAsync(10_000);
     expect(await answer).toEqual({ action: "update", id: "made-1", title: "Isha", reason: null });
   });
+
+  it("reads the decision for the preset it was given (second review of #121)", async () => {
+    const reads = [
+      { ...pressing(UPDATE, NEW), presetPress: { own: CREATE } } as unknown as DashboardState,
+    ];
+    const answer = freshPress({
+      refused: "update:made-1",
+      presetId: "own",
+      before: Promise.resolve(pressing(UPDATE, OLD)),
+      read: () => Promise.resolve(reads[0]!),
+      everyMs: 500,
+      timeoutMs: 10_000,
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await answer).toEqual({ action: "create", id: null, title: null, reason: null });
+  });
 });

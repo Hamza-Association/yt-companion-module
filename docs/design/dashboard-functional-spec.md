@@ -1247,15 +1247,32 @@ outside cancels.
   upcoming; else one an earlier press created (remembered 15 minutes) for the key this press
   would create on, even if its bind failed (the update binds it again, and a refusal is a warning,
   never a second broadcast); else one waiting on the key this press would create on (the preset's
-  own key, else the default key) with auto-start on, starting no later than the reuse window
-  (Settings, default 120 minutes) and no more than 12 hours late, its start moved to now when it
-  is late; else a new broadcast made as Prepare makes one, starting now, bound to that key, with
-  auto-start and auto-stop. Nothing is created while something is live. With no key to create
-  with, the press is refused and says to set the key OBS uses in Settings. Presses are serialized
-  on the server, so two presses never make two broadcasts on one key. The Presets page says what
-  the next press does: "Next preset press updates “X”" or "creates a new broadcast, starting
-  now". It names no preset, so it reads as a press on the default key: a preset with its own key
-  may do otherwise.
+  own key, else the default key; any key for a "Keep the broadcast's key" preset, the default key
+  first in a tie) with auto-start on, starting no later than the reuse window (Settings, default
+  120 minutes) and no more than 12 hours late, its start moved to now when it is late; else a new
+  broadcast made as Prepare makes one, starting now, bound to that key (a Keep preset's new
+  broadcast has no key to keep, so the default key), with auto-start and auto-stop. Nothing is
+  created while something is live. With no key to create with (no default key, and the preset has
+  none), the press lands on the target every other edit lands on, as presses did before they
+  created; only with no target either is it refused, saying to set the key OBS uses in Settings.
+  Presses are serialized on the server, so two presses never make two broadcasts on one key.
+  - **Each preset reads with its own key** (second review of #121). The state push carries
+    `presetPress`, what a press of each preset would do, decided with that preset's keys
+    (`pressSpecOf`), beside `nextPress`, which reads as a preset on the default key (Companion's
+    readout). The Presets page, the fill step and `/fill` expect, and hold Apply by, the
+    readout of the preset pressed, so the server, which decides with the same keys, never refuses
+    a dashboard press for expecting another preset's decision. The line above the list says what
+    the next press of a preset on the default key does: "Next preset press updates “X”" or
+    "creates a new broadcast, starting now". A preset whose own press differs says so on its row:
+    "This preset's press creates a new broadcast, starting now", "This preset's press updates
+    “Y”", or "Can't apply: {reason}". When the line above the list says Apply is held for the
+    default key and some row differs, it adds "A preset that says otherwise below still can."
+  - **A public preset that creates makes a public broadcast** **(owner's decision, 2026-12-14)**.
+    A broadcast the press itself creates counts as named, so the public-needs-a-named-broadcast
+    rule (`PUBLIC_NEEDS_NAMED_TARGET`, `core/publicNeedsNamed.ts`) does not stop it: it is made
+    public, as the preset says. That rule still refuses a public preset on a guessed existing
+    broadcast off air. If creating public ever causes trouble, the fallback is to create unlisted
+    and tell the operator to press Public once live.
 
 **The fill step: `Fill “{title}”`.**
 - Note: "Fill the variables, then apply. Blank uses the greyed default or the field’s fallback."
@@ -1594,7 +1611,7 @@ change the app's settings."); `GET` stays open to any session and to device keys
   exists."
 - **Preset presses reuse a broadcast starting within** (2026-12-13). Whole minutes, 0–1440,
   default 120; admin-only writes; saves when left (`reuseWindowMinutes`). A preset press updates
-  one waiting on its key (the preset's own, else the default key) with auto-start on that starts
+  one waiting on its key (the preset's own, else the default key; any key for a Keep preset) with auto-start on that starts
   within this many minutes (or up to 12 hours late); otherwise it creates one, starting now (4.10). Something live or a pin wins.
 - **Same-slot window.** 15, 30 (default), 45 or 60 minutes. Before the setting the window was a
   fixed 15 minutes; the default widens it to 30. Saves when left (`tieWindowMinutes`).

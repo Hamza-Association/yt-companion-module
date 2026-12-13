@@ -564,6 +564,23 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
     await waitFor(() => expect(apply).toHaveBeenCalledWith("lesson", { topic: "الصبر" }, null));
   });
 
+  // Second review of #121, item A: the page reads this preset's own readout, so a preset with its
+  // own key is offered its create even while the default key's press would update "X".
+  it("reads what this preset's press does, not the default key's", async () => {
+    readState.mockResolvedValue({
+      ...stateWith("x", "X"),
+      presetPress: { khutbah: { action: "create", id: null, title: null, why: null, reason: null } },
+    } as DashboardState);
+    apply.mockResolvedValue({
+      success: true,
+      press: { action: "created", id: "new1", title: "x", url: "https://www.youtube.com/watch?v=new1" },
+    } as PresetActionResult);
+    show({ presetId: "khutbah", redirect: null });
+    expect(await screen.findByRole("heading", { name: /Nothing waits to air/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create broadcast" }));
+    await waitFor(() => expect(apply).toHaveBeenCalledWith("khutbah", {}, null));
+  });
+
   it("applies nothing when a press could do nothing, and says why", async () => {
     readState.mockResolvedValue(stateWith(null, null, undefined, "No key to create with."));
     show({ presetId: "khutbah", redirect: null });

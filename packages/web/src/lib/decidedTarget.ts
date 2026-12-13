@@ -1,4 +1,4 @@
-import { isolate } from "@app/shared";
+import { isolate, type PressReadout } from "@app/shared";
 import type { DashboardState } from "../api.js";
 
 /**
@@ -62,8 +62,18 @@ export interface DecidedPress {
 /** Said, with nothing sent, while the state has not said what a press would do. */
 export const PRESS_NOT_READ = "Not known yet what a preset press would do. Nothing was sent.";
 
-export function decidedPress(state: DashboardState | null): DecidedPress {
-  const next = state?.nextPress;
+/**
+ * What a press of one preset would do, as the state push read it with that preset's own keys
+ * (`presetPress`, shared `pressSpecOf`); without a preset, or from a server that sends none, as a
+ * preset on the default key would (`nextPress`). The server decides each press with the same keys,
+ * so what this expects is what it decides.
+ */
+export function pressReadoutFor(state: DashboardState | null, presetId?: string): PressReadout | undefined {
+  return (presetId !== undefined ? state?.presetPress?.[presetId] : undefined) ?? state?.nextPress;
+}
+
+export function decidedPress(state: DashboardState | null, presetId?: string): DecidedPress {
+  const next = pressReadoutFor(state, presetId);
   if (!next) return { action: "none", id: null, title: null, reason: PRESS_NOT_READ };
   return { action: next.action, id: next.id, title: next.title, reason: next.reason };
 }

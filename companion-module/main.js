@@ -278,7 +278,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				width: 12,
 				label: 'Where a press lands',
 				value:
-					'On air, a press lands on the broadcast that is airing \u2014 the encoder feeds exactly one, so there is nothing to disambiguate. Off air, it lands on the app\u2019s best guess among the upcoming broadcasts on the channel, which may not be the one you start; the Broadcasts page is where that guess is settled, by pinning the right one. $(ytmeta:target_state) says which of the two you are in, $(ytmeta:target_title) names the broadcast, and any action can be set to refuse an off-air press with "Only when on air". Apply preset follows its own rule: it updates the broadcast that will air when OBS starts (live, else pinned, else one waiting on the preset\u2019s key, else the default key, with auto-start on, starting within the app\u2019s reuse window), or creates one starting now when none will. $(ytmeta:press_text) says which.',
+					'On air, a press lands on the broadcast that is airing \u2014 the encoder feeds exactly one, so there is nothing to disambiguate. Off air, it lands on the app\u2019s best guess among the upcoming broadcasts on the channel, which may not be the one you start; the Broadcasts page is where that guess is settled, by pinning the right one. $(ytmeta:target_state) says which of the two you are in, $(ytmeta:target_title) names the broadcast, and any action can be set to refuse an off-air press with "Only when on air". Apply preset follows its own rule: it updates the broadcast that will air when OBS starts (live, else pinned, else one waiting on the preset\u2019s key, else the default key (any key for a Keep preset), with auto-start on, starting within the app\u2019s reuse window), or creates one starting now when none will. $(ytmeta:press_text) says which.',
 			},
 			{
 				type: 'static-text',
@@ -1194,7 +1194,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			apply_preset: {
 				name: 'Apply preset',
 				description:
-					'One press: updates the broadcast that will air (the live one, the pinned one, or the one about to start on the preset\u2019s key, else the default key), or creates one starting now when none will. $(ytmeta:last_press) says which.',
+					'One press: updates the broadcast that will air (the live one, the pinned one, or the one about to start on the preset\u2019s key, else the default key; any key for a Keep preset), or creates one starting now when none will. $(ytmeta:last_press) says which.',
 				options: [
 					{
 						type: 'dropdown',

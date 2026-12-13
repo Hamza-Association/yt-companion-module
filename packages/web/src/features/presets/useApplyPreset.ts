@@ -73,7 +73,8 @@ export function useApplyPreset() {
       openFill(preset);
       return;
     }
-    const target = decidedPress(d.state);
+    // This preset's own readout: what the server decides for it (its own key, or any key for Keep).
+    const target = decidedPress(d.state, preset.id);
     if (makesPublic(preset.privacyStatus, d.state, d.liveness)) setQuestion({ open: true, preset, target });
     else void send(preset, target);
   };

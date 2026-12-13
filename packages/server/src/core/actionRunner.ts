@@ -9,14 +9,14 @@ import type {
 } from "../storage/schema.js";
 import { AppError } from "./errors.js";
 import { applyPlan, autoStartOffIn, bindStream, getBroadcast, resolveTarget, toStatus } from "../youtube/broadcasts.js";
-import { resolve, presetKeyForNew, presetToPayload, type BroadcastResource, type MetadataPayload } from "./resolve.js";
+import { resolve, presetToPayload, type BroadcastResource, type MetadataPayload } from "./resolve.js";
 import { resolvePresetText, type ResolvedVar } from "./template.js";
 import { hasReplayableField, ReplayRefused, replayablePayload, type StateCache } from "./stateCache.js";
 import type { StateEvents } from "./events.js";
 import { categoryForCode, isRefusal, levelForCode, noteLogged, wasLogged, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
 import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
-import { isolate, reuseWindowMs, sharedKeyPolicyOf, tieWindowMs, type PressOutcome } from "@app/shared";
+import { isolate, pressSpecOf, reuseWindowMs, sharedKeyPolicyOf, tieWindowMs, type PressOutcome, type PressSpec } from "@app/shared";
 import { readPress, type PressRead } from "../youtube/presetPress.js";
 import { watchUrlFor } from "../youtube/prepare.js";
 import { privacyStatusSchema } from "../storage/schema.js";
@@ -527,9 +527,13 @@ export class ActionRunner {
     return warning;
   }
 
-  /** The key a press of `preset` would create on: its own, else the default key in Settings. */
-  private pressKeyFor(preset: Preset): string | null {
-    return presetKeyForNew(preset) ?? this.store.get().defaults?.defaultStreamBoundId ?? null;
+  /**
+   * The keys a press of `preset` reads with (shared `pressSpecOf`): the key it creates on (its
+   * own, else the default key in Settings) and, for a Keep preset, reuse on any key. The state
+   * push reads each preset through the same function, so the dashboard expects what this decides.
+   */
+  private pressSpecFor(preset: Preset): PressSpec {
+    return pressSpecOf(preset, this.store.get().defaults?.defaultStreamBoundId ?? null);
   }
 
   /** Reads the channel for one preset press, saying a failure on the feed as applyPayload does. */
@@ -544,8 +548,9 @@ export class ActionRunner {
         policy: sharedKeyPolicyOf(defaults),
         reuseWindowMs: reuseWindowMs(defaults),
         // The key this press would create on, so a preset with its own key reuses the broadcast
-        // it made there rather than making another each press (review of #121, item 1).
-        pressKey: this.pressKeyFor(preset),
+        // it made there rather than making another each press (review of #121, item 1); a Keep
+        // preset reuses one waiting on any key (second review, item C).
+        ...this.pressSpecFor(preset),
         made: this.cache.rememberedMade(),
       });
     } catch (err) {
@@ -577,7 +582,7 @@ export class ActionRunner {
       key: made.streamId,
       bound: made.streamId !== null,
       autoStart: true,
-    }, now, this.pressKeyFor(preset));
+    }, now, this.pressSpecFor(preset).pressKey);
     // The newest thing the operator asked for: an older latch must not be replayed over it.
     this.lastAppliedAt = now;
     await this.cache.setActivePreset(preset.id, made.title, made.id);

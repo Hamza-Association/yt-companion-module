@@ -13,14 +13,19 @@
  *    upcoming, made for the key this press would create on. It wins even when its bind failed: the
  *    update binds it again (`rebindTo`), so a failed bind never makes a press create a second one.
  * 4. **Waiting:** an upcoming broadcast that airs when OBS starts: bound to the key this press
- *    would create on (the preset's own key, else the default key in Settings, the key OBS uses),
- *    auto-start on, scheduled no later than now + the reuse window (Settings) and no earlier than
- *    {@link STALE_OVERDUE_MS} ago. Among several, the one that airs first by {@link orderForAir}.
- *    One whose start has passed is moved to now by the same update.
- * 5. **Otherwise create** a new broadcast, starting now, the way prepare does.
+ *    would create on (the preset's own key, else the default key in Settings, the key OBS uses;
+ *    any key for a "Keep the broadcast's key" preset), auto-start on, scheduled no later than now +
+ *    the reuse window (Settings) and no earlier than {@link STALE_OVERDUE_MS} ago. Among several,
+ *    the one that airs first by {@link orderForAir}. One whose start has passed is moved to now by
+ *    the same update.
+ * 5. **No key to create with** (no default key, and the preset has none): the target every other
+ *    edit lands on, as presses did before they created; with none, `create`, which the server
+ *    refuses for want of a key.
+ * 6. **Otherwise create** a new broadcast, starting now, the way prepare does.
  *
- * The readout names no preset, so it reads with the default key: for a preset with its own key
- * it can say "creates" where that preset's press updates the one on its key, or the reverse.
+ * Each preset reads with its own keys ({@link pressSpecOf}): the server for the press, and the
+ * state push for each preset (`presetPress`), so the dashboard expects what the server decides.
+ * `nextPress` reads as a preset on the default key would (Companion's readout).
  *
  * So a press never touches Friday's broadcast whose link is already shared, a broadcast on another
  * key, one set aside (auto-start off) or an old leftover: the one it creates is sooner, so it airs
@@ -94,6 +99,16 @@ export interface PressFacts {
    */
   pressKey?: string | null;
   /**
+   * A "Keep the broadcast's key" preset: a broadcast waiting on any key may be reused (rule 4),
+   * ranked with the default key first in a tie. It still creates on `pressKey` (the default key).
+   */
+  anyKey?: boolean;
+  /**
+   * The target every other edit lands on (`resolveTarget`'s pick from the same lists), or null.
+   * Only a press with no key to create with lands there (rule 5).
+   */
+  target?: { id: string; title: string | null } | null;
+  /**
    * Broadcasts earlier presses created and the app still remembers, newest first, each with the
    * key its create meant to bind. Rule 3: the one made for this press's key wins.
    */
@@ -107,7 +122,29 @@ export interface PressFacts {
 }
 
 /** Why a press updates the broadcast it does. */
-export type PressWhy = "live" | "pinned" | "waiting";
+export type PressWhy = "live" | "pinned" | "waiting" | "target";
+
+/** The keys one preset's press reads with (see {@link PressFacts}). */
+export interface PressSpec {
+  /** The key it would create on, and reuses on: its own, else the default key. */
+  pressKey: string | null;
+  /** "Keep the broadcast's key": it reuses a broadcast waiting on any key. */
+  anyKey: boolean;
+}
+
+/**
+ * The keys a preset's press reads with: its own stream key, else the default key; a Keep preset
+ * reuses on any key and creates on the default key (a new broadcast has no key to keep). Null
+ * (no preset named) reads as a preset on the default key. The server's press and the state push
+ * both read through this, so they always decide with the same key.
+ */
+export function pressSpecOf(
+  preset: { keepStream?: boolean; streamBoundId?: string | null } | null | undefined,
+  defaultKey: string | null,
+): PressSpec {
+  if (preset?.keepStream) return { pressKey: defaultKey, anyKey: true };
+  return { pressKey: preset?.streamBoundId ?? defaultKey, anyKey: false };
+}
 
 export type PressDecision =
   | {
@@ -130,10 +167,13 @@ export function pressKeyOf(f: Pick<PressFacts, "defaultKey" | "pressKey">): stri
 /** Whether `b` is a broadcast a press may reuse under rule 4 (see the module note). */
 export function reusable(
   b: PressBroadcast,
-  f: Pick<PressFacts, "defaultKey" | "pressKey" | "reuseWindowMs" | "nowMs">,
+  f: Pick<PressFacts, "defaultKey" | "pressKey" | "anyKey" | "reuseWindowMs" | "nowMs">,
 ): boolean {
-  const key = pressKeyOf(f);
-  if (key === null || b.key !== key || !b.bound) return false;
+  if (!b.bound) return false;
+  if (!f.anyKey) {
+    const key = pressKeyOf(f);
+    if (key === null || b.key !== key) return false;
+  }
   if (b.autoStart === false) return false;
   if (!Number.isFinite(b.startMs)) return false;
   return b.startMs <= f.nowMs + f.reuseWindowMs && b.startMs >= f.nowMs - STALE_OVERDUE_MS;
@@ -170,11 +210,16 @@ export function decidePress(f: PressFacts): PressDecision {
       autoStart: b.autoStart,
     }),
     f.nowMs,
-    key,
+    f.anyKey ? f.defaultKey : key,
     f.tieWindow ?? DEFAULT_TIE_WINDOW_MS,
     f.policy ?? DEFAULT_SHARED_KEY_POLICY,
   );
-  if (!first) return { action: "create" };
+  if (!first) {
+    if (key === null && f.target) {
+      return { action: "update", id: f.target.id, title: f.target.title, why: "target", moveStart: false };
+    }
+    return { action: "create" };
+  }
   return { action: "update", id: first.id, title: first.title, why: "waiting", moveStart: first.startMs < f.nowMs };
 }
 
@@ -209,7 +254,8 @@ export function describePress(input: {
   known: boolean;
   /** Riding mode: YouTube refuses this channel's inserts. */
   riding: boolean;
-  defaultKey: string | null;
+  /** The key a create would use (PressSpec.pressKey), or null when there is none. */
+  createKey: string | null;
 }): PressReadout {
   const none = (reason: string): PressReadout => ({ action: "none", id: null, title: null, why: null, reason });
   if (!input.apiEnabled) return none(PRESS_PAUSED);
@@ -217,6 +263,6 @@ export function describePress(input: {
   if (!input.known || !d) return none(PRESS_NOT_KNOWN);
   if (d.action === "update") return { action: "update", id: d.id, title: d.title, why: d.why, reason: null };
   if (input.riding) return none(PRESS_CANNOT_CREATE);
-  if (input.defaultKey === null) return none(PRESS_NO_KEY);
+  if (input.createKey === null) return none(PRESS_NO_KEY);
   return { action: "create", id: null, title: null, why: null, reason: null };
 }

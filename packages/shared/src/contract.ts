@@ -299,6 +299,12 @@ export interface DashboardState {
    * read, with the same function the press decides with, so it costs no quota.
    */
   nextPress: PressReadout;
+  /**
+   * The same, for each preset by id, read with that preset's own keys (shared `pressSpecOf`): its
+   * stream key, else the default key; any key for a Keep preset. What the dashboard and the fill
+   * page expect when they press that preset, so they expect what the server decides.
+   */
+  presetPress: Record<string, PressReadout>;
 }
 
 /** The deleted pinned broadcast (see DashboardState.pinGone). `at` is the server's time of the delete. */

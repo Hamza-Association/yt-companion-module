@@ -239,6 +239,31 @@ describe("Apply now", () => {
 
   const maghrib = preset({ id: "maghrib", title: "صلاة المغرب", slug: "Maghrib" });
 
+  // Second review of #121, item A: each preset is pressed with what the server decides for it.
+  describe("a preset with its own key", () => {
+    const CREATE = { action: "create", id: null, title: null, why: null, reason: null };
+    const own = preset({ id: "women", title: "مصلى النساء", slug: "Women", streamBoundId: "stream-women" });
+
+    it("expects a create when the default key's press would update X, so it is not refused every time", async () => {
+      const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true } as never);
+      const state = fakeState({ presetPress: { women: CREATE, isha: { action: "update", id: "b1", title: "Friday khutbah", why: "pinned", reason: null } } });
+      withLibrary([preset(), own], fakeDashboard({ state }));
+      expect(screen.getByText("This preset's press creates a new broadcast, starting now")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: /^Apply now: مصلى النساء/ }));
+      await waitFor(() => expect(run).toHaveBeenCalledWith("women", undefined, null));
+    });
+
+    it("can be applied with no default key, while the others are held with the reason", () => {
+      const NO_KEY = { action: "none", id: null, title: null, why: null, reason: PRESS_NO_KEY };
+      const state = fakeState({ status: { broadcastId: null, noTarget: true }, nextPress: NO_KEY, presetPress: { women: CREATE, isha: NO_KEY } });
+      withLibrary([preset(), own], fakeDashboard({ state }));
+      const [isha, women] = screen.getAllByRole("button", { name: /^Apply now/ }) as HTMLButtonElement[];
+      expect(isha.disabled).toBe(true);
+      expect(women.disabled).toBe(false);
+      expect(screen.getByText(/A preset that says otherwise below still can\./)).toBeTruthy();
+    });
+  });
+
   it("offers no other Apply while one preset is being applied, and says why", async () => {
     let done!: (v: { success: boolean }) => void;
     vi.spyOn(api.action, "preset").mockReturnValue(new Promise((r) => (done = r)));

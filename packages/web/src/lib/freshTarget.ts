@@ -25,8 +25,11 @@ export async function freshTarget(opts: FreshOptions & { refused: string | null 
  * {@link freshTarget}, for the decision (shared/presetPress.ts) rather than the target. `refused` is
  * what the refused press expected, as {@link pressKey} says it.
  */
-export async function freshPress(opts: FreshOptions & { refused: string }): Promise<DecidedPress | null> {
-  return freshPick({ ...opts, pick: decidedPress, key: pressKey, usable: (p) => p.action !== "none" });
+export async function freshPress(
+  opts: FreshOptions & { refused: string; /** The preset pressed: its own readout is read. */ presetId?: string },
+): Promise<DecidedPress | null> {
+  const { presetId, ...rest } = opts;
+  return freshPick({ ...rest, pick: (s) => decidedPress(s, presetId), key: pressKey, usable: (p) => p.action !== "none" });
 }
 
 /** A decision as one comparable string: the broadcast an update names, else the action. */

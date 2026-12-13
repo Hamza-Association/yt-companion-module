@@ -2939,8 +2939,9 @@ describe("a preset that keeps the broadcast's key (keepStream)", () => {
   });
   const keyOf = () => h.state.upcoming?.find((b) => b.id === "bc-v")?.contentDetails?.boundStreamId;
   /**
-   * Pinned, so a preset press updates it: on another key than the default, a press would otherwise
-   * leave it alone and create a broadcast (presetPress.ts). A pin always wins.
+   * Pinned, for a Default preset: it reuses only on the default key, so a press would otherwise
+   * leave bc-v alone and create a broadcast (presetPress.ts). A pin always wins. A Keep preset
+   * needs none: it reuses a broadcast waiting on any key.
    */
   const pin = (id: string) =>
     h.store.update((s) => {
@@ -2952,16 +2953,24 @@ describe("a preset that keeps the broadcast's key (keepStream)", () => {
     h.state.broadcast = null;
     h.state.upcoming = [vertical()];
     await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-laptop" });
-    await pin("bc-v");
   });
 
   it("is false on a preset created through the API without it, which still binds the default key", async () => {
+    await pin("bc-v");
     const id = await createPreset({ title: "Old way", privacyStatus: "private" });
     expect(h.store.get().presets.find((p) => p.id === id)?.keepStream).toBe(false);
 
     expect((await call("POST", "/api/action/preset", { presetId: id })).body.success).toBe(true);
     expect(h.state.binds).toEqual(["s-laptop"]);
     expect(keyOf()).toBe("s-laptop");
+  });
+
+  it("retitles a broadcast waiting on another key, unpinned, as it did before presses created (second review of #121, C)", async () => {
+    h.state.upcoming = [{ ...vertical(), snippet: { ...vertical().snippet, scheduledStartTime: new Date(Date.now() + 10 * 60_000).toISOString() } }];
+    const id = await createPreset({ title: "Kept", privacyStatus: "private", keepStream: true });
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body).toMatchObject({ success: true, press: { action: "updated", id: "bc-v" } });
+    expect(h.state.inserts).toHaveLength(0);
+    expect(keyOf()).toBe("s-vertical");
   });
 
   it("leaves the key alone on the action bus, the dashboard and the fill step", async () => {
@@ -2978,6 +2987,7 @@ describe("a preset that keeps the broadcast's key (keepStream)", () => {
   });
 
   it("still binds the default key with a Default preset, on the same broadcast", async () => {
+    await pin("bc-v");
     const id = await createPreset({ title: "Default key", privacyStatus: "private", keepStream: false });
     expect((await call("POST", "/api/action/preset", { presetId: id })).body.success).toBe(true);
     expect(h.state.binds).toEqual(["s-laptop"]);
@@ -3052,7 +3062,6 @@ describe("a preset that keeps the broadcast's key (keepStream)", () => {
 
     beforeEach(async () => {
       h.state.upcoming = [unbound()];
-      await pin("bc-u");
     });
 
     it("a Keep preset binds the default key, and the latch holds that key", async () => {
@@ -3071,7 +3080,6 @@ describe("a preset that keeps the broadcast's key (keepStream)", () => {
 
     it("a Keep preset on a broadcast with a key still leaves it alone", async () => {
       h.state.upcoming = [vertical()];
-      await pin("bc-v");
       const id = await createPreset({ title: "Kept", privacyStatus: "private", keepStream: true });
       expect((await call("POST", "/api/action/preset", { presetId: id })).body.success).toBe(true);
       expect(h.state.binds).toEqual([]);
@@ -3394,6 +3402,95 @@ describe("a preset press after review of #121", () => {
     expect(res.body.success).toBe(false);
     const code = res.body.error.code as string;
     expect(h.logger.list().filter((e) => e.code === code)).toHaveLength(1);
+    expect(h.state.inserts).toHaveLength(0);
+  });
+});
+
+/** Second review of #121: each preset reads with its own keys, on the server and on the push. */
+describe("a preset press after the second review of #121", () => {
+  const MIN = 60_000;
+  const waitingOn = (id: string, key: string, inMs: number): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    snippet: { title: `Title of ${id}`, description: "", scheduledStartTime: new Date(Date.now() + inMs).toISOString() },
+    status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+    contentDetails: { boundStreamId: key, enableAutoStart: true },
+  });
+  const state = async () => (await call("GET", "/api/dashboard/state")).body;
+
+  beforeEach(async () => {
+    h.state.broadcast = null;
+    h.state.upcoming = [];
+    h.state.binds = [];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-obs" });
+  });
+  afterEach(async () => {
+    await h.refreshesSettled();
+  });
+
+  it("A1: a preset on its own key, pressed from the dashboard with X waiting on the default key, creates on its key", async () => {
+    h.state.upcoming = [waitingOn("x", "s-obs", 10 * MIN)];
+    const own = await createPreset({ title: "Women's section", privacyStatus: "private", streamBoundId: "s-vertical" });
+    const plain = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    await call("POST", "/api/action/refresh");
+
+    const s = await state();
+    expect(s.nextPress).toMatchObject({ action: "update", id: "x" });
+    expect(s.presetPress[plain]).toMatchObject({ action: "update", id: "x" });
+    expect(s.presetPress[own]).toMatchObject({ action: "create" });
+
+    // The dashboard sends what the push said for this preset: null, a create.
+    const res = await call("POST", "/api/dashboard/action/preset", { presetId: own, expectTargetId: null });
+    expect(res.body).toMatchObject({ success: true, press: { action: "created" } });
+    expect(h.state.binds).toEqual(["s-vertical"]);
+    expect(h.state.upcoming!.find((b) => b.id === "x")!.snippet!.title).toBe("Title of x");
+  });
+
+  it("A2: with no default key, a preset with its own key can still be pressed, and says it creates", async () => {
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: null });
+    const own = await createPreset({ title: "Women's section", privacyStatus: "private", streamBoundId: "s-vertical" });
+    const plain = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    await call("POST", "/api/action/refresh");
+
+    const s = await state();
+    expect(s.presetPress[own]).toMatchObject({ action: "create" });
+    expect(s.presetPress[plain]).toMatchObject({ action: "none", reason: expect.stringMatching(/Settings/) });
+    expect(s.nextPress).toMatchObject({ action: "none" });
+    expect((await call("POST", "/api/dashboard/action/preset", { presetId: own, expectTargetId: null })).body.press).toMatchObject({
+      action: "created",
+    });
+  });
+
+  it("B: with no key to create with, lands on the target as before, and is refused only with nothing to land on", async () => {
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: null });
+    h.state.upcoming = [waitingOn("friday", "s-vertical", 3 * 24 * 60 * MIN)];
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/refresh");
+    expect((await state()).presetPress[id]).toMatchObject({ action: "update", id: "friday", why: "target" });
+
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+    expect(res.body).toMatchObject({ success: true, press: { action: "updated", id: "friday" } });
+    expect(h.state.inserts).toHaveLength(0);
+
+    h.state.upcoming = [];
+    const refused = await call("POST", "/api/action/preset", { presetId: id });
+    expect(refused.body.error.message).toMatch(/Set the key OBS uses in Settings/);
+    expect(h.state.inserts).toHaveLength(0);
+  });
+
+  it("E: a Public preset whose press creates makes the broadcast public, as the preset says (owner's decision)", async () => {
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "public" });
+    // Companion's press, which names no broadcast: a broadcast it creates is named by the press.
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+    expect(res.body).toMatchObject({ success: true, press: { action: "created" }, status: { privacyStatus: "public" } });
+    expect(h.state.inserts[0]!.status?.privacyStatus).toBe("public");
+  });
+
+  it("E: still refuses to make a guessed existing broadcast public from Companion", async () => {
+    // Not prepared here and not pinned: an inferred target, off air.
+    h.state.upcoming = [waitingOn("guess", "s-obs", 10 * MIN)];
+    const id = await createPreset({ title: "Jumu'ah", privacyStatus: "public" });
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+    expect(res.body).toMatchObject({ success: false, error: { code: "PUBLIC_NEEDS_NAMED_TARGET" } });
     expect(h.state.inserts).toHaveLength(0);
   });
 });

@@ -160,7 +160,14 @@ export function FillPage({
   /** Holds Apply until the page can say again what the next press would do. */
   const lookAgain = async (refused: string, before: Promise<DashboardState | null>) => {
     setChecking(true);
-    const found = await freshPress({ refused, before, read: api.state, alive: () => alive.current, timeoutMs: targetTimeoutMs });
+    const found = await freshPress({
+      refused,
+      presetId: route?.presetId,
+      before,
+      read: api.state,
+      alive: () => alive.current,
+      timeoutMs: targetTimeoutMs,
+    });
     if (!alive.current) return;
     if (found) setTarget(found);
     setChecking(false);
@@ -213,7 +220,8 @@ export function FillPage({
         // which broadcast it would change, or that it creates one.
         const [list, state] = await Promise.all([api.presets.list(), api.state()]);
         presets = list;
-        found = decidedPress(state);
+        // Read for this preset, with its own keys: what the server decides when it is pressed.
+        found = decidedPress(state, route.presetId);
         off = state.apiEnabled === false;
       } catch (err) {
         setPhase({ kind: "failed", preset: null, message: messageOf(err) });

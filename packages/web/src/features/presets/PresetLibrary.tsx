@@ -21,7 +21,14 @@ import { api, type Preset } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
 import { useAnnouncement } from "../../lib/announcer.js";
 import { flash, messageOf } from "../../lib/flash.js";
-import { PRESETS_ADMIN_ONLY, applyBlockedReason, duplicateOf, nextPressLine } from "../../lib/presetLibrary.js";
+import {
+  PRESETS_ADMIN_ONLY,
+  applyBlockedReason,
+  applyHeldReason,
+  duplicateOf,
+  nextPressLine,
+  presetPressNote,
+} from "../../lib/presetLibrary.js";
 import { removePreset, upsertPreset, usePresets } from "../../lib/presetStore.js";
 import { templateLabel } from "../../lib/template.js";
 import { ConfirmPublic } from "../live/ConfirmPublic.js";
@@ -66,8 +73,13 @@ export function PresetLibrary() {
   const firstRead = presets === null && !store.error;
   useAnnouncement(firstRead ? "Reading the presets…" : null, "polite");
   // While one preset is being applied no other Apply is offered: pressing one would be refused.
-  const blocked = applyBlockedReason(d.state, d) ?? (apply.applyingId !== null ? "Another preset is still being applied" : null);
+  const held = applyHeldReason(d.state, d) ?? (apply.applyingId !== null ? "Another preset is still being applied" : null);
+  // The line above the list reads as a preset on the default key (nextPress). A preset whose own
+  // press differs (its own key, or Keep) says so on its row, and is held or offered by its own.
+  const blocked = held ?? applyBlockedReason(d.state, d);
   const nextLine = nextPressLine(d.state?.nextPress);
+  const noteOf = (p: Preset) => (held ? null : presetPressNote(d.state, p.id));
+  const someDiffer = !held && (presets ?? []).some((p) => noteOf(p) !== null);
 
   const duplicate = async (preset: Preset) => {
     if (!canChange) return;
@@ -146,6 +158,7 @@ export function PresetLibrary() {
               <p id={blockedId} className="text-sm text-muted-foreground">
                 Can't apply now: {blocked}
                 {/[.…!?]$/.test(blocked) ? "" : "."}
+                {someDiffer && " A preset that says otherwise below still can."}
                 {canChange && " Editing still works."}
               </p>
             )}
@@ -159,8 +172,9 @@ export function PresetLibrary() {
                   streams={d.streams}
                   baseUrl={d.baseUrl}
                   applying={apply.applyingId === p.id}
-                  applyBlocked={blocked}
+                  applyBlocked={held ?? applyBlockedReason(d.state, d, p.id)}
                   applyBlockedId={blockedId}
+                  pressNote={noteOf(p)}
                   busy={duplicating === p.id}
                   canChange={canChange}
                   onApply={() => apply.start(p)}

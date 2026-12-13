@@ -65,6 +65,7 @@ function state(over: Partial<DashboardState> = {}): DashboardState {
     presetsVersion: "v1",
     pinGone: null,
     nextPress: { action: "update", id: "bc1", title: "T", why: "waiting", reason: null },
+    presetPress: {},
     ...over,
   };
 }
@@ -79,6 +80,12 @@ describe("changeSignature", () => {
   it("changes when what the next preset press does changes, so a deck key follows it", () => {
     expect(changeSignature(state())).not.toBe(
       changeSignature(state({ nextPress: { action: "create", id: null, title: null, why: null, reason: null } })),
+    );
+  });
+
+  it("changes when what one preset's press does changes, so the dashboard expects what the server decides", () => {
+    expect(changeSignature(state())).not.toBe(
+      changeSignature(state({ presetPress: { p1: { action: "create", id: null, title: null, why: null, reason: null } } })),
     );
   });
 
