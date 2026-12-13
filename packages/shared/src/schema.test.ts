@@ -13,7 +13,7 @@ const SEEDED = {
   credentials: { clientId: "", clientSecret: "", refreshToken: "" },
   liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
   presets: [],
-  defaults: { defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null },
+  defaults: { defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 },
   accounts: [],
   sessions: [],
   invites: [],
@@ -83,6 +83,7 @@ describe("the store's defaults", () => {
       tieWindowMinutes: 30,
       sharedKeyPolicy: "soonest",
       latencyPreference: null,
+      reuseWindowMinutes: 120,
     });
   });
 
@@ -100,6 +101,8 @@ describe("the store's defaults", () => {
     ["a policy it does not know", { sharedKeyPolicy: "latest" }],
     ["no privacy", { defaultPrivacy: null }],
     ["a privacy it does not know", { defaultPrivacy: "members" }],
+    ["a reuse window longer than a day", { reuseWindowMinutes: 1441 }],
+    ["a reuse window in part minutes", { reuseWindowMinutes: 2.5 }],
   ])("refuses settings holding %s", (_label, bad) => {
     expect(storeSchema.safeParse({ defaults: { defaultCategory: "22", defaultStreamBoundId: "s1", ...bad } }).success).toBe(false);
   });
@@ -115,6 +118,7 @@ describe("the store's defaults", () => {
       tieWindowMinutes: 30,
       sharedKeyPolicy: "refuse",
       latencyPreference: null,
+      reuseWindowMinutes: 120,
     });
     expect(repaired).toHaveLength(3);
     // Missing fields are not repairs: they take the owner's defaults.

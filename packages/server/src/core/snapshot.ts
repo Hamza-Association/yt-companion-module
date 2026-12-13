@@ -11,6 +11,7 @@ export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
 import { sharedKeyPolicyOf, summarizePrepared, tieWindowMs, type IngestionSnapshot } from "@app/shared";
 import { describeAir, type AirReadout, type AirSnapshot, type CacheState } from "@app/shared";
+import { describePress } from "@app/shared";
 
 /** Assembles the current state from its sources — the single source of truth for the state
  *  route, the SSE stream, and webhook payloads. */
@@ -78,6 +79,15 @@ export function buildDashboardState(
     latch: latchReadout(c, store.get().service.apiEnabled, store.get().preparedBroadcasts),
     presetsVersion: presetsVersion(store.get().presets),
     pinGone: pinGoneFor(store).read({ targetId: c.status.broadcastId, pinnedId: store.get().targetPin?.id ?? null }),
+    // From the lists the last refresh read, by the rule the press itself decides with — so a
+    // Companion key can say "Updates “X”" or "Creates new" before the press, at no quota.
+    nextPress: describePress({
+      decision: cache.pressDecision(),
+      apiEnabled: store.get().service.apiEnabled,
+      known: !cache.failurePersists(),
+      riding: store.get().liveEligibility.mode === "riding",
+      defaultKey: store.get().defaults?.defaultStreamBoundId ?? null,
+    }),
   };
 }
 
@@ -267,5 +277,7 @@ export function changeSignature(s: DashboardState): string {
     s.presetsVersion,
     // Every tab says the pinned broadcast was deleted, and stops saying it, together.
     s.pinGone?.id ?? null,
+    // What the next preset press does: a deck key shows it, so a change pushes on its own.
+    [s.nextPress.action, s.nextPress.id, s.nextPress.title, s.nextPress.reason],
   ]);
 }

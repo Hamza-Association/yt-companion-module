@@ -11,7 +11,24 @@ import { readIngestion } from "../youtube/ingestion.js";
 import { eligibilityRefusal, isEligibilityError, noteRidingMode } from "../youtube/eligibility.js";
 import { listWhatWillAir } from "../youtube/willAir.js";
 import { airedAtOf } from "../youtube/retire.js";
-import { isolate, sharedKeyPolicyOf, tieWindowMs, type AirSnapshot, type SignalKey } from "@app/shared";
+import {
+  decidePress,
+  isolate,
+  reuseWindowMs,
+  sharedKeyPolicyOf,
+  tieWindowMs,
+  type AirSnapshot,
+  type PressBroadcast,
+  type PressDecision,
+  type SignalKey,
+} from "@app/shared";
+import { pressBroadcastOf } from "../youtube/presetPress.js";
+
+/**
+ * How long a broadcast a preset press created is remembered while YouTube's upcoming list does not
+ * show it yet. Long past any lag the list has; short enough that one deleted in Studio is forgotten.
+ */
+const CREATED_MEMORY_MS = 15 * 60 * 1000;
 
 /** The status lists one refresh read, as resolution hands them over. Null means "not read". */
 interface ListsRead {
@@ -219,6 +236,14 @@ export class StateCache {
   /** The stream the last-seen target broadcast is bound to, if any. See refreshIngestion. */
   private boundStreamId: string | null = null;
   /**
+   * What the last refresh read, as the preset-press rule reads it (shared/presetPress.ts): the
+   * broadcast on air, and the upcoming list (empty while live: it is not read then). Null until a
+   * refresh has read the channel. Kept in memory: the first refresh after a start reads it again.
+   */
+  private pressLists: { live: { id: string; title: string | null } | null; upcoming: PressBroadcast[] } | null = null;
+  /** Broadcasts a preset press created, until the upcoming list shows them (see rememberCreated). */
+  private created = new Map<string, { broadcast: PressBroadcast; at: number; listed: boolean }>();
+  /**
    * Broadcasts a by-id read found that the status lists no longer show — completed ones. Asked
    * about once, so a latch or undo point for a finished show does not cost a unit every refresh.
    */
@@ -287,6 +312,61 @@ export class StateCache {
   /** Current cache snapshot from the store. */
   snapshot(): CacheState {
     return this.store.get().cache;
+  }
+
+  /**
+   * Remembers a broadcast a preset press just created, so the next press and the readout see it
+   * even before YouTube's upcoming list does (rule 6: a second press updates it, never makes a
+   * second one). The press looks it up by id whenever the list lacks it, for
+   * {@link CREATED_MEMORY_MS}: a list can show it once and miss it the next time. The readout stops
+   * adding it once a list has shown it, and goes by the list from then on.
+   */
+  rememberCreated(broadcast: PressBroadcast, now = Date.now()): void {
+    this.created.set(broadcast.id, { broadcast, at: now, listed: false });
+    if (this.pressLists && !this.pressLists.live && !this.pressLists.upcoming.some((b) => b.id === broadcast.id)) {
+      this.pressLists = { ...this.pressLists, upcoming: [...this.pressLists.upcoming, broadcast] };
+    }
+  }
+
+  /** The ids a press must look up by id when the upcoming list lacks them (see rememberCreated). */
+  rememberedIds(now = Date.now()): string[] {
+    for (const [id, c] of this.created) if (now - c.at > CREATED_MEMORY_MS) this.created.delete(id);
+    return [...this.created.keys()];
+  }
+
+  /**
+   * What the next preset press would do, from the lists the last refresh read: the same rule the
+   * press decides with (shared/presetPress.ts). Null until the channel has been read. The press
+   * itself reads the lists afresh, so a readout one refresh behind never decides a write.
+   */
+  pressDecision(now = Date.now()): PressDecision | null {
+    if (!this.pressLists) return null;
+    const defaults = this.store.get().defaults;
+    const listed = this.pressLists.upcoming;
+    const remembered = this.rememberedIds(now)
+      .map((id) => this.created.get(id)!)
+      .filter((c) => !c.listed && !listed.some((b) => b.id === c.broadcast.id))
+      .map((c) => c.broadcast);
+    return decidePress({
+      live: this.pressLists.live,
+      upcoming: [...listed, ...remembered],
+      pinnedId: this.store.get().targetPin?.id ?? null,
+      defaultKey: defaults?.defaultStreamBoundId ?? null,
+      reuseWindowMs: reuseWindowMs(defaults),
+      nowMs: now,
+      tieWindow: tieWindowMs(defaults),
+      policy: sharedKeyPolicyOf(defaults),
+    });
+  }
+
+  /** Keeps what a refresh read for the preset-press readout, noting the creations the list shows. */
+  private notePressLists(lists: ListsRead, live: { id: string; title: string | null } | null): void {
+    const upcoming = (lists.upcoming ?? []).map(pressBroadcastOf);
+    for (const b of upcoming) {
+      const c = this.created.get(b.id);
+      if (c) c.listed = true;
+    }
+    this.pressLists = { live, upcoming };
   }
 
   /** Whether refreshes have been failing long enough that cached readings are stale (`health.ts`). */
@@ -375,6 +455,7 @@ export class StateCache {
       // Skipping the reconcile leaves the preset lit; if the replay fails, activePresetId stops
       // reporting it, because the preset is not on this broadcast.
       const replaying = this.replayEligible(previous, onAir);
+      this.notePressLists(lists, target.isLive ? { id: target.id, title: status.title } : null);
       await this.writeCache({
         status: { ...status, noTarget: false },
         health: "ok",
@@ -408,6 +489,7 @@ export class StateCache {
       if (mapped.code === "NO_TARGET_FOUND") {
         // No broadcast, so nothing is bound to anything; fall back to the named default key.
         this.boundStreamId = null;
+        this.notePressLists(lists, null);
         this.health = onSuccess(this.health);
         this.logRecovery(wasUnhealthy);
         await this.writeCache({

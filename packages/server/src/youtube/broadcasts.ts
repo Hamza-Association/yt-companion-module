@@ -311,11 +311,36 @@ export async function resolveTarget(
   const activeRead = await readBroadcasts(yt, { broadcastStatus: "active" });
   const active = activeRead.items;
   onList?.("active", active, activeRead.complete);
+  if (active.length > 0) return chooseTarget(active, [], now, pinnedId, defaultKey, tieWindow, policy);
+
+  // Scheduled but not yet live: the broadcast going to air, in airOrder's order (see pickUpcoming),
+  // ignoring leftovers scheduled long in the past.
+  const upcomingRead = await readBroadcasts(yt, { broadcastStatus: "upcoming" });
+  const upcoming = upcomingRead.items;
+  onList?.("upcoming", upcoming, upcomingRead.complete);
+  return chooseTarget(active, upcoming, now, pinnedId, defaultKey, tieWindow, policy);
+}
+
+/**
+ * The choice {@link resolveTarget} makes, from lists already read: the live broadcast, else the
+ * pin, else the pick among the upcoming ones. Throws NO_TARGET_FOUND when there is none. Split
+ * out so a preset press, which reads the same two lists for its own rule (presetPress.ts), names
+ * the target the same way without reading them twice.
+ */
+export function chooseTarget(
+  active: youtube_v3.Schema$LiveBroadcast[],
+  upcoming: youtube_v3.Schema$LiveBroadcast[],
+  now: number,
+  pinnedId: string | null,
+  defaultKey: string | null,
+  tieWindow: number,
+  policy: SharedKeyPolicy,
+): TargetResolution {
   if (active.length > 0) {
     if (active.length > 1) {
       // Multiple active broadcasts (missed transition / simulcast). Pick the most
       // recently started and warn (PRD §6).
-      active.sort((a, b) => startTimeMs(b) - startTimeMs(a));
+      active = [...active].sort((a, b) => startTimeMs(b) - startTimeMs(a));
       console.warn(
         `[broadcasts] ${active.length} active broadcasts found; selecting most recent actualStartTime (${active[0].id}).`,
       );
@@ -329,12 +354,6 @@ export async function resolveTarget(
       autoStartMint: false,
     };
   }
-
-  // Scheduled but not yet live: the broadcast going to air, in airOrder's order (see pickUpcoming),
-  // ignoring leftovers scheduled long in the past.
-  const upcomingRead = await readBroadcasts(yt, { broadcastStatus: "upcoming" });
-  const upcoming = upcomingRead.items;
-  onList?.("upcoming", upcoming, upcomingRead.complete);
 
   // An explicit pin ends the discussion: the operator looked at the same list and told us which
   // one is theirs. Ranking heuristics only exist because that answer is usually unavailable.
@@ -536,7 +555,7 @@ function startTimeMs(b: youtube_v3.Schema$LiveBroadcast): number {
  * A key is attached: YouTube names the bound stream, or reports the broadcast ready or testing
  * (which it only does once a stream is bound). A `created` stub has no key the encoder reaches.
  */
-function isBound(b: youtube_v3.Schema$LiveBroadcast): boolean {
+export function isBound(b: youtube_v3.Schema$LiveBroadcast): boolean {
   if (b.contentDetails?.boundStreamId) return true;
   const life = b.status?.lifeCycleStatus;
   return life === "ready" || life === "testing";

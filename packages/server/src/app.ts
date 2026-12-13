@@ -13,7 +13,7 @@ import { serverValuesRouter } from "./routes/serverValues.js";
 import { categoriesRouter } from "./routes/categories.js";
 import { streamsRouter } from "./routes/streams.js";
 import { targetRouter } from "./routes/target.js";
-import { broadcastsRouter } from "./routes/broadcasts.js";
+import { presetCreator, broadcastsRouter } from "./routes/broadcasts.js";
 import { prepareAndGoRouter } from "./routes/prepareAndGo.js";
 import { ingestionRouter } from "./routes/ingestion.js";
 import { webhookReadHandler, webhookRouter } from "./routes/webhook.js";
@@ -336,6 +336,9 @@ export function mountBootRoutes(
  * The boot-mode routes are not here — see {@link mountBootRoutes}.
  */
 export function mountApiRoutes(app: Express, ctx: AppContext): void {
+  // A preset press with nothing to update creates through the prepare route's own code, which
+  // needs this context (shared/presetPress.ts, routes/broadcasts.ts presetCreator).
+  ctx.runner.setPresetCreator(presetCreator(ctx));
   // Liveness check — unauthenticated (PRD §5.2 exempts /health). Registered ahead of the guard
   // below so the prefix match on /api/dashboard cannot reach it, and ahead of /api/feedback so
   // it is not swallowed by the Companion router.

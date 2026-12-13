@@ -83,7 +83,7 @@ describe("JsonStore", () => {
     expect(store.get().cache.status).not.toHaveProperty("persistentTarget");
   });
 
-  it("loads a store saved before the default privacy and the tie window with Public and 30 minutes", async () => {
+  it("loads a store saved before the default privacy, the tie window and the reuse window with Public, 30 and 120 minutes", async () => {
     const file = path.join(dir, "store.json");
     const old = emptyStore();
     await fs.writeFile(
@@ -99,6 +99,7 @@ describe("JsonStore", () => {
       tieWindowMinutes: 30,
       sharedKeyPolicy: "soonest",
       latencyPreference: null,
+      reuseWindowMinutes: 120,
     });
   });
 
@@ -111,6 +112,8 @@ describe("JsonStore", () => {
     [{ tieWindowMinutes: 20 }, { tieWindowMinutes: 30 }, "tieWindowMinutes (20)"],
     [{ sharedKeyPolicy: "latest" }, { sharedKeyPolicy: "refuse" }, "sharedKeyPolicy (\"latest\")"],
     [{ latencyPreference: "fastest" }, { latencyPreference: null }, "latencyPreference (\"fastest\")"],
+    [{ reuseWindowMinutes: 2000 }, { reuseWindowMinutes: 120 }, "reuseWindowMinutes (2000)"],
+    [{ reuseWindowMinutes: "two hours" }, { reuseWindowMinutes: 120 }, "reuseWindowMinutes (\"two hours\")"],
   ])("loads a store holding %j as %j, and warns once", async (bad, repaired, named) => {
     const file = path.join(dir, "store.json");
     await fs.writeFile(file, JSON.stringify({ ...emptyStore(), defaults: { defaultCategory: "22", defaultStreamBoundId: "s1", ...bad } }));
@@ -125,6 +128,7 @@ describe("JsonStore", () => {
         tieWindowMinutes: 30,
         sharedKeyPolicy: "soonest",
         latencyPreference: null,
+        reuseWindowMinutes: 120,
         ...repaired,
       });
       expect(warned).toHaveBeenCalledTimes(1);

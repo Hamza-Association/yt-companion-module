@@ -271,6 +271,9 @@ describe("ActionRunner: a Companion press makes public only a named broadcast or
     await store.init();
     await store.update((s) => {
       s.presets = [preset("show", "public"), preset("quiet", "unlisted")];
+      // The key OBS uses: a preset press updates a broadcast waiting on it (presetPress.ts), where
+      // with none set it would create one instead.
+      s.defaults.defaultStreamBoundId = "stream-main";
     });
     broadcasts = { bc1: upcoming("bc1", "private") };
     writes = [];

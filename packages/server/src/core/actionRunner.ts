@@ -16,7 +16,9 @@ import type { StateEvents } from "./events.js";
 import { categoryForCode, isRefusal, levelForCode, noteLogged, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
 import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
-import { isolate, sharedKeyPolicyOf, tieWindowMs } from "@app/shared";
+import { isolate, reuseWindowMs, sharedKeyPolicyOf, tieWindowMs, type PressOutcome } from "@app/shared";
+import { readPress, type PressRead } from "../youtube/presetPress.js";
+import { watchUrlFor } from "../youtube/prepare.js";
 import { privacyStatusSchema } from "../storage/schema.js";
 import { makesPublic, namedBy, publicNeedsNamedTarget } from "./publicNeedsNamed.js";
 
@@ -282,7 +284,34 @@ export interface ActionResult {
    * built, so the broadcast kept the one it had. One plain-English line, as the activity feed says it.
    */
   warning?: string;
+  /** Present on preset actions: whether the press updated a broadcast or created one, and which. */
+  press?: PressOutcome;
 }
+
+/** What a preset press that creates hands to the creator: the preset, and the values sent with it. */
+export interface PresetCreateRequest {
+  preset: Preset;
+  vars: Record<string, string>;
+}
+
+/** A broadcast a preset press created (the prepare flow's answer, trimmed to what the press says). */
+export interface PresetCreated {
+  id: string;
+  title: string;
+  privacyStatus: PrivacyStatus | null;
+  watchUrl: string;
+  scheduledStartTime: string | null;
+  /** The key it is bound to, or null when the bind did not land. */
+  streamId: string | null;
+  /** What did not land after the broadcast existed (the bind, the category), or null. */
+  warning: string | null;
+}
+
+/**
+ * Creates the broadcast for a preset press with nothing to update — the prepare route's own code
+ * (routes/broadcasts.ts `presetCreator`), run inside this queue. Throws the refusal when it cannot.
+ */
+export type PresetCreator = (request: PresetCreateRequest) => Promise<PresetCreated>;
 
 /**
  * The owned fields a Broadcasts-page edit (PATCH /api/dashboard/broadcasts/:id) changes — the ones
@@ -349,6 +378,9 @@ export class ActionRunner {
    */
   private deleted = new Set<string>();
 
+  /** Makes the broadcast a preset press creates (see setPresetCreator). */
+  private creator: PresetCreator | null = null;
+
   constructor(
     private readonly yt: youtube_v3.Youtube,
     private readonly store: JsonStore,
@@ -356,6 +388,15 @@ export class ActionRunner {
     private readonly events?: StateEvents,
     private readonly logger?: Logger,
   ) {}
+
+  /**
+   * Wires in the prepare flow, which a preset press with nothing to update creates through. Set
+   * where the routes are mounted (it needs the route context); until then such a press refuses with
+   * NO_TARGET_FOUND, as every press did before presses created.
+   */
+  setPresetCreator(creator: PresetCreator | null): void {
+    this.creator = creator;
+  }
 
   isBusy(): boolean {
     return this.busy;
@@ -380,6 +421,18 @@ export class ActionRunner {
    * Applies a preset by id (PRD §5.3 /action/preset). Optional `vars` fill in `{name}`
    * template variables in the preset title/description (PRD §1-2).
    *
+   * One press updates the broadcast that will air, or creates one when none will
+   * (shared/presetPress.ts): the live broadcast, else the pinned one, else one waiting on the OBS
+   * key with auto-start on and starting within the reuse window (its start moved to now if it has
+   * passed), else a new broadcast made by the prepare flow, starting now. The decision is made in
+   * the queue, from lists read at the press's turn, so a double press, or presets A then B before
+   * OBS starts, never makes two broadcasts: the second press finds the first one's broadcast (and
+   * looks it up by id if YouTube's list does not show it yet).
+   *
+   * `expectTargetId` is compared with the decision: the broadcast the press updates, or null for a
+   * press that creates. A dashboard or fill page that showed something else is refused with
+   * TARGET_CHANGED, writing nothing.
+   *
    * Each field resolves on its own, falling back to its whole-sentence fallback when a value is
    * missing (PRD §2). A title that still cannot be built is the press failing: it rejects with
    * MISSING_TEMPLATE_VARS before any YouTube call, in words an operator can act on, and says so on
@@ -399,6 +452,15 @@ export class ActionRunner {
     const resolved = resolvePresetText(preset, vars);
     if (resolved.titleMissing.length > 0) throw this.refused(missingTitleVars(preset, resolved.titleMissing));
     return this.enqueue(async () => {
+      const press = await this.readPressNow();
+      const decision = press.decision;
+      const missed = this.expected(opts).find((guard) => guard.id !== (decision.action === "update" ? decision.id : null));
+      if (missed) throw this.refused(missed.refusal());
+      if (decision.action === "create") {
+        const made = await this.createForPreset(preset, vars, press);
+        // A description that cannot be built leaves the new broadcast's empty, as prepare does.
+        return { ...made, resolvedVars: resolved.resolvedVars };
+      }
       const payload = presetToPayload(preset);
       payload.title = resolved.title;
       // Left out, the write keeps the description the broadcast has (resolve.ts).
@@ -406,8 +468,17 @@ export class ActionRunner {
       const result = await this.applyPayload(payload, {
         // "Keep the broadcast's key": the default key is not bound in, as runUpdate's keepStream.
         skipDefaults: preset.keepStream ? "stream" : false,
-        onlyOnto: this.expected(opts),
         unnamed: unnamed(opts),
+        pressed: {
+          target: { id: decision.id, isLive: decision.why === "live" },
+          // The target every other edit lands on, from the same lists: when the press lands on
+          // another broadcast, the cache's status is left for the refresh to name.
+          isTarget: press.target?.id === decision.id,
+          conflict: press.target?.conflict ?? null,
+          upcoming: press.upcoming,
+        },
+        // Overdue: moved to now in the same write, so YouTube starts it when OBS does.
+        moveStartTo: decision.moveStart ? new Date().toISOString() : undefined,
       });
       // The title this action actually put on the broadcast, templates resolved — taken from the
       // merged plan (what we sent), since the PUT response is not read back. A refresh compares
@@ -421,13 +492,87 @@ export class ActionRunner {
         result.status.title ?? resolved.title,
         result.target.id,
       );
+      const outcome: PressOutcome = {
+        action: "updated",
+        id: result.target.id,
+        title: result.status.title,
+        url: watchUrlFor(result.target.id),
+      };
       if (resolved.descriptionMissing.length > 0) {
-        const warning = descriptionLeftAlone(preset, resolved.descriptionMissing);
-        this.logger?.push({ level: "warn", category: "action", code: null, message: warning });
-        return { ...result, resolvedVars: resolved.resolvedVars, warning };
+        return { ...result, resolvedVars: resolved.resolvedVars, warning: this.descriptionWarning(preset, resolved.descriptionMissing), press: outcome };
       }
-      return { ...result, resolvedVars: resolved.resolvedVars };
+      return { ...result, resolvedVars: resolved.resolvedVars, press: outcome };
     });
+  }
+
+  /** Says on the feed that a preset's description could not be built, and returns the line. */
+  private descriptionWarning(preset: Preset, missing: readonly string[]): string {
+    const warning = descriptionLeftAlone(preset, missing);
+    this.logger?.push({ level: "warn", category: "action", code: null, message: warning });
+    return warning;
+  }
+
+  /** Reads the channel for one preset press, saying a failure on the feed as applyPayload does. */
+  private async readPressNow(): Promise<PressRead> {
+    const defaults = this.store.get().defaults;
+    try {
+      return await readPress(this.yt, {
+        now: Date.now(),
+        pinnedId: this.store.get().targetPin?.id ?? null,
+        defaultKey: defaults?.defaultStreamBoundId ?? null,
+        tieWindow: tieWindowMs(defaults),
+        policy: sharedKeyPolicyOf(defaults),
+        reuseWindowMs: reuseWindowMs(defaults),
+        remembered: this.cache.rememberedIds(),
+      });
+    } catch (err) {
+      throw this.failed(err);
+    }
+  }
+
+  /**
+   * The create half of a preset press: nothing is live, nothing is pinned, nothing waits to air, so
+   * the prepare flow makes the broadcast, starting now (see PresetCreator). Remembered at once, so
+   * the next press updates it even before YouTube's list shows it.
+   */
+  private async createForPreset(preset: Preset, vars: Record<string, string>, press: PressRead): Promise<ActionResult> {
+    if (!this.creator) throw this.refused(new AppError("NO_TARGET_FOUND"));
+    let made: PresetCreated;
+    try {
+      made = await this.creator({ preset, vars });
+    } catch (err) {
+      // The creator says its own refusals on the feed, as the prepare route does.
+      throw noteLogged(err);
+    }
+    const now = Date.now();
+    this.cache.rememberCreated({
+      id: made.id,
+      title: made.title,
+      startMs: made.scheduledStartTime ? Date.parse(made.scheduledStartTime) : now,
+      createdMs: now,
+      key: made.streamId,
+      bound: made.streamId !== null,
+      autoStart: true,
+    }, now);
+    // The newest thing the operator asked for: an older latch must not be replayed over it.
+    this.lastAppliedAt = now;
+    await this.cache.setActivePreset(preset.id, made.title, made.id);
+    const status = { broadcastId: made.id, title: made.title, privacyStatus: made.privacyStatus, isLive: false };
+    // The channel had no target: the new broadcast is it now, said at once rather than after the
+    // refresh the prepare flow started (which still names it, or whatever else it finds).
+    if (press.target === null) {
+      await this.cache.writeCache({
+        status: { ...status, noTarget: false },
+        lastTargetId: made.id,
+        targetConflict: this.keptDrift(),
+      });
+    }
+    return {
+      status: { title: made.title, privacyStatus: made.privacyStatus, isLive: false },
+      target: { id: made.id, isLive: false },
+      press: { action: "created", id: made.id, title: made.title, url: made.watchUrl },
+      ...(made.warning ? { warning: made.warning } : {}),
+    };
   }
 
   /**
@@ -982,6 +1127,20 @@ export class ActionRunner {
        * public now, which only the fresh read says. A refusal costs that one read.
        */
       unnamed?: boolean;
+      /**
+       * A preset press that already read the channel and decided (readPress): the broadcast it
+       * updates, whether that is the target every other edit uses (`isTarget`; when not, the
+       * cache's status is left for a refresh to name), the conflict among those lists, and the
+       * upcoming list for the public-press check. No second read of the lists.
+       */
+      pressed?: {
+        target: { id: string; isLive: boolean };
+        isTarget: boolean;
+        conflict: TargetConflict | null;
+        upcoming: youtube_v3.Schema$LiveBroadcast[] | null;
+      };
+      /** A new scheduled start for the same write (an overdue broadcast a preset press reuses). */
+      moveStartTo?: string;
     } = {},
   ): Promise<ActionResult> {
     try {
@@ -989,18 +1148,20 @@ export class ActionRunner {
       // the action result stays the {id, isLive} pair the API contract promises.
       // The default key ranks as the refresh ranks it, so a press lands where the dashboard said.
       // The upcoming list this resolution reads, for the auto-start facts namedBy ranks with below.
-      let upcoming: youtube_v3.Schema$LiveBroadcast[] | null = null;
-      const { conflict, autoStartMint: _mint, ...target } = await resolveTarget(
-        this.yt,
-        Date.now(),
-        this.store.get().targetPin?.id ?? null,
-        (status, items) => {
-          if (status === "upcoming") upcoming = items;
-        },
-        this.store.get().defaults?.defaultStreamBoundId ?? null,
-        tieWindowMs(this.store.get().defaults),
-        sharedKeyPolicyOf(this.store.get().defaults),
-      );
+      let upcoming: youtube_v3.Schema$LiveBroadcast[] | null = opts.pressed?.upcoming ?? null;
+      const { conflict, autoStartMint: _mint, ...target } = opts.pressed
+        ? { ...opts.pressed.target, conflict: opts.pressed.conflict, autoStartMint: false }
+        : await resolveTarget(
+            this.yt,
+            Date.now(),
+            this.store.get().targetPin?.id ?? null,
+            (status, items) => {
+              if (status === "upcoming") upcoming = items;
+            },
+            this.store.get().defaults?.defaultStreamBoundId ?? null,
+            tieWindowMs(this.store.get().defaults),
+            sharedKeyPolicyOf(this.store.get().defaults),
+          );
       // The one place a press is compared with the broadcast it was meant for: the caller's
       // (review item 2), then an undo point's own (#87). This fresh resolution naming another — an
       // auto-start mint, a stray event, a pin removed elsewhere — refuses before the GET and the
@@ -1051,6 +1212,9 @@ export class ActionRunner {
             ? { ...this.store.get().defaults, defaultStreamBoundId: null }
             : this.store.get().defaults;
       const plan = resolve(current as BroadcastResource, payload, defaults);
+      if (opts.moveStartTo !== undefined) {
+        plan.broadcast.snippet = { ...(plan.broadcast.snippet ?? {}), scheduledStartTime: opts.moveStartTo };
+      }
       // The undo point (PRD feature: undo): the owned fields as the GET returned them, and the
       // title the write gives the broadcast, finished by the write as it lands — see
       // undoPointHooks. Saved only once the broadcast write has landed: a press YouTube refused
@@ -1115,18 +1279,25 @@ export class ActionRunner {
         ...toStatus(plan.broadcast),
         noTarget: false,
       };
-      await this.cache.writeCache({
-        status,
-        lastRefreshedAt: new Date().toISOString(),
-        // resolveTarget only ever reports ambiguity among the broadcasts it can see; it never
-        // reports drift, which is the cache comparing refreshes over time. Writing its answer
-        // straight through would clear a live TARGET_DRIFT banner just because the operator
-        // pressed a preset key — the stray broadcasts would still be there.
-        targetConflict: conflict ?? this.keptDrift(),
-        lastTargetId: target.id,
-        // Landing on the live broadcast is the end of the road for any latched intent.
-        ...(target.isLive ? { pendingMetadata: null } : {}),
-      });
+      if (opts.pressed && !opts.pressed.isTarget) {
+        // A preset press landed on a broadcast that is not the target every other edit uses
+        // (the reuse rule ranks fewer broadcasts): the status stays the target's, and a refresh
+        // brings in what the write changed.
+        void this.cache.refresh({ force: true }).catch(() => {});
+      } else {
+        await this.cache.writeCache({
+          status,
+          lastRefreshedAt: new Date().toISOString(),
+          // resolveTarget only ever reports ambiguity among the broadcasts it can see; it never
+          // reports drift, which is the cache comparing refreshes over time. Writing its answer
+          // straight through would clear a live TARGET_DRIFT banner just because the operator
+          // pressed a preset key — the stray broadcasts would still be there.
+          targetConflict: conflict ?? this.keptDrift(),
+          lastTargetId: target.id,
+          // Landing on the live broadcast is the end of the road for any latched intent.
+          ...(target.isLive ? { pendingMetadata: null } : {}),
+        });
+      }
       this.logger?.push({
         level: "info",
         category: "action",
@@ -1137,18 +1308,24 @@ export class ActionRunner {
     } catch (err) {
       // Nothing went wrong and nothing was written: the cache decides whether to look again.
       if (err instanceof ReplayRefused) throw err;
-      // Surface the failure on the activity feed under the category that caused it (an auth/
-      // network/quota write failure lands in that lane; anything else is a generic action error).
-      // A refusal is no failure: it is said in its own words, with the actions.
-      const mapped = mapYouTubeError(err);
-      this.logger?.push({
-        level: levelForCode(mapped.code),
-        category: mapped.code === "YOUTUBE_ERROR" ? "action" : categoryForCode(mapped.code),
-        code: mapped.code,
-        message: isRefusal(mapped.code) ? mapped.message : `Action failed: ${mapped.message}`,
-      });
-      throw noteLogged(err);
+      throw this.failed(err);
     }
+  }
+
+  /**
+   * Says a failed press on the activity feed under the category that caused it (an auth/network/
+   * quota write failure lands in that lane; anything else is a generic action error), and returns
+   * it to throw. A refusal is no failure: it is said in its own words, with the actions.
+   */
+  private failed(err: unknown): unknown {
+    const mapped = mapYouTubeError(err);
+    this.logger?.push({
+      level: levelForCode(mapped.code),
+      category: mapped.code === "YOUTUBE_ERROR" ? "action" : categoryForCode(mapped.code),
+      code: mapped.code,
+      message: isRefusal(mapped.code) ? mapped.message : `Action failed: ${mapped.message}`,
+    });
+    return noteLogged(err);
   }
 
   /**
@@ -1222,10 +1399,21 @@ export class ActionRunner {
     const privacy = privacyStatusSchema.safeParse(written.status?.privacyStatus);
     const privacyStatus = privacy.success ? privacy.data : record.privacyStatus;
     const streamId = boundKey ?? record.streamId;
-    if (title === record.title && privacyStatus === record.privacyStatus && streamId === record.streamId) return;
+    // The start too: a preset press moves an overdue broadcast's to now, and the prepared readout
+    // ranks the record by it.
+    const start = written.snippet?.scheduledStartTime;
+    const scheduledStartTime = typeof start === "string" && start !== "" ? start : record.scheduledStartTime;
+    if (
+      title === record.title &&
+      privacyStatus === record.privacyStatus &&
+      streamId === record.streamId &&
+      scheduledStartTime === record.scheduledStartTime
+    ) {
+      return;
+    }
     await this.store.update((s) => {
       s.preparedBroadcasts = s.preparedBroadcasts.map((p) =>
-        p.id === id ? { ...p, title, privacyStatus, streamId } : p,
+        p.id === id ? { ...p, title, privacyStatus, streamId, scheduledStartTime } : p,
       );
     });
   }

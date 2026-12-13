@@ -1065,6 +1065,11 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     dir = await fs.mkdtemp(path.join(os.tmpdir(), "runner-undo-"));
     store = new JsonStore(path.join(dir, "store.json"));
     await store.init();
+    // The key OBS uses, which the broadcasts here are on: a preset press with nothing live updates
+    // the one waiting on it (presetPress.ts), where with no key set it would create one.
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = "stream-main";
+    });
     writes = [];
     calls = 0;
     refuseNextUpdate = null;
@@ -1580,6 +1585,12 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
 
     /** Check of bc389d8: a latch kept armed past another broadcast renamed a later show. */
     describe("never puts tonight's title on a later show on the same key", () => {
+      // No default key: these updates must not re-bind the test broadcast on air to it.
+      beforeEach(async () => {
+        await store.update((s) => {
+          s.defaults.defaultStreamBoundId = null;
+        });
+      });
       const dropped =
         "The broadcast now live is not known to be on the stream key of the one you changed, so your change will not be re-applied — apply the preset again if the show needs it.";
 

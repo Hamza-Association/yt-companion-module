@@ -26,7 +26,8 @@ import {
 } from "@app/shared";
 import { isEligibilityError, noteDriving, noteRidingMode } from "../youtube/eligibility.js";
 import { resolvePresetText } from "../core/template.js";
-import { missingTitleVars, type EditRecorder } from "../core/actionRunner.js";
+import { missingTitleVars, type EditRecorder, type PresetCreator } from "../core/actionRunner.js";
+import { noteLogged } from "../core/logger.js";
 import { privacyStatusSchema, type PreparedBroadcast } from "../storage/schema.js";
 import { isolate, type BroadcastListing } from "@app/shared";
 import { pinGoneFor } from "../core/pinGone.js";
@@ -124,94 +125,25 @@ export function broadcastsRouter(ctx: AppContext): Router {
       return;
     }
 
-    let input: PrepareInput;
     let body: z.infer<typeof prepareBody>;
     try {
       body = prepareBody.parse(req.body);
-      input = resolvePrepareInput(ctx, body);
     } catch (err) {
       res.status(400).json(toErrorBody(asAppError(err)));
       return;
     }
-
-    // Test streams are never public (owner's rule). Public in Settings is where the dashboard's
-    // Schedule form starts, and that form always names its privacy, after asking about public. A
-    // press that names none (a Companion Prepare button with Privacy blank) would otherwise make
-    // a public broadcast on the strength of the setting alone: refused, before anything is spent,
-    // as prepare-and-go refuses it.
-    if (input.privacyStatus === "public" && !askedPublic(body, ctx.store.get().presets)) {
-      const refusal = new AppError("INVALID_REQUEST", PUBLIC_ONLY_BY_DEFAULT);
-      ctx.logger.push({ level: "warn", category: "action", code: refusal.code, message: refusal.message });
-      res.status(409).json(toErrorBody(refusal));
+    const done = await prepareNow(ctx, body);
+    if (!done.ok) {
+      res.status(done.status).json(toErrorBody(done.error));
       return;
     }
-
-    // Clear our own ghosts *before* the insert, not after it. YouTube refuses `insert` once the
-    // channel holds too many live and scheduled broadcasts, and the whole point of retiring them
-    // is that the refusal never happens on the night it matters (issue 064). One read, plus a
-    // write per ghost actually found — charged to this press, because the quota tracker counts
-    // those calls and a reported cost that leaves them out disagrees with it.
-    const sweepUnits = await sweepQuietly(ctx);
-
-    try {
-      const { broadcast: prepared, warning, notice, quotaUnits } = await prepareBroadcast(ctx.yt, input, {
-        now: new Date().toISOString(),
-        // Persisted between the insert and the bind, on purpose: from the moment the broadcast
-        // exists it is ours to clean up (issue 064), and a bind that fails afterwards must not
-        // leave a broadcast on the channel that nothing may ever delete. Upserted by id, because
-        // the same record is written again — with the key it is actually bound to — once the
-        // bind lands.
-        onRecord: async (record) => {
-          await ctx.store.update((s) => {
-            const rest = s.preparedBroadcasts.filter((p) => p.id !== record.id);
-            s.preparedBroadcasts = [...rest, record];
-          });
-        },
-      });
-      // The only proof the channel may create broadcasts is having just created one — which is
-      // also what clears a riding-mode finding from before the channel crossed the threshold.
-      await noteDriving(ctx.store, prepared.createdAt);
-      ctx.logger.push({
-        level: warning ? "warn" : "info",
-        category: "action",
-        code: null,
-        message:
-          `Prepared “${isolate(prepared.title)}” — ${prepared.watchUrl}` +
-          (warning ? ` — ${warning}` : "") +
-          (notice ? ` (${notice})` : ""),
-      });
-      // A prepared broadcast is usually the next thing to air, so the rail should not wait up to
-      // 60s to say so.
-      void ctx.cache.refresh({ force: true });
-      // 200 even for a half-finished preparation: the broadcast is on the channel with a public
-      // link, and an error body would hide the id the operator needs to fix or delete it — and
-      // would have them press create again, putting a second public broadcast out there.
-      // `warning`: the preparation only half landed. `notice`: it landed whole, with something
-      // worth knowing (the latency YouTube would not take) — information, never a failure.
-      res.json({ prepared, quotaUnits: quotaUnits + sweepUnits, warning, notice });
-    } catch (err) {
-      const mapped = mapYouTubeError(err);
-      if (isEligibilityError(mapped)) {
-        // Riding mode: YouTube refused the channel, not the app (issue 061). Recorded here as
-        // well as in the poll loop, because this is the one call that asks the question directly.
-        if (mapped.reason) {
-          await noteRidingMode(ctx.store, {
-            reason: mapped.reason,
-            message: mapped.message,
-            now: new Date().toISOString(),
-          });
-        }
-        res.status(409).json(toErrorBody(mapped));
-        return;
-      }
-      // A full channel is not a server fault either — it is a state the operator can fix, and the
-      // message already says how. 502 would file it with the outages nobody can act on.
-      if (mapped.code === "BROADCAST_LIMIT_REACHED") {
-        res.status(409).json(toErrorBody(mapped));
-        return;
-      }
-      res.status(502).json(toErrorBody(mapped));
-    }
+    // 200 even for a half-finished preparation: the broadcast is on the channel with a public
+    // link, and an error body would hide the id the operator needs to fix or delete it — and
+    // would have them press create again, putting a second public broadcast out there.
+    // `warning`: the preparation only half landed. `notice`: it landed whole, with something
+    // worth knowing (the latency YouTube would not take) — information, never a failure.
+    const { prepared, quotaUnits, warning, notice } = done;
+    res.json({ prepared, quotaUnits, warning, notice });
   });
 
   /**
@@ -488,11 +420,13 @@ async function upsertPrepared(ctx: AppContext, record: PreparedBroadcast): Promi
  * The sweep, with its results written to the store and said out loud in the activity feed —
  * "recorded where the operator can see what was removed and why".
  */
-async function runSweep(ctx: AppContext): Promise<SweepResult> {
+async function runSweep(ctx: AppContext, opts: { inQueue?: boolean } = {}): Promise<SweepResult> {
   // In the action queue, as a Delete press is (runBroadcastDelete): a press on one of these
   // broadcasts lands before the sweep reads it, so a latch or undo point that press saves is there
-  // for the sweep to forget below, rather than armed just after it looked.
-  const result = await ctx.runner.runBroadcastDelete(async () => {
+  // for the sweep to forget below, rather than armed just after it looked. A caller that already
+  // holds the queue (a preset press that creates) runs it there: queued, it would wait for itself.
+  const inQueue = <T>(task: () => Promise<T>) => (opts.inQueue ? task() : ctx.runner.runBroadcastDelete(task));
+  const result = await inQueue(async () => {
     // Deleted now, or found already gone from YouTube: either way nothing can be written to it
     // again, and what was waiting for it must not be applied to anything else. The runner hears
     // each one as YouTube confirms it, before the record write, so a write that fails (a full
@@ -594,9 +528,9 @@ async function forgetWaitingFor(ctx: AppContext, ids: string[]): Promise<void> {
  * The sweep as a courtesy before a preparation: it must never be the reason tonight's broadcast
  * does not get made. A cleanup that cannot run is a note in the feed, not a failed press.
  */
-export async function sweepQuietly(ctx: AppContext): Promise<number> {
+export async function sweepQuietly(ctx: AppContext, opts: { inQueue?: boolean } = {}): Promise<number> {
   try {
-    return (await runSweep(ctx)).quotaUnits;
+    return (await runSweep(ctx, opts)).quotaUnits;
   } catch (err) {
     ctx.logger.push({
       level: "warn",
@@ -608,6 +542,157 @@ export async function sweepQuietly(ctx: AppContext): Promise<number> {
     // on what was actually spent; a sweep that got nowhere adds nothing to this press's total.
     return 0;
   }
+}
+
+/** What one preparation came to: the broadcast made, or the refusal with the HTTP status it has. */
+export type PrepareOutcome =
+  | {
+      ok: true;
+      prepared: PreparedBroadcast;
+      quotaUnits: number;
+      warning: string | null;
+      notice: string | null;
+    }
+  | { ok: false; status: 400 | 409 | 502; error: AppError };
+
+/**
+ * Prepare one broadcast ahead of time (PRD-16 §2, issue 062): the prepare route, and a preset press
+ * with nothing to update (`presetCreator`), go through exactly this.
+ *
+ * Everything that can be refused is refused before the insert: a missing template variable, a
+ * scheduled start that is not a timestamp, no existing key to bind, a public broadcast only
+ * Settings asked for. Cleaning up a broadcast created by a request that was going to fail anyway
+ * costs a write and a confirmation nobody asked for.
+ *
+ * `inQueue`: the caller already holds the action queue (a preset press), so the sweep before the
+ * insert runs in it rather than queueing behind it. `verb` is what the feed says it did.
+ */
+export async function prepareNow(
+  ctx: AppContext,
+  body: z.infer<typeof prepareBody>,
+  opts: { inQueue?: boolean; verb?: string } = {},
+): Promise<PrepareOutcome> {
+  let input: PrepareInput;
+  try {
+    input = resolvePrepareInput(ctx, body);
+  } catch (err) {
+    return { ok: false, status: 400, error: asAppError(err) };
+  }
+
+  // Test streams are never public (owner's rule). Public in Settings is where the dashboard's
+  // Schedule form starts, and that form always names its privacy, after asking about public. A
+  // press that names none (a Companion Prepare button with Privacy blank) would otherwise make
+  // a public broadcast on the strength of the setting alone: refused, before anything is spent,
+  // as prepare-and-go refuses it.
+  if (input.privacyStatus === "public" && !askedPublic(body, ctx.store.get().presets)) {
+    const refusal = new AppError("INVALID_REQUEST", PUBLIC_ONLY_BY_DEFAULT);
+    ctx.logger.push({ level: "warn", category: "action", code: refusal.code, message: refusal.message });
+    return { ok: false, status: 409, error: noteLogged(refusal) };
+  }
+
+  // Clear our own ghosts *before* the insert, not after it. YouTube refuses `insert` once the
+  // channel holds too many live and scheduled broadcasts, and the whole point of retiring them
+  // is that the refusal never happens on the night it matters (issue 064). One read, plus a
+  // write per ghost actually found — charged to this press, because the quota tracker counts
+  // those calls and a reported cost that leaves them out disagrees with it.
+  const sweepUnits = await sweepQuietly(ctx, { inQueue: opts.inQueue });
+
+  try {
+    const { broadcast: prepared, warning, notice, quotaUnits } = await prepareBroadcast(ctx.yt, input, {
+      now: new Date().toISOString(),
+      // Persisted between the insert and the bind, on purpose: from the moment the broadcast
+      // exists it is ours to clean up (issue 064), and a bind that fails afterwards must not
+      // leave a broadcast on the channel that nothing may ever delete. Upserted by id, because
+      // the same record is written again — with the key it is actually bound to — once the
+      // bind lands.
+      onRecord: async (record) => {
+        await ctx.store.update((s) => {
+          const rest = s.preparedBroadcasts.filter((p) => p.id !== record.id);
+          s.preparedBroadcasts = [...rest, record];
+        });
+      },
+    });
+    // The only proof the channel may create broadcasts is having just created one — which is
+    // also what clears a riding-mode finding from before the channel crossed the threshold.
+    await noteDriving(ctx.store, prepared.createdAt);
+    ctx.logger.push({
+      level: warning ? "warn" : "info",
+      category: "action",
+      code: null,
+      message:
+        `${opts.verb ?? "Prepared"} “${isolate(prepared.title)}” — ${prepared.watchUrl}` +
+        (warning ? ` — ${warning}` : "") +
+        (notice ? ` (${notice})` : ""),
+    });
+    // A prepared broadcast is usually the next thing to air, so the rail should not wait up to
+    // 60s to say so.
+    void ctx.cache.refresh({ force: true });
+    return { ok: true, prepared, quotaUnits: quotaUnits + sweepUnits, warning, notice };
+  } catch (err) {
+    const mapped = mapYouTubeError(err);
+    if (isEligibilityError(mapped)) {
+      // Riding mode: YouTube refused the channel, not the app (issue 061). Recorded here as
+      // well as in the poll loop, because this is the one call that asks the question directly.
+      if (mapped.reason) {
+        await noteRidingMode(ctx.store, {
+          reason: mapped.reason,
+          message: mapped.message,
+          now: new Date().toISOString(),
+        });
+      }
+      return { ok: false, status: 409, error: mapped };
+    }
+    // A full channel is not a server fault either — it is a state the operator can fix, and the
+    // message already says how. 502 would file it with the outages nobody can act on.
+    if (mapped.code === "BROADCAST_LIMIT_REACHED") return { ok: false, status: 409, error: mapped };
+    return { ok: false, status: 502, error: mapped };
+  }
+}
+
+/**
+ * Said when a preset press has nothing to update and no key to create a broadcast with: neither the
+ * preset nor Settings names the key OBS uses.
+ */
+export const NO_KEY_TO_CREATE =
+  "Nothing to update, and no stream key to create a broadcast with. Set the key OBS uses in Settings (Default stream key), then press again. Nothing was created.";
+
+/**
+ * The broadcast a preset press creates when nothing is live, pinned or waiting to air
+ * (shared/presetPress.ts): the prepare flow above, starting now, with the preset's title,
+ * description, privacy (the same public refusal), key (else the default key) and category (else
+ * the default). Run inside the action queue (ActionRunner.runPreset), so the sweep runs there too.
+ */
+export function presetCreator(ctx: AppContext): PresetCreator {
+  return async ({ preset, vars }) => {
+    const state = ctx.store.get();
+    if (!(presetKeyForNew(preset) ?? state.defaults.defaultStreamBoundId)) {
+      const refusal = new AppError("INVALID_REQUEST", NO_KEY_TO_CREATE);
+      ctx.logger.push({ level: "warn", category: "action", code: refusal.code, message: refusal.message });
+      throw noteLogged(refusal);
+    }
+    const body = prepareBody.parse({ presetId: preset.id, vars, scheduledStartTime: new Date().toISOString() });
+    const done = await prepareNow(ctx, body, { inQueue: true, verb: `Created by the preset ${presetLabel(preset)}:` });
+    if (!done.ok) {
+      // Each refusal before the insert is said where the prepare flow says it; YouTube's own are
+      // said by the runner (it maps and logs what reaches it unlogged).
+      throw done.error;
+    }
+    const p = done.prepared;
+    return {
+      id: p.id,
+      title: p.title,
+      privacyStatus: p.privacyStatus,
+      watchUrl: p.watchUrl,
+      scheduledStartTime: p.scheduledStartTime,
+      streamId: p.streamId,
+      warning: done.warning,
+    };
+  };
+}
+
+/** A preset as the feed names it: its key label, else its title. */
+function presetLabel(preset: { slug: string; title: string }): string {
+  return `“${isolate(preset.slug.trim() || preset.title)}”`;
 }
 
 /** Companion sends this (and prepare-and-go's), so each field carries a short message — see ./fields.ts. */

@@ -1,0 +1,180 @@
+/**
+ * What one preset press does (owner's decision, 2026-12-13): it updates the broadcast that will
+ * air, or creates one when none will. One rule, shared by the server's press (ActionRunner
+ * runPreset) and the "next press" readout on every push (DashboardState.nextPress), so the deck and
+ * the dashboard say exactly what the next press will do.
+ *
+ * In order:
+ *
+ * 1. **Live:** the broadcast on air. Never create while live.
+ * 2. **Pinned:** the broadcast pinned on the Broadcasts page, while it is still upcoming. A pin
+ *    always wins, wherever and whenever it is scheduled.
+ * 3. **Waiting:** an upcoming broadcast that airs when OBS starts: bound to the default key in
+ *    Settings (the key OBS uses), auto-start on, scheduled no later than now + the reuse window
+ *    (Settings) and no earlier than {@link STALE_OVERDUE_MS} ago. Among several, the one that airs
+ *    first by {@link orderForAir}. One whose start has passed is moved to now by the same update.
+ * 4. **Otherwise create** a new broadcast, starting now, the way prepare does.
+ *
+ * So a press never touches Friday's broadcast whose link is already shared, a broadcast on another
+ * key, one set aside (auto-start off) or an old leftover: the one it creates is sooner, so it airs
+ * first, and the later one stays as it was.
+ *
+ * Only preset presses follow this. Every other edit (Update metadata, the privacy keys, Undo) still
+ * lands on the target (`resolveTarget`) and never creates.
+ */
+import {
+  DEFAULT_SHARED_KEY_POLICY,
+  DEFAULT_TIE_WINDOW_MS,
+  STALE_OVERDUE_MS,
+  isAutoStartMint,
+  orderForAir,
+  type SharedKeyPolicy,
+} from "./airOrder.js";
+
+/** The reuse window when Settings has none saved: two hours. */
+export const DEFAULT_REUSE_WINDOW_MINUTES = 120;
+/** The window's range in Settings, in whole minutes: none, up to a day. */
+export const REUSE_WINDOW_MIN_MINUTES = 0;
+export const REUSE_WINDOW_MAX_MINUTES = 1440;
+
+/** Whether `minutes` is a reuse window Settings can hold: whole minutes, 0 to 1440. */
+export function isReuseWindowMinutes(minutes: unknown): minutes is number {
+  return (
+    typeof minutes === "number" &&
+    Number.isInteger(minutes) &&
+    minutes >= REUSE_WINDOW_MIN_MINUTES &&
+    minutes <= REUSE_WINDOW_MAX_MINUTES
+  );
+}
+
+/**
+ * The reuse window saved in Settings, in ms, read the one way the press and the readout read it.
+ * Absent or unusable, it is the default.
+ */
+export function reuseWindowMs(defaults: { reuseWindowMinutes?: number | null } | null | undefined): number {
+  const minutes = defaults?.reuseWindowMinutes;
+  return (isReuseWindowMinutes(minutes) ? minutes : DEFAULT_REUSE_WINDOW_MINUTES) * 60_000;
+}
+
+/** What the rule reads off an upcoming broadcast, whichever list it came from. */
+export interface PressBroadcast {
+  id: string;
+  title: string | null;
+  /** Scheduled start in ms; NaN when there is none. */
+  startMs: number;
+  /** When it was made, in ms; NaN when unknown. */
+  createdMs: number;
+  /** The stream key it is bound to, or null. */
+  key: string | null;
+  /** A key is attached (bound, or YouTube reports it ready or testing). */
+  bound: boolean;
+  /** Starts on its own when OBS starts on its key. False only when known to be off. */
+  autoStart: boolean;
+}
+
+export interface PressFacts {
+  /** The broadcast on air, or null when nothing is. */
+  live: { id: string; title: string | null } | null;
+  /** The channel's upcoming broadcasts. */
+  upcoming: readonly PressBroadcast[];
+  /** The broadcast pinned on the Broadcasts page, or null. */
+  pinnedId: string | null;
+  /** The default stream key in Settings (the key OBS uses), or null when none is set. */
+  defaultKey: string | null;
+  /** The reuse window in Settings, in ms ({@link reuseWindowMs}). */
+  reuseWindowMs: number;
+  nowMs: number;
+  /** The tie window and shared-key policy in Settings, as the target ranks with them. */
+  tieWindow?: number;
+  policy?: SharedKeyPolicy;
+}
+
+/** Why a press updates the broadcast it does. */
+export type PressWhy = "live" | "pinned" | "waiting";
+
+export type PressDecision =
+  | {
+      action: "update";
+      id: string;
+      title: string | null;
+      why: PressWhy;
+      /** Its start has passed: the update moves it to now (rule 3 only). */
+      moveStart: boolean;
+    }
+  | { action: "create" };
+
+/** Whether `b` is a broadcast a press may reuse under rule 3 (see the module note). */
+export function reusable(b: PressBroadcast, f: Pick<PressFacts, "defaultKey" | "reuseWindowMs" | "nowMs">): boolean {
+  if (f.defaultKey === null || b.key !== f.defaultKey || !b.bound) return false;
+  if (b.autoStart === false) return false;
+  if (!Number.isFinite(b.startMs)) return false;
+  return b.startMs <= f.nowMs + f.reuseWindowMs && b.startMs >= f.nowMs - STALE_OVERDUE_MS;
+}
+
+/** The one decision: update the live, the pinned or the waiting broadcast, else create. */
+export function decidePress(f: PressFacts): PressDecision {
+  if (f.live) return { action: "update", id: f.live.id, title: f.live.title, why: "live", moveStart: false };
+  const pinned = f.pinnedId ? f.upcoming.find((b) => b.id === f.pinnedId) : undefined;
+  if (pinned) return { action: "update", id: pinned.id, title: pinned.title, why: "pinned", moveStart: false };
+  const candidates = f.upcoming.filter((b) => reusable(b, f));
+  const [first] = orderForAir(
+    candidates,
+    (b) => ({
+      startMs: b.startMs,
+      createdMs: b.createdMs,
+      key: b.key,
+      bound: b.bound,
+      mint: isAutoStartMint(b.startMs, b.createdMs, f.nowMs),
+      autoStart: b.autoStart,
+    }),
+    f.nowMs,
+    f.defaultKey,
+    f.tieWindow ?? DEFAULT_TIE_WINDOW_MS,
+    f.policy ?? DEFAULT_SHARED_KEY_POLICY,
+  );
+  if (!first) return { action: "create" };
+  return { action: "update", id: first.id, title: first.title, why: "waiting", moveStart: first.startMs < f.nowMs };
+}
+
+/**
+ * What the next preset press will do, as every surface shows it (DashboardState.nextPress).
+ * `none` is a press that would be refused or is not known: `reason` says why, in one sentence.
+ */
+export interface PressReadout {
+  action: "update" | "create" | "none";
+  /** The broadcast an update lands on; null otherwise. */
+  id: string | null;
+  /** Its title, when known; null otherwise. */
+  title: string | null;
+  /** Why an update lands there; null otherwise. */
+  why: PressWhy | null;
+  /** Why the press would do nothing, for `none`; null otherwise. */
+  reason: string | null;
+}
+
+export const PRESS_PAUSED = "The YouTube API is paused, so a preset press sends nothing.";
+export const PRESS_NOT_KNOWN = "Not known: the channel has not been read yet, or YouTube is not answering.";
+export const PRESS_CANNOT_CREATE =
+  "Nothing to update, and YouTube will not let this channel create broadcasts from here, so a press is refused.";
+export const PRESS_NO_KEY =
+  "Nothing to update, and no default stream key to create a broadcast with: set the key OBS uses in Settings (a preset with its own key still creates).";
+
+export function describePress(input: {
+  /** The decision from the facts last read, or null when the channel has not been read. */
+  decision: PressDecision | null;
+  apiEnabled: boolean;
+  /** The channel was read recently enough to answer (no persisting failure). */
+  known: boolean;
+  /** Riding mode: YouTube refuses this channel's inserts. */
+  riding: boolean;
+  defaultKey: string | null;
+}): PressReadout {
+  const none = (reason: string): PressReadout => ({ action: "none", id: null, title: null, why: null, reason });
+  if (!input.apiEnabled) return none(PRESS_PAUSED);
+  const d = input.decision;
+  if (!input.known || !d) return none(PRESS_NOT_KNOWN);
+  if (d.action === "update") return { action: "update", id: d.id, title: d.title, why: d.why, reason: null };
+  if (input.riding) return none(PRESS_CANNOT_CREATE);
+  if (input.defaultKey === null) return none(PRESS_NO_KEY);
+  return { action: "create", id: null, title: null, why: null, reason: null };
+}

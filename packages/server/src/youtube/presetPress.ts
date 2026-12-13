@@ -1,0 +1,112 @@
+/**
+ * The YouTube side of a preset press (shared/presetPress.ts holds the rule): read the channel's
+ * live and upcoming broadcasts once, and from those two lists both the target every other edit
+ * uses (`chooseTarget`) and what this press does (`decidePress`).
+ */
+import type { youtube_v3 } from "googleapis";
+import {
+  decidePress,
+  type PressBroadcast,
+  type PressDecision,
+  type SharedKeyPolicy,
+} from "@app/shared";
+import { AppError } from "../core/errors.js";
+import { chooseTarget, getBroadcast, isBound, readBroadcasts, type TargetResolution } from "./broadcasts.js";
+
+/** The lifecycle states YouTube lists as upcoming: made, and not yet testing or live. */
+const UPCOMING_STATES = new Set(["created", "ready"]);
+
+/** What the rule reads off one broadcast resource. */
+export function pressBroadcastOf(b: youtube_v3.Schema$LiveBroadcast): PressBroadcast {
+  return {
+    id: b.id ?? "",
+    title: b.snippet?.title ?? null,
+    startMs: Date.parse(b.snippet?.scheduledStartTime ?? ""),
+    createdMs: Date.parse(b.snippet?.publishedAt ?? ""),
+    key: b.contentDetails?.boundStreamId ?? null,
+    bound: isBound(b),
+    autoStart: b.contentDetails?.enableAutoStart !== false,
+  };
+}
+
+export interface PressRead {
+  /** The active list, as read. */
+  active: youtube_v3.Schema$LiveBroadcast[];
+  /** The upcoming list as read, with any remembered creation it lacked; null while live (not read). */
+  upcoming: youtube_v3.Schema$LiveBroadcast[] | null;
+  /** The target every other edit lands on, from the same lists; null when there is none. */
+  target: TargetResolution | null;
+  decision: PressDecision;
+}
+
+/**
+ * Reads the channel and decides one press. Two list calls, as `resolveTarget` makes, plus one read
+ * by id for each broadcast a press created that the upcoming list does not show yet (`remembered`):
+ * YouTube's list can lag an insert, and a second press must update the broadcast the first one made,
+ * not make another (rule 6).
+ */
+export async function readPress(
+  yt: youtube_v3.Youtube,
+  opts: {
+    now: number;
+    pinnedId: string | null;
+    defaultKey: string | null;
+    tieWindow: number;
+    policy: SharedKeyPolicy;
+    reuseWindowMs: number;
+    remembered: readonly string[];
+  },
+): Promise<PressRead> {
+  const active = (await readBroadcasts(yt, { broadcastStatus: "active" })).items;
+  const choose = (upcoming: youtube_v3.Schema$LiveBroadcast[]) => {
+    try {
+      return chooseTarget(active, upcoming, opts.now, opts.pinnedId, opts.defaultKey, opts.tieWindow, opts.policy);
+    } catch (err) {
+      if (err instanceof AppError && err.code === "NO_TARGET_FOUND") return null;
+      throw err;
+    }
+  };
+  if (active.length > 0) {
+    const target = choose([]);
+    const live = active.find((b) => b.id === target?.id) ?? active[0];
+    return {
+      active,
+      upcoming: null,
+      target,
+      decision: decidePress({ ...facts(opts, []), live: { id: live.id!, title: live.snippet?.title ?? null } }),
+    };
+  }
+  const upcoming = [...(await readBroadcasts(yt, { broadcastStatus: "upcoming" })).items];
+  for (const id of opts.remembered) {
+    if (upcoming.some((b) => b.id === id)) continue;
+    try {
+      const b = await getBroadcast(yt, id);
+      if (UPCOMING_STATES.has(b.status?.lifeCycleStatus ?? "")) upcoming.push(b);
+    } catch (err) {
+      // Gone (deleted in Studio): nothing to update. Any other failure is the press's own.
+      if (!(err instanceof AppError && err.code === "NO_TARGET_FOUND")) throw err;
+    }
+  }
+  return {
+    active,
+    upcoming,
+    target: choose(upcoming),
+    decision: decidePress(facts(opts, upcoming.map(pressBroadcastOf))),
+  };
+}
+
+function facts(
+  opts: Parameters<typeof readPress>[1],
+  upcoming: PressBroadcast[],
+): Parameters<typeof decidePress>[0] {
+  return {
+    live: null,
+    upcoming,
+    pinnedId: opts.pinnedId,
+    defaultKey: opts.defaultKey,
+    reuseWindowMs: opts.reuseWindowMs,
+    nowMs: opts.now,
+    tieWindow: opts.tieWindow,
+    policy: opts.policy,
+  };
+}

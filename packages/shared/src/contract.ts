@@ -9,6 +9,7 @@ import type {
 import type { IngestionState, TargetReadout } from "./glossary.js";
 import type { PreparedReadout } from "./prepared.js";
 import type { AirReadout, AirSnapshot } from "./air.js";
+import type { PressReadout } from "./presetPress.js";
 
 /**
  * HTTP/DTO contract types — the response shapes the server produces and the web app consumes.
@@ -33,7 +34,21 @@ export interface PresetActionResult {
   resolvedVars?: ResolvedVar[];
   /** The press landed, but the preset's description could not be built, so the broadcast kept its own. */
   warning?: string;
+  /** What the press did: which broadcast it updated or created, with its watch link. */
+  press?: PressOutcome;
   error?: { code: string; message: string };
+}
+
+/**
+ * What a preset press did (presetPress.ts): `updated` an existing broadcast or `created` a new one,
+ * starting now. Companion and the fill page say it with the title and the link.
+ */
+export interface PressOutcome {
+  action: "updated" | "created";
+  id: string;
+  title: string | null;
+  /** The public watch link. */
+  url: string;
 }
 
 /** An assignable YouTube video category (PRD §3.2 category picker). */
@@ -277,6 +292,13 @@ export interface DashboardState {
    * automatic is chosen, after about ten minutes, or once the target moves on its own.
    */
   pinGone: PinGoneReadout | null;
+  /**
+   * What the next preset press will do (presetPress.ts): update the broadcast named, create a new
+   * one starting now, or nothing (`none`, with the reason: paused, not known, the channel cannot
+   * create here, or no key to create with). Computed from the lists the background refresh already
+   * read, with the same function the press decides with, so it costs no quota.
+   */
+  nextPress: PressReadout;
 }
 
 /** The deleted pinned broadcast (see DashboardState.pinGone). `at` is the server's time of the delete. */

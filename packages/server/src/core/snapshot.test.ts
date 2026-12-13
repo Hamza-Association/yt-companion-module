@@ -64,6 +64,7 @@ function state(over: Partial<DashboardState> = {}): DashboardState {
     latch: null,
     presetsVersion: "v1",
     pinGone: null,
+    nextPress: { action: "update", id: "bc1", title: "T", why: "waiting", reason: null },
     ...over,
   };
 }
@@ -72,6 +73,12 @@ describe("changeSignature", () => {
   it("changes when the pinned broadcast is deleted, so every tab says so at once (LIV-10)", () => {
     expect(changeSignature(state())).not.toBe(
       changeSignature(state({ pinGone: { id: "bc1", title: "T", at: "2026-07-03T00:00:00.000Z" } })),
+    );
+  });
+
+  it("changes when what the next preset press does changes, so a deck key follows it", () => {
+    expect(changeSignature(state())).not.toBe(
+      changeSignature(state({ nextPress: { action: "create", id: null, title: null, why: null, reason: null } })),
     );
   });
 
@@ -408,7 +415,7 @@ describe("buildDashboardState and the armed latch (spec 5.6)", () => {
             preparedBroadcasts: [],
           }) as unknown as Store,
       } as JsonStore,
-      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false, signalKey: () => null } as unknown as StateCache,
+      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false, pressDecision: () => null, signalKey: () => null } as unknown as StateCache,
       { isBusy: () => false } as unknown as ActionRunner,
       {
         snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }),
@@ -479,7 +486,7 @@ describe("buildDashboardState and what undo would restore", () => {
             preparedBroadcasts: [],
           }) as unknown as Store,
       } as JsonStore,
-      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false, signalKey: () => null } as unknown as StateCache,
+      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false, pressDecision: () => null, signalKey: () => null } as unknown as StateCache,
       { isBusy: () => false } as unknown as ActionRunner,
       {
         snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }),
@@ -626,6 +633,7 @@ describe("buildDashboardState: the prepared key and the signal key", () => {
         snapshot: () => cache,
         activePresetId: () => null,
         failurePersists: () => false,
+        pressDecision: () => null,
         signalKey: () => opts.signal ?? null,
       } as unknown as StateCache,
       { isBusy: () => false } as unknown as ActionRunner,
@@ -713,6 +721,7 @@ describe("buildDashboardState: the waiting latch", () => {
         snapshot: () => cache,
         activePresetId: () => null,
         failurePersists: () => false,
+        pressDecision: () => null,
         signalKey: () => null,
       } as unknown as StateCache,
       { isBusy: () => false } as unknown as ActionRunner,
