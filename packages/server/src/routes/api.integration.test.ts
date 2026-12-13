@@ -3320,3 +3320,19 @@ describe("a preset press updates the broadcast that will air, or creates one", (
     expect((await call("GET", "/api/dashboard/state")).body.nextPress).toMatchObject({ action: "update", id: "made-1" });
   });
 });
+
+describe("the next-press readout after a press updates", () => {
+  it("names the broadcast by the title the press just wrote, before any refresh", async () => {
+    h.state.broadcast = null;
+    h.state.upcoming = [];
+    h.state.binds = [];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-obs" });
+    await call("POST", "/api/action/refresh");
+    const first = await createPreset({ title: "First title", privacyStatus: "private" });
+    const second = await createPreset({ title: "Second title", privacyStatus: "private" });
+    expect((await call("POST", "/api/action/preset", { presetId: first })).body.press).toMatchObject({ action: "created" });
+    expect((await call("POST", "/api/action/preset", { presetId: second })).body.press).toMatchObject({ action: "updated" });
+    expect((await call("GET", "/api/dashboard/state")).body.nextPress).toMatchObject({ action: "update", title: "Second title" });
+    await h.refreshesSettled();
+  });
+});

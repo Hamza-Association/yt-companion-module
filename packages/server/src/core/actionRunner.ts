@@ -465,6 +465,7 @@ export class ActionRunner {
       payload.title = resolved.title;
       // Left out, the write keeps the description the broadcast has (resolve.ts).
       payload.description = resolved.descriptionMissing.length > 0 ? undefined : resolved.description;
+      const moveStartTo = decision.moveStart ? new Date().toISOString() : undefined;
       const result = await this.applyPayload(payload, {
         // "Keep the broadcast's key": the default key is not bound in, as runUpdate's keepStream.
         skipDefaults: preset.keepStream ? "stream" : false,
@@ -478,8 +479,13 @@ export class ActionRunner {
           upcoming: press.upcoming,
         },
         // Overdue: moved to now in the same write, so YouTube starts it when OBS does.
-        moveStartTo: decision.moveStart ? new Date().toISOString() : undefined,
+        moveStartTo,
       });
+      this.cache.notePressed(
+        result.target.id,
+        result.status.title ?? resolved.title,
+        moveStartTo ? Date.parse(moveStartTo) : undefined,
+      );
       // The title this action actually put on the broadcast, templates resolved — taken from the
       // merged plan (what we sent), since the PUT response is not read back. A refresh compares
       // against it to notice the metadata being changed outside this app; the comparison trims,

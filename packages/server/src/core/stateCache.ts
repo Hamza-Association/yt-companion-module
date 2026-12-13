@@ -328,6 +328,22 @@ export class StateCache {
     }
   }
 
+  /**
+   * A preset press just rewrote `id`: the readout names it by its new title (and new start, when
+   * the press moved an overdue one to now) at once, not only after the next refresh. Call before
+   * the write that announces the state.
+   */
+  notePressed(id: string, title: string | null, startMs?: number): void {
+    if (!this.pressLists) return;
+    const { live, upcoming } = this.pressLists;
+    this.pressLists = {
+      live: live?.id === id ? { id, title } : live,
+      upcoming: upcoming.map((b) => (b.id === id ? { ...b, title, startMs: startMs ?? b.startMs } : b)),
+    };
+    const made = this.created.get(id);
+    if (made) made.broadcast = { ...made.broadcast, title, startMs: startMs ?? made.broadcast.startMs };
+  }
+
   /** The ids a press must look up by id when the upcoming list lacks them (see rememberCreated). */
   rememberedIds(now = Date.now()): string[] {
     for (const [id, c] of this.created) if (now - c.at > CREATED_MEMORY_MS) this.created.delete(id);
