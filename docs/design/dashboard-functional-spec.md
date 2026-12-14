@@ -1244,16 +1244,21 @@ outside cancels.
 - A preset with variables opens the fill step.
 - **A preset press updates the broadcast that will air, or creates one** **(owner's decision,
   2026-12-13; `shared/presetPress.ts`)**. In order: the live broadcast; else the pinned one, while
-  upcoming; else one an earlier press created (remembered 15 minutes) for the key this press
-  would create on, even if its bind failed (the update binds it again, and a refusal is a warning,
-  never a second broadcast). A remembered one counts while it has not aired: in its preview
-  (`testStarting`, `testing`) as upcoming, starting to go live (`liveStarting`) as the live one;
-  it is forgotten once seen on air, found complete, revoked or gone, or deleted here (Broadcasts
-  page or the sweep). It is remembered from the moment YouTube's insert answers, so a step that
-  fails after it (the record write, the bind) never leads to a second broadcast. Whenever the
-  current list lacks it, the press reads it by id, and a refresh that read the lists in full reads
-  it by id too (one unit, only then), both by one rule (`rememberedFate`), so the readout forgets
-  exactly what the press forgets; else one waiting on the key this press would create on (the preset's
+  upcoming; else one an earlier press created for the key this press would create on, bound or
+  not (its bind may have failed: the update binds it again, and a refusal is a warning, never a
+  second broadcast), with auto-start on, within the reuse window and no more than 12 hours late.
+  "Created by a press" is persisted: the press marks the broadcast's "Made here" record
+  (`pressMade`, with the key it was made for) from the moment YouTube's insert answers, so it
+  holds across a restart (a broadcast whose record write failed is kept in memory until it is
+  written). A record stops counting once the broadcast aired, was retired or deleted here, or a
+  read by id found it complete, revoked, or missing more than 2 minutes after its insert. A miss
+  sooner than that is YouTube lagging the insert: the press then sends nothing and says "The
+  broadcast the last preset press created is not showing on YouTube yet. Press again in a
+  moment. Nothing was sent." While the lists lack it, the press reads it by id, and so does a
+  refresh that read the lists in full (one unit, only then), both by one rule
+  (`rememberedFate`), so the readout and the press agree. In its preview (`testStarting`,
+  `testing`) it counts as upcoming, starting to go live (`liveStarting`) as the live one;
+  else one waiting on the key this press would create on (the preset's
   own key, else the default key; any key for a "Keep the broadcast's key" preset, the default key
   first in a tie) with auto-start on, starting no later than the reuse window (Settings, default
   120 minutes) and no more than 12 hours late, its start moved to now when it is late; else a new
@@ -1263,9 +1268,12 @@ outside cancels.
   none), the press lands on the target every other edit lands on, as presses did before they
   created; only with no target either is it refused, saying to set the key OBS uses in Settings.
   Presses are serialized on the server, so two presses never make two broadcasts on one key.
-  A press that creates replaces the go-live latch with its own, for the new broadcast on its key,
-  as an update arms one: a latch from an earlier press on another broadcast can no longer replay
-  its title over the new one when OBS starts it, even after a restart. A press that lands on a
+  A press that creates replaces a go-live latch for its key with its own, for the new broadcast,
+  as an update arms one: a latch from an earlier press on another broadcast on that key can no
+  longer replay its title over the new one when OBS starts it, even after a restart. There is one
+  latch, so a press that lands off the target, or creates on another key, never takes it from
+  the target: it arms its own only when none is armed, or the armed one is for its key or its
+  broadcast. The Women preset on its own key leaves the main hall's latch where it is. A press that lands on a
   broadcast that is not the target (its own key, a Keep preset, an overdue one) keeps the undo
   point of the change before, as a Broadcasts-page edit of another broadcast does: Undo acts on
   the target, so a point for the other broadcast could never be used.

@@ -2,6 +2,7 @@ import type { youtube_v3 } from "googleapis";
 import type { JsonStore } from "../storage/jsonStore.js";
 import type {
   PendingMetadata,
+  PreparedBroadcast,
   Preset,
   PrivacyStatus,
   TargetConflict,
@@ -297,7 +298,7 @@ export interface PresetCreateRequest {
    * bind) can fail: from then on the broadcast exists, and the next press must update it rather
    * than make a second one (fourth review of #121, item 2). `streamId` is the key bound so far.
    */
-  onInserted?: (made: { id: string; title: string; scheduledStartTime: string | null; streamId: string | null }) => void;
+  onInserted?: (record: PreparedBroadcast) => void;
 }
 
 /** A broadcast a preset press created (the prepare flow's answer, trimmed to what the press says). */
@@ -557,9 +558,10 @@ export class ActionRunner {
         // it made there rather than making another each press (review of #121, item 1); a Keep
         // preset reuses one waiting on any key (second review, item C).
         ...this.pressSpecFor(preset),
-        made: this.cache.rememberedMade(),
-        // Aired or gone: forgotten, so the readout stops naming it as the press does.
-        forget: (id) => this.cache.forgetCreated(id),
+        // The broadcasts presses made, from their persisted records (see StateCache.madeByPresses).
+        made: this.cache.madeByPresses().map(({ id, key, createdMs }) => ({ id, key, createdMs })),
+        // Aired or gone: recorded, so neither the press nor the readout reuses it again.
+        forget: (id, fate) => this.cache.forgetMade(id, fate),
       });
     } catch (err) {
       throw this.failed(err);
@@ -568,8 +570,9 @@ export class ActionRunner {
 
   /**
    * The create half of a preset press: nothing is live, nothing is pinned, nothing waits to air, so
-   * the prepare flow makes the broadcast, starting now (see PresetCreator). Remembered at once, so
-   * the next press updates it even before YouTube's list shows it.
+   * the prepare flow makes the broadcast, starting now (see PresetCreator). Its record says a press
+   * made it (`pressMade`), from the moment the insert answers, so the next press updates it even
+   * before YouTube's list shows it, after a restart, and whatever its bind did.
    */
   private async createForPreset(preset: Preset, vars: Record<string, string>, press: PressRead): Promise<ActionResult> {
     if (!this.creator) throw this.refused(new AppError("NO_TARGET_FOUND"));
@@ -579,22 +582,8 @@ export class ActionRunner {
       made = await this.creator({
         preset,
         vars,
-        onInserted: (inserted) => {
-          const at = Date.now();
-          this.cache.rememberCreated(
-            {
-              id: inserted.id,
-              title: inserted.title,
-              startMs: inserted.scheduledStartTime ? Date.parse(inserted.scheduledStartTime) : at,
-              createdMs: at,
-              key: inserted.streamId,
-              bound: inserted.streamId !== null,
-              autoStart: true,
-            },
-            at,
-            key,
-          );
-        },
+        // Before the record write that may fail (fourth review of #121, item 2).
+        onInserted: (record) => this.cache.noteInserted(record),
       });
     } catch (err) {
       // Said once: a refusal the prepare flow already put on the feed (public by Settings only, no
@@ -602,27 +591,22 @@ export class ActionRunner {
       throw wasLogged(err) ? err : this.failed(err);
     }
     const now = Date.now();
-    this.cache.rememberCreated({
-      id: made.id,
-      title: made.title,
-      startMs: made.scheduledStartTime ? Date.parse(made.scheduledStartTime) : now,
-      createdMs: now,
-      key: made.streamId,
-      bound: made.streamId !== null,
-      autoStart: true,
-    }, now, key);
     // The newest thing the operator asked for: an older latch must not be replayed over it.
     this.lastAppliedAt = now;
-    // Nor after a restart, when lastAppliedAt is gone: the go-live latch is replaced by this
-    // press's own, for the new broadcast on its key, as an update arms one (third review of #121,
-    // item 1). Left standing, a latch from a press on another broadcast on this key replayed its
-    // title over this one's when OBS started it. With no key bound it never replays: cleared.
-    const resolved = resolvePresetText(preset, vars);
-    const latched = presetToPayload(preset);
-    latched.title = made.title;
-    latched.description = resolved.descriptionMissing.length > 0 ? undefined : resolved.description;
-    if (made.privacyStatus) latched.privacyStatus = made.privacyStatus;
-    await this.cache.setPendingMetadata(pendingFrom(latched, made.id, made.streamId));
+    // Nor after a restart, when lastAppliedAt is gone: a latch for this key is replaced by this
+    // press's own, for the new broadcast, as an update arms one (third review of #121, item 1).
+    // Left standing, a latch from a press on another broadcast on this key replayed its title over
+    // this one's when OBS started it. With no key bound it never replays: cleared. A latch for
+    // another key stays: this broadcast is not where that key's show goes (fifth review, item 3).
+    const existing = this.store.get().cache.pendingMetadata ?? null;
+    if (!existing || existing.boundStreamId === key || existing.targetId === made.id) {
+      const resolved = resolvePresetText(preset, vars);
+      const latched = presetToPayload(preset);
+      latched.title = made.title;
+      latched.description = resolved.descriptionMissing.length > 0 ? undefined : resolved.description;
+      if (made.privacyStatus) latched.privacyStatus = made.privacyStatus;
+      await this.cache.setPendingMetadata(pendingFrom(latched, made.id, made.streamId));
+    }
     await this.cache.setActivePreset(preset.id, made.title, made.id);
     const status = { broadcastId: made.id, title: made.title, privacyStatus: made.privacyStatus, isLive: false };
     // The channel had no target: the new broadcast is it now, said at once rather than after the
@@ -1371,9 +1355,21 @@ export class ActionRunner {
       // lands on a broadcast bound to the same key.
       if (!target.isLive && !opts.replay) {
         const existing = this.store.get().cache.pendingMetadata ?? null;
+        // A preset press off the target (its own key, a Keep preset) arms its latch only where it
+        // takes nothing from the target's: none is armed, or it is for this key or this broadcast.
+        // There is one latch, and replacing the OBS key's with another key's left the main show
+        // to air without its title (fifth review of #121, item 3).
+        const offTarget =
+          opts.pressed !== undefined &&
+          !opts.pressed.isTarget &&
+          existing !== null &&
+          existing.targetId !== target.id &&
+          existing.boundStreamId !== boundStreamId;
         const next = opts.undoing
           ? latchAfterUndo(existing, target.id)
-          : mergePending(existing, payload, target.id, boundStreamId);
+          : offTarget
+            ? existing
+            : mergePending(existing, payload, target.id, boundStreamId);
         if (next !== existing) await this.cache.setPendingMetadata(next);
       }
 

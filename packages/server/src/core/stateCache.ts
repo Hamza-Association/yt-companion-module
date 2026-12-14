@@ -1,6 +1,6 @@
 import type { youtube_v3 } from "googleapis";
 import type { JsonStore } from "../storage/jsonStore.js";
-import type { CacheState, PendingMetadata, TargetConflict } from "../storage/schema.js";
+import type { CacheState, PendingMetadata, PreparedBroadcast, TargetConflict } from "../storage/schema.js";
 import { autoStartOffIn, getBroadcast, listBroadcasts, resolveTarget, toStatus } from "../youtube/broadcasts.js";
 import { isAuthError, isNetworkError, mapYouTubeError } from "../youtube/client.js";
 import { failurePersists, initialHealth, onFailure, onSuccess, type HealthState } from "./health.js";
@@ -15,6 +15,7 @@ import {
   decidePress,
   isolate,
   pressSpecOf,
+  STALE_OVERDUE_MS,
   reuseWindowMs,
   sharedKeyPolicyOf,
   tieWindowMs,
@@ -26,11 +27,18 @@ import {
 } from "@app/shared";
 import { pressBroadcastOf, rememberedFate } from "../youtube/presetPress.js";
 
-/**
- * How long a broadcast a preset press created is remembered while YouTube's upcoming list does not
- * show it yet. Long past any lag the list has; short enough that one deleted in Studio is forgotten.
- */
-const CREATED_MEMORY_MS = 15 * 60 * 1000;
+/** Why a broadcast a press made is stamped retired when YouTube no longer has it (see forgetMade). */
+const MADE_GONE = "Deleted or ended on YouTube somewhere other than here — nothing left to remove.";
+
+/** A broadcast a preset press made that has not aired or gone, as the press rule reads it. */
+export interface MadeByPress {
+  id: string;
+  /** The key it was made for (`intendedStreamId`), which a failed bind leaves off it. */
+  key: string | null;
+  createdMs: number;
+  /** What the readout adds while the lists lack it, from the record. */
+  broadcast: PressBroadcast;
+}
 
 /** The status lists one refresh read, as resolution hands them over. Null means "not read". */
 interface ListsRead {
@@ -248,8 +256,12 @@ export class StateCache {
     /** The target the refresh resolved (a press with no key to create with lands there). */
     target: { id: string; title: string | null } | null;
   } | null = null;
-  /** Broadcasts a preset press created, for {@link CREATED_MEMORY_MS} (see rememberCreated). */
-  private created = new Map<string, { broadcast: PressBroadcast; at: number; key: string | null }>();
+  /**
+   * Records of broadcasts a press made that the store does not hold: the write after the insert
+   * failed (a full disk). Kept only until the store has the record, so even then the next press
+   * updates the broadcast rather than making a second one. Everything else is the store's.
+   */
+  private unrecorded = new Map<string, PreparedBroadcast>();
   /**
    * Broadcasts a by-id read found that the status lists no longer show — completed ones. Asked
    * about once, so a latch or undo point for a finished show does not cost a unit every refresh.
@@ -322,21 +334,11 @@ export class StateCache {
   }
 
   /**
-   * Remembers a broadcast a preset press just created, so the next press and the readout see it
-   * even before YouTube's upcoming list does (rule 6: a second press updates it, never makes a
-   * second one). For {@link CREATED_MEMORY_MS}, whenever the upcoming list lacks it, the press
-   * looks it up by id and the readout adds it as remembered: one rule, so the two agree (third
-   * review of #121, item 4; a list can show it once and miss it the next time). It is forgotten
-   * early when it is seen on air, when a press's by-id read finds it aired or gone, or when it is
-   * deleted ({@link forgetCreated}).
+   * The insert of a preset press just answered with `record` (marked `pressMade`), before the
+   * write that stores it: kept here until the store holds it (see {@link unrecorded}).
    */
-  rememberCreated(broadcast: PressBroadcast, now = Date.now(), key: string | null = broadcast.key): void {
-    // `key` is the key the create meant to bind, which a failed bind leaves off the broadcast: the
-    // next press made for that key updates it and binds it again (shared/presetPress.ts, rule 3).
-    this.created.set(broadcast.id, { broadcast, at: now, key });
-    if (this.pressLists && !this.pressLists.live && !this.pressLists.upcoming.some((b) => b.id === broadcast.id)) {
-      this.pressLists = { ...this.pressLists, upcoming: [...this.pressLists.upcoming, broadcast] };
-    }
+  noteInserted(record: PreparedBroadcast): void {
+    this.unrecorded.set(record.id, record);
   }
 
   /**
@@ -352,16 +354,14 @@ export class StateCache {
       target: target?.id === id ? { id, title } : target,
       upcoming: upcoming.map((b) => (b.id === id ? { ...b, title, startMs: startMs ?? b.startMs } : b)),
     };
-    const made = this.created.get(id);
-    if (made) made.broadcast = { ...made.broadcast, title, startMs: startMs ?? made.broadcast.startMs };
   }
 
   /**
-   * Stops remembering `id` (see rememberCreated): it was deleted, or a press read it aired or gone.
-   * Taken off the readout's lists too, so the next press is said at once, not after a refresh.
+   * `id` was deleted here: it is off the readout's lists at once, not after a refresh. Its record
+   * is stamped retired by the delete itself, which ends its reuse (see madeByPresses).
    */
   forgetCreated(id: string): void {
-    this.created.delete(id);
+    this.unrecorded.delete(id);
     if (!this.pressLists) return;
     const { live, upcoming, target } = this.pressLists;
     this.pressLists = {
@@ -371,15 +371,61 @@ export class StateCache {
     };
   }
 
-  /** The ids a press must look up by id when the upcoming list lacks them (see rememberCreated). */
-  rememberedIds(now = Date.now()): string[] {
-    return this.rememberedMade(now).map((m) => m.id);
+  /**
+   * The broadcasts preset presses made that may still be reused (shared/presetPress.ts, rule 3),
+   * newest first: their records say a press made them (`pressMade`), and they have not aired, been
+   * retired or deleted, or passed {@link STALE_OVERDUE_MS} late. Persisted, so it holds across a
+   * restart and whatever the bind did (fifth review of #121, item 2). The press and the readout
+   * both read this one list.
+   */
+  madeByPresses(now = Date.now()): MadeByPress[] {
+    const stored = this.store.get().preparedBroadcasts;
+    for (const id of this.unrecorded.keys()) if (stored.some((r) => r.id === id)) this.unrecorded.delete(id);
+    return [...stored, ...this.unrecorded.values()]
+      .filter((r) => r.pressMade === true && r.retiredAt === null && r.airedAt === null)
+      .map((r) => {
+        const startMs = Date.parse(r.scheduledStartTime ?? "");
+        const createdMs = Date.parse(r.createdAt);
+        return {
+          id: r.id,
+          key: r.intendedStreamId,
+          createdMs,
+          broadcast: {
+            id: r.id,
+            title: r.title,
+            startMs,
+            createdMs,
+            key: r.streamId,
+            bound: r.streamId !== null,
+            autoStart: true,
+          },
+        };
+      })
+      .filter((m) => !(m.broadcast.startMs < now - STALE_OVERDUE_MS))
+      .sort((a, b) => b.createdMs - a.createdMs);
   }
 
-  /** The broadcasts presses created that are still remembered, newest first, with their keys. */
-  rememberedMade(now = Date.now()): { id: string; key: string | null }[] {
-    for (const [id, c] of this.created) if (now - c.at > CREATED_MEMORY_MS) this.created.delete(id);
-    return [...this.created.entries()].sort((a, b) => b[1].at - a[1].at).map(([id, c]) => ({ id, key: c.key }));
+  /**
+   * Records that a broadcast a press made aired (complete) or is gone (revoked, or missing past the
+   * grace), as a press's or a refresh's read by id found it (`rememberedFate`): it is not reused
+   * again, and not read again. Stamped on its record as the sweep stamps the same findings.
+   */
+  async forgetMade(id: string, fate: "aired" | "gone", now = Date.now()): Promise<void> {
+    this.unrecorded.delete(id);
+    const at = new Date(now).toISOString();
+    await this.store
+      .update((s) => {
+        s.preparedBroadcasts = s.preparedBroadcasts.map((r) =>
+          r.id !== id
+            ? r
+            : fate === "aired"
+              ? { ...r, airedAt: r.airedAt ?? at }
+              : { ...r, retiredAt: r.retiredAt ?? at, retiredReason: r.retiredReason ?? MADE_GONE },
+        );
+      })
+      .catch((err: unknown) => console.warn("[stateCache] could not record a broadcast a press made as gone:", err));
+    if (!this.pressLists) return;
+    this.pressLists = { ...this.pressLists, upcoming: this.pressLists.upcoming.filter((b) => b.id !== id) };
   }
 
   /**
@@ -394,11 +440,9 @@ export class StateCache {
     if (!this.pressLists) return null;
     const defaults = this.store.get().defaults;
     const listed = this.pressLists.upcoming;
-    const made = this.rememberedMade(now);
-    const remembered = made
-      .map(({ id }) => this.created.get(id)!)
-      .filter((c) => !listed.some((b) => b.id === c.broadcast.id))
-      .map((c) => c.broadcast);
+    const made = this.madeByPresses(now);
+    // Made by a press, and not on the list the refresh read (it lags an insert): from the record.
+    const remembered = made.filter((m) => !listed.some((b) => b.id === m.id)).map((m) => m.broadcast);
     return decidePress({
       live: this.pressLists.live,
       upcoming: [...listed, ...remembered],
@@ -406,7 +450,7 @@ export class StateCache {
       defaultKey: defaults?.defaultStreamBoundId ?? null,
       ...(spec ?? pressSpecOf(null, defaults?.defaultStreamBoundId ?? null)),
       target: this.pressLists.target,
-      made,
+      made: made.map(({ id, key }) => ({ id, key })),
       reuseWindowMs: reuseWindowMs(defaults),
       nowMs: now,
       tieWindow: tieWindowMs(defaults),
@@ -421,34 +465,38 @@ export class StateCache {
     target: { id: string; title: string | null } | null,
   ): void {
     const upcoming = (lists.upcoming ?? []).map(pressBroadcastOf);
-    // One a press made that is now on air has aired: nothing remembered to update any more.
-    for (const b of lists.active ?? []) if (b.id) this.created.delete(b.id);
+    // One a press made that is on air is stamped aired by noteAired, which ends its reuse.
     this.pressLists = { live, upcoming, target };
   }
 
   /**
-   * Reads by id the broadcasts presses made that this refresh's full lists lack, and forgets the
-   * ones that are complete, revoked or gone, by the rule the press reads them by
-   * (`rememberedFate`). Without it the readout kept naming a broadcast deleted in Studio for the
-   * whole memory while the press, reading it by id, created: the dashboard expected the update and
-   * was refused (fourth review of #121, item 1). One read, only while a remembered broadcast is
-   * missing from a list read to its end; a failure keeps them, as the press would find out itself.
+   * Reads by id the broadcasts presses made that this refresh's full lists lack, and records the
+   * ones that aired or are gone by the rule the press reads them by (`rememberedFate`, with its
+   * grace for one just made): the readout then forgets exactly what the press forgets (fourth and
+   * fifth reviews of #121). One read, only while one is missing from lists read to their end; a
+   * failure keeps them, as the press would find out itself.
    */
-  private async checkRemembered(lists: ListsRead): Promise<void> {
+  private async checkMade(lists: ListsRead): Promise<void> {
     if (lists.upcoming === null || !lists.complete.upcoming) return;
     const listed = new Set([...(lists.active ?? []), ...lists.upcoming].map((b) => b.id));
-    const missing = this.rememberedIds().filter((id) => !listed.has(id));
+    const now = Date.now();
+    const missing = this.madeByPresses(now).filter((m) => !listed.has(m.id));
     if (missing.length === 0) return;
     let found: youtube_v3.Schema$LiveBroadcast[];
     try {
-      const res = await this.yt.liveBroadcasts.list({ part: ["id", "status"], id: missing, maxResults: missing.length });
+      const res = await this.yt.liveBroadcasts.list({
+        part: ["id", "status"],
+        id: missing.map((m) => m.id),
+        maxResults: missing.length,
+      });
       found = res.data.items ?? [];
     } catch (err) {
       console.warn("[stateCache] could not check the broadcasts presses made:", err);
       return;
     }
-    for (const id of missing) {
-      if (rememberedFate(found.find((b) => b.id === id) ?? null) === "forget") this.forgetCreated(id);
+    for (const m of missing) {
+      const fate = rememberedFate(found.find((b) => b.id === m.id) ?? null, now - m.createdMs);
+      if (fate === "aired" || fate === "gone") await this.forgetMade(m.id, fate, now);
     }
   }
 
@@ -538,7 +586,7 @@ export class StateCache {
       // Skipping the reconcile leaves the preset lit; if the replay fails, activePresetId stops
       // reporting it, because the preset is not on this broadcast.
       const replaying = this.replayEligible(previous, onAir);
-      await this.checkRemembered(lists);
+      await this.checkMade(lists);
       this.notePressLists(
         lists,
         target.isLive ? { id: target.id, title: status.title } : null,
@@ -577,7 +625,7 @@ export class StateCache {
       if (mapped.code === "NO_TARGET_FOUND") {
         // No broadcast, so nothing is bound to anything; fall back to the named default key.
         this.boundStreamId = null;
-        await this.checkRemembered(lists);
+        await this.checkMade(lists);
         this.notePressLists(lists, null, null);
         this.health = onSuccess(this.health);
         this.logRecovery(wasUnhealthy);

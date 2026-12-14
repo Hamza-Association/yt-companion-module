@@ -687,6 +687,12 @@ export const preparedBroadcastSchema = z.object({
    * "on another key". A broadcast made on purpose for the Vertical key is prepared, not yellow.
    */
   intendedStreamId: z.string().nullable().default(null),
+  /**
+   * A preset press made it (one-click create), for the key in `intendedStreamId`. Persisted, so the
+   * next press reuses it rather than making another, across a restart and whatever its bind did
+   * (shared/presetPress.ts, rule 3). Absent on a record from Schedule, prepare-and-go, or before.
+   */
+  pressMade: z.boolean().optional(),
 });
 export type PreparedBroadcast = z.infer<typeof preparedBroadcastSchema>;
 

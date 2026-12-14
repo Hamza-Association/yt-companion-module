@@ -192,7 +192,20 @@ interface Harness {
   /** The HTTP server and its push socket, so the shutdown tests can close them as server.ts does. */
   server: http.Server;
   wss: WebSocketServer;
-  close: () => Promise<void>;
+  close: (opts?: { keepData?: boolean }) => Promise<void>;
+  /** The data directory (the store file), kept across {@link restart}. */
+  dir: string;
+}
+
+/**
+ * A restart: the server stops and a new one boots on the same store file and the same fake
+ * channel, as the app does after a crash or an update. Nothing held in memory survives.
+ */
+async function restart(): Promise<void> {
+  await h.refreshesSettled();
+  const old = h;
+  await old.close({ keepData: true });
+  h = await boot({ dir: old.dir, state: old.state });
 }
 
 /** How long a test waits on a condition before failing: generous, because CI machines are slow. */
@@ -205,13 +218,13 @@ const WAIT = { timeout: 5000, interval: 10 };
 let regionSeq = 0;
 
 /** Boots the credentialed route table on an ephemeral port, exactly as server.ts wires it. */
-async function boot(): Promise<Harness> {
+async function boot(reuse?: { dir: string; state: FakeState }): Promise<Harness> {
   const regionCode = `R${regionSeq++}`;
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "api-integration-"));
+  const dir = reuse?.dir ?? (await fs.mkdtemp(path.join(os.tmpdir(), "api-integration-")));
   const store = new JsonStore(path.join(dir, "store.json"));
   await store.init();
 
-  const state: FakeState = { broadcast: liveBroadcast(), categoryRegions: [], inserts: [] };
+  const state: FakeState = reuse?.state ?? { broadcast: liveBroadcast(), categoryRegions: [], inserts: [] };
   const yt = fakeYouTube(state);
   const events = new StateEvents();
   // Wired exactly as server.ts does, so a store write reaches the sockets under test.
@@ -278,6 +291,7 @@ async function boot(): Promise<Harness> {
   const { port } = server.address() as { port: number };
   return {
     url: `http://127.0.0.1:${port}`,
+    dir,
     store,
     auth,
     state,
@@ -292,10 +306,15 @@ async function boot(): Promise<Harness> {
     audit,
     server,
     wss,
-    close: async () => {
+    close: async (opts: { keepData?: boolean } = {}) => {
       // The same shutdown server.ts runs: an open socket would keep server.close from ever calling
       // back. Safe to run after a test already closed the server itself.
       await closeServer(server, wss, { graceMs: 50 });
+      if (opts.keepData) {
+        await store.settled();
+        await audit.settled();
+        return;
+      }
       // Audit entries are recorded from a response that has already been sent, so the last one is
       // still in flight when the request returns. Without this the rm below races it and fails
       // with ENOTEMPTY — the audit write recreates the file under the directory being removed.
@@ -3681,6 +3700,10 @@ describe("a preset press after the fourth review of #121", () => {
     expect((await state()).presetPress[id]).toMatchObject({ action: "update", id: "made-1" });
 
     gone();
+    // Made over two minutes ago: missing then is gone, not YouTube lagging the insert (review 5).
+    await h.store.update((s) => {
+      s.preparedBroadcasts = s.preparedBroadcasts.map((r) => ({ ...r, createdAt: new Date(Date.now() - 3 * 60_000).toISOString() }));
+    });
     await call("POST", "/api/action/refresh");
     expect((await state()).presetPress[id]).toMatchObject({ action: "create" });
     // The dashboard's press, expecting that, is not refused.
@@ -3722,5 +3745,85 @@ describe("a preset press after the fourth review of #121", () => {
     const second = await call("POST", "/api/action/preset", { presetId: id });
     expect(second.body).toMatchObject({ success: true, press: { action: "updated", id: "made-1" } });
     expect(h.state.inserts).toHaveLength(1);
+  });
+});
+
+/** Fifth review of #121. */
+describe("a preset press after the fifth review of #121", () => {
+  const MIN = 60_000;
+  const state = async () => (await call("GET", "/api/dashboard/state")).body;
+  const on = (id: string, key: string, inMs: number): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    snippet: {
+      title: `Title of ${id}`,
+      description: "",
+      scheduledStartTime: new Date(Date.now() + inMs).toISOString(),
+      publishedAt: new Date(Date.now() - 2 * 24 * 60 * MIN).toISOString(),
+    },
+    status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+    contentDetails: { boundStreamId: key, enableAutoStart: true },
+  });
+
+  beforeEach(async () => {
+    h.state.broadcast = null;
+    h.state.upcoming = [];
+    h.state.completed = [];
+    h.state.binds = [];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-obs" });
+  });
+  afterEach(async () => {
+    await h.refreshesSettled();
+  });
+
+  it("1: a broadcast just created that YouTube does not show yet, even by id, is not forgotten: no second one", async () => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.press).toMatchObject({ action: "created", id: "made-1" });
+    // YouTube lags right after the insert: neither the list nor a read by id shows it yet.
+    const made = h.state.upcoming!.find((b) => b.id === "made-1")!;
+    h.state.upcoming = [];
+
+    await call("POST", "/api/action/refresh");
+    expect((await state()).presetPress[id]).toMatchObject({ action: "update", id: "made-1" });
+    const second = await call("POST", "/api/action/preset", { presetId: id });
+    expect(second.body.success).toBe(false);
+    expect(second.body.error.message).toMatch(/Press again in a moment/);
+    expect(h.state.inserts).toHaveLength(1);
+
+    // Once YouTube shows it, the next press updates it.
+    h.state.upcoming = [made];
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.press).toMatchObject({ action: "updated", id: "made-1" });
+    expect(h.state.inserts).toHaveLength(1);
+  });
+
+  it("2: one a press made whose bind failed is reused and bound, across a restart", async () => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    h.state.bindError = httpError(500, "backendError");
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.press).toMatchObject({ action: "created", id: "made-1" });
+    h.state.bindError = undefined;
+
+    await restart();
+    h.state.binds = [];
+    await call("POST", "/api/action/refresh");
+    expect((await state()).presetPress[id]).toMatchObject({ action: "update", id: "made-1" });
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+    expect(res.body).toMatchObject({ success: true, press: { action: "updated", id: "made-1" } });
+    expect(h.state.inserts).toHaveLength(1);
+    expect(h.state.binds).toEqual(["s-obs"]);
+  });
+
+  it("3: a press on another key leaves the latch for the OBS key's broadcast alone, updating or creating", async () => {
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN), on("y", "s-vertical", 20 * MIN)];
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    const vertical = await createPreset({ title: "Vertical", privacyStatus: "private", streamBoundId: "s-backup" });
+    await call("POST", "/api/action/refresh");
+    expect((await call("POST", "/api/action/preset", { presetId: main })).body.press).toMatchObject({ id: "x" });
+    expect(h.store.get().cache.pendingMetadata).toMatchObject({ targetId: "x", boundStreamId: "s-obs" });
+
+    expect((await call("POST", "/api/action/preset", { presetId: women })).body.press).toMatchObject({ action: "updated", id: "y" });
+    expect(h.store.get().cache.pendingMetadata).toMatchObject({ targetId: "x", boundStreamId: "s-obs", payload: { title: "Main hall" } });
+
+    expect((await call("POST", "/api/action/preset", { presetId: vertical })).body.press).toMatchObject({ action: "created" });
+    expect(h.store.get().cache.pendingMetadata).toMatchObject({ targetId: "x", boundStreamId: "s-obs", payload: { title: "Main hall" } });
   });
 });

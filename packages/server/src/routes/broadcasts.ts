@@ -573,7 +573,12 @@ export async function prepareNow(
   opts: {
     inQueue?: boolean;
     verb?: string;
-    /** Told about the broadcast as soon as the insert answers, before the record write (PresetCreateRequest.onInserted). */
+    /**
+     * A preset press is creating it: the record is marked `pressMade`, which the next press reuses
+     * it by (shared/presetPress.ts, rule 3), and `onInserted` hears it as soon as the insert
+     * answers, before the record write (PresetCreateRequest.onInserted).
+     */
+    pressMade?: boolean;
     onInserted?: (record: PreparedBroadcast) => void;
   } = {},
 ): Promise<PrepareOutcome> {
@@ -610,7 +615,8 @@ export async function prepareNow(
       // leave a broadcast on the channel that nothing may ever delete. Upserted by id, because
       // the same record is written again — with the key it is actually bound to — once the
       // bind lands.
-      onRecord: async (record) => {
+      onRecord: async (inserted) => {
+        const record = opts.pressMade ? { ...inserted, pressMade: true } : inserted;
         opts.onInserted?.(record);
         await ctx.store.update((s) => {
           const rest = s.preparedBroadcasts.filter((p) => p.id !== record.id);
@@ -680,9 +686,8 @@ export function presetCreator(ctx: AppContext): PresetCreator {
     const done = await prepareNow(ctx, body, {
       inQueue: true,
       verb: `Created by the preset ${presetLabel(preset)}:`,
-      onInserted: onInserted
-        ? (r) => onInserted({ id: r.id, title: r.title, scheduledStartTime: r.scheduledStartTime, streamId: r.streamId })
-        : undefined,
+      pressMade: true,
+      onInserted,
     });
     if (!done.ok) {
       // Only the public-by-Settings refusal is already on the feed (prepareNow says it, and marks

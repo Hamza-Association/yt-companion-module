@@ -9,9 +9,10 @@
  * 1. **Live:** the broadcast on air. Never create while live.
  * 2. **Pinned:** the broadcast pinned on the Broadcasts page, while it is still upcoming. A pin
  *    always wins, wherever and whenever it is scheduled.
- * 3. **Made by a press:** a broadcast an earlier press created, still remembered and still
- *    upcoming, made for the key this press would create on. It wins even when its bind failed: the
- *    update binds it again (`rebindTo`), so a failed bind never makes a press create a second one.
+ * 3. **Made by a press:** a broadcast an earlier press created (its persisted record says so),
+ *    still upcoming, made for the key this press would create on, auto-start on and within the
+ *    window and 12 h of rule 4. It wins bound or not: the update binds it again (`rebindTo`), so
+ *    a failed bind never makes a press create a second one, before or after a restart.
  * 4. **Waiting:** an upcoming broadcast that airs when OBS starts: bound to the key this press
  *    would create on (the preset's own key, else the default key in Settings, the key OBS uses;
  *    any key for a "Keep the broadcast's key" preset), auto-start on, scheduled no later than now +
@@ -109,8 +110,9 @@ export interface PressFacts {
    */
   target?: { id: string; title: string | null } | null;
   /**
-   * Broadcasts earlier presses created and the app still remembers, newest first, each with the
-   * key its create meant to bind. Rule 3: the one made for this press's key wins.
+   * Broadcasts earlier presses created that have not aired or gone (the app's persisted records),
+   * newest first, each with the key its create meant to bind. Rule 3: the one made for this
+   * press's key wins, bound or not, while within reach (auto-start, the window, 12 h).
    */
   made?: readonly { id: string; key: string | null }[];
   /** The reuse window in Settings, in ms ({@link reuseWindowMs}). */
@@ -164,6 +166,16 @@ export function pressKeyOf(f: Pick<PressFacts, "defaultKey" | "pressKey">): stri
   return f.pressKey !== undefined ? f.pressKey : f.defaultKey;
 }
 
+/**
+ * Whether `b` starts when OBS does and in time for a press to reuse it: auto-start on, scheduled no
+ * later than now + the reuse window and no earlier than {@link STALE_OVERDUE_MS} ago. Rules 3 and 4.
+ */
+function inReach(b: PressBroadcast, f: Pick<PressFacts, "reuseWindowMs" | "nowMs">): boolean {
+  if (b.autoStart === false) return false;
+  if (!Number.isFinite(b.startMs)) return false;
+  return b.startMs <= f.nowMs + f.reuseWindowMs && b.startMs >= f.nowMs - STALE_OVERDUE_MS;
+}
+
 /** Whether `b` is a broadcast a press may reuse under rule 4 (see the module note). */
 export function reusable(
   b: PressBroadcast,
@@ -174,9 +186,7 @@ export function reusable(
     const key = pressKeyOf(f);
     if (key === null || b.key !== key) return false;
   }
-  if (b.autoStart === false) return false;
-  if (!Number.isFinite(b.startMs)) return false;
-  return b.startMs <= f.nowMs + f.reuseWindowMs && b.startMs >= f.nowMs - STALE_OVERDUE_MS;
+  return inReach(b, f);
 }
 
 /** The one decision: update the live, the pinned or the waiting broadcast, else create. */
@@ -188,7 +198,8 @@ export function decidePress(f: PressFacts): PressDecision {
   for (const m of f.made ?? []) {
     if (key === null || m.key !== key) continue;
     const mine = f.upcoming.find((b) => b.id === m.id);
-    if (!mine) continue;
+    // Bound or not (its bind may have failed): the update binds it. Still within reach, as rule 4.
+    if (!mine || !inReach(mine, f)) continue;
     return {
       action: "update",
       id: mine.id,
