@@ -22,6 +22,12 @@ export function pressFlash(preset: Pick<Preset, "title">, outcome: PressOutcome 
   return `Applied “${isolate(title)}” to YouTube`;
 }
 
+/** {@link pressFlash}, followed by the server's warning when the press landed with one. */
+export function pressFlashWith(preset: Pick<Preset, "title">, outcome: PressOutcome | undefined, warning?: string | null): string {
+  const done = pressFlash(preset, outcome);
+  return warning ? `${done}. ${warning}` : done;
+}
+
 /**
  * "Apply now" (spec 4.12). A preset with variables opens the fill step; one without is applied at
  * once — after asking, when it would make the broadcast public. One press updates the broadcast that
@@ -57,7 +63,9 @@ export function useApplyPreset() {
     setApplyingId(preset.id);
     try {
       const res = await api.action.preset(preset.id, undefined, target.action === "update" ? target.id : null);
-      if (res.success) flash(pressFlash(preset, res.press));
+      // Landed with a part left undone (the broadcast is not on the OBS key, so it won't air): said
+      // as a warning beside what landed, never as a plain success (tenth review of #121).
+      if (res.success) flash(pressFlashWith(preset, res.press, res.warning), res.warning ? "warn" : "ok");
       else flash(res.error?.message ?? "The preset was not applied.", "err");
     } catch (err) {
       flash(messageOf(err), "err");

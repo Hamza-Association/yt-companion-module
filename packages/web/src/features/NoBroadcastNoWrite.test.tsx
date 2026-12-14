@@ -107,7 +107,7 @@ describe("a write with no decided broadcast is never sent", () => {
     const create = { action: "create" as const, id: null, title: null, reason: null };
     expect(await applyPresetVars("fiqh", { lesson: "12" }, create, heard)).toBe("applied");
     expect(preset).toHaveBeenCalledWith("fiqh", { lesson: "12" }, null);
-    expect(heard).toHaveBeenCalledWith(expect.objectContaining({ action: "created", id: "new1" }));
+    expect(heard).toHaveBeenCalledWith(expect.objectContaining({ action: "created", id: "new1" }), null);
   });
 });
 

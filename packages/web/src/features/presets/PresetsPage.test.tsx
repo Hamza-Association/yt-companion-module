@@ -200,6 +200,21 @@ describe("Apply now", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("says plainly, as a warning, when the broadcast it made is not on the OBS key (tenth review of #121)", async () => {
+    vi.spyOn(api.action, "preset").mockResolvedValue({
+      success: true,
+      press: { action: "created", id: "new1", title: "Tonight", url: "https://www.youtube.com/watch?v=new1" },
+      warning: "“Tonight” was created, but it isn't on the OBS key yet, so it won't air when OBS starts. Press the preset again to retry the bind.",
+    } as never);
+    const ok = vi.spyOn(toast, "success");
+    const warn = vi.spyOn(toast, "warning");
+    withLibrary([preset()]);
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    await waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining("“Tonight” was created, but it isn't on the OBS key yet, so it won't air when OBS starts. Press the preset again to retry the bind."), expect.anything()));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Created “⁨Tonight⁩” on YouTube"), expect.anything());
+    expect(ok).not.toHaveBeenCalled();
+  });
+
   it("reports a refusal in the server's words", async () => {
     vi.spyOn(api.action, "preset").mockResolvedValue({
       success: false,

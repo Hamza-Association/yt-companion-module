@@ -195,10 +195,16 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
 
   const apply = (p: Preset, request: boolean) => async (vars: Record<string, string>) => {
     let landed: PressOutcome | undefined;
-    const outcome = await applyPresetVars(p.id, vars, decidedRef.current, (o) => (landed = o));
+    let warning: string | null = null;
+    const outcome = await applyPresetVars(p.id, vars, decidedRef.current, (o, w) => {
+      landed = o;
+      warning = w;
+    });
     if (outcome === "applied") {
       const title = resolvePresetText(p, vars).title || p.title;
-      flash(request && landed?.action !== "created" ? "Preset applied to YouTube" : pressFlash({ title }, landed));
+      const done = request && landed?.action !== "created" ? "Preset applied to YouTube" : pressFlash({ title }, landed);
+      // A warning (the broadcast is not on the OBS key) is said with it, as a warning.
+      flash(warning ? `${done}. ${warning}` : done, warning ? "warn" : "ok");
       closeFill();
     }
     return outcome;

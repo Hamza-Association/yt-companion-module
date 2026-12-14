@@ -333,6 +333,22 @@ describe("applying from the step", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("says plainly, as a warning, when the broadcast it made is not on the OBS key (tenth review of #121)", async () => {
+    library([lesson]);
+    vi.spyOn(api.action, "preset").mockResolvedValue({
+      success: true,
+      press: { action: "created", id: "new1", title: "Tonight", url: "https://www.youtube.com/watch?v=new1" },
+      warning: "“Tonight” was created, but it isn't on the OBS key yet, so it won't air when OBS starts. Press the preset again to retry the bind.",
+    } as never);
+    const ok = vi.spyOn(toast, "success");
+    const warn = vi.spyOn(toast, "warning");
+    host(request("r1"));
+    fireEvent.change(await screen.findByLabelText("lesson"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: /Apply now|Create broadcast/ }));
+    await waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining("“Tonight” was created, but it isn't on the OBS key yet, so it won't air when OBS starts. Press the preset again to retry the bind."), expect.anything()));
+    expect(ok).not.toHaveBeenCalled();
+  });
+
   it("is unavailable while the API is paused, and says why", async () => {
     library([lesson]);
     render(

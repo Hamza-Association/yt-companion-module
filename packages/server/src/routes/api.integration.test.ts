@@ -3410,12 +3410,17 @@ describe("a preset press after review of #121", () => {
     const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
     const first = await press(id);
     expect(first.body).toMatchObject({ success: true, press: { action: "created", id: "made-1" } });
-    expect(first.body.warning).toMatch(/could not be bound/);
+    // Said plainly (tenth review of #121): created, not on the OBS key, so it won't air; press again.
+    expect(first.body.warning).toBe(
+      "“\u2068Tonight\u2069” was created, but it isn't on the OBS key yet, so it won't air when OBS starts. Press the preset again to retry the bind.",
+    );
 
     // The bind fails again: the press still lands on it, and says so.
     const second = await press(id);
     expect(second.body).toMatchObject({ success: true, press: { action: "updated", id: "made-1" } });
-    expect(second.body.warning).toMatch(/could not be bound/);
+    expect(second.body.warning).toBe(
+      "“\u2068Tonight\u2069” was updated, but it isn't on the OBS key yet, so it won't air when OBS starts. Press the preset again to retry the bind.",
+    );
     expect(h.state.upcoming!.find((b) => b.id === "made-1")!.snippet!.title).toBe("Tonight");
 
     // YouTube takes the bind now: the same broadcast ends up on the key.

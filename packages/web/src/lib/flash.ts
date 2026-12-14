@@ -8,13 +8,24 @@ import { toast } from "sonner";
  */
 export const FLASH_MS = 3200;
 
-export type FlashKind = "ok" | "err";
+export type FlashKind = "ok" | "err" | "warn";
+
+/**
+ * How long a warning stays: one the operator must act on before going live (a broadcast that is
+ * not on the OBS key), so longer than a plain outcome (tenth review of #121).
+ */
+export const WARN_MS = 12_000;
 
 let lastFlash: string | number | undefined;
 
 export function flash(message: string, kind: FlashKind = "ok"): void {
   if (lastFlash !== undefined) toast.dismiss(lastFlash);
-  lastFlash = kind === "err" ? toast.error(message, { duration: FLASH_MS }) : toast.success(message, { duration: FLASH_MS });
+  lastFlash =
+    kind === "err"
+      ? toast.error(message, { duration: FLASH_MS })
+      : kind === "warn"
+        ? toast.warning(message, { duration: WARN_MS })
+        : toast.success(message, { duration: FLASH_MS });
 }
 
 /**

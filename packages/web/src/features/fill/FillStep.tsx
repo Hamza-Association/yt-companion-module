@@ -117,14 +117,17 @@ export async function applyPresetVars(
    * differs. A press decided on `none` sends nothing, and says why (recheck of #85, item 2).
    */
   press: DecidedPress,
-  /** Hears what the press did, when it landed: updated or created, and which broadcast. */
-  onPress?: (outcome: PressOutcome) => void,
+  /**
+   * Hears what the press did, when it landed: updated or created, and which broadcast, with the
+   * server's warning when part of it did not land (the broadcast is not on the OBS key).
+   */
+  onPress?: (outcome: PressOutcome, warning: string | null) => void,
 ): Promise<FillApplyOutcome> {
   if (press.action === "none") return { error: press.reason ?? PRESS_NOT_READ };
   try {
     const res = await api.action.preset(presetId, vars, press.action === "update" ? press.id : null);
     if (res.success) {
-      if (res.press) onPress?.(res.press);
+      if (res.press) onPress?.(res.press, res.warning ?? null);
       return "applied";
     }
     return { error: res.error?.message ?? "The preset was not applied.", code: res.error?.code };

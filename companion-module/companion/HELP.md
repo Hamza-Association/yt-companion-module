@@ -150,7 +150,9 @@ preset also reuses one about to start on another key), `create` (none will air, 
 starting now) or `none` (it would do nothing: `press_text` reads *Paused*, *Not known*, *Can't
 create* or *No key set*). Like `health`, they read `unknown` / *Not known* while the link is down.
 `last_press` says what the last **Apply preset** press did: "Created “…” — link" or "Updated “…”",
-blank while a press is in flight or when it is refused. An app from before module 2.15.0 sends no
+blank while a press is in flight or when it is refused. When the broadcast is not on the OBS key
+(its bind failed), it adds "… isn't on the OBS key yet, so it won't air when OBS starts. Press the
+preset again to retry the bind.", and `last_error` says the same: press the preset again. An app from before module 2.15.0 sends no
 reading for these, so they stay `unknown`: update the app first.
 
 `go_state` / `go_message` hold the last **Prepare and go** answer: `working`, `ready`, `refused`

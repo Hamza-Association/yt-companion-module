@@ -177,6 +177,14 @@ describe("FillPage — where it returns after applying (ported from PR #79)", ()
     expect(readAddress).not.toHaveBeenCalled();
   });
 
+  it("stays on the page when the press landed with a warning, so it is read before OBS starts (tenth review of #121)", async () => {
+    apply.mockResolvedValue({ success: true, press: { action: "updated", id: "b1", title: "x", url: "" }, warning: "NOT ON KEY" } as PresetActionResult);
+    const navigate = vi.fn();
+    show({ presetId: "jumuah", redirect: "http://192.168.1.20:8000/tablet" }, { navigate });
+    expect(await screen.findByText("NOT ON KEY")).toBeTruthy();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it("does not read the address at all when the link has no redirect", async () => {
     show({ presetId: "jumuah", redirect: null });
 
@@ -554,6 +562,20 @@ describe("FillPage — which broadcast it writes to (recheck of #85, item 3)", (
       expect(await onScreen(/Created on YouTube, starting now/)).toBeTruthy();
     },
   );
+
+  it("says plainly when the broadcast it created is not on the OBS key, instead of that it goes live (tenth review of #121)", async () => {
+    readState.mockResolvedValue(stateWith(null, null));
+    apply.mockResolvedValue({
+      success: true,
+      press: { action: "created", id: "new1", title: "x", url: "https://www.youtube.com/watch?v=new1" },
+      warning: "“Tonight” was created, but it isn't on the OBS key yet, so it won't air when OBS starts. Press the preset again to retry the bind.",
+    } as PresetActionResult);
+    show({ presetId: "khutbah", redirect: null });
+    fireEvent.click(await screen.findByRole("button", { name: "Create broadcast" }));
+    const said = await screen.findByText("“Tonight” was created, but it isn't on the OBS key yet, so it won't air when OBS starts. Press the preset again to retry the bind.");
+    expect(said.closest('[role="alert"]')).toBeTruthy();
+    expect(screen.queryByText(/It goes live when OBS starts streaming/)).toBeNull();
+  });
 
   it("fills a preset with blanks, then creates on Create broadcast, sending no broadcast's id", async () => {
     readState.mockResolvedValue(stateWith(null, null));

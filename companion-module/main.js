@@ -1247,7 +1247,9 @@ class YtMiddlewareInstance extends InstanceBase {
 					this.setVariableValues({ last_press: '' })
 					const json = await this.postAction('/api/action/preset', body)
 					const done = pressAnswer(json)
-					if (done) this.log('info', `apply_preset: ${done}`)
+					// With a warning (its broadcast is not on the OBS key, so it won't air), `last_press` says it
+					// after what landed, and postAction has put it on `last_error` (tenth review of #121).
+					if (done) this.log(json?.warning ? 'warn' : 'info', `apply_preset: ${done}`)
 					this.setVariableValues({ last_press: done ?? '' })
 				},
 			},

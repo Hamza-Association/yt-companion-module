@@ -1260,6 +1260,13 @@ outside cancels.
   is left there and this rule skips it, and a write here that moves it carries its record's key
   (`intendedStreamId`) along, so the presses for its new key reuse it (ninth review of #121,
   item 2).
+  A press whose broadcast ends up on no key (a create's bind failed, or the rebind above was
+  refused again) still succeeds, with a warning said plainly: "“…” was created (or updated), but it
+  isn't on the OBS key yet, so it won't air when OBS starts. Press the preset again to retry the
+  bind." The dashboard flashes it as a warning (amber, 12 s), not the green success; `/fill`
+  stays on the page, without "It goes live when OBS starts streaming", and shows it in a "Won't air
+  yet" alert; Companion puts it after what landed on `last_press` and on `last_error` (tenth review
+  of #121).
   "Created by a press" is persisted: the press marks the broadcast's "Made here" record
   (`pressMade`, with the key it was made for) from the moment YouTube's insert answers, so it
   holds across a restart (a broadcast whose record write failed is kept in memory until it is

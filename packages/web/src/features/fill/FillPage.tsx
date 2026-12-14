@@ -40,7 +40,16 @@ type Phase =
   | { kind: "fill"; preset: Preset }
   | { kind: "confirm"; preset: Preset }
   | { kind: "applying"; title: string; creates: boolean }
-  | { kind: "applied"; title: string; checking: boolean; refused: Refusal | null; again: boolean; created?: boolean }
+  | {
+      kind: "applied";
+      title: string;
+      checking: boolean;
+      refused: Refusal | null;
+      again: boolean;
+      created?: boolean;
+      /** The server's warning: part of the press did not land (the broadcast is not on the OBS key). */
+      warning?: string | null;
+    }
   | { kind: "returning"; title: string; to: string }
   /** `preset` is the one to try again; null when the page never got as far as one. */
   | { kind: "failed"; preset: Preset | null; message: string };
@@ -109,10 +118,11 @@ export function FillPage({
   }, []);
 
   /** After a successful apply: return if the link asks and the rule allows, otherwise stay and say. */
-  const afterApply = async (title: string, created = false) => {
+  const afterApply = async (title: string, created = false, warning: string | null = null) => {
     const redirect = route?.redirect ?? null;
-    if (!redirect) {
-      setPhase({ kind: "applied", title, checking: false, refused: null, again: false, created });
+    // With a warning the page stays, so the person who pressed reads it before OBS starts.
+    if (!redirect || warning) {
+      setPhase({ kind: "applied", title, checking: false, refused: null, again: false, created, warning });
       return;
     }
     setPhase({ kind: "applied", title, checking: true, refused: null, again: false, created });
@@ -143,8 +153,10 @@ export function FillPage({
     answer.current = null;
   };
 
-  // Whether the last apply that landed created its broadcast, for the note it ends on.
+  // Whether the last apply that landed created its broadcast, for the note it ends on, and the
+  // server's warning when part of it did not land.
   const created = useRef(false);
+  const warned = useRef<string | null>(null);
 
   /** Sends the apply as decided: to the broadcast it updates, or creating one. */
   const send = async (preset: Preset, vars: Record<string, string>, to: DecidedPress): Promise<FillApplyOutcome> => {
@@ -152,7 +164,11 @@ export function FillPage({
     // a write refused from the one the server's refresh brings.
     const before = api.state().catch(() => null);
     created.current = false;
-    const outcome = await applyPresetVars(preset.id, vars, to, (o) => (created.current = o.action === "created"));
+    warned.current = null;
+    const outcome = await applyPresetVars(preset.id, vars, to, (o, w) => {
+      created.current = o.action === "created";
+      warned.current = w;
+    });
     if (typeof outcome === "object" && outcome.code === "TARGET_CHANGED") void lookAgain(pressKey(to), before);
     return outcome;
   };
@@ -191,7 +207,7 @@ export function FillPage({
     if (route) markFilled(fillOnceKey(route), sessionStore());
     const outcome = await send(preset, {}, to);
     if (outcome === "applied") {
-      await afterApply(preset.title, created.current);
+      await afterApply(preset.title, created.current, warned.current);
       return;
     }
     if (route) releaseFill(fillOnceKey(route), sessionStore());
@@ -287,7 +303,7 @@ export function FillPage({
           apply={async (preset, vars) => {
             const outcome = await send(preset, vars, decided.current);
             // Say what went out: the title as filled in, not the template it came from.
-            if (outcome === "applied") void afterApply(resolvePresetText(preset, vars).title || preset.title, created.current);
+            if (outcome === "applied") void afterApply(resolvePresetText(preset, vars).title || preset.title, created.current, warned.current);
             return outcome;
           }}
         />
@@ -333,7 +349,7 @@ function phaseAnnouncement(phase: Phase): [string, Politeness] {
     case "returning":
       return [`Returning to ${phase.to}…`, "polite"];
     case "applied": {
-      const head = `Applied “${spoken(phase.title)}”. ${phase.again ? AGAIN_NOTE : phase.created ? CREATED_NOTE : APPLIED_NOTE}`;
+      const head = `Applied “${spoken(phase.title)}”. ${noteFor(phase)}${phase.warning ? ` ${phase.warning}` : ""}`;
       if (phase.refused) {
         return [
           `${head} Not returning to Companion. ${phase.refused.reason} The link asked to return to ${isolate(phase.refused.target)}.`,
@@ -350,6 +366,16 @@ function phaseAnnouncement(phase: Phase): [string, Politeness] {
 const APPLIED_NOTE = "Updated on YouTube.";
 const CREATED_NOTE = "Created on YouTube, starting now. It goes live when OBS starts streaming.";
 const AGAIN_NOTE = "Already applied in this tab. Reloading didn't apply it again.";
+/** A create that landed with a warning: no promise that it goes live (tenth review of #121). */
+const CREATED_WARNED_NOTE = "Created on YouTube, starting now.";
+const NOT_ON_KEY_TITLE = "Won't air yet";
+
+/** The line under "Applied": what landed, and that it goes live with OBS only when nothing was left undone. */
+function noteFor(phase: { again: boolean; created?: boolean; warning?: string | null }): string {
+  if (phase.again) return AGAIN_NOTE;
+  if (phase.created) return phase.warning ? CREATED_WARNED_NOTE : CREATED_NOTE;
+  return APPLIED_NOTE;
+}
 const NO_PRESET_TITLE = "This link names no preset";
 const NO_PRESET_HINT = "Copy the fill link again from the Presets page. It ends with ?preset= and the preset id.";
 
@@ -584,9 +610,14 @@ function FillCard({
         <>
           <Heading icon={<CircleCheck aria-hidden />} tone="success" status="Applied" name={phase.title} />
           <CardContent className="grid gap-4">
-            <p className="text-sm text-muted-foreground">
-              {phase.again ? AGAIN_NOTE : phase.created ? CREATED_NOTE : APPLIED_NOTE}
-            </p>
+            <p className="text-sm text-muted-foreground">{noteFor(phase)}</p>
+            {phase.warning && (
+              <Alert variant="warning">
+                <TriangleAlert aria-hidden />
+                <AlertTitle>{NOT_ON_KEY_TITLE}</AlertTitle>
+                <AlertDescription className="text-foreground">{phase.warning}</AlertDescription>
+              </Alert>
+            )}
             {phase.checking && (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Spinner aria-hidden role={undefined} /> Checking where to return…

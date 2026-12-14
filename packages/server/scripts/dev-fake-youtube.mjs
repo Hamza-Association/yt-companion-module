@@ -23,6 +23,8 @@
  *   FAKE_RIDING=1   YouTube refuses inserts (riding mode)
  *   FAKE_LATENCY_REFUSE=1  YouTube refuses an insert that asks for a latency (400
  *                   invalidLatencyPreferenceOptions), so the retry without it can be seen
+ *   FAKE_BIND_REFUSE=1  YouTube refuses to bind a key (500 backendError), so a press's "isn't on the
+ *                   OBS key yet" warning can be seen
  *   FAKE_LATENCY=ms delay every fake API call (default 250) — to see loading states
  *   FAKE_FAIL=offline|auth  every call fails as a network fault or a revoked token
  *   ADMIN_USERNAME + ADMIN_PASSWORD  turn sign-in on, as on a hosted deployment
@@ -68,6 +70,7 @@ const live = process.env.FAKE_LIVE === "1";
 const empty = process.env.FAKE_EMPTY === "1";
 const riding = process.env.FAKE_RIDING === "1";
 const refuseLatency = process.env.FAKE_LATENCY_REFUSE === "1";
+const refuseBind = process.env.FAKE_BIND_REFUSE === "1";
 const fail = process.env.FAKE_FAIL ?? "";
 
 // ---------------------------------------------------------------------------------------------
@@ -299,6 +302,7 @@ const fakeYouTube = {
       await wait();
       const b = broadcasts.find((x) => x.id === p.id);
       if (!b) throw apiError(404, "liveBroadcastNotFound");
+      if (refuseBind && p.streamId) throw apiError(500, "backendError", "Backend Error");
       b.contentDetails.boundStreamId = p.streamId ?? undefined;
       // As YouTube does: binding a key moves a `created` broadcast to `ready`, and unbinding moves
       // a `ready` one back. Leaving it `created` made every broadcast prepared here lose the

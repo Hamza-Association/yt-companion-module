@@ -639,7 +639,13 @@ export class ActionRunner {
       status: { title: made.title, privacyStatus: made.privacyStatus, isLive: false },
       target: { id: made.id, isLive: false },
       press: { action: "created", id: made.id, title: made.title, url: made.watchUrl },
-      ...(made.warning ? { warning: made.warning } : {}),
+      // Its bind did not land: said plainly, since OBS starting would air nothing (tenth review of
+      // #121). Anything else that did not land (the category) is said as the prepare flow says it.
+      ...(made.streamId === null
+        ? { warning: notOnKeyYet(made.title, "created") }
+        : made.warning
+          ? { warning: made.warning }
+          : {}),
     };
   }
 
@@ -1350,10 +1356,14 @@ export class ActionRunner {
           await bindStream(this.yt, target.id, rebind);
         } catch (err) {
           boundStreamId = currentKey;
-          bindWarning =
-            `Updated, but the stream key still could not be bound to it (${mapYouTubeError(err).message}). ` +
-            `Press again, or attach the key with Edit on the Broadcasts page. Nothing else was created.`;
-          this.logger?.push({ level: "warn", category: "action", code: null, message: bindWarning });
+          const title = (plan.broadcast.snippet?.title as string | null | undefined) ?? "The broadcast";
+          bindWarning = notOnKeyYet(title, "updated");
+          this.logger?.push({
+            level: "warn",
+            category: "action",
+            code: null,
+            message: `${bindWarning} (YouTube: ${mapYouTubeError(err).message})`,
+          });
         }
       }
       // Stamped before the latch is armed below, so the latch this very action creates always
@@ -1612,4 +1622,13 @@ function notOnAir(decision: PressDecision): string {
   }
   const named = decision.title ? `“${isolate(decision.title)}”` : "a broadcast";
   return `${lead} would have updated ${named}, which is not on air. Nothing was sent. Press again once it is live, or ${clear}.`;
+}
+
+/**
+ * A preset press that landed on a broadcast that is not on any key: OBS starting airs nothing, so
+ * the operator is told so, plainly, and what to do (tenth review of #121). Shown as a warning by the
+ * dashboard, `/fill` and Companion (`last_press`, `last_error`).
+ */
+function notOnKeyYet(title: string, verb: "created" | "updated"): string {
+  return `“${isolate(title)}” was ${verb}, but it isn't on the OBS key yet, so it won't air when OBS starts. Press the preset again to retry the bind.`;
 }

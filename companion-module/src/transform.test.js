@@ -1460,3 +1460,19 @@ describe('presetPressBody (eighth review of #121)', () => {
     expect(presetPressBody({ presetId: 'p1', onAirOnly: true }, undefined)).toEqual({ presetId: 'p1', onAirOnly: true });
   });
 });
+
+describe('a press that landed but is not on the OBS key (tenth review of #121)', () => {
+  const W = '\u201cTonight\u201d was created, but it isn\u2019t on the OBS key yet, so it won\u2019t air when OBS starts. Press the preset again to retry the bind.';
+  const json = {
+    success: true,
+    press: { action: 'created', id: 'n1', title: 'Tonight', url: 'https://www.youtube.com/watch?v=n1' },
+    warning: W,
+  };
+  it('says so on last_press, not just "Created"', () => {
+    expect(pressAnswer(json)).toBe(`Created \u201cTonight\u201d. ${W} \u2014 https://www.youtube.com/watch?v=n1`);
+    expect(pressAnswer({ ...json, press: { ...json.press, action: 'updated' } })).toBe(`Updated \u201cTonight\u201d. ${W}`);
+  });
+  it('and on last_error, so a key can show it', () => {
+    expect(lastErrorAfter(json)).toBe(W);
+  });
+});
