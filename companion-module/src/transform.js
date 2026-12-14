@@ -1192,3 +1192,20 @@ export const NO_PRESET_CHOSEN = 'No preset on this key yet: edit the button and 
 export function presetChoicesOrNone(presets) {
   return [{ id: '', label: '— choose a preset —' }, ...presetChoices(presets)];
 }
+
+/**
+ * The body of an Apply preset press. "Only when on air" goes to the server as `onAirOnly`: the
+ * module only knows that a show is live, and only the server knows where the press lands. It
+ * refuses (NOT_ON_AIR) a press that would create a broadcast or update one that is not on air
+ * (eighth review of #121). The module's own check stays the first gate.
+ * @param {{ presetId?: unknown, onAirOnly?: unknown }} options
+ * @param {Record<string, unknown> | undefined} vars the parsed template values, if any
+ * @returns {{ presetId: unknown, vars?: Record<string, unknown>, onAirOnly?: true }}
+ */
+export function presetPressBody(options, vars) {
+  /** @type {{ presetId: unknown, vars?: Record<string, unknown>, onAirOnly?: true }} */
+  const body = { presetId: options.presetId };
+  if (vars !== undefined) body.vars = vars;
+  if (options.onAirOnly === true) body.onAirOnly = true;
+  return body;
+}

@@ -120,7 +120,10 @@
             <div class="ep__body">
               <p>
                 Fire a preset. Pass optional <code>vars</code> to fill template
-                variables.
+                variables. Pass <code>"onAirOnly": true</code> to allow only an
+                update of the broadcast on air: a press that would create one,
+                or update another, is refused with <code>NOT_ON_AIR</code>
+                before any write (Companion's <em>Only when on air</em>).
               </p>
               <p class="eyebrow">Request</p>
               <pre>{ <span class="p">"presetId"</span>: <span class="s">"gaming_main"</span>, <span class="p">"vars"</span>: { <span class="p">"lesson"</span>: <span class="s">"41"</span> } }</pre>
@@ -885,6 +888,14 @@
                     longer the current one: another change landed since. Undo
                     refused and nothing changed; check what it would undo and
                     press again.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>NOT_ON_AIR</code></td>
+                  <td>
+                    A preset press sent with <code>onAirOnly</code> would not
+                    update the broadcast on air: it would create one, or update
+                    another. The message says which. Nothing was written.
                   </td>
                 </tr>
                 <tr>

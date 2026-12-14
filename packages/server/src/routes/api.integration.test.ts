@@ -4097,3 +4097,64 @@ describe("a preset press after the seventh review of #121", () => {
     expect((await state()).presetPress[id]).toMatchObject({ action: "create" });
   });
 });
+
+/** Eighth review of #121: Companion's "Only when on air" reaches the server. */
+describe("a preset press asked to happen only on air (eighth review of #121)", () => {
+  const MIN = 60_000;
+  const on = (id: string, key: string, inMs: number): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    snippet: {
+      title: `Title of ${id}`,
+      description: "",
+      scheduledStartTime: new Date(Date.now() + inMs).toISOString(),
+      publishedAt: new Date(Date.now() - 2 * 24 * 60 * MIN).toISOString(),
+    },
+    status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+    contentDetails: { boundStreamId: key, enableAutoStart: true },
+  });
+  const press = (presetId: string) => call("POST", "/api/action/preset", { presetId, onAirOnly: true });
+
+  beforeEach(async () => {
+    h.state.broadcast = null;
+    h.state.upcoming = [];
+    h.state.completed = [];
+    h.state.binds = [];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-obs" });
+    await h.store.update((s) => {
+      s.targetPin = null;
+    });
+  });
+  afterEach(async () => {
+    await h.refreshesSettled();
+  });
+
+  it("refuses a press that would create, saying so, and sends nothing", async () => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    const res = await press(id);
+    expect(res.body).toMatchObject({ success: false, error: { code: "NOT_ON_AIR" } });
+    expect(res.body.error.message).toMatch(/would have created a new broadcast/);
+    expect(h.state.inserts).toHaveLength(0);
+  });
+
+  it("refuses a press that would update a broadcast that is not on air, naming it", async () => {
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN)];
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    const res = await press(id);
+    expect(res.body).toMatchObject({ success: false, error: { code: "NOT_ON_AIR" } });
+    expect(res.body.error.message).toMatch(/would have updated “\u2068?Title of x\u2069?”/);
+    expect(h.state.upcoming![0].snippet!.title).toBe("Title of x");
+  });
+
+  it("refuses a press on another key while a show is live, and lets the live show's own press through", async () => {
+    h.state.broadcast = { ...liveBroadcast(), contentDetails: { boundStreamId: "s-obs" } };
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const refused = await press(women);
+    expect(refused.body).toMatchObject({ success: false, error: { code: "NOT_ON_AIR" } });
+    expect(h.state.inserts).toHaveLength(0);
+    expect(h.state.broadcast!.snippet!.title).toBe("Original title");
+
+    expect((await press(main)).body).toMatchObject({ success: true, press: { action: "updated", id: "bc1" } });
+    expect(h.state.broadcast!.snippet!.title).toBe("Main hall");
+  });
+});

@@ -58,6 +58,7 @@ import {
 	PRIVACY_SET_DEFAULT,
 	updateStreamChoices,
 	updateStreamFields,
+	presetPressBody,
 } from './src/transform.js'
 import { UpgradeScripts } from './src/upgrades.js'
 
@@ -83,6 +84,19 @@ const ON_AIR_ONLY_OPTION = {
 	default: false,
 	tooltip:
 		'Refuse this press unless a broadcast is airing. Off air the write lands on the broadcast the app ranked highest, which may not be the one you start \u2014 turn this on for keys you press mid-show. A press while the link to the app is down is refused too: the readings on the deck are then as old as the outage, so "on air" is not something the module knows. The refusal is logged and lands on $(ytmeta:last_error); nothing is sent.',
+}
+
+/**
+ * Apply preset's own "Only when on air": the same option (same id, so existing keys keep their
+ * setting), with what it means for a press that may create. The module refuses while nothing is
+ * live; the server refuses a press that would land anywhere but the broadcast on air (eighth review
+ * of #121).
+ * @type {import('@companion-module/base').CompanionInputFieldCheckbox}
+ */
+const PRESET_ON_AIR_ONLY_OPTION = {
+	...ON_AIR_ONLY_OPTION,
+	tooltip:
+		'Refuse this press unless it would update the broadcast on air. Nothing is created, and nothing else is changed: off air, or when this preset\u2019s press would create a broadcast or update one that is not live (a preset on another key while a show is live), it is refused and says what it would have done. A press while the link to the app is down is refused too. The refusal is logged and lands on $(ytmeta:last_error); nothing is sent.',
 }
 
 /**
@@ -278,7 +292,7 @@ class YtMiddlewareInstance extends InstanceBase {
 				width: 12,
 				label: 'Where a press lands',
 				value:
-					'On air, a press lands on the broadcast that is airing \u2014 the encoder feeds exactly one, so there is nothing to disambiguate. Off air, it lands on the app\u2019s best guess among the upcoming broadcasts on the channel, which may not be the one you start; the Broadcasts page is where that guess is settled, by pinning the right one. $(ytmeta:target_state) says which of the two you are in, $(ytmeta:target_title) names the broadcast, and any action can be set to refuse an off-air press with "Only when on air". Apply preset follows its own rule: it updates the broadcast that will air when OBS starts (live, else pinned, else one waiting on the preset\u2019s key, else the default key (any key for a Keep preset), with auto-start on, starting within the app\u2019s reuse window), or creates one starting now when none will. $(ytmeta:press_text) says which.',
+					'On air, a press lands on the broadcast that is airing \u2014 the encoder feeds exactly one, so there is nothing to disambiguate. Off air, it lands on the app\u2019s best guess among the upcoming broadcasts on the channel, which may not be the one you start; the Broadcasts page is where that guess is settled, by pinning the right one. $(ytmeta:target_state) says which of the two you are in, $(ytmeta:target_title) names the broadcast, and any action can be set to refuse an off-air press with "Only when on air". Apply preset follows its own rule: it updates the broadcast that will air when OBS starts (the live one, else the pinned one, either only when on the preset\u2019s key; else one waiting on the preset\u2019s key, else the default key (any key for a Keep preset), with auto-start on, starting within the app\u2019s reuse window), or creates one starting now when none will. $(ytmeta:press_text) says which. With "Only when on air" it only ever updates the broadcast on air.',
 			},
 			{
 				type: 'static-text',
@@ -1194,7 +1208,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			apply_preset: {
 				name: 'Apply preset',
 				description:
-					'One press: updates the broadcast that will air (the live one, the pinned one, or the one about to start on the preset\u2019s key, else the default key; any key for a Keep preset), or creates one starting now when none will. $(ytmeta:last_press) says which.',
+					'One press: updates the broadcast that will air (the live one or the pinned one when on the preset\u2019s key, or the one about to start on the preset\u2019s key, else the default key; any key for a Keep preset), or creates one starting now when none will. $(ytmeta:last_press) says which. With "Only when on air" it only ever updates the broadcast on air.',
 				options: [
 					{
 						type: 'dropdown',
@@ -1211,21 +1225,23 @@ class YtMiddlewareInstance extends InstanceBase {
 						default: '',
 						useVariables: true,
 					},
-					ON_AIR_ONLY_OPTION,
+					PRESET_ON_AIR_ONLY_OPTION,
 				],
 				callback: async (a) => {
 					this.refuseNoPreset('apply_preset', a.options.presetId)
 					if (this.refusedOffAir('apply_preset', a.options)) return
-					/** @type {Record<string, any>} */
-					const body = { presetId: a.options.presetId }
+					/** @type {Record<string, any> | undefined} */
+					let vars
 					const raw = (await this.parseVariablesInString(String(a.options.vars ?? ''))).trim()
 					if (raw) {
 						try {
-							body.vars = JSON.parse(raw)
+							vars = JSON.parse(raw)
 						} catch (err) {
 							this.log('warn', `apply_preset: ignoring invalid vars JSON: ${errText(err)}`)
 						}
 					}
+					// "Only when on air" travels too: only the server knows where the press lands.
+					const body = presetPressBody(a.options, vars)
 					// What the press did, on a key: blank while it is in flight or when it is refused, so
 					// "Created" from an earlier press never reads as this one's answer.
 					this.setVariableValues({ last_press: '' })

@@ -472,7 +472,11 @@ a title fix, its Undo or a public preset on it still go ahead.
 on air** option, off by default. With it on, a press while nothing is airing sends nothing at all:
 the refusal is logged and lands on `$(ytmeta:last_error)` naming the broadcast it would have
 guessed. A press while the **link is down** is refused too — the state on the keys is then the last
-thing the app said, which may be minutes old, so "on air" is no longer something the module knows. Turn it on for the keys you press mid-show; leave it off for the ones you press while
+thing the app said, which may be minutes old, so "on air" is no longer something the module knows. On
+*Apply preset* the app checks it too, where it knows where the press lands: with the option on, a
+preset press only ever updates the broadcast on air. One that would create a broadcast, or update
+another (a preset on another key while a show is live), is refused with `NOT_ON_AIR`, saying what
+it would have done, and nothing is sent to YouTube. Turn it on for the keys you press mid-show; leave it off for the ones you press while
 setting up, which is when off-air writes are exactly what you want.
 
 **API master switch (kill switch): set / toggle** — turns the middleware's master switch on/off

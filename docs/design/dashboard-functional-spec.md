@@ -1320,6 +1320,18 @@ outside cancels.
     public, as the preset says. That rule still refuses a public preset on a guessed existing
     broadcast off air. If creating public ever causes trouble, the fallback is to create unlisted
     and tell the operator to press Public once live.
+  - **The public question follows the pressed preset's own decision** (eighth review of #121).
+    The dashboard (Apply now and the fill step) skips "This makes it public" only when that
+    preset's readout (`presetPress`) updates the live broadcast (why "live"), contact is live, and
+    the show on air is already public (`pressMakesPublic`). Every create, and every update of
+    another broadcast (a preset on another key while a public show is live), asks first. `/fill`
+    asks for every public preset, as before: it has no live contact to vouch with.
+  - **Companion's "Only when on air" reaches the server** (eighth review of #121). Apply preset
+    sends `onAirOnly: true` with it set (`POST /api/action/preset`), beside the module's own check
+    that a show is live. The press then updates the broadcast on air or nothing: a press that would
+    create one, or update another, is refused with `NOT_ON_AIR` before any write, saying what it
+    would have done ("… would have created a new broadcast, starting now." / "… would have updated
+    “Y”, which is not on air."), and nothing is sent to YouTube.
 
 **The fill step: `Fill “{title}”`.**
 - Note: "Fill the variables, then apply. Blank uses the greyed default or the field’s fallback."

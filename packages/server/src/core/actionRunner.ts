@@ -17,7 +17,7 @@ import type { StateEvents } from "./events.js";
 import { categoryForCode, isRefusal, levelForCode, noteLogged, wasLogged, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
 import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
-import { isolate, pressSpecOf, reuseWindowMs, sharedKeyPolicyOf, tieWindowMs, type PressOutcome, type PressSpec } from "@app/shared";
+import { isolate, pressSpecOf, reuseWindowMs, sharedKeyPolicyOf, tieWindowMs, type PressDecision, type PressOutcome, type PressSpec } from "@app/shared";
 import { readPress, type PressRead } from "../youtube/presetPress.js";
 import { watchUrlFor } from "../youtube/prepare.js";
 import { privacyStatusSchema } from "../storage/schema.js";
@@ -451,7 +451,7 @@ export class ActionRunner {
   async runPreset(
     presetId: string,
     vars: Record<string, string> = {},
-    opts: ActionOptions = {},
+    opts: ActionOptions & { onAirOnly?: boolean } = {},
   ): Promise<ActionResult> {
     this.assertEnabled();
     const preset = this.store.get().presets.find((p) => p.id === presetId);
@@ -463,6 +463,12 @@ export class ActionRunner {
       const decision = press.decision;
       const missed = this.expected(opts).find((guard) => guard.id !== (decision.action === "update" ? decision.id : null));
       if (missed) throw this.refused(missed.refusal());
+      // "Only when on air" (Companion): the module checks that a show is live before it sends, but
+      // only here is it known where the press lands. Anything but the broadcast on air is refused
+      // before a write (eighth review of #121).
+      if (opts.onAirOnly && !(decision.action === "update" && decision.why === "live")) {
+        throw this.refused(new AppError("NOT_ON_AIR", notOnAir(decision)));
+      }
       if (decision.action === "create") {
         const made = await this.createForPreset(preset, vars, press);
         // A description that cannot be built leaves the new broadcast's empty, as prepare does.
@@ -1588,4 +1594,18 @@ export class ActionRunner {
       }
     }
   }
+}
+
+/**
+ * The refusal of a press sent "Only when on air" that would not update the broadcast on air, naming
+ * what it would have done instead, so a Companion key says why in words an operator can act on.
+ */
+function notOnAir(decision: PressDecision): string {
+  const lead = "Not on air: this key only updates the broadcast on air, and this press";
+  const clear = 'clear "Only when on air" on this key';
+  if (decision.action === "create") {
+    return `${lead} would have created a new broadcast, starting now. Nothing was sent. To let it create, ${clear}.`;
+  }
+  const named = decision.title ? `“${isolate(decision.title)}”` : "a broadcast";
+  return `${lead} would have updated ${named}, which is not on air. Nothing was sent. Press again once it is live, or ${clear}.`;
 }

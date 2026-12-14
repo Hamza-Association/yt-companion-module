@@ -15,6 +15,7 @@ export type ErrorCode =
   | "UNDO_TARGET_CHANGED"
   | "UNDO_CHANGED"
   | "PUBLIC_NEEDS_NAMED_TARGET"
+  | "NOT_ON_AIR"
   | "SERVICE_DISABLED"
   | "YOUTUBE_ERROR"
   | "NETWORK_ERROR"
@@ -67,6 +68,10 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   // is refused, so nothing of it lands. Read on a Companion key, so short and says what to do.
   PUBLIC_NEEDS_NAMED_TARGET:
     "Not made public: nothing is on air and no broadcast is chosen. Choose one on Broadcasts, or go live first.",
+  // A preset press Companion sent with "Only when on air" that would not update the broadcast on
+  // air: it would create one, or update another. The runner words the full refusal, naming what
+  // the press would have done (eighth review of #121).
+  NOT_ON_AIR: "Not on air: this press only updates the broadcast on air. Nothing was sent.",
   // Neutral on who switched it off: the dashboard and Companion both have the switch (tester
   // report 4, item 17).
   SERVICE_DISABLED: "The API is switched off. Switch it back on from the dashboard or Companion.",

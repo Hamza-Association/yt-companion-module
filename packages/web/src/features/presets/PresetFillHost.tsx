@@ -21,7 +21,7 @@ import {
   useFillSession,
   type FillSession,
 } from "../../lib/presetFill.js";
-import { applyBlockedReason, makesPublic } from "../../lib/presetLibrary.js";
+import { applyBlockedReason, pressMakesPublic } from "../../lib/presetLibrary.js";
 import { ensurePresets, getPresets, readPresets } from "../../lib/presetStore.js";
 import { resolvePresetText, templateLabel } from "../../lib/template.js";
 import { FillStep, FillTitle, applyPresetVars, fillTitleText } from "../fill/FillStep.js";
@@ -186,7 +186,7 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
     const target = decidedPress(stateRef.current, p.id);
     decidedRef.current = target;
     setDecided(target);
-    if (!makesPublic(p.privacyStatus, stateRef.current, livenessRef.current)) return Promise.resolve(true);
+    if (!pressMakesPublic(p.privacyStatus, stateRef.current, livenessRef.current, p.id)) return Promise.resolve(true);
     return new Promise<boolean>((resolve) => {
       answer.current = resolve;
       setAsking(true);

@@ -20,7 +20,7 @@ export function fakeState(over: Record<string, unknown> = {}): DashboardState {
     // What a preset press does: by default it updates the broadcast in Status, and with none it is
     // not known yet. A test about creating passes its own.
     nextPress: shown.broadcastId
-      ? { action: "update", id: shown.broadcastId, title: shown.title, why: "pinned", reason: null }
+      ? { action: "update", id: shown.broadcastId, title: shown.title, why: shown.isLive ? "live" : "pinned", reason: null }
       : { action: "none", id: null, title: null, why: null, reason: PRESS_NOT_KNOWN },
     target: { state: "pinned", label: "Pinned", title: "Friday khutbah" },
     busy: false,

@@ -164,6 +164,34 @@ describe("Apply now", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("asks when the public show is on air but this preset's press creates or lands elsewhere (eighth review of #121)", async () => {
+    const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
+    const onAir = (press: Record<string, unknown>) =>
+      fakeState({
+        status: { privacyStatus: "public", isLive: true },
+        target: { state: "live", label: "On air", title: "Jumuah" } as never,
+        presetPress: { isha: press },
+      });
+    // The Women preset, on its own key: its press makes a new broadcast beside the live show.
+    const view = withLibrary(
+      [preset({ privacyStatus: "public" })],
+      fakeDashboard({ state: onAir({ action: "create", id: null, title: null, why: null, reason: null }) }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    expect(run).not.toHaveBeenCalled();
+    view.unmount();
+
+    // Or updates the one waiting on its key, which is not the show on air.
+    withLibrary(
+      [preset({ privacyStatus: "public" })],
+      fakeDashboard({ state: onAir({ action: "update", id: "y", title: "Women", why: "waiting", reason: null }) }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("asks when a cached public target is not the one on air: the server resolves it at write time", async () => {
     const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
     withLibrary([preset({ privacyStatus: "public" })], fakeDashboard({ state: fakeState({ status: { privacyStatus: "public" } }) }));

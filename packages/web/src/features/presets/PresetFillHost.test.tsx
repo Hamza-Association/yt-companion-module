@@ -60,9 +60,9 @@ afterEach(() => {
 });
 
 /** The host as the shell mounts it; `push` delivers the next state, as the live channel would. */
-function host(first: FillRequest | null, status: Record<string, unknown> = {}) {
+function host(first: FillRequest | null, status: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
   const ui = (fillRequest: FillRequest | null) => (
-    <WithDashboard value={fakeDashboard({ state: fakeState({ fillRequest, status }) })}>
+    <WithDashboard value={fakeDashboard({ state: fakeState({ fillRequest, status, ...extra }) })}>
       <PresetFillHost />
     </WithDashboard>
   );
@@ -304,6 +304,33 @@ describe("applying from the step", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Make public" }));
     await waitFor(() => expect(run).toHaveBeenCalledWith("fiqh", { lesson: "12" }, "b1"));
+  });
+
+  it("asks before a public preset creates beside a public show on air (eighth review of #121)", async () => {
+    library([{ ...lesson, privacyStatus: "public" }]);
+    const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
+    host(
+      request("r1"),
+      { privacyStatus: "public", isLive: true },
+      {
+        target: { state: "live", label: "On air", title: "Jumuah" },
+        presetPress: { fiqh: { action: "create", id: null, title: null, why: null, reason: null } },
+      },
+    );
+    fireEvent.change(await screen.findByLabelText("lesson"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: /Apply now|Create broadcast/ }));
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("does not ask when its press updates the public show on air", async () => {
+    library([{ ...lesson, privacyStatus: "public" }]);
+    const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
+    host(request("r1"), { privacyStatus: "public", isLive: true }, { target: { state: "live", label: "On air", title: "Jumuah" } });
+    fireEvent.change(await screen.findByLabelText("lesson"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    await waitFor(() => expect(run).toHaveBeenCalledWith("fiqh", { lesson: "12" }, "b1"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("is unavailable while the API is paused, and says why", async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  presetPressBody,
   actionRejection,
   answerRejection,
   lastErrorAfter,
@@ -1447,5 +1448,15 @@ describe('pressAnswer (what a preset press did)', () => {
     expect(pressAnswer({ success: false, error: { code: 'X', message: 'no' } })).toBeNull();
     expect(pressAnswer({ success: true })).toBeNull();
     expect(pressAnswer(undefined)).toBeNull();
+  });
+});
+
+describe('presetPressBody (eighth review of #121)', () => {
+  it('sends the preset and its values, and nothing about air when the key does not ask', () => {
+    expect(presetPressBody({ presetId: 'p1' }, undefined)).toEqual({ presetId: 'p1' });
+    expect(presetPressBody({ presetId: 'p1', onAirOnly: false }, { name: 'x' })).toEqual({ presetId: 'p1', vars: { name: 'x' } });
+  });
+  it('carries "Only when on air" to the server, which alone knows where the press lands', () => {
+    expect(presetPressBody({ presetId: 'p1', onAirOnly: true }, undefined)).toEqual({ presetId: 'p1', onAirOnly: true });
   });
 });

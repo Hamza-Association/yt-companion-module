@@ -207,6 +207,25 @@ export function makesPublic(privacy: PrivacyStatus | undefined, state: Dashboard
 }
 
 /**
+ * Whether pressing preset `presetId` with `privacy` asks first. As {@link makesPublic}, and the
+ * vouch for the public show on air holds only when this preset's own press updates that show
+ * (`presetPress`, why "live"): a press that creates, or lands on another broadcast (its own key
+ * beside another key's live show), makes something public that is not public yet, so it asks
+ * (eighth review of #121).
+ */
+export function pressMakesPublic(
+  privacy: PrivacyStatus | undefined,
+  state: DashboardState | null,
+  liveness: Liveness,
+  presetId: string,
+): boolean {
+  if (privacy !== "public") return false;
+  const press = pressReadoutFor(state, presetId);
+  const onAir = press?.action === "update" && press.why === "live" && press.id === state?.status.broadcastId;
+  return !onAir || makesPublic(privacy, state, liveness);
+}
+
+/**
  * Why no preset can be applied now, whatever it is (spec 4.10: unavailable while busy or paused),
  * or null. {@link applyBlockedReason} adds what one preset's press would do.
  */

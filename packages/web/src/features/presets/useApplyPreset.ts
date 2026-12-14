@@ -5,7 +5,7 @@ import { useDashboard } from "../../app/dashboard.js";
 import { decidedPress, PRESS_NOT_READ, type DecidedPress } from "../../lib/decidedTarget.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { openFill } from "../../lib/presetFill.js";
-import { makesPublic } from "../../lib/presetLibrary.js";
+import { pressMakesPublic } from "../../lib/presetLibrary.js";
 import { extractVars } from "../../lib/template.js";
 
 /** The public question: the preset and the press it was opened about, kept while it fades. */
@@ -75,7 +75,7 @@ export function useApplyPreset() {
     }
     // This preset's own readout: what the server decides for it (its own key, or any key for Keep).
     const target = decidedPress(d.state, preset.id);
-    if (makesPublic(preset.privacyStatus, d.state, d.liveness)) setQuestion({ open: true, preset, target });
+    if (pressMakesPublic(preset.privacyStatus, d.state, d.liveness, preset.id)) setQuestion({ open: true, preset, target });
     else void send(preset, target);
   };
 
