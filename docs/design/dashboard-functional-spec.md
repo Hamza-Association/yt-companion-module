@@ -1287,7 +1287,10 @@ outside cancels.
   any key for a Keep preset; a press never fails over a broadcast it would not touch), and so
   does a refresh that read the lists in full (one unit, only then), both by one rule
   (`rememberedFate`), so the readout and the press agree. In its preview (`testStarting`,
-  `testing`) it counts as upcoming, starting to go live (`liveStarting`) as the live one;
+  `testing`) it counts as upcoming, starting to go live (`liveStarting`) as the live one: the
+  press updates it when it is on the press's key (or the press has none), else it is another key's
+  show and the press goes on to its own key's pin and waiting broadcasts, as for any live show on
+  another key (eleventh review, item 1);
   else one waiting on the key this press would create on (the preset's
   own key, else the default key; any key for a "Keep the broadcast's key" preset, the default key
   first in a tie) with auto-start on, starting no later than the reuse window (Settings, default
@@ -1298,8 +1301,12 @@ outside cancels.
   too (one unit) only when some preset, or the default-key readout, is on another key, so those
   rows say what their press would do. These reads for the readout, and the refresh's reads by id
   of what presses made, run after the refresh has written the cache, outside its 20-second
-  watchdog, on their own 8 seconds: a slow or failed one leaves the readout as it was and never
-  fails the refresh or touches health (ninth review, item 3). With no key to create with (no default key, and the preset has
+  watchdog, on their own 8 seconds, and never fail the refresh or touch health (ninth review, item
+  3). The readout always takes the refresh's own reading (the live show, the target, its lists) and
+  folds in only the extra reads that worked. A preset whose press needed one that failed or did not
+  finish reads *Not known* instead of a confident wrong answer: with no upcoming list, every press
+  the live show does not take; with no read by id, a press that would land on a broadcast a press
+  made that the lists lack (eleventh review, item 2). With no key to create with (no default key, and the preset has
   none), the press lands on the target every other edit lands on, as presses did before they
   created; only with no target either is it refused, saying to set the key OBS uses in Settings.
   Presses are serialized on the server, so two presses never make two broadcasts on one key.

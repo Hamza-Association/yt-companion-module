@@ -262,6 +262,17 @@ export class StateCache {
     upcoming: PressBroadcast[];
     /** The target the refresh resolved (a press with no key to create with lands there). */
     target: { id: string; title: string | null } | null;
+    /**
+     * Whether the upcoming list was read. Not while live, unless a preset on another key needed it
+     * and that read worked: then only a press the live show takes is known (eleventh review of
+     * #121, item 2).
+     */
+    upcomingRead: boolean;
+    /**
+     * Broadcasts presses made that the lists lack and that no read by id has judged this time (it
+     * failed or did not finish): a press that would land on one is not known.
+     */
+    unchecked: ReadonlySet<string>;
   } | null = null;
   /**
    * Records of broadcasts a press made that the store does not hold: the write after the insert
@@ -304,7 +315,12 @@ export class StateCache {
   constructor(
     private readonly yt: youtube_v3.Youtube,
     private readonly store: JsonStore,
-    private readonly opts: { refreshIntervalMs: number; healthFailureThreshold: number },
+    private readonly opts: {
+      refreshIntervalMs: number;
+      healthFailureThreshold: number;
+      /** How long the preset-press readout's own reads may take; {@link PRESS_READ_TIMEOUT_MS} when left out. */
+      pressReadTimeoutMs?: number;
+    },
     private readonly events?: StateEvents,
     private readonly logger?: Logger,
   ) {}
@@ -368,6 +384,7 @@ export class StateCache {
     if (!this.pressLists) return;
     const { live, upcoming, target } = this.pressLists;
     this.pressLists = {
+      ...this.pressLists,
       // The key stays: dropped, every preset would read as the live show's (seventh review, item 2).
       live: live?.id === id ? { ...live, title } : live,
       target: target?.id === id ? { id, title } : target,
@@ -384,6 +401,7 @@ export class StateCache {
     if (!this.pressLists) return;
     const { live, upcoming, target } = this.pressLists;
     this.pressLists = {
+      ...this.pressLists,
       live,
       upcoming: upcoming.filter((b) => b.id !== id),
       target: target?.id === id ? null : target,
@@ -459,7 +477,7 @@ export class StateCache {
     const remembered = made
       .filter((m) => !listed.some((b) => b.id === m.id) && !this.madeMissing.has(m.id))
       .map((m) => m.broadcast);
-    return decidePress({
+    const decision = decidePress({
       live: this.pressLists.live,
       upcoming: [...listed, ...remembered],
       pinnedId: this.store.get().targetPin?.id ?? null,
@@ -472,6 +490,13 @@ export class StateCache {
       tieWindow: tieWindowMs(defaults),
       policy: sharedKeyPolicyOf(defaults),
     });
+    // What the refresh could not read makes a decision that needed it not known, never a confident
+    // wrong one (eleventh review of #121, item 2): with no upcoming list only the live show's press
+    // is known, and a press landing on a press-made broadcast no read by id judged is not.
+    const { upcomingRead, unchecked } = this.pressLists;
+    if (!upcomingRead && !(decision.action === "update" && decision.why === "live")) return null;
+    if (decision.action === "update" && unchecked.has(decision.id)) return null;
+    return decision;
   }
 
   /**
@@ -498,32 +523,36 @@ export class StateCache {
   /**
    * The preset-press readout from what the refresh just read, with the reads only it needs (the
    * upcoming list while live, the reads by id of what presses made). Run after the refresh wrote the
-   * cache and outside its watchdog, on {@link PRESS_READ_TIMEOUT_MS}: a slow or failed read leaves
-   * the readout as it was, and never fails the refresh or touches health.
+   * cache and outside its watchdog, on {@link PRESS_READ_TIMEOUT_MS}; it never fails the refresh or
+   * touches health. The refresh's own reading (the live show, the target, its lists) always reaches
+   * the readout; of the extra reads only those that worked are folded in, and a preset whose press
+   * needed one that failed or timed out reads not known (eleventh review of #121, item 2).
    */
   private async refreshPressReadout(): Promise<void> {
     const pending = this.pressPending;
     this.pressPending = null;
     if (!pending) return;
+    const got: { lists?: ListsRead; unchecked?: Set<string> } = {};
     let abandoned = false;
     try {
-      const noted = await withTimeout(
+      await withTimeout(
         (async () => {
           const read = await this.pressListsWith(pending.lists, pending.live);
-          if (!read) return false;
-          await this.checkMade(read);
-          // Timed out meanwhile: a later refresh owns the readout now.
-          if (abandoned) return false;
-          this.notePressLists(read, pending.live, pending.target);
-          return true;
+          // Timed out meanwhile: what this read finds no longer reaches the readout.
+          if (abandoned || !read) return;
+          got.lists = read;
+          const unchecked = await this.checkMade(read);
+          if (!abandoned) got.unchecked = unchecked;
         })(),
-        PRESS_READ_TIMEOUT_MS,
+        this.opts.pressReadTimeoutMs ?? PRESS_READ_TIMEOUT_MS,
       );
-      if (noted) this.events?.emitChange();
     } catch (err) {
       abandoned = true;
       console.warn("[stateCache] the preset-press readout's reads did not finish:", err);
     }
+    const lists = got.lists ?? pending.lists;
+    this.notePressLists(lists, pending.live, pending.target, got.unchecked ?? this.unlisted(lists));
+    this.events?.emitChange();
   }
 
   /** Keeps what a refresh read for the preset-press readout, noting the creations the list shows. */
@@ -531,10 +560,17 @@ export class StateCache {
     lists: ListsRead,
     live: { id: string; title: string | null; key: string | null } | null,
     target: { id: string; title: string | null } | null,
+    unchecked: ReadonlySet<string>,
   ): void {
     const upcoming = (lists.upcoming ?? []).map(pressBroadcastOf);
     // One a press made that is on air is stamped aired by noteAired, which ends its reuse.
-    this.pressLists = { live, upcoming, target };
+    this.pressLists = { live, upcoming, target, upcomingRead: lists.upcoming !== null, unchecked };
+  }
+
+  /** The broadcasts presses made that `lists` do not show: all unjudged when no read by id worked. */
+  private unlisted(lists: ListsRead): Set<string> {
+    const listed = new Set([...(lists.active ?? []), ...(lists.upcoming ?? [])].map((b) => b.id));
+    return new Set(this.madeByPresses(Date.now()).map((m) => m.id).filter((id) => !listed.has(id)));
   }
 
   /**
@@ -545,8 +581,9 @@ export class StateCache {
    * only while one is missing from lists read to their end; a failed read keeps everything as it
    * was. A record whose broadcast shows on a list again is cleared of its `pressEndedAt`.
    */
-  private async checkMade(lists: ListsRead): Promise<void> {
-    if (lists.upcoming === null || !lists.complete.upcoming) return;
+  private async checkMade(lists: ListsRead): Promise<Set<string>> {
+    // Not read to its end (or not read): judged as before, by the records (no read by id).
+    if (lists.upcoming === null || !lists.complete.upcoming) return new Set();
     const all = [...(lists.active ?? []), ...lists.upcoming];
     const listed = new Set(all.map((b) => b.id));
     const back = this.store.get().preparedBroadcasts.filter((r) => r.pressEndedAt && listed.has(r.id));
@@ -561,10 +598,11 @@ export class StateCache {
     const missing = this.madeByPresses(now).filter((m) => !listed.has(m.id));
     if (missing.length === 0) {
       this.madeMissing = new Set();
-      return;
+      return new Set();
     }
     const read = await readMade(this.yt, missing.map((m) => m.id));
-    if (!read) return;
+    // The read failed: none of them was judged this time.
+    if (!read) return new Set(missing.map((m) => m.id));
     const stillMissing = new Set<string>();
     for (const m of missing) {
       const fate = rememberedFate(read.found.find((b) => b.id === m.id) ?? null, now - m.createdMs);
@@ -572,6 +610,7 @@ export class StateCache {
       else if (fate === "missing") stillMissing.add(m.id);
     }
     this.madeMissing = stillMissing;
+    return new Set();
   }
 
   /** Whether refreshes have been failing long enough that cached readings are stale (`health.ts`). */

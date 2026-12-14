@@ -135,7 +135,7 @@ export async function readPress(
     forget?: (id: string) => Promise<void>;
   },
 ): Promise<PressRead> {
-  const active = (await readBroadcasts(yt, { broadcastStatus: "active" })).items;
+  const active = [...(await readBroadcasts(yt, { broadcastStatus: "active" })).items];
   const choose = (upcoming: youtube_v3.Schema$LiveBroadcast[]) => {
     try {
       return chooseTarget(active, upcoming, opts.now, opts.pinnedId, opts.defaultKey, opts.tieWindow, opts.policy);
@@ -175,13 +175,21 @@ export async function readPress(
     else if (fate === "unseen") unseen ||= key !== null && key === createKey;
     else if (fate === "upcoming") upcoming.push(b!);
     else if (fate === "live") {
-      // Going live before the active list shows it: it is the live one, and the press updates it.
-      return {
-        active,
-        upcoming,
-        target: { id, isLive: true, conflict: null, autoStartMint: false },
-        decision: decidePress({ ...facts(opts, []), live: { id, title: b!.snippet?.title ?? null, key: b!.contentDetails?.boundStreamId ?? null } }),
-      };
+      // Going live before the active list shows it: it is the live one. On this press's key (or
+      // the press has none of its own) the press updates it. On another key (moved there in
+      // Studio) it is that key's show: the press goes on to its own key's pin and waiting
+      // broadcasts, as for a live show the active list shows (eleventh review of #121, item 1).
+      const going = { id, title: b!.snippet?.title ?? null, key: b!.contentDetails?.boundStreamId ?? null };
+      if (liveTakesPress(going, opts)) {
+        return {
+          active,
+          upcoming,
+          target: { id, isLive: true, conflict: null, autoStartMint: false },
+          decision: decidePress({ ...facts(opts, []), live: going }),
+        };
+      }
+      live ??= going;
+      active.push(b!);
     }
   }
   const target = choose(upcoming);

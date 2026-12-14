@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
 import type { youtube_v3 } from "googleapis";
+import { PRESS_NOT_KNOWN } from "@app/shared";
 import { JsonStore } from "../storage/jsonStore.js";
 import { StateCache } from "../core/stateCache.js";
 import { ActionRunner } from "../core/actionRunner.js";
@@ -245,7 +246,8 @@ async function boot(reuse?: { dir: string; state: FakeState }): Promise<Harness>
   const cache = new StateCache(
     yt,
     store,
-    { refreshIntervalMs: 60_000, healthFailureThreshold: 3 },
+    // The readout's own reads time out sooner than in the app, so a test can see that happen.
+    { refreshIntervalMs: 60_000, healthFailureThreshold: 3, pressReadTimeoutMs: 500 },
     events,
     logger,
   );
@@ -4291,5 +4293,111 @@ describe("a preset press after the ninth review of #121", () => {
       release();
       await refreshing;
     }
+  });
+});
+
+describe("a preset press after the eleventh review of #121", () => {
+  const MIN = 60_000;
+  const state = async () => (await call("GET", "/api/dashboard/state")).body;
+  const on = (id: string, key: string, inMs: number): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    snippet: {
+      title: `Title of ${id}`,
+      description: "",
+      scheduledStartTime: new Date(Date.now() + inMs).toISOString(),
+      publishedAt: new Date(Date.now() - 2 * 24 * 60 * MIN).toISOString(),
+    },
+    status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+    contentDetails: { boundStreamId: key, enableAutoStart: true },
+  });
+  const press = (presetId: string) => call("POST", "/api/action/preset", { presetId });
+  const refused = () => Promise.reject(Object.assign(new Error("backendError"), { code: 500 }));
+
+  beforeEach(async () => {
+    h.state.broadcast = null;
+    h.state.upcoming = [];
+    h.state.completed = [];
+    h.state.binds = [];
+    h.state.holdList = undefined;
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-obs" });
+    await h.store.update((s) => {
+      s.targetPin = null;
+    });
+  });
+  afterEach(async () => {
+    h.state.holdList = undefined;
+    await h.refreshesSettled();
+  });
+
+  it("1: a press-made broadcast going live on another key does not hide this key's waiting one", async () => {
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    expect((await press(women)).body.press).toMatchObject({ action: "created", id: "made-1" });
+    await h.refreshesSettled();
+    // Moved to the main hall's key in Studio and going live there, before the active list shows it;
+    // the women's key has its own broadcast waiting.
+    const made = h.state.upcoming!.find((b) => b.id === "made-1")!;
+    h.state.completed = [
+      { ...made, status: { ...made.status, lifeCycleStatus: "liveStarting" }, contentDetails: { ...made.contentDetails, boundStreamId: "s-obs" } },
+    ];
+    h.state.upcoming = [on("w", "s-vertical", 10 * MIN)];
+    const res = await press(women);
+    expect(res.body).toMatchObject({ success: true, press: { action: "updated", id: "w" } });
+    expect(h.state.inserts).toHaveLength(1);
+  });
+
+  it("2: a failed upcoming read while live still takes the refresh's own live show, and says not known for the rest", async () => {
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN)];
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    expect((await state()).presetPress[main]).toMatchObject({ action: "update", id: "x" });
+
+    // OBS starts: the main hall is live. The readout's own upcoming read fails.
+    h.state.broadcast = { ...liveBroadcast(), contentDetails: { boundStreamId: "s-obs" } };
+    h.state.holdList = (p) => (p.broadcastStatus === "upcoming" ? refused() : undefined);
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    const s = await state();
+    expect(s.presetPress[main]).toMatchObject({ action: "update", id: "bc1", why: "live" });
+    expect(s.presetPress[women]).toMatchObject({ action: "none", reason: PRESS_NOT_KNOWN });
+  });
+
+  it("2: so does an upcoming read that does not finish in time", async () => {
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN)];
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    h.state.broadcast = { ...liveBroadcast(), contentDetails: { boundStreamId: "s-obs" } };
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    h.state.holdList = (p) => (p.broadcastStatus === "upcoming" ? slow : undefined);
+    try {
+      await call("POST", "/api/action/refresh");
+      await h.refreshesSettled();
+      const s = await state();
+      expect(s.presetPress[main]).toMatchObject({ action: "update", id: "bc1", why: "live" });
+      expect(s.presetPress[women]).toMatchObject({ action: "none", reason: PRESS_NOT_KNOWN });
+    } finally {
+      release();
+    }
+  });
+
+  it("2: a failed read by id keeps the refresh's own lists, and says not known only where it mattered", async () => {
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    expect((await press(women)).body.press).toMatchObject({ action: "created", id: "made-1" });
+    await h.refreshesSettled();
+    expect((await state()).presetPress[main]).toMatchObject({ action: "create" });
+
+    // The list lags the women's broadcast, and reading it by id fails; a main-hall broadcast is new.
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN)];
+    h.state.holdList = (p) => (p.id != null && String(p.id).includes("made-1") ? refused() : undefined);
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    const s = await state();
+    expect(s.presetPress[main]).toMatchObject({ action: "update", id: "x" });
+    expect(s.presetPress[women]).toMatchObject({ action: "none", reason: PRESS_NOT_KNOWN });
   });
 });
