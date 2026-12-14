@@ -292,6 +292,12 @@ export interface ActionResult {
 export interface PresetCreateRequest {
   preset: Preset;
   vars: Record<string, string>;
+  /**
+   * Called the moment YouTube's insert answers, before any later step (the record write, the
+   * bind) can fail: from then on the broadcast exists, and the next press must update it rather
+   * than make a second one (fourth review of #121, item 2). `streamId` is the key bound so far.
+   */
+  onInserted?: (made: { id: string; title: string; scheduledStartTime: string | null; streamId: string | null }) => void;
 }
 
 /** A broadcast a preset press created (the prepare flow's answer, trimmed to what the press says). */
@@ -568,8 +574,28 @@ export class ActionRunner {
   private async createForPreset(preset: Preset, vars: Record<string, string>, press: PressRead): Promise<ActionResult> {
     if (!this.creator) throw this.refused(new AppError("NO_TARGET_FOUND"));
     let made: PresetCreated;
+    const key = this.pressSpecFor(preset).pressKey;
     try {
-      made = await this.creator({ preset, vars });
+      made = await this.creator({
+        preset,
+        vars,
+        onInserted: (inserted) => {
+          const at = Date.now();
+          this.cache.rememberCreated(
+            {
+              id: inserted.id,
+              title: inserted.title,
+              startMs: inserted.scheduledStartTime ? Date.parse(inserted.scheduledStartTime) : at,
+              createdMs: at,
+              key: inserted.streamId,
+              bound: inserted.streamId !== null,
+              autoStart: true,
+            },
+            at,
+            key,
+          );
+        },
+      });
     } catch (err) {
       // Said once: a refusal the prepare flow already put on the feed (public by Settings only, no
       // key) as it is; anything else (YouTube refusing the insert, a quota or limit error) here.
@@ -584,7 +610,7 @@ export class ActionRunner {
       key: made.streamId,
       bound: made.streamId !== null,
       autoStart: true,
-    }, now, this.pressSpecFor(preset).pressKey);
+    }, now, key);
     // The newest thing the operator asked for: an older latch must not be replayed over it.
     this.lastAppliedAt = now;
     // Nor after a restart, when lastAppliedAt is gone: the go-live latch is replaced by this

@@ -24,7 +24,7 @@ import {
   type PressSpec,
   type SignalKey,
 } from "@app/shared";
-import { pressBroadcastOf } from "../youtube/presetPress.js";
+import { pressBroadcastOf, rememberedFate } from "../youtube/presetPress.js";
 
 /**
  * How long a broadcast a preset press created is remembered while YouTube's upcoming list does not
@@ -426,6 +426,32 @@ export class StateCache {
     this.pressLists = { live, upcoming, target };
   }
 
+  /**
+   * Reads by id the broadcasts presses made that this refresh's full lists lack, and forgets the
+   * ones that are complete, revoked or gone, by the rule the press reads them by
+   * (`rememberedFate`). Without it the readout kept naming a broadcast deleted in Studio for the
+   * whole memory while the press, reading it by id, created: the dashboard expected the update and
+   * was refused (fourth review of #121, item 1). One read, only while a remembered broadcast is
+   * missing from a list read to its end; a failure keeps them, as the press would find out itself.
+   */
+  private async checkRemembered(lists: ListsRead): Promise<void> {
+    if (lists.upcoming === null || !lists.complete.upcoming) return;
+    const listed = new Set([...(lists.active ?? []), ...lists.upcoming].map((b) => b.id));
+    const missing = this.rememberedIds().filter((id) => !listed.has(id));
+    if (missing.length === 0) return;
+    let found: youtube_v3.Schema$LiveBroadcast[];
+    try {
+      const res = await this.yt.liveBroadcasts.list({ part: ["id", "status"], id: missing, maxResults: missing.length });
+      found = res.data.items ?? [];
+    } catch (err) {
+      console.warn("[stateCache] could not check the broadcasts presses made:", err);
+      return;
+    }
+    for (const id of missing) {
+      if (rememberedFate(found.find((b) => b.id === id) ?? null) === "forget") this.forgetCreated(id);
+    }
+  }
+
   /** Whether refreshes have been failing long enough that cached readings are stale (`health.ts`). */
   failurePersists(): boolean {
     return failurePersists(this.health, this.opts.healthFailureThreshold);
@@ -512,6 +538,7 @@ export class StateCache {
       // Skipping the reconcile leaves the preset lit; if the replay fails, activePresetId stops
       // reporting it, because the preset is not on this broadcast.
       const replaying = this.replayEligible(previous, onAir);
+      await this.checkRemembered(lists);
       this.notePressLists(
         lists,
         target.isLive ? { id: target.id, title: status.title } : null,
@@ -550,6 +577,7 @@ export class StateCache {
       if (mapped.code === "NO_TARGET_FOUND") {
         // No broadcast, so nothing is bound to anything; fall back to the named default key.
         this.boundStreamId = null;
+        await this.checkRemembered(lists);
         this.notePressLists(lists, null, null);
         this.health = onSuccess(this.health);
         this.logRecovery(wasUnhealthy);

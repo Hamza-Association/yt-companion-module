@@ -570,7 +570,12 @@ export type PrepareOutcome =
 export async function prepareNow(
   ctx: AppContext,
   body: z.infer<typeof prepareBody>,
-  opts: { inQueue?: boolean; verb?: string } = {},
+  opts: {
+    inQueue?: boolean;
+    verb?: string;
+    /** Told about the broadcast as soon as the insert answers, before the record write (PresetCreateRequest.onInserted). */
+    onInserted?: (record: PreparedBroadcast) => void;
+  } = {},
 ): Promise<PrepareOutcome> {
   let input: PrepareInput;
   try {
@@ -606,6 +611,7 @@ export async function prepareNow(
       // the same record is written again — with the key it is actually bound to — once the
       // bind lands.
       onRecord: async (record) => {
+        opts.onInserted?.(record);
         await ctx.store.update((s) => {
           const rest = s.preparedBroadcasts.filter((p) => p.id !== record.id);
           s.preparedBroadcasts = [...rest, record];
@@ -663,7 +669,7 @@ export const NO_KEY_TO_CREATE =
  * the default). Run inside the action queue (ActionRunner.runPreset), so the sweep runs there too.
  */
 export function presetCreator(ctx: AppContext): PresetCreator {
-  return async ({ preset, vars }) => {
+  return async ({ preset, vars, onInserted }) => {
     const state = ctx.store.get();
     if (!(presetKeyForNew(preset) ?? state.defaults.defaultStreamBoundId)) {
       const refusal = new AppError("INVALID_REQUEST", NO_KEY_TO_CREATE);
@@ -671,7 +677,13 @@ export function presetCreator(ctx: AppContext): PresetCreator {
       throw noteLogged(refusal);
     }
     const body = prepareBody.parse({ presetId: preset.id, vars, scheduledStartTime: new Date().toISOString() });
-    const done = await prepareNow(ctx, body, { inQueue: true, verb: `Created by the preset ${presetLabel(preset)}:` });
+    const done = await prepareNow(ctx, body, {
+      inQueue: true,
+      verb: `Created by the preset ${presetLabel(preset)}:`,
+      onInserted: onInserted
+        ? (r) => onInserted({ id: r.id, title: r.title, scheduledStartTime: r.scheduledStartTime, streamId: r.streamId })
+        : undefined,
+    });
     if (!done.ok) {
       // Only the public-by-Settings refusal is already on the feed (prepareNow says it, and marks
       // it said). Everything else (a field the prepare flow refuses, YouTube refusing the insert,

@@ -1248,9 +1248,12 @@ outside cancels.
   would create on, even if its bind failed (the update binds it again, and a refusal is a warning,
   never a second broadcast). A remembered one counts while it has not aired: in its preview
   (`testStarting`, `testing`) as upcoming, starting to go live (`liveStarting`) as the live one;
-  it is forgotten once seen on air, found complete or gone, or deleted here (Broadcasts page or the
-  sweep). The press reads it by id and the readout keeps it whenever the current list lacks it,
-  by the same memory, so the two never disagree; else one waiting on the key this press would create on (the preset's
+  it is forgotten once seen on air, found complete, revoked or gone, or deleted here (Broadcasts
+  page or the sweep). It is remembered from the moment YouTube's insert answers, so a step that
+  fails after it (the record write, the bind) never leads to a second broadcast. Whenever the
+  current list lacks it, the press reads it by id, and a refresh that read the lists in full reads
+  it by id too (one unit, only then), both by one rule (`rememberedFate`), so the readout forgets
+  exactly what the press forgets; else one waiting on the key this press would create on (the preset's
   own key, else the default key; any key for a "Keep the broadcast's key" preset, the default key
   first in a tie) with auto-start on, starting no later than the reuse window (Settings, default
   120 minutes) and no more than 12 hours late, its start moved to now when it is late; else a new

@@ -125,7 +125,8 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
         if (state.insertError) throw state.insertError;
         const body = (params.requestBody ?? {}) as youtube_v3.Schema$LiveBroadcast;
         state.inserts.push(body);
-        const created = { ...body, id: `made-${state.inserts.length}` };
+        // YouTube answers an insert with the new broadcast in `created`.
+        const created = { ...body, id: `made-${state.inserts.length}`, status: { ...body.status, lifeCycleStatus: "created" } };
         state.upcoming = [...(state.upcoming ?? []), created];
         return { data: created };
       },
@@ -3637,5 +3638,89 @@ describe("a preset press after the third review of #121", () => {
     await h.refreshesSettled();
     await call("POST", "/api/action/refresh");
     expect((await state()).presetPress[id]).toMatchObject({ action: "create" });
+  });
+});
+
+/** Fourth review of #121. */
+describe("a preset press after the fourth review of #121", () => {
+  const state = async () => (await call("GET", "/api/dashboard/state")).body;
+
+  beforeEach(async () => {
+    h.state.broadcast = null;
+    h.state.upcoming = [];
+    h.state.completed = [];
+    h.state.binds = [];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-obs" });
+  });
+  afterEach(async () => {
+    await h.refreshesSettled();
+  });
+
+  it.each([
+    ["deleted in Studio", () => (h.state.upcoming = [])],
+    [
+      "completed",
+      () => {
+        const made = h.state.upcoming!.find((b) => b.id === "made-1")!;
+        h.state.upcoming = [];
+        h.state.completed = [{ ...made, status: { ...made.status, lifeCycleStatus: "complete" } }];
+      },
+    ],
+    [
+      "revoked",
+      () => {
+        const made = h.state.upcoming!.find((b) => b.id === "made-1")!;
+        h.state.upcoming = [];
+        h.state.completed = [{ ...made, status: { ...made.status, lifeCycleStatus: "revoked" } }];
+      },
+    ],
+  ])("1: a refresh forgets a broadcast a press made once it is %s, as the press does", async (_, gone) => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    await call("POST", "/api/action/refresh");
+    expect((await state()).presetPress[id]).toMatchObject({ action: "update", id: "made-1" });
+
+    gone();
+    await call("POST", "/api/action/refresh");
+    expect((await state()).presetPress[id]).toMatchObject({ action: "create" });
+    // The dashboard's press, expecting that, is not refused.
+    const res = await call("POST", "/api/dashboard/action/preset", { presetId: id, expectTargetId: null });
+    expect(res.body).toMatchObject({ success: true, press: { action: "created", id: "made-2" } });
+  });
+
+  it("1: a refresh keeps one a list lags behind on, still not aired", async () => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    const made = h.state.upcoming!.find((b) => b.id === "made-1")!;
+    h.state.upcoming = [];
+    h.state.completed = [made];
+    await call("POST", "/api/action/refresh");
+    expect((await state()).presetPress[id]).toMatchObject({ action: "update", id: "made-1" });
+  });
+
+  it("2: a broadcast is remembered from the moment the insert answers, so a later failure makes no second one", async () => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    const update = h.store.update.bind(h.store);
+    let failed = false;
+    h.store.update = (async (...args: Parameters<typeof update>) => {
+      // The first store write after the insert: the "Made here" record, before the bind.
+      if (h.state.inserts.length === 1 && !failed) {
+        failed = true;
+        throw new Error("disk full");
+      }
+      return update(...args);
+    }) as typeof h.store.update;
+    try {
+      const first = await call("POST", "/api/action/preset", { presetId: id });
+      expect(first.body.success).toBe(false);
+      expect(failed).toBe(true);
+    } finally {
+      h.store.update = update;
+    }
+    expect(h.state.inserts).toHaveLength(1);
+
+    const second = await call("POST", "/api/action/preset", { presetId: id });
+    expect(second.body).toMatchObject({ success: true, press: { action: "updated", id: "made-1" } });
+    expect(h.state.inserts).toHaveLength(1);
   });
 });

@@ -23,6 +23,19 @@ import { chooseTarget, getBroadcast, isBound, readBroadcasts, type TargetResolut
 const PRE_LIVE_STATES = new Set(["created", "ready", "testStarting", "testing"]);
 const GOING_LIVE_STATES = new Set(["liveStarting", "live"]);
 
+/**
+ * What a remembered broadcast a press made is, read by id when the status lists lack it: still
+ * upcoming, going live, or to be forgotten (complete, revoked, or gone: `null`). The one rule the
+ * press (readPress) and the refresh (stateCache.checkRemembered) both read it by, so the readout
+ * forgets exactly what the press forgets (fourth review of #121, item 1).
+ */
+export function rememberedFate(b: youtube_v3.Schema$LiveBroadcast | null): "upcoming" | "live" | "forget" {
+  const life = b?.status?.lifeCycleStatus ?? "";
+  if (PRE_LIVE_STATES.has(life)) return "upcoming";
+  if (GOING_LIVE_STATES.has(life)) return "live";
+  return "forget";
+}
+
 /** What the rule reads off one broadcast resource. */
 export function pressBroadcastOf(b: youtube_v3.Schema$LiveBroadcast): PressBroadcast {
   return {
@@ -105,9 +118,9 @@ export async function readPress(
       opts.forget?.(id);
       continue;
     }
-    const life = b.status?.lifeCycleStatus ?? "";
-    if (PRE_LIVE_STATES.has(life)) upcoming.push(b);
-    else if (GOING_LIVE_STATES.has(life)) {
+    const fate = rememberedFate(b);
+    if (fate === "upcoming") upcoming.push(b);
+    else if (fate === "live") {
       // Going live before the active list shows it: it is the live one, and the press updates it.
       return {
         active,
