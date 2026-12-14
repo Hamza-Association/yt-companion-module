@@ -1248,21 +1248,27 @@ outside cancels.
   preset, or no key at all) (`liveTakesPress`, sixth review of #121); a press for another key
   leaves the live show alone and goes on below for its own key, so with the main hall live the
   Women preset prepares or creates the women's broadcast and the live title stays as it is; else
-  the pinned one, while
-  upcoming; else one an earlier press created for the key this press would create on, bound or
+  the pinned one, while upcoming, by the same key rule: on this press's key, or the press has no
+  key of its own, or the pin has no key (seventh review of #121, item 3). A pin on another key is
+  that key's show: a press for another key leaves it alone and goes on below, so the Women preset
+  never retitles the main hall's pinned show or rebinds it to the women's key. That includes a
+  preset without its own key when the pin is not on the default key; a "Keep the broadcast's
+  key" preset is the one to press for a pinned broadcast on another key; else one an earlier press created for the key this press would create on, bound or
   not (its bind may have failed: the update binds it again, and a refusal is a warning, never a
   second broadcast), with auto-start on, within the reuse window and no more than 12 hours late.
   "Created by a press" is persisted: the press marks the broadcast's "Made here" record
   (`pressMade`, with the key it was made for) from the moment YouTube's insert answers, so it
   holds across a restart (a broadcast whose record write failed is kept in memory until it is
   written). A record stops counting once the broadcast aired, was retired or deleted here, or a
-  read by id found it complete or revoked, or missing for the sweep's 30 minutes after its
-  insert (`MISSING_GRACE_MS`) while the same read answered for another broadcast it asked about
-  (an empty answer is what a reconnect to another channel looks like, so it proves nothing).
-  That finding is kept apart from the sweep's: it stamps `pressEndedAt`, which only presses read,
-  never `retiredAt` or `airedAt`, so a wrong finding never hides a broadcast from cleanup, and
-  the mark is cleared when the broadcast shows on a list again. Missing between 2 and 30 minutes
-  it is not reused and nothing is recorded. A miss within 2 minutes of the insert, or a read that
+  read by id found it complete or revoked, or still missing the sweep's 30 minutes after its
+  insert (`MISSING_GRACE_MS`). That finding is kept apart from the sweep's: it stamps
+  `pressEndedAt`, which only presses read, never `retiredAt` or `airedAt`, so a wrong finding
+  never hides a broadcast from cleanup, and the mark is cleared when the broadcast shows on a list
+  again. It needs no proof that the read answered (after a reconnect to another channel nothing
+  answers): at worst a press stops reusing a broadcast that is not on this channel, until it is
+  seen again. Stamped, the broadcast is not read by id again; left unstamped it was read on every
+  refresh for 12 hours (seventh review, item 5). Missing between 2 and 30 minutes it is not
+  reused, nothing is recorded, and each refresh still reads it. A miss within 2 minutes of the insert, or a read that
   failed, is YouTube lagging: a press for its key then sends nothing and says "The broadcast the
   last preset press created is not showing on YouTube yet. Press again in a moment. Nothing was
   sent." While the lists lack it, the press reads it by id (only the ones made for its own key;
@@ -1287,10 +1293,16 @@ outside cancels.
   longer replay its title over the new one when OBS starts it, even after a restart. There is one
   latch, so a press that lands off the target, or creates on another key, never takes it from
   the target: it arms its own only when none is armed, or the armed one is for its key or its
-  broadcast. The Women preset on its own key leaves the main hall's latch where it is. A press that lands on a
+  broadcast. The Women preset on its own key leaves the main hall's latch where it is, and does
+  not count as newer than it: a latch is only dropped at go-live for a write after it
+  (`lastAppliedAt`), and a press that leaves another key's latch standing does not stamp that, so
+  the main show still airs with its title (seventh review, item 1). A press that lands on a
   broadcast that is not the target (its own key, a Keep preset, an overdue one) keeps the undo
   point of the change before, as a Broadcasts-page edit of another broadcast does: Undo acts on
-  the target, so a point for the other broadcast could never be used.
+  the target, so a point for the other broadcast could never be used. It leaves the lit preset
+  (`activePresetId`, Companion's lit key) as it is too: the show on the target did not change. A
+  create lights its preset only with no target, or a target on its key that is not live
+  (seventh review, item 4).
   - **Each preset reads with its own key** (second review of #121). The state push carries
     `presetPress`, what a press of each preset would do, decided with that preset's keys
     (`pressSpecOf`), beside `nextPress`, which reads as a preset on the default key (Companion's

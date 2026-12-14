@@ -143,7 +143,7 @@ previous show's title and often public. The app never deletes them for you; the 
 flags them and has the delete.
 
 `press_action` / `press_title` / `press_text` say **what the next preset press would do** —
-`update` (it updates the broadcast that will air: the live one, the pinned one, or the one about to
+`update` (it updates the broadcast that will air: the live one or the pinned one on its key, or the one about to
 start on the default key; `press_title` names it. It reads as a press of a preset on the default
 key: a preset with its own stream key follows that key instead, and a *Keep the broadcast's key*
 preset also reuses one about to start on another key), `create` (none will air, so a press creates one
@@ -261,6 +261,7 @@ with them.
 
 **Apply preset** is one press: it updates the broadcast that will air (the live one when it is on the preset's key, or for a
 *Keep the broadcast's key* preset; a preset on another key leaves a live show alone; the pinned one,
+by the same key rule;
 the one an earlier press made for the same key, or one on the preset's key — else the default key;
 any key for a *Keep the broadcast's key* preset — with auto-start on that starts within the reuse
 window, 120 minutes unless changed, or started up to 12 hours ago, in which case its start moves to

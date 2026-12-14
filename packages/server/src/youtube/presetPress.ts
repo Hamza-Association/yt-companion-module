@@ -38,21 +38,22 @@ export const MADE_GRACE_MS = 2 * 60 * 1000;
  * - `upcoming` / `live`: still there, before or going on air;
  * - `unseen`: missing within {@link MADE_GRACE_MS} of its insert, or the read failed: a press for
  *   its key sends nothing and says to press again, rather than make a second one;
- * - `missing`: missing after that, but not yet for the sweep's {@link MISSING_GRACE_MS}, or the read
- *   answered none of the ids asked (another channel): not reused, and nothing recorded;
- * - `ended`: complete or revoked, or missing past that while the read answered for something else:
- *   no press reuses it again (`pressEndedAt`). Retiring it stays the sweep's call.
+ * - `missing`: missing after that, but not yet for the sweep's {@link MISSING_GRACE_MS}: not
+ *   reused, and nothing recorded;
+ * - `ended`: complete or revoked, or missing past that: no press reuses it again, and nothing reads
+ *   it by id again (`pressEndedAt`). Retiring it stays the sweep's call, so this needs no proof
+ *   that the read answered (a reconnect to another channel answers nothing): the mark only ends
+ *   press reuse, and it is cleared when the broadcast shows on a list again (seventh review of
+ *   #121, item 5). Kept as `missing` instead, it was read by id on every refresh for 12 hours.
  */
 export type MadeFate = "upcoming" | "live" | "unseen" | "missing" | "ended";
 
 /**
- * What a broadcast a press made is, read by id when the status lists lack it. `answered`: the read
- * returned something it was asked about (the guard the sweep has: an empty answer is what a
- * reconnect to another channel looks like, not proof of a deletion). The one rule the press
- * (readPress) and the refresh (stateCache.checkMade) both read by, so the readout forgets exactly
- * what the press forgets.
+ * What a broadcast a press made is, read by id when the status lists lack it. The one rule the
+ * press (readPress) and the refresh (stateCache.checkMade) both read by, so the readout forgets
+ * exactly what the press forgets.
  */
-export function rememberedFate(b: youtube_v3.Schema$LiveBroadcast | null, ageMs: number, answered: boolean): MadeFate {
+export function rememberedFate(b: youtube_v3.Schema$LiveBroadcast | null, ageMs: number): MadeFate {
   if (b) {
     const life = b.status?.lifeCycleStatus ?? "";
     if (PRE_LIVE_STATES.has(life)) return "upcoming";
@@ -60,22 +61,18 @@ export function rememberedFate(b: youtube_v3.Schema$LiveBroadcast | null, ageMs:
     return "ended";
   }
   if (ageMs < MADE_GRACE_MS) return "unseen";
-  if (!answered || ageMs < MISSING_GRACE_MS) return "missing";
+  if (ageMs < MISSING_GRACE_MS) return "missing";
   return "ended";
 }
 
-/**
- * Reads by id the broadcasts a press made that the lists lack, in one call, with one broadcast the
- * lists do show (`canary`) so an answer can be told from an empty one. Null when the read failed.
- */
+/** Reads by id the broadcasts a press made that the lists lack, in one call. Null when it failed. */
 export async function readMade(
   yt: youtube_v3.Youtube,
   ids: readonly string[],
-  canary: string | null,
-): Promise<{ found: youtube_v3.Schema$LiveBroadcast[]; answered: boolean } | null> {
+): Promise<{ found: youtube_v3.Schema$LiveBroadcast[] } | null> {
   try {
-    const { items } = await readBroadcasts(yt, { id: canary ? [...ids, canary] : [...ids] });
-    return { found: items.filter((b) => ids.includes(b.id ?? "")), answered: items.length > 0 };
+    const { items } = await readBroadcasts(yt, { id: [...ids] });
+    return { found: items.filter((b) => ids.includes(b.id ?? "")) };
   } catch (err) {
     console.warn("[presetPress] could not read the broadcasts presses made:", mapYouTubeError(err).message);
     return null;
@@ -164,11 +161,11 @@ export async function readPress(
   const mine = opts.made.filter((m) => !listed.has(m.id) && (opts.anyKey || (m.key !== null && m.key === opts.pressKey)));
   // Made for this press and not readable yet: a create now would make a second one.
   let unseen = false;
-  const read = mine.length > 0 ? await readMade(yt, mine.map((m) => m.id), [...active, ...upcoming][0]?.id ?? null) : null;
+  const read = mine.length > 0 ? await readMade(yt, mine.map((m) => m.id)) : null;
   for (const { id, createdMs } of mine) {
     const b = read?.found.find((f) => f.id === id) ?? null;
     // A failed read is not the press's failure: the broadcast is just not readable yet.
-    const fate = read ? rememberedFate(b, opts.now - createdMs, read.answered) : "unseen";
+    const fate = read ? rememberedFate(b, opts.now - createdMs) : "unseen";
     if (fate === "ended") await opts.forget?.(id);
     else if (fate === "unseen") unseen = true;
     else if (fate === "upcoming") upcoming.push(b!);

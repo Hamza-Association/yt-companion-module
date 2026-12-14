@@ -10,8 +10,11 @@
  *    own to keep to (a Keep preset, or no key at all): never create beside it then. A press for
  *    another key leaves that show alone and goes on with rules 2+ for its own key, so the women's
  *    preset prepares the women's broadcast while the main hall is live ({@link liveTakesPress}).
- * 2. **Pinned:** the broadcast pinned on the Broadcasts page, while it is still upcoming. A pin
- *    always wins, wherever and whenever it is scheduled.
+ * 2. **Pinned:** the broadcast pinned on the Broadcasts page, while it is still upcoming, whenever
+ *    it is scheduled, by the same key rule as rule 1: on this press's key, or the press has no key
+ *    of its own, or the pin has no key. A press for another key leaves the pin alone and goes on
+ *    for its own key, so the Women preset never retitles and rebinds the main hall's pinned show
+ *    (seventh review of #121, item 3).
  * 3. **Made by a press:** a broadcast an earlier press created (its persisted record says so),
  *    still upcoming, made for the key this press would create on, auto-start on and within the
  *    window and 12 h of rule 4. It wins bound or not: the update binds it again (`rebindTo`), so
@@ -165,17 +168,18 @@ export type PressDecision =
   | { action: "create" };
 
 /**
- * Whether the live broadcast takes this press (rule 1): it is on the press's key, or the press has
- * none of its own to keep to (a Keep preset, or no key at all), or its key is not known. A press
- * for another key never writes over another key's live show (sixth review of #121, item 3).
+ * Whether a broadcast the press would otherwise have to take (the live one, rule 1; the pinned one,
+ * rule 2) takes it: it is on the press's key, or the press has none of its own to keep to (a Keep
+ * preset, or no key at all), or the broadcast's key is not known. A press for another key never
+ * writes over another key's show (sixth review of #121, item 3; seventh, item 3).
  */
 export function liveTakesPress(
-  live: { key?: string | null } | null,
+  b: { key?: string | null } | null | undefined,
   f: Pick<PressFacts, "defaultKey" | "pressKey" | "anyKey">,
 ): boolean {
-  if (!live) return false;
+  if (!b) return false;
   const key = pressKeyOf(f);
-  return f.anyKey === true || key === null || live.key == null || live.key === key;
+  return f.anyKey === true || key === null || b.key == null || b.key === key;
 }
 
 /** The key a press would create on, and the one rule 4 reuses on (see {@link PressFacts.pressKey}). */
@@ -212,7 +216,7 @@ export function decidePress(f: PressFacts): PressDecision {
     return { action: "update", id: f.live.id, title: f.live.title, why: "live", moveStart: false };
   }
   const pinned = f.pinnedId ? f.upcoming.find((b) => b.id === f.pinnedId) : undefined;
-  if (pinned) return { action: "update", id: pinned.id, title: pinned.title, why: "pinned", moveStart: false };
+  if (pinned && liveTakesPress(pinned, f)) return { action: "update", id: pinned.id, title: pinned.title, why: "pinned", moveStart: false };
   const key = pressKeyOf(f);
   for (const m of f.made ?? []) {
     if (key === null || m.key !== key) continue;

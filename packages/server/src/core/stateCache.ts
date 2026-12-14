@@ -250,7 +250,8 @@ export class StateCache {
    * refresh has read the channel. Kept in memory: the first refresh after a start reads it again.
    */
   private pressLists: {
-    live: { id: string; title: string | null } | null;
+    /** With its key: a press for another key leaves it alone (shared `liveTakesPress`). */
+    live: { id: string; title: string | null; key: string | null } | null;
     upcoming: PressBroadcast[];
     /** The target the refresh resolved (a press with no key to create with lands there). */
     target: { id: string; title: string | null } | null;
@@ -354,7 +355,8 @@ export class StateCache {
     if (!this.pressLists) return;
     const { live, upcoming, target } = this.pressLists;
     this.pressLists = {
-      live: live?.id === id ? { id, title } : live,
+      // The key stays: dropped, every preset would read as the live show's (seventh review, item 2).
+      live: live?.id === id ? { ...live, title } : live,
       target: target?.id === id ? { id, title } : target,
       upcoming: upcoming.map((b) => (b.id === id ? { ...b, title, startMs: startMs ?? b.startMs } : b)),
     };
@@ -492,8 +494,8 @@ export class StateCache {
   }
 
   /**
-   * Reads by id the broadcasts presses made that this refresh's full lists lack, in one call with a
-   * listed broadcast beside them, and judges each by the rule the press reads them by
+   * Reads by id the broadcasts presses made that this refresh's full lists lack, in one call, and
+   * judges each by the rule the press reads them by
    * (`rememberedFate`): the readout then forgets exactly what the press forgets. Only `ended` is
    * recorded (`pressEndedAt`); `missing` is held for the readout until the next check. One read,
    * only while one is missing from lists read to their end; a failed read keeps everything as it
@@ -517,11 +519,11 @@ export class StateCache {
       this.madeMissing = new Set();
       return;
     }
-    const read = await readMade(this.yt, missing.map((m) => m.id), all[0]?.id ?? null);
+    const read = await readMade(this.yt, missing.map((m) => m.id));
     if (!read) return;
     const stillMissing = new Set<string>();
     for (const m of missing) {
-      const fate = rememberedFate(read.found.find((b) => b.id === m.id) ?? null, now - m.createdMs, read.answered);
+      const fate = rememberedFate(read.found.find((b) => b.id === m.id) ?? null, now - m.createdMs);
       if (fate === "ended") await this.forgetMade(m.id, now);
       else if (fate === "missing") stillMissing.add(m.id);
     }

@@ -503,11 +503,15 @@ export class ActionRunner {
       // The target id goes on record too: it scopes the reconcile to the broadcast this preset
       // actually wrote to, so a target switch (an auto-start mint, a transient empty list) is not
       // mistaken for the metadata being changed outside the app.
-      await this.cache.setActivePreset(
-        presetId,
-        result.status.title ?? resolved.title,
-        result.target.id,
-      );
+      // Off the target (another key, a Keep preset, an overdue one), the lit preset stays the one
+      // on the target: the show there did not change (seventh review of #121, item 4).
+      if (press.target === null || press.target.id === decision.id) {
+        await this.cache.setActivePreset(
+          presetId,
+          result.status.title ?? resolved.title,
+          result.target.id,
+        );
+      }
       const outcome: PressOutcome = {
         action: "updated",
         id: result.target.id,
@@ -590,9 +594,9 @@ export class ActionRunner {
       // key) as it is; anything else (YouTube refusing the insert, a quota or limit error) here.
       throw wasLogged(err) ? err : this.failed(err);
     }
-    const now = Date.now();
-    // The newest thing the operator asked for: an older latch must not be replayed over it.
-    this.lastAppliedAt = now;
+    // The newest thing the operator asked for, when it arms the latch below: an older latch must not
+    // be replayed over it. A latch for another key that it leaves standing is not superseded by it
+    // (seventh review of #121, item 1).
     // Nor after a restart, when lastAppliedAt is gone: a latch for this key is replaced by this
     // press's own, for the new broadcast, as an update arms one (third review of #121, item 1).
     // Left standing, a latch from a press on another broadcast on this key replayed its title over
@@ -600,6 +604,7 @@ export class ActionRunner {
     // another key stays: this broadcast is not where that key's show goes (fifth review, item 3).
     const existing = this.store.get().cache.pendingMetadata ?? null;
     if (!existing || existing.boundStreamId === key || existing.targetId === made.id) {
+      this.lastAppliedAt = Date.now();
       const resolved = resolvePresetText(preset, vars);
       const latched = presetToPayload(preset);
       latched.title = made.title;
@@ -607,7 +612,13 @@ export class ActionRunner {
       if (made.privacyStatus) latched.privacyStatus = made.privacyStatus;
       await this.cache.setPendingMetadata(pendingFrom(latched, made.id, made.streamId));
     }
-    await this.cache.setActivePreset(preset.id, made.title, made.id);
+    // The lit preset follows the press only where the new broadcast is the show: no target, or a
+    // target on its key that is not live (it airs before one later on that key). Beside another
+    // key's target the lit preset stays (seventh review of #121, item 4).
+    const targetKey = press.target ? press.upcoming?.find((b) => b.id === press.target!.id)?.contentDetails?.boundStreamId ?? null : null;
+    if (press.target === null || (!press.target.isLive && targetKey === made.streamId)) {
+      await this.cache.setActivePreset(preset.id, made.title, made.id);
+    }
     const status = { broadcastId: made.id, title: made.title, privacyStatus: made.privacyStatus, isLive: false };
     // The channel had no target: the new broadcast is it now, said at once rather than after the
     // refresh the prepare flow started (which still names it, or whatever else it finds).
@@ -1301,13 +1312,27 @@ export class ActionRunner {
       // latch could carry. A bare re-bind does not, so it does not overtake one (see lastAppliedAt).
       let boundStreamId = rebind ?? plan.streamBoundId ?? currentKey;
       const editsMetadata = pendingFrom(payload, target.id, boundStreamId) !== null;
+      // A preset press off the target (its own key, a Keep preset) leaves a latch for another
+      // broadcast on another key where it is (fifth review of #121, item 3), and is then not the
+      // newest thing for that latch either: stamping lastAppliedAt made replayPending drop the
+      // main hall's kept latch, and the main show aired without its title (seventh review, item 1).
+      const keepsOthersLatch = (key: string | null): boolean => {
+        const latch = this.store.get().cache.pendingMetadata ?? null;
+        return (
+          opts.pressed !== undefined &&
+          !opts.pressed.isTarget &&
+          latch !== null &&
+          latch.targetId !== target.id &&
+          latch.boundStreamId !== key
+        );
+      };
       try {
         await applyPlan(this.yt, plan, undo.hooks);
       } catch (err) {
         // The press's own failure is what the caller must hear; failing to record the part that
         // landed is only said.
         if (undo.landed()) {
-          await this.recordPartial(undo.save, target, editsMetadata, opts).catch((e: unknown) => this.unrecorded(e));
+          await this.recordPartial(undo.save, target, editsMetadata && !keepsOthersLatch(boundStreamId), opts).catch((e: unknown) => this.unrecorded(e));
           // The broadcast write is on YouTube, so the "Made here" record says what it says now.
           await this.syncPrepared(target.id, plan.broadcast).catch((e: unknown) => this.unsynced(e));
         }
@@ -1327,7 +1352,8 @@ export class ActionRunner {
       }
       // Stamped before the latch is armed below, so the latch this very action creates always
       // carries the later timestamp and is never mistaken for superseded by its own action.
-      if (!opts.replay && editsMetadata) this.lastAppliedAt = Date.now();
+      const keepsLatch = keepsOthersLatch(boundStreamId);
+      if (!opts.replay && editsMetadata && !keepsLatch) this.lastAppliedAt = Date.now();
       // Saved before the latch step, so a store failure there cannot cost the point of a write
       // that is already on YouTube. Undo is one-shot: a landed Undo spends its point instead of
       // saving the state it just took back. Saved, that state was the misfire, and the next Undo
@@ -1359,15 +1385,9 @@ export class ActionRunner {
         // takes nothing from the target's: none is armed, or it is for this key or this broadcast.
         // There is one latch, and replacing the OBS key's with another key's left the main show
         // to air without its title (fifth review of #121, item 3).
-        const offTarget =
-          opts.pressed !== undefined &&
-          !opts.pressed.isTarget &&
-          existing !== null &&
-          existing.targetId !== target.id &&
-          existing.boundStreamId !== boundStreamId;
         const next = opts.undoing
           ? latchAfterUndo(existing, target.id)
-          : offTarget
+          : keepsLatch
             ? existing
             : mergePending(existing, payload, target.id, boundStreamId);
         if (next !== existing) await this.cache.setPendingMetadata(next);

@@ -67,7 +67,7 @@ describe("decidePress", () => {
   });
 
   it("updates a pinned broadcast that is still upcoming, even one the reuse rules leave alone", () => {
-    const friday = waiting("friday", 3 * DAY, { key: "other-key", autoStart: false });
+    const friday = waiting("friday", 3 * DAY, { autoStart: false });
     expect(decidePress(facts({ upcoming: [friday, waiting("soon", 10 * MIN)], pinnedId: "friday" }))).toEqual({
       action: "update",
       id: "friday",
@@ -75,6 +75,10 @@ describe("decidePress", () => {
       why: "pinned",
       moveStart: false,
     });
+    // On another key it is that key's show (seventh review of #121, item 3): a Keep preset takes it.
+    const other = { ...friday, key: "other-key" };
+    expect(decidePress(facts({ upcoming: [other, waiting("soon", 10 * MIN)], pinnedId: "friday" }))).toMatchObject({ id: "soon", why: "waiting" });
+    expect(decidePress(facts({ upcoming: [other], pinnedId: "friday", anyKey: true }))).toMatchObject({ id: "friday", why: "pinned" });
   });
 
   it("ignores a pin whose broadcast is no longer upcoming", () => {
@@ -326,5 +330,18 @@ describe("decidePress: a live show on another key (sixth review of #121, item 3)
     expect(decidePress(facts({ live: { ...live, key: "key-vertical" }, defaultKey: null }))).toMatchObject({ id: "main" });
     expect(decidePress(facts({ live: { id: "main", title: null }, pressKey: "key-vertical" }))).toMatchObject({ id: "main" });
     expect(liveTakesPress(null, { defaultKey: OBS })).toBe(false);
+  });
+});
+
+describe("decidePress: a pin on another key (seventh review of #121, item 3)", () => {
+  const p = (key: string | null) => waiting("p", 3 * 24 * 60 * MIN, { key, bound: key !== null });
+  it("leaves a pin on another key alone and goes on for its own key", () => {
+    expect(decidePress(facts({ upcoming: [p(OBS)], pinnedId: "p", pressKey: "key-vertical" }))).toEqual({ action: "create" });
+  });
+  it("takes the press on its key, for a Keep preset, with no key, or when the pin has none", () => {
+    expect(decidePress(facts({ upcoming: [p(OBS)], pinnedId: "p" }))).toMatchObject({ id: "p", why: "pinned" });
+    expect(decidePress(facts({ upcoming: [p("key-vertical")], pinnedId: "p", anyKey: true, pressKey: OBS }))).toMatchObject({ id: "p" });
+    expect(decidePress(facts({ upcoming: [p("key-vertical")], pinnedId: "p", defaultKey: null }))).toMatchObject({ id: "p" });
+    expect(decidePress(facts({ upcoming: [p(null)], pinnedId: "p", pressKey: "key-vertical" }))).toMatchObject({ id: "p", why: "pinned" });
   });
 });
