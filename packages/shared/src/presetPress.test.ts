@@ -345,3 +345,12 @@ describe("decidePress: a pin on another key (seventh review of #121, item 3)", (
     expect(decidePress(facts({ upcoming: [p(null)], pinnedId: "p", pressKey: "key-vertical" }))).toMatchObject({ id: "p", why: "pinned" });
   });
 });
+
+describe("decidePress: a press-made broadcast moved to another key (ninth review of #121, item 2)", () => {
+  it("is left on the key it was moved to: the press goes on, and binds nothing back", () => {
+    const moved = waiting("made", 5 * MIN, { key: "key-vertical" });
+    expect(decidePress(facts({ upcoming: [moved], made: [{ id: "made", key: OBS }] }))).toEqual({ action: "create" });
+    const other = waiting("x", 10 * MIN);
+    expect(decidePress(facts({ upcoming: [moved, other], made: [{ id: "made", key: OBS }] }))).toMatchObject({ id: "x" });
+  });
+});

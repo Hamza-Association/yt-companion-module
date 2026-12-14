@@ -1513,7 +1513,9 @@ export class ActionRunner {
     /**
      * The key a landed re-bind put it on, or null when the press bound nothing. Only `streamId`
      * follows it: `intendedStreamId` is the key it was prepared for, so a press that moved it off
-     * that key reads "Prepared, on another key". An Edit sets both (syncPreparedAfterEdit).
+     * that key reads "Prepared, on another key". An Edit sets both (syncPreparedAfterEdit). So does
+     * a write that moves one a preset press made: that key is which presses reuse it, and a
+     * deliberate move must not be bound back on the next press (ninth review of #121, item 2).
      */
     boundKey: string | null = null,
   ): Promise<void> {
@@ -1523,6 +1525,7 @@ export class ActionRunner {
     const privacy = privacyStatusSchema.safeParse(written.status?.privacyStatus);
     const privacyStatus = privacy.success ? privacy.data : record.privacyStatus;
     const streamId = boundKey ?? record.streamId;
+    const intendedStreamId = record.pressMade === true && boundKey !== null ? boundKey : record.intendedStreamId;
     // The start too: a preset press moves an overdue broadcast's to now, and the prepared readout
     // ranks the record by it.
     const start = written.snippet?.scheduledStartTime;
@@ -1531,13 +1534,14 @@ export class ActionRunner {
       title === record.title &&
       privacyStatus === record.privacyStatus &&
       streamId === record.streamId &&
+      intendedStreamId === record.intendedStreamId &&
       scheduledStartTime === record.scheduledStartTime
     ) {
       return;
     }
     await this.store.update((s) => {
       s.preparedBroadcasts = s.preparedBroadcasts.map((p) =>
-        p.id === id ? { ...p, title, privacyStatus, streamId, scheduledStartTime } : p,
+        p.id === id ? { ...p, title, privacyStatus, streamId, intendedStreamId, scheduledStartTime } : p,
       );
     });
   }

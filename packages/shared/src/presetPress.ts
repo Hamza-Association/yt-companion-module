@@ -17,8 +17,10 @@
  *    (seventh review of #121, item 3).
  * 3. **Made by a press:** a broadcast an earlier press created (its persisted record says so),
  *    still upcoming, made for the key this press would create on, auto-start on and within the
- *    window and 12 h of rule 4. It wins bound or not: the update binds it again (`rebindTo`), so
- *    a failed bind never makes a press create a second one, before or after a restart.
+ *    window and 12 h of rule 4. Unbound (its bind failed), it still wins: the update binds it again
+ *    (`rebindTo`), so a failed bind never makes a press create a second one, before or after a
+ *    restart. Bound to another key, it was moved there on purpose (Update metadata, Studio): it is
+ *    left there, and this rule skips it (ninth review of #121, item 2).
  * 4. **Waiting:** an upcoming broadcast that airs when OBS starts: bound to the key this press
  *    would create on (the preset's own key, else the default key in Settings, the key OBS uses;
  *    any key for a "Keep the broadcast's key" preset), auto-start on, scheduled no later than now +
@@ -221,8 +223,9 @@ export function decidePress(f: PressFacts): PressDecision {
   for (const m of f.made ?? []) {
     if (key === null || m.key !== key) continue;
     const mine = f.upcoming.find((b) => b.id === m.id);
-    // Bound or not (its bind may have failed): the update binds it. Still within reach, as rule 4.
-    if (!mine || !inReach(mine, f)) continue;
+    // Unbound (its bind may have failed): the update binds it. On another key: moved there on
+    // purpose, so not this key's any more. Still within reach, as rule 4.
+    if (!mine || !inReach(mine, f) || (mine.key !== null && mine.key !== key)) continue;
     return {
       action: "update",
       id: mine.id,

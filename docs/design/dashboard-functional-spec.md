@@ -1253,9 +1253,13 @@ outside cancels.
   that key's show: a press for another key leaves it alone and goes on below, so the Women preset
   never retitles the main hall's pinned show or rebinds it to the women's key. That includes a
   preset without its own key when the pin is not on the default key; a "Keep the broadcast's
-  key" preset is the one to press for a pinned broadcast on another key; else one an earlier press created for the key this press would create on, bound or
-  not (its bind may have failed: the update binds it again, and a refusal is a warning, never a
-  second broadcast), with auto-start on, within the reuse window and no more than 12 hours late.
+  key" preset is the one to press for a pinned broadcast on another key; else one an earlier press created for the key this press would create on, bound to
+  that key or to none (its bind may have failed: the update binds it again, and a refusal is a
+  warning, never a second broadcast), with auto-start on, within the reuse window and no more than
+  12 hours late. One bound to another key was moved there on purpose (Update metadata, Studio): it
+  is left there and this rule skips it, and a write here that moves it carries its record's key
+  (`intendedStreamId`) along, so the presses for its new key reuse it (ninth review of #121,
+  item 2).
   "Created by a press" is persisted: the press marks the broadcast's "Made here" record
   (`pressMade`, with the key it was made for) from the moment YouTube's insert answers, so it
   holds across a restart (a broadcast whose record write failed is kept in memory until it is
@@ -1269,7 +1273,8 @@ outside cancels.
   seen again. Stamped, the broadcast is not read by id again; left unstamped it was read on every
   refresh for 12 hours (seventh review, item 5). Missing between 2 and 30 minutes it is not
   reused, nothing is recorded, and each refresh still reads it. A miss within 2 minutes of the insert, or a read that
-  failed, is YouTube lagging: a press for its key then sends nothing and says "The broadcast the
+  failed, is YouTube lagging: a press that would create on its key then sends nothing (one made
+  for another key never holds a press back, a Keep press included; ninth review, item 1) and says "The broadcast the
   last preset press created is not showing on YouTube yet. Press again in a moment. Nothing was
   sent." While the lists lack it, the press reads it by id (only the ones made for its own key;
   any key for a Keep preset; a press never fails over a broadcast it would not touch), and so
@@ -1284,7 +1289,10 @@ outside cancels.
   broadcast has no key to keep, so the default key), with auto-start and auto-stop. Nothing is
   created beside a live show on the press's own key. While live, a refresh reads the upcoming list
   too (one unit) only when some preset, or the default-key readout, is on another key, so those
-  rows say what their press would do. With no key to create with (no default key, and the preset has
+  rows say what their press would do. These reads for the readout, and the refresh's reads by id
+  of what presses made, run after the refresh has written the cache, outside its 20-second
+  watchdog, on their own 8 seconds: a slow or failed one leaves the readout as it was and never
+  fails the refresh or touches health (ninth review, item 3). With no key to create with (no default key, and the preset has
   none), the press lands on the target every other edit lands on, as presses did before they
   created; only with no target either is it refused, saying to set the key OBS uses in Settings.
   Presses are serialized on the server, so two presses never make two broadcasts on one key.

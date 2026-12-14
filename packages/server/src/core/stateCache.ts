@@ -161,6 +161,13 @@ const MAX_REPLAY_REFUSALS = 3;
 const REFRESH_TIMEOUT_MS = 20_000;
 
 /**
+ * The preset-press readout's own reads after a refresh (the upcoming list while live, the reads by
+ * id of what presses made): their own watchdog, short, outside the refresh's. A slow one leaves the
+ * readout as it was and never touches health (ninth review of #121, item 3).
+ */
+const PRESS_READ_TIMEOUT_MS = 8_000;
+
+/**
  * How long a cached ingestion reading stays believable once the loop has stopped re-reading it.
  * Long enough that a manual check while idle is not thrown away on the next tick, short enough
  * that no surface reports "receiving video" about a show that ended hours ago.
@@ -267,6 +274,12 @@ export class StateCache {
    * press does not reuse them, so neither does the readout. Rebuilt by every check, never persisted.
    */
   private madeMissing = new Set<string>();
+  /** What the last refresh read, for the preset-press readout's own reads (refreshPressReadout). */
+  private pressPending: {
+    lists: ListsRead;
+    live: { id: string; title: string | null; key: string | null } | null;
+    target: { id: string; title: string | null } | null;
+  } | null = null;
   /**
    * Broadcasts a by-id read found that the status lists no longer show — completed ones. Asked
    * about once, so a latch or undo point for a finished show does not cost a unit every refresh.
@@ -465,9 +478,9 @@ export class StateCache {
    * The lists the preset-press readout reads. While live the refresh reads no upcoming list, and
    * every press the live show takes needs none; a preset on another key goes on to its own key's
    * broadcasts (shared `liveTakesPress`), so for it the upcoming list is read too: one unit a
-   * refresh, only while live with such a preset. A failed read leaves the readout without it.
+   * refresh, only while live with such a preset. Null when that read failed: the readout stays as it was.
    */
-  private async pressListsWith(lists: ListsRead, live: { key: string | null } | null): Promise<ListsRead> {
+  private async pressListsWith(lists: ListsRead, live: { key: string | null } | null): Promise<ListsRead | null> {
     if (!live || lists.upcoming !== null) return lists;
     const s = this.store.get();
     const defaultKey = s.defaults?.defaultStreamBoundId ?? null;
@@ -478,7 +491,38 @@ export class StateCache {
       return { ...lists, upcoming: read.items, complete: { ...lists.complete, upcoming: read.complete } };
     } catch (err) {
       console.warn("[stateCache] could not read the upcoming list for the preset readout:", err);
-      return lists;
+      return null;
+    }
+  }
+
+  /**
+   * The preset-press readout from what the refresh just read, with the reads only it needs (the
+   * upcoming list while live, the reads by id of what presses made). Run after the refresh wrote the
+   * cache and outside its watchdog, on {@link PRESS_READ_TIMEOUT_MS}: a slow or failed read leaves
+   * the readout as it was, and never fails the refresh or touches health.
+   */
+  private async refreshPressReadout(): Promise<void> {
+    const pending = this.pressPending;
+    this.pressPending = null;
+    if (!pending) return;
+    let abandoned = false;
+    try {
+      const noted = await withTimeout(
+        (async () => {
+          const read = await this.pressListsWith(pending.lists, pending.live);
+          if (!read) return false;
+          await this.checkMade(read);
+          // Timed out meanwhile: a later refresh owns the readout now.
+          if (abandoned) return false;
+          this.notePressLists(read, pending.live, pending.target);
+          return true;
+        })(),
+        PRESS_READ_TIMEOUT_MS,
+      );
+      if (noted) this.events?.emitChange();
+    } catch (err) {
+      abandoned = true;
+      console.warn("[stateCache] the preset-press readout's reads did not finish:", err);
     }
   }
 
@@ -567,6 +611,9 @@ export class StateCache {
       // secondary read, which is the exact opposite of what refreshIngestion promises. Skipped
       // when the refresh itself failed: YouTube is not answering, and a second call proves it
       // twice at twice the quota.
+      // The preset-press readout's extra reads, for the same reason: after the cache write, outside
+      // the watchdog, on their own short timeout (ninth review of #121, item 3).
+      if (reached) await this.refreshPressReadout();
       if (reached) await this.refreshIngestion();
     })().finally(() => {
       // Only clear if no later forced refresh has since taken the slot.
@@ -585,6 +632,7 @@ export class StateCache {
     // we are about to read stale, and reconciling a fresh preset against a pre-action title would
     // clear it the instant it was pressed. See reconcileActivePreset.
     const presetEpoch = this.presetEpoch;
+    this.pressPending = null;
     // Filled in by resolution as it reads, so the air readout costs no call of its own (PRD-18).
     const lists: ListsRead = { active: null, upcoming: null, complete: { active: false, upcoming: false } };
     try {
@@ -617,9 +665,8 @@ export class StateCache {
       // reporting it, because the preset is not on this broadcast.
       const replaying = this.replayEligible(previous, onAir);
       const live = target.isLive ? { id: target.id, title: status.title, key: this.boundStreamId } : null;
-      const pressRead = await this.pressListsWith(lists, live);
-      await this.checkMade(pressRead);
-      this.notePressLists(pressRead, live, { id: target.id, title: status.title });
+      // Read for the preset-press readout after this refresh's write (refreshPressReadout).
+      this.pressPending = { lists, live, target: { id: target.id, title: status.title } };
       await this.writeCache({
         status: { ...status, noTarget: false },
         health: "ok",
@@ -653,8 +700,7 @@ export class StateCache {
       if (mapped.code === "NO_TARGET_FOUND") {
         // No broadcast, so nothing is bound to anything; fall back to the named default key.
         this.boundStreamId = null;
-        await this.checkMade(lists);
-        this.notePressLists(lists, null, null);
+        this.pressPending = { lists, live: null, target: null };
         this.health = onSuccess(this.health);
         this.logRecovery(wasUnhealthy);
         await this.writeCache({

@@ -7,6 +7,7 @@ import type { youtube_v3 } from "googleapis";
 import {
   decidePress,
   liveTakesPress,
+  pressKeyOf,
   type PressBroadcast,
   type PressDecision,
   type SharedKeyPolicy,
@@ -159,15 +160,19 @@ export async function readPress(
   // touch must not cost it a read, nor fail it (sixth review of #121, item 2).
   const listed = new Set([...active, ...upcoming].map((b) => b.id));
   const mine = opts.made.filter((m) => !listed.has(m.id) && (opts.anyKey || (m.key !== null && m.key === opts.pressKey)));
-  // Made for this press and not readable yet: a create now would make a second one.
+  // Made for the key this press would create on and not readable yet: a create now would make a
+  // second one. One for another key (read for a Keep press) never holds a press back: it could
+  // not be this press's answer by rule 3, and rule 4 reuses only what it can see (ninth review of
+  // #121, item 1).
   let unseen = false;
+  const createKey = pressKeyOf(opts);
   const read = mine.length > 0 ? await readMade(yt, mine.map((m) => m.id)) : null;
-  for (const { id, createdMs } of mine) {
+  for (const { id, key, createdMs } of mine) {
     const b = read?.found.find((f) => f.id === id) ?? null;
     // A failed read is not the press's failure: the broadcast is just not readable yet.
     const fate = read ? rememberedFate(b, opts.now - createdMs) : "unseen";
     if (fate === "ended") await opts.forget?.(id);
-    else if (fate === "unseen") unseen = true;
+    else if (fate === "unseen") unseen ||= key !== null && key === createKey;
     else if (fate === "upcoming") upcoming.push(b!);
     else if (fate === "live") {
       // Going live before the active list shows it: it is the live one, and the press updates it.
