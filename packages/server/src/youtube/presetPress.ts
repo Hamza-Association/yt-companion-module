@@ -6,12 +6,15 @@
 import type { youtube_v3 } from "googleapis";
 import {
   decidePress,
+  liveTakesPress,
   type PressBroadcast,
   type PressDecision,
   type SharedKeyPolicy,
 } from "@app/shared";
 import { AppError } from "../core/errors.js";
-import { chooseTarget, getBroadcast, isBound, readBroadcasts, type TargetResolution } from "./broadcasts.js";
+import { chooseTarget, isBound, readBroadcasts, type TargetResolution } from "./broadcasts.js";
+import { mapYouTubeError } from "./client.js";
+import { MISSING_GRACE_MS } from "./retire.js";
 
 /**
  * A remembered broadcast a press made, read by id, still counts while it has not aired (third
@@ -24,28 +27,59 @@ const PRE_LIVE_STATES = new Set(["created", "ready", "testStarting", "testing"])
 const GOING_LIVE_STATES = new Set(["liveStarting", "live"]);
 
 /**
- * How long after its insert a broadcast a press made may be missing even from a read by id before
- * it counts as gone. YouTube can answer a read just after an insert without it; taking that as
- * "deleted" made the next press create a second one (fifth review of #121, item 1).
+ * How long after its insert a broadcast a press made may be missing even from a read by id and
+ * still count as "not readable yet": YouTube can answer a read just after an insert without it,
+ * and taking that as "deleted" made the next press create a second one (fifth review of #121).
  */
 export const MADE_GRACE_MS = 2 * 60 * 1000;
 
-/** What became of a broadcast a press made, read by id (see {@link rememberedFate}). */
-export type MadeFate = "upcoming" | "live" | "unseen" | "aired" | "gone";
+/**
+ * What became of a broadcast a press made, read by id (see {@link rememberedFate}):
+ * - `upcoming` / `live`: still there, before or going on air;
+ * - `unseen`: missing within {@link MADE_GRACE_MS} of its insert, or the read failed: a press for
+ *   its key sends nothing and says to press again, rather than make a second one;
+ * - `missing`: missing after that, but not yet for the sweep's {@link MISSING_GRACE_MS}, or the read
+ *   answered none of the ids asked (another channel): not reused, and nothing recorded;
+ * - `ended`: complete or revoked, or missing past that while the read answered for something else:
+ *   no press reuses it again (`pressEndedAt`). Retiring it stays the sweep's call.
+ */
+export type MadeFate = "upcoming" | "live" | "unseen" | "missing" | "ended";
 
 /**
- * What a broadcast a press made is, read by id when the status lists lack it: still upcoming
- * (made, ready, in its preview), going live, not readable yet (missing, but made less than
- * {@link MADE_GRACE_MS} ago), aired (complete), or gone (revoked, or missing past the grace). Only
- * the last two are forgotten. The one rule the press (readPress) and the refresh
- * (stateCache.checkMade) both read it by, so the readout forgets exactly what the press forgets.
+ * What a broadcast a press made is, read by id when the status lists lack it. `answered`: the read
+ * returned something it was asked about (the guard the sweep has: an empty answer is what a
+ * reconnect to another channel looks like, not proof of a deletion). The one rule the press
+ * (readPress) and the refresh (stateCache.checkMade) both read by, so the readout forgets exactly
+ * what the press forgets.
  */
-export function rememberedFate(b: youtube_v3.Schema$LiveBroadcast | null, ageMs: number): MadeFate {
-  if (!b) return ageMs > MADE_GRACE_MS ? "gone" : "unseen";
-  const life = b.status?.lifeCycleStatus ?? "";
-  if (PRE_LIVE_STATES.has(life)) return "upcoming";
-  if (GOING_LIVE_STATES.has(life)) return "live";
-  return life === "complete" ? "aired" : "gone";
+export function rememberedFate(b: youtube_v3.Schema$LiveBroadcast | null, ageMs: number, answered: boolean): MadeFate {
+  if (b) {
+    const life = b.status?.lifeCycleStatus ?? "";
+    if (PRE_LIVE_STATES.has(life)) return "upcoming";
+    if (GOING_LIVE_STATES.has(life)) return "live";
+    return "ended";
+  }
+  if (ageMs < MADE_GRACE_MS) return "unseen";
+  if (!answered || ageMs < MISSING_GRACE_MS) return "missing";
+  return "ended";
+}
+
+/**
+ * Reads by id the broadcasts a press made that the lists lack, in one call, with one broadcast the
+ * lists do show (`canary`) so an answer can be told from an empty one. Null when the read failed.
+ */
+export async function readMade(
+  yt: youtube_v3.Youtube,
+  ids: readonly string[],
+  canary: string | null,
+): Promise<{ found: youtube_v3.Schema$LiveBroadcast[]; answered: boolean } | null> {
+  try {
+    const { items } = await readBroadcasts(yt, { id: canary ? [...ids, canary] : [...ids] });
+    return { found: items.filter((b) => ids.includes(b.id ?? "")), answered: items.length > 0 };
+  } catch (err) {
+    console.warn("[presetPress] could not read the broadcasts presses made:", mapYouTubeError(err).message);
+    return null;
+  }
 }
 
 /** Said when the broadcast the last press made cannot be read yet: nothing is sent, nothing made. */
@@ -99,8 +133,8 @@ export async function readPress(
      * newest first, with the key each was made for and when.
      */
     made: readonly { id: string; key: string | null; createdMs: number }[];
-    /** Told about one a by-id read found aired or gone, so the app records it and stops reusing it. */
-    forget?: (id: string, fate: "aired" | "gone") => Promise<void>;
+    /** Told about one a read by id found ended, so the app records it and no press reuses it. */
+    forget?: (id: string) => Promise<void>;
   },
 ): Promise<PressRead> {
   const active = (await readBroadcasts(yt, { broadcastStatus: "active" })).items;
@@ -112,47 +146,46 @@ export async function readPress(
       throw err;
     }
   };
+  let live: { id: string; title: string | null; key: string | null } | null = null;
   if (active.length > 0) {
     const target = choose([]);
-    const live = active.find((b) => b.id === target?.id) ?? active[0];
-    return {
-      active,
-      upcoming: null,
-      target,
-      decision: decidePress({ ...facts(opts, []), live: { id: live.id!, title: live.snippet?.title ?? null } }),
-    };
+    const on = active.find((b) => b.id === target?.id) ?? active[0];
+    live = { id: on.id!, title: on.snippet?.title ?? null, key: on.contentDetails?.boundStreamId ?? null };
+    // On this press's key (or the press has none of its own): it updates the show. Else it goes on
+    // for its own key and leaves the show alone (sixth review of #121, item 3).
+    if (liveTakesPress(live, opts)) {
+      return { active, upcoming: null, target, decision: decidePress({ ...facts(opts, []), live }) };
+    }
   }
   const upcoming = [...(await readBroadcasts(yt, { broadcastStatus: "upcoming" })).items];
-  // Made for this press's key and not readable yet: a create now would make a second one.
+  // Only what was made for this press's key (any key for a Keep preset): a broadcast it would never
+  // touch must not cost it a read, nor fail it (sixth review of #121, item 2).
+  const listed = new Set([...active, ...upcoming].map((b) => b.id));
+  const mine = opts.made.filter((m) => !listed.has(m.id) && (opts.anyKey || (m.key !== null && m.key === opts.pressKey)));
+  // Made for this press and not readable yet: a create now would make a second one.
   let unseen = false;
-  for (const { id, key, createdMs } of opts.made) {
-    if (upcoming.some((b) => b.id === id)) continue;
-    let b: youtube_v3.Schema$LiveBroadcast | null;
-    try {
-      b = await getBroadcast(yt, id);
-    } catch (err) {
-      // Missing: gone, or not readable yet (rememberedFate). Any other failure is the press's own.
-      if (!(err instanceof AppError && err.code === "NO_TARGET_FOUND")) throw err;
-      b = null;
-    }
-    const fate = rememberedFate(b, opts.now - createdMs);
-    if (fate === "aired" || fate === "gone") await opts.forget?.(id, fate);
-    else if (fate === "unseen") unseen ||= key !== null && key === opts.pressKey;
+  const read = mine.length > 0 ? await readMade(yt, mine.map((m) => m.id), [...active, ...upcoming][0]?.id ?? null) : null;
+  for (const { id, createdMs } of mine) {
+    const b = read?.found.find((f) => f.id === id) ?? null;
+    // A failed read is not the press's failure: the broadcast is just not readable yet.
+    const fate = read ? rememberedFate(b, opts.now - createdMs, read.answered) : "unseen";
+    if (fate === "ended") await opts.forget?.(id);
+    else if (fate === "unseen") unseen = true;
     else if (fate === "upcoming") upcoming.push(b!);
-    else {
+    else if (fate === "live") {
       // Going live before the active list shows it: it is the live one, and the press updates it.
       return {
         active,
         upcoming,
         target: { id, isLive: true, conflict: null, autoStartMint: false },
-        decision: decidePress({ ...facts(opts, []), live: { id, title: b!.snippet?.title ?? null } }),
+        decision: decidePress({ ...facts(opts, []), live: { id, title: b!.snippet?.title ?? null, key: b!.contentDetails?.boundStreamId ?? null } }),
       };
     }
   }
   const target = choose(upcoming);
   // A press with no key to create with lands on the target (shared presetPress.ts, rule 5).
   const named = target ? { id: target.id, title: upcoming.find((b) => b.id === target.id)?.snippet?.title ?? null } : null;
-  const decision = decidePress({ ...facts(opts, upcoming.map(pressBroadcastOf)), target: named });
+  const decision = decidePress({ ...facts(opts, upcoming.map(pressBroadcastOf)), live, target: named });
   // Only a pin wins over the broadcast the last press made: anything else would land beside it.
   if (unseen && !(decision.action === "update" && decision.why === "pinned")) {
     throw new AppError("BUSY_TRY_AGAIN", MADE_NOT_READABLE);

@@ -6,7 +6,10 @@
  *
  * In order:
  *
- * 1. **Live:** the broadcast on air. Never create while live.
+ * 1. **Live:** the broadcast on air, when it is on this press's key, or the press has no key of its
+ *    own to keep to (a Keep preset, or no key at all): never create beside it then. A press for
+ *    another key leaves that show alone and goes on with rules 2+ for its own key, so the women's
+ *    preset prepares the women's broadcast while the main hall is live ({@link liveTakesPress}).
  * 2. **Pinned:** the broadcast pinned on the Broadcasts page, while it is still upcoming. A pin
  *    always wins, wherever and whenever it is scheduled.
  * 3. **Made by a press:** a broadcast an earlier press created (its persisted record says so),
@@ -87,7 +90,7 @@ export interface PressBroadcast {
 
 export interface PressFacts {
   /** The broadcast on air, or null when nothing is. */
-  live: { id: string; title: string | null } | null;
+  live: { id: string; title: string | null; /** The key it is on; unknown counts as this press's. */ key?: string | null } | null;
   /** The channel's upcoming broadcasts. */
   upcoming: readonly PressBroadcast[];
   /** The broadcast pinned on the Broadcasts page, or null. */
@@ -161,6 +164,20 @@ export type PressDecision =
     }
   | { action: "create" };
 
+/**
+ * Whether the live broadcast takes this press (rule 1): it is on the press's key, or the press has
+ * none of its own to keep to (a Keep preset, or no key at all), or its key is not known. A press
+ * for another key never writes over another key's live show (sixth review of #121, item 3).
+ */
+export function liveTakesPress(
+  live: { key?: string | null } | null,
+  f: Pick<PressFacts, "defaultKey" | "pressKey" | "anyKey">,
+): boolean {
+  if (!live) return false;
+  const key = pressKeyOf(f);
+  return f.anyKey === true || key === null || live.key == null || live.key === key;
+}
+
 /** The key a press would create on, and the one rule 4 reuses on (see {@link PressFacts.pressKey}). */
 export function pressKeyOf(f: Pick<PressFacts, "defaultKey" | "pressKey">): string | null {
   return f.pressKey !== undefined ? f.pressKey : f.defaultKey;
@@ -191,7 +208,9 @@ export function reusable(
 
 /** The one decision: update the live, the pinned or the waiting broadcast, else create. */
 export function decidePress(f: PressFacts): PressDecision {
-  if (f.live) return { action: "update", id: f.live.id, title: f.live.title, why: "live", moveStart: false };
+  if (f.live && liveTakesPress(f.live, f)) {
+    return { action: "update", id: f.live.id, title: f.live.title, why: "live", moveStart: false };
+  }
   const pinned = f.pinnedId ? f.upcoming.find((b) => b.id === f.pinnedId) : undefined;
   if (pinned) return { action: "update", id: pinned.id, title: pinned.title, why: "pinned", moveStart: false };
   const key = pressKeyOf(f);

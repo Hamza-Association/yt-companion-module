@@ -5,6 +5,7 @@ import {
   decidePress,
   describePress,
   pressSpecOf,
+  liveTakesPress,
   reuseWindowMs,
   PRESS_NO_KEY,
   type PressBroadcast,
@@ -309,5 +310,21 @@ describe("decidePress: no key to create with (second review of #121, item B)", (
     expect(
       describePress({ ...base, decision: { action: "update", id: "t", title: "T", why: "target", moveStart: false }, createKey: null }),
     ).toMatchObject({ action: "update", id: "t", why: "target" });
+  });
+});
+
+describe("decidePress: a live show on another key (sixth review of #121, item 3)", () => {
+  const live = { id: "main", title: "Main hall", key: OBS };
+  it("leaves another key's live show alone and goes on for its own key", () => {
+    expect(decidePress(facts({ live, pressKey: "key-vertical" }))).toEqual({ action: "create" });
+    const y = waiting("y", 20 * MIN, { key: "key-vertical" });
+    expect(decidePress(facts({ live, pressKey: "key-vertical", upcoming: [y] }))).toMatchObject({ action: "update", id: "y" });
+  });
+  it("takes the press on its key, for a Keep preset, with no key, or when its key is not known", () => {
+    expect(decidePress(facts({ live }))).toMatchObject({ id: "main", why: "live" });
+    expect(decidePress(facts({ live, anyKey: true, pressKey: OBS }))).toMatchObject({ id: "main" });
+    expect(decidePress(facts({ live: { ...live, key: "key-vertical" }, defaultKey: null }))).toMatchObject({ id: "main" });
+    expect(decidePress(facts({ live: { id: "main", title: null }, pressKey: "key-vertical" }))).toMatchObject({ id: "main" });
+    expect(liveTakesPress(null, { defaultKey: OBS })).toBe(false);
   });
 });

@@ -693,6 +693,13 @@ export const preparedBroadcastSchema = z.object({
    * (shared/presetPress.ts, rule 3). Absent on a record from Schedule, prepare-and-go, or before.
    */
   pressMade: z.boolean().optional(),
+  /**
+   * When a preset press stopped reusing it: a read by id found it complete or revoked, or missing
+   * for the sweep's grace while the read answered for something else. Only presses read this; the
+   * sweep keeps its own `airedAt` and `retiredAt`, so a wrong finding never hides a broadcast from
+   * cleanup, and it is cleared if the broadcast shows on a list again (sixth review of #121).
+   */
+  pressEndedAt: z.string().nullable().optional(),
 });
 export type PreparedBroadcast = z.infer<typeof preparedBroadcastSchema>;
 

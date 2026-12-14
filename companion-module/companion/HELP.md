@@ -259,7 +259,8 @@ saved, renamed or deleted on the dashboard reaches them with the next state push
 for the category and stream dropdowns (a stream key added on YouTube, say), and re-reads the presets
 with them.
 
-**Apply preset** is one press: it updates the broadcast that will air (the live one, the pinned one,
+**Apply preset** is one press: it updates the broadcast that will air (the live one when it is on the preset's key, or for a
+*Keep the broadcast's key* preset; a preset on another key leaves a live show alone; the pinned one,
 the one an earlier press made for the same key, or one on the preset's key — else the default key;
 any key for a *Keep the broadcast's key* preset — with auto-start on that starts within the reuse
 window, 120 minutes unless changed, or started up to 12 hours ago, in which case its start moves to

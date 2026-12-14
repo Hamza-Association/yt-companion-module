@@ -561,7 +561,7 @@ export class ActionRunner {
         // The broadcasts presses made, from their persisted records (see StateCache.madeByPresses).
         made: this.cache.madeByPresses().map(({ id, key, createdMs }) => ({ id, key, createdMs })),
         // Aired or gone: recorded, so neither the press nor the readout reuses it again.
-        forget: (id, fate) => this.cache.forgetMade(id, fate),
+        forget: (id) => this.cache.forgetMade(id),
       });
     } catch (err) {
       throw this.failed(err);

@@ -1243,7 +1243,12 @@ outside cancels.
   - Message: `Applied “{title}” to YouTube`, or the error.
 - A preset with variables opens the fill step.
 - **A preset press updates the broadcast that will air, or creates one** **(owner's decision,
-  2026-12-13; `shared/presetPress.ts`)**. In order: the live broadcast; else the pinned one, while
+  2026-12-13; `shared/presetPress.ts`)**. In order: the live broadcast, when it is on the key
+  this press would create on, or the press has no key of its own (a "Keep the broadcast's key"
+  preset, or no key at all) (`liveTakesPress`, sixth review of #121); a press for another key
+  leaves the live show alone and goes on below for its own key, so with the main hall live the
+  Women preset prepares or creates the women's broadcast and the live title stays as it is; else
+  the pinned one, while
   upcoming; else one an earlier press created for the key this press would create on, bound or
   not (its bind may have failed: the update binds it again, and a refusal is a warning, never a
   second broadcast), with auto-start on, within the reuse window and no more than 12 hours late.
@@ -1251,11 +1256,18 @@ outside cancels.
   (`pressMade`, with the key it was made for) from the moment YouTube's insert answers, so it
   holds across a restart (a broadcast whose record write failed is kept in memory until it is
   written). A record stops counting once the broadcast aired, was retired or deleted here, or a
-  read by id found it complete, revoked, or missing more than 2 minutes after its insert. A miss
-  sooner than that is YouTube lagging the insert: the press then sends nothing and says "The
-  broadcast the last preset press created is not showing on YouTube yet. Press again in a
-  moment. Nothing was sent." While the lists lack it, the press reads it by id, and so does a
-  refresh that read the lists in full (one unit, only then), both by one rule
+  read by id found it complete or revoked, or missing for the sweep's 30 minutes after its
+  insert (`MISSING_GRACE_MS`) while the same read answered for another broadcast it asked about
+  (an empty answer is what a reconnect to another channel looks like, so it proves nothing).
+  That finding is kept apart from the sweep's: it stamps `pressEndedAt`, which only presses read,
+  never `retiredAt` or `airedAt`, so a wrong finding never hides a broadcast from cleanup, and
+  the mark is cleared when the broadcast shows on a list again. Missing between 2 and 30 minutes
+  it is not reused and nothing is recorded. A miss within 2 minutes of the insert, or a read that
+  failed, is YouTube lagging: a press for its key then sends nothing and says "The broadcast the
+  last preset press created is not showing on YouTube yet. Press again in a moment. Nothing was
+  sent." While the lists lack it, the press reads it by id (only the ones made for its own key;
+  any key for a Keep preset; a press never fails over a broadcast it would not touch), and so
+  does a refresh that read the lists in full (one unit, only then), both by one rule
   (`rememberedFate`), so the readout and the press agree. In its preview (`testStarting`,
   `testing`) it counts as upcoming, starting to go live (`liveStarting`) as the live one;
   else one waiting on the key this press would create on (the preset's
@@ -1264,7 +1276,9 @@ outside cancels.
   120 minutes) and no more than 12 hours late, its start moved to now when it is late; else a new
   broadcast made as Prepare makes one, starting now, bound to that key (a Keep preset's new
   broadcast has no key to keep, so the default key), with auto-start and auto-stop. Nothing is
-  created while something is live. With no key to create with (no default key, and the preset has
+  created beside a live show on the press's own key. While live, a refresh reads the upcoming list
+  too (one unit) only when some preset, or the default-key readout, is on another key, so those
+  rows say what their press would do. With no key to create with (no default key, and the preset has
   none), the press lands on the target every other edit lands on, as presses did before they
   created; only with no target either is it refused, saying to set the key OBS uses in Settings.
   Presses are serialized on the server, so two presses never make two broadcasts on one key.
@@ -1633,7 +1647,7 @@ change the app's settings."); `GET` stays open to any session and to device keys
 - **Preset presses reuse a broadcast starting within** (2026-12-13). Whole minutes, 0–1440,
   default 120; admin-only writes; saves when left (`reuseWindowMinutes`). A preset press updates
   one waiting on its key (the preset's own, else the default key; any key for a Keep preset) with auto-start on that starts
-  within this many minutes (or up to 12 hours late); otherwise it creates one, starting now (4.10). Something live or a pin wins.
+  within this many minutes (or up to 12 hours late); otherwise it creates one, starting now (4.10). Something live on the preset's key, or a pin, wins.
 - **Same-slot window.** 15, 30 (default), 45 or 60 minutes. Before the setting the window was a
   fixed 15 minutes; the default widens it to 30. Saves when left (`tieWindowMinutes`).
   The tie window of the target's ranking (`orderForAir`): broadcasts whose start is this much

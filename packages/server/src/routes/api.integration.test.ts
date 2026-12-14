@@ -51,6 +51,8 @@ interface FakeState {
   binds?: string[];
   /** Thrown by liveBroadcasts.bind (after it is recorded) while set: a bind YouTube refuses. */
   bindError?: unknown;
+  /** Thrown by every read by id (liveBroadcasts.list with `id`) while set. */
+  byIdError?: unknown;
   /** Thrown by liveBroadcasts.insert while set: an insert YouTube refuses. */
   insertError?: unknown;
   /**
@@ -74,8 +76,9 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
         if (params.broadcastStatus === "upcoming")
           return { data: { items: state.upcoming ?? [] } };
         if (params.id != null) {
+          if (state.byIdError) throw state.byIdError;
           const byId = [...items(), ...(state.upcoming ?? []), ...(state.completed ?? [])].filter(
-            (b) => b.id === params.id![0],
+            (b) => params.id!.includes(b.id ?? ""),
           );
           return { data: { items: byId } };
         }
@@ -3277,8 +3280,8 @@ describe("a preset press updates the broadcast that will air, or creates one", (
     expect(h.state.inserts).toHaveLength(0);
   });
 
-  it("updates the live broadcast and never creates while live", async () => {
-    h.state.broadcast = liveBroadcast();
+  it("updates the live broadcast on its key and never creates beside it", async () => {
+    h.state.broadcast = { ...liveBroadcast(), contentDetails: { boundStreamId: "s-obs" } };
     const id = await createPreset({ title: "On air", privacyStatus: "private" });
     expect((await press(id)).body).toMatchObject({ success: true, press: { action: "updated", id: "bc1" } });
     expect(h.state.inserts).toHaveLength(0);
@@ -3825,5 +3828,117 @@ describe("a preset press after the fifth review of #121", () => {
 
     expect((await call("POST", "/api/action/preset", { presetId: vertical })).body.press).toMatchObject({ action: "created" });
     expect(h.store.get().cache.pendingMetadata).toMatchObject({ targetId: "x", boundStreamId: "s-obs", payload: { title: "Main hall" } });
+  });
+});
+
+/** Sixth review of #121. */
+describe("a preset press after the sixth review of #121", () => {
+  const MIN = 60_000;
+  const state = async () => (await call("GET", "/api/dashboard/state")).body;
+  const on = (id: string, key: string, inMs: number): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    snippet: {
+      title: `Title of ${id}`,
+      description: "",
+      scheduledStartTime: new Date(Date.now() + inMs).toISOString(),
+      publishedAt: new Date(Date.now() - 2 * 24 * 60 * MIN).toISOString(),
+    },
+    status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+    contentDetails: { boundStreamId: key, enableAutoStart: true },
+  });
+  const age = (minutes: number) =>
+    h.store.update((s) => {
+      s.preparedBroadcasts = s.preparedBroadcasts.map((r) => ({ ...r, createdAt: new Date(Date.now() - minutes * MIN).toISOString() }));
+    });
+  const record = (id: string) => h.store.get().preparedBroadcasts.find((r) => r.id === id)!;
+
+  beforeEach(async () => {
+    h.state.broadcast = null;
+    h.state.upcoming = [];
+    h.state.completed = [];
+    h.state.binds = [];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-obs" });
+  });
+  afterEach(async () => {
+    await h.refreshesSettled();
+  });
+
+  it("1: a read by id that answers none of the ids asked stamps nothing", async () => {
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    await age(40);
+    // Reconnected to another channel: nothing this app made is there, and nothing else answers.
+    h.state.upcoming = [];
+    await call("POST", "/api/action/refresh");
+    expect(record("made-1")).toMatchObject({ retiredAt: null, airedAt: null });
+    expect(record("made-1").pressEndedAt ?? null).toBeNull();
+  });
+
+  it("1: missing for under 30 minutes is not reused, and not stamped; past that it ends for presses only, the sweep keeps it", async () => {
+    h.state.upcoming = [on("other", "s-vertical", 3 * 24 * 60 * MIN)];
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: id });
+    h.state.upcoming = h.state.upcoming!.filter((b) => b.id !== "made-1");
+    await age(10);
+    await call("POST", "/api/action/refresh");
+    expect((await state()).presetPress[id]).toMatchObject({ action: "create" });
+    expect(record("made-1")).toMatchObject({ retiredAt: null });
+    expect(record("made-1").pressEndedAt ?? null).toBeNull();
+
+    await age(40);
+    await call("POST", "/api/action/refresh");
+    expect(record("made-1").pressEndedAt).toEqual(expect.any(String));
+    // Retiring it is the sweep's call, not a preset press's.
+    expect(record("made-1")).toMatchObject({ retiredAt: null, airedAt: null });
+
+    // It shows again (a wrong finding): the mark goes, and the press reuses it.
+    h.state.upcoming!.push(on("made-1", "s-obs", 20 * MIN));
+    await call("POST", "/api/action/refresh");
+    expect(record("made-1").pressEndedAt ?? null).toBeNull();
+    expect((await state()).presetPress[id]).toMatchObject({ action: "update", id: "made-1" });
+  });
+
+  it("2: a press reads by id only what it made for its own key, and a failed read is not its failure", async () => {
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    await call("POST", "/api/action/preset", { presetId: women });
+    // The women's broadcast is off the list, and a read by id fails.
+    h.state.upcoming = [];
+    h.state.byIdError = httpError(500, "backendError");
+    const res = await call("POST", "/api/action/preset", { presetId: main });
+    expect(res.body).toMatchObject({ success: true, press: { action: "created", id: "made-2" } });
+
+    // For its own key a failed read is "not readable yet": nothing is sent, nothing made.
+    const again = await call("POST", "/api/action/preset", { presetId: women });
+    expect(again.body.success).toBe(false);
+    expect(again.body.error.message).toMatch(/Press again in a moment/);
+    h.state.byIdError = undefined;
+    expect(h.state.inserts).toHaveLength(2);
+  });
+
+  it("3: a preset on its own key leaves another key's live show alone and creates on its key", async () => {
+    h.state.broadcast = { ...liveBroadcast(), contentDetails: { boundStreamId: "s-obs" } };
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    await call("POST", "/api/action/refresh");
+    const s = await state();
+    expect(s.presetPress[main]).toMatchObject({ action: "update", id: "bc1", why: "live" });
+    expect(s.presetPress[women]).toMatchObject({ action: "create" });
+
+    const res = await call("POST", "/api/dashboard/action/preset", { presetId: women, expectTargetId: null });
+    expect(res.body).toMatchObject({ success: true, press: { action: "created", id: "made-1" } });
+    expect(h.state.broadcast!.snippet!.title).toBe("Original title");
+    expect(h.state.binds).toEqual(["s-vertical"]);
+  });
+
+  it("3: and updates the one waiting on its key, which the readout names while the show is live", async () => {
+    h.state.broadcast = { ...liveBroadcast(), contentDetails: { boundStreamId: "s-obs" } };
+    h.state.upcoming = [on("y", "s-vertical", 20 * MIN)];
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    await call("POST", "/api/action/refresh");
+    expect((await state()).presetPress[women]).toMatchObject({ action: "update", id: "y" });
+    const res = await call("POST", "/api/dashboard/action/preset", { presetId: women, expectTargetId: "y" });
+    expect(res.body).toMatchObject({ success: true, press: { action: "updated", id: "y" } });
+    expect(h.state.broadcast!.snippet!.title).toBe("Original title");
   });
 });
