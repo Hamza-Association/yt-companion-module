@@ -58,6 +58,8 @@ interface FakeState {
   byIdReads?: number;
   /** Awaited by any liveBroadcasts.list whose params it returns a promise for: one slow read. */
   holdList?: (params: youtube_v3.Params$Resource$Livebroadcasts$List) => Promise<void> | undefined;
+  /** While set, the upcoming list always says there is another page: a list cut short by paging. */
+  upcomingCutShort?: boolean;
   /** Thrown by liveBroadcasts.insert while set: an insert YouTube refuses. */
   insertError?: unknown;
   /**
@@ -80,7 +82,7 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
         await guard();
         await state.holdList?.(params);
         if (params.broadcastStatus === "upcoming")
-          return { data: { items: state.upcoming ?? [] } };
+          return { data: { items: state.upcoming ?? [], ...(state.upcomingCutShort ? { nextPageToken: "more" } : {}) } };
         if (params.id != null) {
           if (state.byIdReads !== undefined) state.byIdReads++;
           if (state.byIdError) throw state.byIdError;
@@ -4399,5 +4401,97 @@ describe("a preset press after the eleventh review of #121", () => {
     const s = await state();
     expect(s.presetPress[main]).toMatchObject({ action: "update", id: "x" });
     expect(s.presetPress[women]).toMatchObject({ action: "none", reason: PRESS_NOT_KNOWN });
+  });
+});
+
+describe("a preset press after the twelfth review of #121", () => {
+  const MIN = 60_000;
+  const state = async () => (await call("GET", "/api/dashboard/state")).body;
+  const on = (id: string, key: string, inMs: number): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    snippet: {
+      title: `Title of ${id}`,
+      description: "",
+      scheduledStartTime: new Date(Date.now() + inMs).toISOString(),
+      publishedAt: new Date(Date.now() - 2 * 24 * 60 * MIN).toISOString(),
+    },
+    status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+    contentDetails: { boundStreamId: key, enableAutoStart: true },
+  });
+  const press = (presetId: string) => call("POST", "/api/action/preset", { presetId });
+
+  beforeEach(async () => {
+    h.state.broadcast = null;
+    h.state.upcoming = [];
+    h.state.completed = [];
+    h.state.binds = [];
+    h.state.holdList = undefined;
+    h.state.upcomingCutShort = undefined;
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-obs" });
+    await h.store.update((s) => {
+      s.targetPin = null;
+      s.cache.undoSnapshot = null;
+    });
+  });
+  afterEach(async () => {
+    h.state.holdList = undefined;
+    h.state.upcomingCutShort = undefined;
+    await h.refreshesSettled();
+  });
+
+  it("1: a press on an upcoming list cut short by paging creates nothing, and the readout agrees", async () => {
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    h.state.upcomingCutShort = true;
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    expect((await state()).presetPress[main]).toMatchObject({ action: "none", reason: PRESS_NOT_KNOWN });
+    const res = await press(main);
+    expect(res.body).toMatchObject({ success: false, error: { code: "BUSY_TRY_AGAIN" } });
+    expect(res.body.error.message).toMatch(/too many|more broadcasts/i);
+    expect(h.state.inserts).toHaveLength(0);
+  });
+
+  it("1: a pinned broadcast found on a list cut short is still updated", async () => {
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    h.state.upcoming = [on("p", "s-obs", 60 * MIN)];
+    await h.store.update((s) => {
+      s.targetPin = { id: "p", label: null, pinnedAt: new Date().toISOString() };
+    });
+    h.state.upcomingCutShort = true;
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    expect((await state()).presetPress[main]).toMatchObject({ action: "update", id: "p", why: "pinned" });
+    expect((await press(main)).body).toMatchObject({ success: true, press: { action: "updated", id: "p" } });
+  });
+
+  it("2: a press off the target saves no undo point when none was saved", async () => {
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN), on("y", "s-vertical", 20 * MIN)];
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    expect((await press(women)).body.press).toMatchObject({ action: "updated", id: "y" });
+    await h.refreshesSettled();
+    expect(h.store.get().cache.undoSnapshot ?? null).toBeNull();
+    expect((await state()).undo ?? null).toBeNull();
+  });
+
+  it("3: a readout read that timed out changes nothing when it finishes late", async () => {
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    expect((await press(women)).body.press).toMatchObject({ action: "created", id: "made-1" });
+    await h.refreshesSettled();
+    // It ended, and the list no longer shows it: only a read by id says so, and that read is slow.
+    const made = h.state.upcoming!.find((b) => b.id === "made-1")!;
+    h.state.upcoming = [];
+    h.state.completed = [{ ...made, status: { ...made.status, lifeCycleStatus: "complete" } }];
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    // The readout's read by id only, not the refresh's own check of what the latch names.
+    h.state.holdList = (p) => (p.id != null && String(p.id).includes("made-1") && p.part?.includes("snippet") ? slow : undefined);
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    const record = h.store.get().preparedBroadcasts.find((r) => r.id === "made-1")!;
+    expect(record.pressEndedAt ?? null).toBeNull();
   });
 });

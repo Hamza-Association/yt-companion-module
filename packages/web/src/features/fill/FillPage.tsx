@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CircleAlert, CircleCheck, CornerDownLeft, SearchX, TriangleAlert, Tv } from "lucide-react";
-import { isolate, type CompanionAddressSetting } from "@app/shared";
+import { PRESS_NOT_KNOWN, isolate, type CompanionAddressSetting } from "@app/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
@@ -65,7 +65,16 @@ export interface FillPageProps {
   targetTimeoutMs?: number;
   /** The page's own origin, for same-origin returns. */
   origin?: string;
+  /** How often the page reads the state again while what a press does is not known yet. */
+  knownPollMs?: number;
 }
+
+/**
+ * Not known yet, for now: the server has not read the channel since it started, or a read for the
+ * readout failed or timed out. The page reads again until it is known (twelfth review of #121,
+ * item 4); any other reason a press would do nothing stands.
+ */
+const notKnownYet = (d: DecidedPress) => d.action === "none" && (d.reason === PRESS_NOT_KNOWN || d.reason === PRESS_NOT_READ);
 
 /**
  * The `/fill` page (spec 6): a Companion key, or a phone push, opens it to apply one preset. It
@@ -81,6 +90,7 @@ export function FillPage({
   redirectTimeoutMs,
   targetTimeoutMs = 10_000,
   origin = window.location.origin,
+  knownPollMs = 1_500,
 }: FillPageProps) {
   const [phase, setPhase] = useState<Phase>(route ? { kind: "loading" } : { kind: "no-preset" });
   // What a press does, named on the page: the broadcast it updates, or a new one. Read on open, and
@@ -214,6 +224,64 @@ export function FillPage({
     setPhase({ kind: "failed", preset, message: outcome === "cancelled" ? "Nothing was sent." : outcome.error });
   };
 
+  /** Names what a press does on the page (and whether the API is paused). */
+  const land = (press: DecidedPress, off: boolean) => {
+    setTarget(press);
+    targetRef.current = press;
+    setPaused(off);
+  };
+
+  /**
+   * Reads the state again until what a press does is known, or the page is closed (null). A
+   * transient "not known" never holds Apply for good (twelfth review of #121, item 4).
+   */
+  const untilKnown = async (presetId: string): Promise<{ press: DecidedPress; off: boolean } | null> => {
+    // The page shows it is looking ("Checking what a press would do…"), with Apply held.
+    setChecking(true);
+    try {
+      return await readUntilKnown(presetId);
+    } finally {
+      if (alive.current) setChecking(false);
+    }
+  };
+  const readUntilKnown = async (presetId: string): Promise<{ press: DecidedPress; off: boolean } | null> => {
+    for (;;) {
+      await new Promise((r) => setTimeout(r, knownPollMs));
+      if (!alive.current) return null;
+      try {
+        const state = await api.state();
+        if (!alive.current) return null;
+        const press = decidedPress(state, presetId);
+        if (!notKnownYet(press)) return { press, off: state.apiEnabled === false };
+      } catch {
+        // Not answering yet: read again.
+      }
+    }
+  };
+
+  /** What a preset with no values does once the page knows what a press does: as on open. */
+  const proceed = async (preset: Preset, found: DecidedPress, off: boolean) => {
+    // Paused: nothing is sent, so nothing is applied at once, and the boxes say so up front.
+    if (off) {
+      setPhase({ kind: "paused", preset });
+      return;
+    }
+    // A press that would do nothing (no key to create with, not known yet): nothing is sent, and
+    // the page says why, with Apply held. Not known yet, the page reads again (untilKnown).
+    if (found.action === "none") {
+      setPhase({ kind: "failed", preset, message: found.reason ?? PRESS_NOT_READ });
+      return;
+    }
+    // Nothing waits to air: the page says a new broadcast will be created, starting now, and
+    // creates it on "Create broadcast". Nothing is created just by opening a link.
+    if (found.action === "create") {
+      setPhase({ kind: "no-target", preset });
+      return;
+    }
+    if (preset.privacyStatus === "public") setPhase({ kind: "confirm", preset });
+    await applyAtOnce(preset);
+  };
+
   useEffect(() => {
     // Once per page: StrictMode's second effect run, and any re-render, must not apply again.
     if (started.current || !route) return;
@@ -256,29 +324,21 @@ export function FillPage({
       setTarget(found);
       targetRef.current = found;
       setPaused(off);
-      // Paused: nothing is sent, so nothing is applied at once, and the boxes say so up front.
-      if (off && !fills) {
-        setPhase({ kind: "paused", preset });
-        return;
-      }
       if (fills) {
         setPhase({ kind: "fill", preset });
+        // Apply is held while it is not known, and released once it is.
+        if (notKnownYet(found)) {
+          const known = await untilKnown(route.presetId);
+          if (known) land(known.press, known.off);
+        }
         return;
       }
-      // A press that would do nothing (no key to create with, not known yet): nothing is sent, and
-      // the page says why, with Apply held.
-      if (found.action === "none") {
-        setPhase({ kind: "failed", preset, message: found.reason ?? PRESS_NOT_READ });
-        return;
-      }
-      // Nothing waits to air: the page says a new broadcast will be created, starting now, and
-      // creates it on "Create broadcast". Nothing is created just by opening a link.
-      if (found.action === "create") {
-        setPhase({ kind: "no-target", preset });
-        return;
-      }
-      if (preset.privacyStatus === "public") setPhase({ kind: "confirm", preset });
-      await applyAtOnce(preset);
+      await proceed(preset, found, off);
+      if (!notKnownYet(found)) return;
+      const known = await untilKnown(route.presetId);
+      if (!known) return;
+      land(known.press, known.off);
+      await proceed(preset, known.press, known.off);
     })();
     // The route is fixed for the life of the page.
   }, []);

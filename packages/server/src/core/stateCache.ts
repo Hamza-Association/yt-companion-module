@@ -20,6 +20,7 @@ import {
   sharedKeyPolicyOf,
   tieWindowMs,
   liveTakesPress,
+  pressLeansOnCutList,
   type AirSnapshot,
   type PressBroadcast,
   type PressDecision,
@@ -273,6 +274,8 @@ export class StateCache {
      * failed or did not finish): a press that would land on one is not known.
      */
     unchecked: ReadonlySet<string>;
+    /** Whether each list read was read to its end; one not read counts as whole (see upcomingRead). */
+    complete: { active: boolean; upcoming: boolean };
   } | null = null;
   /**
    * Records of broadcasts a press made that the store does not hold: the write after the insert
@@ -496,6 +499,8 @@ export class StateCache {
     const { upcomingRead, unchecked } = this.pressLists;
     if (!upcomingRead && !(decision.action === "update" && decision.why === "live")) return null;
     if (decision.action === "update" && unchecked.has(decision.id)) return null;
+    // A list cut short by paging: not known where the press refuses (twelfth review, item 1).
+    if (pressLeansOnCutList(decision, this.pressLists.complete, made.map((m) => m.id))) return null;
     return decision;
   }
 
@@ -541,7 +546,7 @@ export class StateCache {
           // Timed out meanwhile: what this read finds no longer reaches the readout.
           if (abandoned || !read) return;
           got.lists = read;
-          const unchecked = await this.checkMade(read);
+          const unchecked = await this.checkMade(read, () => !abandoned);
           if (!abandoned) got.unchecked = unchecked;
         })(),
         this.opts.pressReadTimeoutMs ?? PRESS_READ_TIMEOUT_MS,
@@ -564,7 +569,14 @@ export class StateCache {
   ): void {
     const upcoming = (lists.upcoming ?? []).map(pressBroadcastOf);
     // One a press made that is on air is stamped aired by noteAired, which ends its reuse.
-    this.pressLists = { live, upcoming, target, upcomingRead: lists.upcoming !== null, unchecked };
+    this.pressLists = {
+      live,
+      upcoming,
+      target,
+      upcomingRead: lists.upcoming !== null,
+      unchecked,
+      complete: { active: lists.complete.active, upcoming: lists.upcoming === null || lists.complete.upcoming },
+    };
   }
 
   /** The broadcasts presses made that `lists` do not show: all unjudged when no read by id worked. */
@@ -580,14 +592,17 @@ export class StateCache {
    * recorded (`pressEndedAt`); `missing` is held for the readout until the next check. One read,
    * only while one is missing from lists read to their end; a failed read keeps everything as it
    * was. A record whose broadcast shows on a list again is cleared of its `pressEndedAt`.
+   *
+   * `alive` says whether the readout still waits for this check: once it timed out, a late answer
+   * changes nothing, no store write and no `madeMissing` (twelfth review of #121, item 3).
    */
-  private async checkMade(lists: ListsRead): Promise<Set<string>> {
+  private async checkMade(lists: ListsRead, alive: () => boolean = () => true): Promise<Set<string>> {
     // Not read to its end (or not read): judged as before, by the records (no read by id).
     if (lists.upcoming === null || !lists.complete.upcoming) return new Set();
     const all = [...(lists.active ?? []), ...lists.upcoming];
     const listed = new Set(all.map((b) => b.id));
     const back = this.store.get().preparedBroadcasts.filter((r) => r.pressEndedAt && listed.has(r.id));
-    if (back.length > 0) {
+    if (back.length > 0 && alive()) {
       await this.store
         .update((s) => {
           s.preparedBroadcasts = s.preparedBroadcasts.map((r) => (r.pressEndedAt && listed.has(r.id) ? { ...r, pressEndedAt: null } : r));
@@ -597,19 +612,21 @@ export class StateCache {
     const now = Date.now();
     const missing = this.madeByPresses(now).filter((m) => !listed.has(m.id));
     if (missing.length === 0) {
-      this.madeMissing = new Set();
+      if (alive()) this.madeMissing = new Set();
       return new Set();
     }
     const read = await readMade(this.yt, missing.map((m) => m.id));
-    // The read failed: none of them was judged this time.
-    if (!read) return new Set(missing.map((m) => m.id));
+    // The read failed, or came too late: none of them was judged this time.
+    if (!read || !alive()) return new Set(missing.map((m) => m.id));
     const stillMissing = new Set<string>();
     for (const m of missing) {
       const fate = rememberedFate(read.found.find((b) => b.id === m.id) ?? null, now - m.createdMs);
-      if (fate === "ended") await this.forgetMade(m.id, now);
-      else if (fate === "missing") stillMissing.add(m.id);
+      if (fate === "ended") {
+        if (!alive()) return new Set(missing.map((x) => x.id));
+        await this.forgetMade(m.id, now);
+      } else if (fate === "missing") stillMissing.add(m.id);
     }
-    this.madeMissing = stillMissing;
+    if (alive()) this.madeMissing = stillMissing;
     return new Set();
   }
 

@@ -6,6 +6,7 @@ import {
   describePress,
   pressSpecOf,
   liveTakesPress,
+  pressLeansOnCutList,
   reuseWindowMs,
   PRESS_NO_KEY,
   type PressBroadcast,
@@ -352,5 +353,27 @@ describe("decidePress: a press-made broadcast moved to another key (ninth review
     expect(decidePress(facts({ upcoming: [moved], made: [{ id: "made", key: OBS }] }))).toEqual({ action: "create" });
     const other = waiting("x", 10 * MIN);
     expect(decidePress(facts({ upcoming: [moved, other], made: [{ id: "made", key: OBS }] }))).toMatchObject({ id: "x" });
+  });
+});
+
+describe("pressLeansOnCutList: a list cut short by paging (twelfth review of #121, item 1)", () => {
+  const update = (why: "live" | "pinned" | "waiting" | "target", id = "x") =>
+    ({ action: "update", id, title: id, why, moveStart: false }) as const;
+  const whole = { active: true, upcoming: true };
+  const cut = { active: true, upcoming: false };
+  it("trusts every decision on lists read whole", () => {
+    expect(pressLeansOnCutList({ action: "create" }, whole, [])).toBe(false);
+    expect(pressLeansOnCutList(update("waiting"), whole, [])).toBe(false);
+  });
+  it("does not trust a create, a waiting one or the target on a list cut short", () => {
+    expect(pressLeansOnCutList({ action: "create" }, cut, [])).toBe(true);
+    expect(pressLeansOnCutList(update("waiting"), cut, [])).toBe(true);
+    expect(pressLeansOnCutList(update("target"), cut, [])).toBe(true);
+  });
+  it("trusts a found pin, one a press made, and the live show on a whole active list", () => {
+    expect(pressLeansOnCutList(update("pinned"), cut, [])).toBe(false);
+    expect(pressLeansOnCutList(update("waiting", "m"), cut, ["m"])).toBe(false);
+    expect(pressLeansOnCutList(update("live"), cut, [])).toBe(false);
+    expect(pressLeansOnCutList(update("live"), { active: false, upcoming: true }, [])).toBe(true);
   });
 });

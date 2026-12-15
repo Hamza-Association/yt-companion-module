@@ -8,6 +8,7 @@ import {
   decidePress,
   liveTakesPress,
   pressKeyOf,
+  pressLeansOnCutList,
   type PressBroadcast,
   type PressDecision,
   type SharedKeyPolicy,
@@ -81,6 +82,10 @@ export async function readMade(
 }
 
 /** Said when the broadcast the last press made cannot be read yet: nothing is sent, nothing made. */
+/** A press refused because a list it needed was cut short by paging (shared `pressLeansOnCutList`). */
+export const LISTS_CUT_SHORT =
+  "YouTube lists more broadcasts than this app reads in one go, so it cannot tell what this press would land on. Nothing was sent. Pin the broadcast to update, or delete old broadcasts under Content in YouTube Studio.";
+
 export const MADE_NOT_READABLE =
   "The broadcast the last preset press created is not showing on YouTube yet. Press again in a moment. Nothing was sent.";
 
@@ -135,7 +140,15 @@ export async function readPress(
     forget?: (id: string) => Promise<void>;
   },
 ): Promise<PressRead> {
-  const active = [...(await readBroadcasts(yt, { broadcastStatus: "active" })).items];
+  const activeRead = await readBroadcasts(yt, { broadcastStatus: "active" });
+  const active = [...activeRead.items];
+  // A list cut short by paging: a decision that leans on its unread part is refused, by the rule
+  // the readout says not known by (twelfth review of #121, item 1).
+  const madeIds = opts.made.map((m) => m.id);
+  const trusted = (decision: PressDecision, complete: { active: boolean; upcoming: boolean }) => {
+    if (pressLeansOnCutList(decision, complete, madeIds)) throw new AppError("BUSY_TRY_AGAIN", LISTS_CUT_SHORT);
+    return decision;
+  };
   const choose = (upcoming: youtube_v3.Schema$LiveBroadcast[]) => {
     try {
       return chooseTarget(active, upcoming, opts.now, opts.pinnedId, opts.defaultKey, opts.tieWindow, opts.policy);
@@ -152,10 +165,12 @@ export async function readPress(
     // On this press's key (or the press has none of its own): it updates the show. Else it goes on
     // for its own key and leaves the show alone (sixth review of #121, item 3).
     if (liveTakesPress(live, opts)) {
-      return { active, upcoming: null, target, decision: decidePress({ ...facts(opts, []), live }) };
+      const decision = trusted(decidePress({ ...facts(opts, []), live }), { active: activeRead.complete, upcoming: true });
+      return { active, upcoming: null, target, decision };
     }
   }
-  const upcoming = [...(await readBroadcasts(yt, { broadcastStatus: "upcoming" })).items];
+  const upcomingRead = await readBroadcasts(yt, { broadcastStatus: "upcoming" });
+  const upcoming = [...upcomingRead.items];
   // Only what was made for this press's key (any key for a Keep preset): a broadcast it would never
   // touch must not cost it a read, nor fail it (sixth review of #121, item 2).
   const listed = new Set([...active, ...upcoming].map((b) => b.id));
@@ -200,6 +215,7 @@ export async function readPress(
   if (unseen && !(decision.action === "update" && decision.why === "pinned")) {
     throw new AppError("BUSY_TRY_AGAIN", MADE_NOT_READABLE);
   }
+  trusted(decision, { active: activeRead.complete, upcoming: upcomingRead.complete });
   return {
     active,
     upcoming,

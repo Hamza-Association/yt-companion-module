@@ -1303,7 +1303,8 @@ outside cancels.
   of what presses made, run after the refresh has written the cache, outside its 20-second
   watchdog, on their own 8 seconds, and never fail the refresh or touch health (ninth review, item
   3). The readout always takes the refresh's own reading (the live show, the target, its lists) and
-  folds in only the extra reads that worked. A preset whose press needed one that failed or did not
+  folds in only the extra reads that worked; one that finishes after the 8 seconds changes nothing,
+  no record and no held finding (twelfth review, item 3). A preset whose press needed one that failed or did not
   finish reads *Not known* instead of a confident wrong answer: with no upcoming list, every press
   the live show does not take; with no read by id, a press that would land on a broadcast a press
   made that the lists lack (eleventh review, item 2). With no key to create with (no default key, and the preset has
@@ -1321,7 +1322,8 @@ outside cancels.
   the main show still airs with its title (seventh review, item 1). A press that lands on a
   broadcast that is not the target (its own key, a Keep preset, an overdue one) keeps the undo
   point of the change before, as a Broadcasts-page edit of another broadcast does: Undo acts on
-  the target, so a point for the other broadcast could never be used. It leaves the lit preset
+  the target, so a point for the other broadcast could never be used; with no point saved, it saves
+  none (twelfth review, item 2). It leaves the lit preset
   (`activePresetId`, Companion's lit key) as it is too: the show on the target did not change. A
   create lights its preset only with no target, or a target on its key that is not live
   (seventh review, item 4).
@@ -1330,7 +1332,18 @@ outside cancels.
     (`pressSpecOf`), beside `nextPress`, which reads as a preset on the default key (Companion's
     readout). The Presets page, the fill step and `/fill` expect, and hold Apply by, the
     readout of the preset pressed, so the server, which decides with the same keys, never refuses
-    a dashboard press for expecting another preset's decision. The line above the list says what
+    a dashboard press for expecting another preset's decision. `/fill` opened while that readout
+    is *Not known* (just after the server starts, or after a readout read failed) shows "Checking
+    what a press would do…" with Apply held, reads the state again every 1.5 s, and goes on as if
+    just opened once it is known: Apply is never held for good on a passing *Not known* (twelfth
+    review, item 4).
+  - **A list cut short by paging** (more than 200 upcoming broadcasts, 4 pages of 50). A press
+    whose decision leans on the part not read (a create, a waiting broadcast, the target) is
+    refused: "YouTube lists more broadcasts than this app reads in one go, so it cannot tell what
+    this press would land on. Nothing was sent. Pin the broadcast to update, or delete old
+    broadcasts under Content in YouTube Studio." A found pin, a broadcast a press made, and the live show (on a
+    whole active list) still stand. The readout says *Not known* by the same rule
+    (`pressLeansOnCutList`; twelfth review, item 1). The line above the list says what
     the next press of a preset on the default key does: "Next preset press updates “X”" or
     "creates a new broadcast, starting now". A preset whose own press differs says so on its row:
     "This preset's press creates a new broadcast, starting now", "This preset's press updates

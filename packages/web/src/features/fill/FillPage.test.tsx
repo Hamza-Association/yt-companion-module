@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { COMPANION_ADDRESS_HELP } from "@app/shared";
+import { COMPANION_ADDRESS_HELP, PRESS_NOT_KNOWN } from "@app/shared";
 import type { DashboardState, Preset, PresetActionResult } from "../../api.js";
 import { Announcer } from "../../lib/announcer.js";
 import { fillOnceKey } from "../../lib/fillOnce.js";
@@ -183,6 +183,20 @@ describe("FillPage — where it returns after applying (ported from PR #79)", ()
     show({ presetId: "jumuah", redirect: "http://192.168.1.20:8000/tablet" }, { navigate });
     expect(await screen.findByText("NOT ON KEY")).toBeTruthy();
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("opened while what a press does is not known, it applies once it is known (twelfth review of #121)", async () => {
+    readState.mockResolvedValueOnce(stateWith(null, null, undefined, PRESS_NOT_KNOWN)).mockResolvedValue(stateWith("b1"));
+    show({ presetId: "jumuah", redirect: null }, { knownPollMs: 20 });
+    await waitFor(() => expect(apply).toHaveBeenCalledWith("jumuah", {}, "b1"));
+  });
+
+  it("a fill opened while it is not known releases Apply once it is known (twelfth review of #121)", async () => {
+    readState.mockResolvedValueOnce(stateWith(null, null, undefined, PRESS_NOT_KNOWN)).mockResolvedValue(stateWith("b1"));
+    show({ presetId: "lesson", redirect: null }, { knownPollMs: 20 });
+    const button = await screen.findByRole("button", { name: /Apply now|Create broadcast/ });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    expect(await screen.findByText(/Will update/)).toBeTruthy();
   });
 
   it("does not read the address at all when the link has no redirect", async () => {

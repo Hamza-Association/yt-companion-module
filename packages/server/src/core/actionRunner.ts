@@ -1316,9 +1316,11 @@ export class ActionRunner {
       // item 5): Undo acts on the target, so a point for this one would be hidden and refused, and
       // would have replaced the target's, leaving neither change undoable. The point of the change
       // before stays, as a Broadcasts-page edit of another broadcast leaves it (recordEdit); only a
-      // point that already names this broadcast is replaced.
+      // point that already names this broadcast is replaced. With no point saved none is saved
+      // either: one for a broadcast that is not the target is refused by Undo now, and could undo
+      // the wrong change later (twelfth review of #121, item 2).
       const point = this.store.get().cache.undoSnapshot;
-      const keepsPoint = opts.pressed !== undefined && !opts.pressed.isTarget && !!point && point.targetId !== target.id;
+      const keepsPoint = opts.pressed !== undefined && !opts.pressed.isTarget && point?.targetId !== target.id;
       const undo = keepsPoint ? { ...hooks, save: async () => {} } : hooks;
       // The key the broadcast is on once the plan lands, and whether this press says anything a
       // latch could carry. A bare re-bind does not, so it does not overtake one (see lastAppliedAt).

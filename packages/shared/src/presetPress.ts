@@ -170,6 +170,27 @@ export type PressDecision =
   | { action: "create" };
 
 /**
+ * Whether `decision` leans on a list YouTube cut short by paging (more broadcasts than one read
+ * pages through), so the part not read could change it: then the press refuses and the readout says
+ * not known, both by this rule (twelfth review of #121, item 1). A pinned broadcast that was found,
+ * or one a press made (read by id when no list shows it), stands whatever the rest holds; the live
+ * show stands when the active list was read whole. Anything else (one waiting, the target, a
+ * create) could be wrong: a sooner one, or the one to reuse, may be on the part not read.
+ */
+export function pressLeansOnCutList(
+  decision: PressDecision,
+  complete: { active: boolean; upcoming: boolean },
+  madeIds: readonly string[],
+): boolean {
+  if (complete.active && complete.upcoming) return false;
+  if (decision.action === "update") {
+    if (decision.why === "pinned" || madeIds.includes(decision.id)) return false;
+    if (decision.why === "live") return !complete.active;
+  }
+  return true;
+}
+
+/**
  * Whether a broadcast the press would otherwise have to take (the live one, rule 1; the pinned one,
  * rule 2) takes it: it is on the press's key, or the press has none of its own to keep to (a Keep
  * preset, or no key at all), or the broadcast's key is not known. A press for another key never
