@@ -36,6 +36,19 @@ export const KEY_HINTS = {
 } as const;
 
 /**
+ * Under the privacy choice: what a press with it does that an operator would not assume (caveats
+ * audit, 2026-12-15). The rules are the server's (publicNeedsNamed.ts, the create path in
+ * actionRunner.ts); this only says them where the privacy is chosen.
+ */
+export const PRIVACY_HINTS = {
+  public:
+    "A broadcast a press creates is public at once (the dashboard asks first). From Companion with nothing on air, it goes public only on a pinned or prepared broadcast; on any other the press is refused.",
+  unlisted:
+    "Only people with the link can watch. To go public once live, use Toggle privacy on Live, or a Companion Privacy: set → public key.",
+  private: "Only you can watch, until someone changes it.",
+} as const satisfies Record<PrivacyStatus, string>;
+
+/**
  * "New preset" and "Edit preset" (spec 4.11). Title first and focused; the button label, the
  * fallbacks, then privacy (private for a new one), category and key. The category can follow the
  * default in Settings; the key can too, or stay as the broadcast has it (a new preset's choice), or
@@ -181,11 +194,15 @@ export function PresetEditor({
                       id={`${id}-privacy`}
                       value={form.privacyStatus}
                       onChange={(e) => setForm((f) => ({ ...f, privacyStatus: e.target.value as PrivacyStatus }))}
+                      aria-describedby={`${id}-privacy-d`}
                     >
                       <NativeSelectOption value="public">Public</NativeSelectOption>
                       <NativeSelectOption value="unlisted">Unlisted</NativeSelectOption>
                       <NativeSelectOption value="private">Private</NativeSelectOption>
                     </NativeSelect>
+                    <FieldDescription id={`${id}-privacy-d`} className="text-xs">
+                      {PRIVACY_HINTS[form.privacyStatus]}
+                    </FieldDescription>
                   </Field>
                   <Field>
                     <FieldLabel htmlFor={`${id}-cat`}>Category</FieldLabel>

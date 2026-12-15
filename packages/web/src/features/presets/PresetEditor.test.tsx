@@ -6,7 +6,7 @@ import { api, type Preset } from "../../api.js";
 import { fakeDashboard, WithDashboard } from "../../app/dashboard-fixture.js";
 import type { Dashboard } from "../../app/dashboard.js";
 import { getPresets, resetPresets } from "../../lib/presetStore.js";
-import { KEY_HINTS, PresetEditor, STALE_KEY_WARNING } from "./PresetEditor.js";
+import { KEY_HINTS, PresetEditor, PRIVACY_HINTS, STALE_KEY_WARNING } from "./PresetEditor.js";
 
 /** The preset editor (spec 4.11): a named dialog, title first, every field saved as the server takes it. */
 
@@ -72,6 +72,23 @@ describe("a new preset", () => {
     expect(KEY_HINTS.keep).toMatch(/keeps the preset to that room/);
     fireEvent.change(key, { target: { value: key.options[1]!.value } });
     expect(screen.getByText(KEY_HINTS.inherit)).toBeTruthy();
+  });
+
+  // What a privacy does when pressed, where it is chosen: a public preset can be refused from
+  // Companion, or create a public broadcast at once (caveats audit, 2026-12-15).
+  it("says under Privacy what a press of that privacy does", () => {
+    show(existing);
+    const privacy = screen.getByLabelText("Privacy") as HTMLSelectElement;
+    expect(screen.getByText(PRIVACY_HINTS.unlisted)).toBeTruthy();
+    expect(privacy.getAttribute("aria-describedby")).toBeTruthy();
+    fireEvent.change(privacy, { target: { value: "public" } });
+    expect(screen.getByText(PRIVACY_HINTS.public)).toBeTruthy();
+    expect(PRIVACY_HINTS.public).toMatch(/public at once/);
+    expect(PRIVACY_HINTS.public).toMatch(/pinned or prepared/);
+    expect(PRIVACY_HINTS.public).toMatch(/refused/);
+    expect(PRIVACY_HINTS.unlisted).toMatch(/Privacy: set/);
+    fireEvent.change(privacy, { target: { value: "private" } });
+    expect(screen.getByText(PRIVACY_HINTS.private)).toBeTruthy();
   });
 
   it("opens on private, keeps the broadcast's key, and sends a blank fallback as none", async () => {

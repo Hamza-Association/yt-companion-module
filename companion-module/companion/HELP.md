@@ -6,6 +6,11 @@ WebSocket** to the cached feedback endpoint (zero YouTube quota) and never calls
 How YouTube Live decides what airs, and why the app works the way it does:
 `http://<APP_IP>:8080/guide/how-youtube-live-works.html` in the app's operator manual.
 
+**Things to know before the show** — where a key does something other than you would assume (a
+preset that creates instead of updating, a public press refused off air, *Privacy: toggle* making
+an unlisted broadcast private, a start moved to now, a title moved to the broadcast YouTube airs):
+`http://<APP_IP>:8080/guide/things-to-know.html`.
+
 ## Why this module (vs. the Generic HTTP module)
 
 Companion's bundled fonts render Arabic button text as boxes (tofu), and the Generic HTTP
@@ -155,7 +160,8 @@ auto-start off, `press_text` says which, briefly and with no title: *Creates new
 create* or *No key set*). `press_text` is a short fixed vocabulary, never a title: an update reads
 *Updates*, and the title is in `press_title`, and drawn Arabic-safe by the **Image: what a preset
 press updates** feedback (`press_title_png` for an Image element). Like `health`, they read `unknown` / *Not known* while the link is down.
-`last_press` says what the last **Apply preset** press did: "Created “…” — link" or "Updated “…”",
+`last_press` says what the last **Apply preset** press did: "Created “…” — link" or "Updated “…”"
+(with ", its start moved to now" when the broadcast was more than 5 minutes late and the press moved its start, module 2.15.1 and later),
 blank while a press is in flight or when it is refused, by the app or by this module (no preset
 chosen, or *Only when on air* while nothing is live). When the broadcast is not on the OBS key
 (its bind failed), it adds "… isn't on the OBS key yet, so it won't air when OBS starts. Press the
@@ -283,6 +289,11 @@ default key in Settings, and none on the preset) it updates the broadcast edits 
 only with none at all is it refused. A public preset that creates makes the new broadcast public,
 as the preset says.
 `$(ytmeta:press_text)` says which before you press; `$(ytmeta:last_press)` says which it did.
+
+**Privacy toggle** flips private to public, and public *or unlisted* to private: an unlisted
+broadcast becomes private, not public. To go public from unlisted (start unlisted, go public once
+live), use **Privacy set** → `public`. The dashboard's Toggle privacy differs: it makes an unlisted
+broadcast public, and asks first.
 
 Update live metadata's **Stream key** starts on **Keep current key** for a new action: the
 broadcast stays on the key it has. **Default key from Settings** moves it to the app's default key

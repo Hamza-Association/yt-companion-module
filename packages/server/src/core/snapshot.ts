@@ -106,10 +106,13 @@ export function latchReadout(
     c.status.broadcastId === pending.targetId && c.status.title
       ? c.status.title
       : (prepared.find((p) => p.id === pending.targetId)?.title ?? null);
+  const replay = replayablePayload(pending.payload);
   return {
     title: pending.payload.title ?? null,
-    // What the replay will send: it never makes a broadcast public, so a public privacy is dropped.
-    privacyStatus: replayablePayload(pending.payload).payload.privacyStatus ?? null,
+    // What the replay will send: it never makes a broadcast public, so a public privacy is dropped,
+    // and said dropped so the dashboard can tell the operator before it happens.
+    privacyStatus: replay.payload.privacyStatus ?? null,
+    publicLeft: replay.publicDropped,
     targetId: pending.targetId,
     targetTitle,
     streamId: pending.boundStreamId ?? null,

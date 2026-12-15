@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { TARGET_GLOSSARY } from "@app/shared";
 import { AppError, toErrorBody } from "./errors.js";
 
+const BUSY_MESSAGE = new AppError("BUSY_TRY_AGAIN").message;
+
 describe("AppError", () => {
   it("falls back to the default message for a code when none is given", () => {
     const err = new AppError("NO_TARGET_FOUND");
@@ -31,6 +33,22 @@ describe("AppError", () => {
     expect(message).toMatch(/companion/i);
   });
 
+  // Read on a key or a toast mid-show: says when it comes back and what still works (caveats audit
+  // 2026-12-15), not only that a budget ran out.
+  it("words YOUTUBE_QUOTA_EXCEEDED with when it resets and what to do meanwhile", () => {
+    const message = new AppError("YOUTUBE_QUOTA_EXCEEDED").message;
+    expect(message).toMatch(/midnight Pacific/i);
+    expect(message).toMatch(/YouTube Studio/);
+  });
+
+  // "The queue slot is full" is the app's plumbing; the operator needs "press again in a moment".
+  it("words BUSY_TRY_AGAIN as what happened and what to do", () => {
+    const message = new AppError("BUSY_TRY_AGAIN").message;
+    expect(message).not.toMatch(/queue slot/i);
+    expect(message).toMatch(/nothing was sent/i);
+    expect(message).toMatch(/press again/i);
+  });
+
   it("words TARGET_CHANGED as the dashboard shows it", () => {
     expect(new AppError("TARGET_CHANGED").message).toBe(
       "The target changed \u2014 check and press again.",
@@ -45,7 +63,7 @@ describe("toErrorBody", () => {
       success: false,
       error: {
         code: "BUSY_TRY_AGAIN",
-        message: "A request is already in flight and the queue slot is full",
+        message: BUSY_MESSAGE,
       },
     });
   });

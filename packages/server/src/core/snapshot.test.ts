@@ -495,6 +495,17 @@ describe("buildDashboardState and the armed latch (spec 5.6)", () => {
     expect(build(onAir).armed).toBe(false);
   });
 
+  // Caveats audit, 2026-12-15: a public press waiting for go-live moves its title to the broadcast
+  // YouTube starts, but never its public. The readout says so, so the dashboard can say it before.
+  it("says when the waiting change was public, which the replay leaves out", () => {
+    const publicLatch = { payload: { title: "Tonight", privacyStatus: "public" as const }, targetId: "bc1", capturedAt: minutesAgo(1), boundStreamId: "s1" };
+    const readout = build(cacheWith({ pendingMetadata: publicLatch })).latch;
+    expect(readout?.privacyStatus).toBeNull();
+    expect(readout?.publicLeft).toBe(true);
+    const unlisted = { ...publicLatch, payload: { title: "Tonight", privacyStatus: "unlisted" as const } };
+    expect(build(cacheWith({ pendingMetadata: unlisted })).latch?.publicLeft).toBe(false);
+  });
+
   it("pushes when the latch arms or disarms", () => {
     expect(changeSignature(state({ armed: true }))).not.toBe(changeSignature(state({ armed: false })));
   });
@@ -778,6 +789,7 @@ describe("buildDashboardState: the waiting latch", () => {
     expect(s.latch).toEqual({
       title: "Tonight's lesson",
       privacyStatus: "unlisted",
+      publicLeft: false,
       targetId: "bc-9",
       targetTitle: "Friday khutbah",
       streamId: "s1",

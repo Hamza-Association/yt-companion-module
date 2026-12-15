@@ -1456,6 +1456,17 @@ describe('pressAnswer (what a preset press did)', () => {
     expect(pressAnswer({ success: true, press: { action: 'updated', id: 'abc', title: null, url: 'u' } })).toBe('Updated the broadcast');
   });
 
+  // The dashboard says it; a key showing last_press now says it too, since a show that starts
+  // "now" instead of at its time surprises whoever shared the time (caveats audit, 2026-12-15).
+  it('says when an update moved the start to now', () => {
+    expect(
+      pressAnswer({ success: true, press: { action: 'updated', id: 'abc', title: 'Tonight', url: 'u', movedStart: true } }),
+    ).toBe('Updated \u201cTonight\u201d, its start moved to now');
+    expect(
+      pressAnswer({ success: true, press: { action: 'updated', id: 'abc', title: 'Tonight', url: 'u', movedStart: false } }),
+    ).toBe('Updated \u201cTonight\u201d');
+  });
+
   it('is null for a refusal, or an answer from a server that does not say', () => {
     expect(pressAnswer({ success: false, error: { code: 'X', message: 'no' } })).toBeNull();
     expect(pressAnswer({ success: true })).toBeNull();

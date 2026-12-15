@@ -1223,7 +1223,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			apply_preset: {
 				name: 'Apply preset',
 				description:
-					'One press: updates the broadcast that will air (the live one or the pinned one when on the preset\u2019s key, or the one about to start on the preset\u2019s key, else the default key; any key for a Keep preset), or creates one starting now when none will. $(ytmeta:last_press) says which. With "Only when on air" it only ever updates the broadcast on air.',
+					'One press: updates the broadcast that will air (the live one or the pinned one when on the preset\u2019s key, or the one about to start on the preset\u2019s key, else the default key; any key for a Keep preset), or creates one starting now when none will. $(ytmeta:last_press) says which. With "Only when on air" it only ever updates the broadcast on air. A public preset: a broadcast it creates is public at once; off air, on one that is not pinned or prepared here, the whole press is refused and nothing is written.',
 				options: [
 					{
 						type: 'dropdown',
@@ -1450,6 +1450,10 @@ class YtMiddlewareInstance extends InstanceBase {
 			},
 			privacy_toggle: {
 				name: 'Privacy: toggle private ↔ public',
+				// The server's toggle counts unlisted as visible, so it hides it. Said here, because the
+				// operators' habit is to start unlisted and go public once live (caveats audit, 2026-12-15).
+				description:
+					'Private becomes public; public and unlisted become private. To make an unlisted broadcast public (start unlisted, go public once live), use Privacy: set \u2192 public instead.',
 				options: [ON_AIR_ONLY_OPTION],
 				callback: (a) => {
 					if (this.refusedOffAir('privacy_toggle', a.options)) return
