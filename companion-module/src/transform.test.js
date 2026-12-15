@@ -391,6 +391,45 @@ describe('undo_state', () => {
   });
 });
 
+// Caveat rules, 2026-12-15: after a press on another broadcast, Undo still reverts the target's
+// earlier change. The key says "earlier"; undo_label names both, as the dashboard does.
+describe('Undo after a press on another broadcast', () => {
+  const status = { privacyStatus: 'private' };
+  const point = (/** @type {any} */ privacy) => ({
+    label: 'Friday',
+    capturedAt: 't',
+    privacy,
+    targetTitle: 'Main hall',
+    elsewhere: { id: 'y', title: 'Women' },
+  });
+  it('reads "earlier" on the key, and keeps naming a privacy it would change', () => {
+    expect(mapVariables({ status, undo: point(null) }).undo_state).toBe('earlier');
+    expect(mapVariables({ status, undo: point('public') }).undo_state).toBe('earlier, to public');
+  });
+  it('names the change it reverts and the press it cannot undo in undo_label', () => {
+    expect(mapVariables({ status, undo: point(null) }).undo_label).toBe(
+      'Reverts the earlier change on \u201cMain hall\u201d, back to \u201cFriday\u201d. The last press, on \u201cWomen\u201d, can\u2019t be undone here.',
+    );
+  });
+  it('leaves out the title it goes back to when the earlier change kept the title', () => {
+    const undo = { ...point(null), label: 'Main hall' };
+    expect(mapVariables({ status, undo }).undo_label).toBe(
+      'Reverts the earlier change on \u201cMain hall\u201d. The last press, on \u201cWomen\u201d, can\u2019t be undone here.',
+    );
+  });
+  it('leaves undo_label as the label when the last press was on the target', () => {
+    expect(mapVariables({ status, undo: { label: 'Friday', capturedAt: 't', privacy: null, elsewhere: null } }).undo_label).toBe('Friday');
+  });
+  it('says in last_press that a press off the target cannot be undone', () => {
+    expect(pressAnswer({ success: true, press: { action: 'updated', id: 'y', title: 'Women', url: 'u', offTarget: true } })).toBe(
+      'Updated \u201cWomen\u201d (not the target, so Undo can\u2019t undo it)',
+    );
+    expect(
+      pressAnswer({ success: true, press: { action: 'created', id: 'n', title: 'Women', url: 'https://youtu.be/n', offTarget: true } }),
+    ).toBe('Created \u201cWomen\u201d (not the target, so Undo can\u2019t undo it) \u2014 https://youtu.be/n');
+  });
+});
+
 describe('companionCanDraw', () => {
   it('is false for Arabic, which Companion draws as boxes, and ignores a pasted BOM', () => {
     expect(companionCanDraw('JUMUAH')).toBe(true);

@@ -123,11 +123,21 @@ describe('Privacy: set', () => {
 // What a press does that an operator would not assume, said in the action picker where the key is
 // built (caveats audit, 2026-12-15). Not a rule: these are the server's, worded where they bite.
 describe('the surprises, said where the action is chosen', () => {
-  it('Privacy: toggle says an unlisted broadcast becomes private, and how to go public from unlisted', async () => {
+  // Caveat rules, 2026-12-15: the toggle now does what the dashboard's does, so an unlisted
+  // broadcast goes public: the operator's "go public once live" key.
+  it('Privacy: toggle says unlisted becomes public, as on the dashboard, and that off air it needs a pinned or prepared broadcast', async () => {
     const m = await moduleWith();
     const text = m.actions.privacy_toggle.description;
-    expect(text).toMatch(/unlisted.*private/i);
-    expect(text).toMatch(/Privacy: set/);
+    expect(text).toMatch(/unlisted.*public/i);
+    expect(text).not.toMatch(/unlisted become private/i);
+    expect(text).toMatch(/pinned or prepared/i);
+  });
+
+  it('Request fill says it is refused when nothing would show it', async () => {
+    const m = await moduleWith();
+    const text = m.actions.request_fill.description;
+    expect(text).toMatch(/no dashboard/i);
+    expect(text).toMatch(/last_error/);
   });
 
   it('Apply preset says a public preset off air needs a pinned or prepared broadcast', async () => {

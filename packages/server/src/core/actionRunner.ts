@@ -30,9 +30,15 @@ import { makesPublic, namedBy, publicNeedsNamedTarget } from "./publicNeedsNamed
  */
 type PayloadInput = MetadataPayload | ((current: BroadcastResource) => MetadataPayload);
 
-/** private <-> public toggle. unlisted counts as "visible", so it flips to private. */
+/**
+ * The privacy toggle, as the dashboard's Toggle privacy decides it (OnAirActions): public becomes
+ * private, private and unlisted become public, so "start unlisted, go public once live" works from a
+ * Companion toggle key too (caveat rules, 2026-12-15). A privacy the read did not report becomes
+ * private: the dashboard can ask before public on an unknown, a key cannot. Going public still
+ * passes the off-air guard (publicNeedsNamed.ts) like any other public press.
+ */
 export function togglePrivacy(current: PrivacyStatus | string | null | undefined): PrivacyStatus {
-  return current === "private" ? "public" : "private";
+  return current === "private" || current === "unlisted" ? "public" : "private";
 }
 
 const PRIVACY_VALUES: readonly string[] = ["public", "unlisted", "private"];
@@ -524,6 +530,10 @@ export class ActionRunner {
           result.target.id,
         );
       }
+      // Off the target: Undo acts on the target and keeps the point from before, so it cannot take
+      // this press back. Recorded for the undo readout, and said in the answer (caveat rules).
+      const offTarget = press.target !== null && press.target.id !== decision.id;
+      if (offTarget) await this.notePressElsewhere(result.target.id, result.status.title ?? resolved.title);
       const outcome: PressOutcome = {
         action: "updated",
         id: result.target.id,
@@ -533,6 +543,7 @@ export class ActionRunner {
         // was retitled (QA of #121, UX 6).
         was: decision.title,
         movedStart: moveStartTo !== undefined,
+        offTarget,
       };
       const warnings = [
         ...(result.warning ? [result.warning] : []),
@@ -545,6 +556,16 @@ export class ActionRunner {
         press: outcome,
       };
     });
+  }
+
+  /**
+   * Records a press that landed off the target, for the undo readout. A failed store write is only
+   * logged: the press landed, and the note is a courtesy, not part of the write.
+   */
+  private async notePressElsewhere(id: string, title: string | null): Promise<void> {
+    await this.cache
+      .writeCache({ lastPressElsewhere: { id, title, at: new Date().toISOString() } })
+      .catch((e: unknown) => this.unkept(title, e));
   }
 
   /** Says on the feed that a preset's description could not be built, and returns the line. */
@@ -647,10 +668,13 @@ export class ActionRunner {
         })
         .catch((e: unknown) => this.unkept(made.title, e));
     }
+    // Made beside a target: Undo still acts on the target (caveat rules, 2026-12-15).
+    const offTarget = press.target !== null;
+    if (offTarget) await this.notePressElsewhere(made.id, made.title);
     return {
       status: { title: made.title, privacyStatus: made.privacyStatus, isLive: false },
       target: { id: made.id, isLive: false },
-      press: { action: "created", id: made.id, title: made.title, url: made.watchUrl },
+      press: { action: "created", id: made.id, title: made.title, url: made.watchUrl, offTarget },
       // Its bind did not land: said plainly, since OBS starting would air nothing (tenth review of
       // #121). Anything else that did not land (the category) is said as the prepare flow says it.
       ...(made.streamId === null
@@ -688,8 +712,12 @@ export class ActionRunner {
   /**
    * Sets or toggles only the privacy status, leaving every other owned field on the
    * current target untouched. `status` sets an explicit value; when omitted, the current
-   * privacy is flipped private <-> public. Clears the active preset because the state now
-   * diverges from whatever preset was applied.
+   * privacy is toggled (togglePrivacy).
+   *
+   * The lit preset stays lit. What it says is on air is its title (the refresh's reconcile clears
+   * it when the title changes, stateCache), and a privacy press leaves the title as it is: the
+   * operators' flow is an unlisted preset, then the public key once live, with the preset still
+   * the show (caveat rules, 2026-12-15).
    */
   async runPrivacy(arg: { status?: PrivacyStatus } & ActionOptions): Promise<ActionResult> {
     this.assertEnabled();
@@ -702,7 +730,6 @@ export class ActionRunner {
         // default stream mid-broadcast — touch privacy only.
         { skipDefaults: true, onlyOnto: this.expected(arg), unnamed: unnamed(arg) },
       );
-      await this.cache.setActivePreset(null);
       return result;
     });
   }

@@ -80,6 +80,8 @@ const REFUSALS: ReadonlySet<string> = new Set([
   "PUBLIC_NEEDS_NAMED_TARGET",
   "NOT_ON_AIR",
   "MISSING_TEMPLATE_VARS",
+  // A Request fill with nothing to show it: refused before anything was raised (caveat rules).
+  "FILL_NOT_SHOWN",
 ]);
 
 /** True for a code that is a safety refusal, not a fault (see REFUSALS). */
@@ -101,6 +103,7 @@ export function categoryForCode(code: string | null): LogCategory {
     case "NETWORK_ERROR":
       return "network";
     case "YOUTUBE_QUOTA_EXCEEDED":
+    case "RATE_LIMITED":
       return "quota";
     default:
       return "system";
@@ -113,7 +116,7 @@ export function levelForCode(code: string | null): LogLevel {
   // put a red line in the panel every time preparation is attempted on a channel YouTube will
   // never let create one (issue 061). The refusals — a press aimed at a target that changed, an
   // undo with nothing it can safely undo — are the guard doing its job with nothing written.
-  return code === "YOUTUBE_QUOTA_EXCEEDED" || code === "LIVE_NOT_ELIGIBLE" || isRefusal(code)
+  return code === "YOUTUBE_QUOTA_EXCEEDED" || code === "RATE_LIMITED" || code === "LIVE_NOT_ELIGIBLE" || isRefusal(code)
     ? "warn"
     : "error";
 }

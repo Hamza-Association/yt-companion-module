@@ -360,7 +360,7 @@ const RATE_LIMITED = /ratelimit|quotaexceeded|dailylimitexceeded/i;
 function refusedAgainByEdit(err: unknown): boolean {
   const mapped = mapYouTubeError(err);
   if (mapped.code === "LIVE_NOT_ELIGIBLE" || mapped.code === "BROADCAST_STATE_LOCKED") return true;
-  if (mapped.code === "YOUTUBE_QUOTA_EXCEEDED" || mapped.code === "NETWORK_ERROR") return false;
+  if (mapped.code === "YOUTUBE_QUOTA_EXCEEDED" || mapped.code === "RATE_LIMITED" || mapped.code === "NETWORK_ERROR") return false;
   if (mapped.youtubeErrors.some((e) => RATE_LIMITED.test(e.reason))) return false;
   const status = mapped.status;
   if (status === null || status === 401 || status === 408 || status === 429) return false;

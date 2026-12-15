@@ -11,6 +11,11 @@ export interface StreamOptions {
    * dashboard's stream only — see {@link streamHandler}.
    */
   resendOnHeartbeat?: boolean;
+  /**
+   * A dashboard holds this stream, so it pops a fill request: counted while open (caveat rules,
+   * 2026-12-15). Not the integrations' /api/feedback/stream.
+   */
+  dashboard?: boolean;
 }
 
 /**
@@ -90,11 +95,13 @@ export function streamHandler(ctx: AppContext, opts: StreamOptions = {}) {
     // client that has stopped reading never closes: its socket holds the unflushed frames, so the
     // close handler alone would leave the timer and the subscription writing into an ended stream.
     let stopWatchingGrace: (() => void) | null = null;
+    const unwatch = opts.dashboard ? ctx.fills.watch() : () => undefined;
     const teardown = (): void => {
       clearInterval(heartbeat);
       unsubscribe();
       res.off("drain", sendHeld);
       stopWatchingGrace?.();
+      unwatch();
     };
 
     // A stream admitted with no key, under grace mode, is ended the moment the key requirement is

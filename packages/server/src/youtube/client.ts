@@ -33,10 +33,6 @@ const NETWORK_ERROR_CODES = new Set([
   "ECONNABORTED",
 ]);
 
-/** Said when YouTube is limiting how fast the app may call it, which passes on its own. */
-export const RATE_LIMITED =
-  "YouTube is limiting how fast this app can make changes, so it refused this one. Wait a minute, then press again.";
-
 /** Maps a googleapis/GaxiosError into one of the PRD §7 error codes. */
 export function mapYouTubeError(err: unknown): AppError {
   if (err instanceof AppError) return err;
@@ -130,6 +126,18 @@ function classifyYouTubeError(err: unknown): AppError {
   const refusal = eligibilityRefusal(err);
   if (refusal) return new AppError("LIVE_NOT_ELIGIBLE", message ?? undefined, { reason: refusal });
 
+  // A rate limit has its own code, apart from the daily quota: it passes in a minute, the quota at
+  // midnight Pacific, and the operator's next step differs (caveats audit and caveat rules,
+  // 2026-12-15). A 429, or a rate-limit reason on a 403, with no daily-quota reason beside it.
+  const dailyReasons = ["quotaExceeded", "dailyLimitExceeded"];
+  const rateReasons = ["rateLimitExceeded", "userRateLimitExceeded"];
+  if (
+    (status === 429 || (status === 403 && reasons.some((r) => rateReasons.includes(r)))) &&
+    !reasons.some((r) => dailyReasons.includes(r))
+  ) {
+    return new AppError("RATE_LIMITED");
+  }
+
   if (status === 401 || status === 403) {
     // Before the quota and auth families for the same reason eligibility is: a full channel is a
     // 403 whose reason looks like a permission, so without this it lands on YOUTUBE_AUTH_ERROR
@@ -146,13 +154,7 @@ function classifyYouTubeError(err: unknown): AppError {
     if (reasons.includes("liveBroadcastBindingNotAllowed")) {
       return new AppError("BROADCAST_STATE_LOCKED");
     }
-    // Same code, its own words: a rate limit passes in a minute, the daily quota at midnight
-    // Pacific, and the operator's next step differs (caveats audit, 2026-12-15).
-    if (reasons.includes("rateLimitExceeded") && !reasons.some((r) => r === "quotaExceeded" || r === "dailyLimitExceeded")) {
-      return new AppError("YOUTUBE_QUOTA_EXCEEDED", RATE_LIMITED);
-    }
-    const quotaReasons = ["quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded"];
-    if (reasons.some((r) => quotaReasons.includes(r))) {
+    if (reasons.some((r) => dailyReasons.includes(r))) {
       return new AppError("YOUTUBE_QUOTA_EXCEEDED");
     }
     const authReasons = ["authError", "forbidden", "insufficientPermissions"];

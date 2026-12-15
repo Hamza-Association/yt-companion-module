@@ -469,7 +469,12 @@ export const api = {
     /** Drops it. `disarmed: false` when nothing was waiting. Nothing is sent to YouTube. */
     disarm: () => req<{ disarmed: boolean }>("/api/dashboard/latch", { method: "DELETE" }),
   },
-  state: () => req<DashboardState>("/api/dashboard/state"),
+  /**
+   * `watching`: the dashboard's own reads (first paint, and its polls while the push is down), so
+   * the server knows a page would pop a fill request (caveat rules, 2026-12-15).
+   */
+  state: (opts?: { watching?: boolean }) =>
+    req<DashboardState>(opts?.watching ? "/api/dashboard/state?watching=1" : "/api/dashboard/state"),
   /**
    * The address other machines reach this app on, and where it came from (spec 7.1). What fill
    * links are built from, never `location.origin`: in the desktop window that is localhost.

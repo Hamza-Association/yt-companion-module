@@ -38,6 +38,11 @@ describe("categoryForCode", () => {
     expect(categoryForCode("YOUTUBE_QUOTA_EXCEEDED")).toBe("quota");
   });
 
+  it("files a rate limit with the quota, as a warning: YouTube's limit, nothing broke", () => {
+    expect(categoryForCode("RATE_LIMITED")).toBe("quota");
+    expect(levelForCode("RATE_LIMITED")).toBe("warn");
+  });
+
   it("falls back to system for anything unclassified", () => {
     expect(categoryForCode("YOUTUBE_ERROR")).toBe("system");
     expect(categoryForCode(null)).toBe("system");

@@ -48,6 +48,7 @@ const SEEDED = {
     targetConflict: null,
     pendingMetadata: null,
     lastTargetId: null,
+    lastPressElsewhere: null,
     ingestion: null,
     air: null,
     autoStartOff: [],

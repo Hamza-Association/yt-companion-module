@@ -7,6 +7,9 @@ import type { StateEvents } from "./events.js";
  *  the window has to be short enough that a stale request never outlives its moment. */
 const TTL_MS = FILL_REQUEST_TTL_MS;
 
+/** A dashboard polling for state reads every 5 s; one not heard from in this long is gone. */
+const POLL_FRESH_MS = 15_000;
+
 /**
  * The single pending "fill this preset" slot behind POST /api/dashboard/fill-request (the
  * Companion key press). One slot, not a queue: a second key press replaces the first — the
@@ -23,6 +26,10 @@ export class FillRequests {
   private slot: FillRequest | null = null;
   private expiresAt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Dashboard push connections open now (socket or SSE), which pop the fill popup. */
+  private watchers = 0;
+  /** When a dashboard last polled for state (its fallback when the push is down). */
+  private lastPoll = Number.NEGATIVE_INFINITY;
 
   constructor(
     private readonly events: StateEvents,
@@ -53,6 +60,33 @@ export class FillRequests {
   pending(): FillRequest | null {
     if (this.slot && this.now() >= this.expiresAt) this.slot = null;
     return this.slot;
+  }
+
+  /**
+   * A dashboard opened its state push. Returns the release to call when it closes (once; a second
+   * call does nothing). Companion's own socket is not a dashboard and is not counted.
+   */
+  watch(): () => void {
+    this.watchers++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.watchers--;
+    };
+  }
+
+  /** A dashboard polled for state, its fallback when the push is down. */
+  polled(): void {
+    this.lastPoll = this.now();
+  }
+
+  /**
+   * Whether any dashboard would pop a request now: one holds a push open, or polled lately. A
+   * device whose "Fill pop-ups on this device" is off still counts: the server cannot see that.
+   */
+  watched(): boolean {
+    return this.watchers > 0 || this.now() - this.lastPoll < POLL_FRESH_MS;
   }
 
   private expire(): void {

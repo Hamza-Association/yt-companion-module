@@ -158,7 +158,10 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
     stopWatchingGrace();
   });
 
-  wss.on("connection", (ws: WebSocket) => {
+  wss.on("connection", (ws: WebSocket, req: import("node:http").IncomingMessage) => {
+    // A dashboard's socket is one that pops a fill request; Companion's is not (caveat rules).
+    const dashboard = new URL(req?.url ?? "/", "http://localhost").pathname === "/api/dashboard/ws";
+    const unwatch = dashboard ? ctx.fills.watch() : () => undefined;
     let lastSignature: string | null = null;
     // `force` re-delivers the current state even when unchanged — used for resync (inbound
     // request or periodic heartbeat) so a button added after connect isn't stuck blank
@@ -191,6 +194,7 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
     const teardown = (): void => {
       clearInterval(heartbeat);
       unsubscribe();
+      unwatch();
     };
     ws.on("close", teardown);
     ws.on("error", teardown);

@@ -148,6 +148,20 @@ describe("naming the broadcast", () => {
     expect(entry).toMatchObject({ action: "deleted a broadcast", target: "bc-9", targetTitle: "Parish AGM" });
   });
 
+  // YouTube refused it and nothing changed, as with the channel's broadcast limit (caveat rules).
+  it("reports a press YouTube rate-limited as refused, not failed", async () => {
+    const log = open();
+    await log.append({
+      actor: person,
+      method: "POST",
+      path: "/api/action/preset",
+      status: 200,
+      reply: { success: false, error: { code: "RATE_LIMITED", message: "wait" } },
+    });
+    const [entry] = await log.list();
+    expect(entry.outcome).toBe("refused");
+  });
+
   it("takes the target and title a handler names for a refused press", async () => {
     const log = open();
     await log.append({

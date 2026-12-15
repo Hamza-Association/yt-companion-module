@@ -210,11 +210,11 @@
                 </tr>
                 <tr>
                   <td><strong>Privacy toggle</strong></td>
-                  <td>Flips private ↔ public; its second line shows the current <code>$(ytmeta:privacy)</code>.</td>
+                  <td>Public becomes private; private and unlisted become public. Its second line shows the current <code>$(ytmeta:privacy)</code>.</td>
                 </tr>
                 <tr>
                   <td><strong>Undo last change</strong></td>
-                  <td>Reverts the last change; its second line shows <code>$(ytmeta:undo_state)</code>, what a press would do: <code>nothing</code> when it would be refused, <code>ready</code>, or <code>to public</code> (and so on) when it would also change the privacy.</td>
+                  <td>Reverts the last change; its second line shows <code>$(ytmeta:undo_state)</code>, what a press would do: <code>nothing</code> when it would be refused, <code>ready</code>, <code>to public</code> (and so on) when it would also change the privacy, or <code>earlier</code> when the last preset press landed on another broadcast and Undo would revert the target's earlier change instead.</td>
                 </tr>
                 <tr>
                   <td><strong>Refresh from YouTube</strong> / <strong>Refresh lists</strong></td>
@@ -305,7 +305,10 @@
                     For presets the operator must type values into. Surfaces the
                     fill page instead of prompting on the key (Companion can't):
                     any open dashboard pops the fill dialog, and with ntfy
-                    configured the phone gets a tap-to-open notification. See
+                    configured the phone gets a tap-to-open notification. With no
+                    dashboard open and no phone push set up, nothing would show it, so
+                    it is refused and <code>$(ytmeta:last_error)</code> reads
+                    <code>FILL_NOT_SHOWN</code>. See
                     <a href="./fill-flow.html">Redirect / fill flow</a>.
                   </td>
                 </tr>
@@ -326,9 +329,10 @@
                   <td>
                     A one-key "go public / go private" panic switch. Pair it with
                     the <em>Privacy toggle</em> preset so the key label always
-                    shows the current state. An <strong>unlisted</strong> broadcast becomes
-                    private, not public: to go public from unlisted, use <em>Privacy: set</em>
-                    → public. Toggling to public off air: see
+                    shows the current state. As on the dashboard, public becomes private,
+                    and private and <strong>unlisted</strong> become public: start unlisted,
+                    go live, then press it to go public. The lit preset stays lit. Toggling
+                    to public off air: see
                     <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
@@ -358,7 +362,10 @@
                     press will do before they press it: <code>nothing</code>
                     while it would be refused, <code>ready</code>, or
                     <code>to public</code> (and so on) when it would also change
-                    the privacy. An Undo that
+                    the privacy, or <code>earlier</code> when the last preset press
+                    landed on another broadcast: Undo keeps the target's earlier
+                    change and reverts that, not the press, and
+                    <code>$(ytmeta:undo_label)</code> names both. An Undo that
                     would put public back, off air: see <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
@@ -498,7 +505,7 @@
             (Settings), the broadcasts on one key then go in start order, as OBS
             starting on it airs the earliest; one with auto-start off goes behind
             them, since OBS never airs it. A pin overrides this. So a key that would make a broadcast public (a public
-            preset, <em>Privacy: set</em> public, the toggle from private, an
+            preset, <em>Privacy: set</em> public, the toggle from private or unlisted, an
             <em>Update</em> that sets public, or an Undo that puts public back)
             only works off air on a broadcast you chose: the one pinned on the
             Broadcasts page, or the one this app prepared (Schedule, or
@@ -542,13 +549,13 @@
                 <tr><td><code>api_enabled</code></td><td><code>false</code> when the middleware kill-switch is off.</td></tr>
                 <tr><td><code>quota_used</code> · <code>quota_limit</code> · <code>quota_remaining</code></td><td>YouTube quota counters.</td></tr>
                 <tr><td><code>undo_label</code></td><td>What <strong>Undo</strong> would revert. Blank when there is nothing to undo on the current target.</td></tr>
-                <tr><td><code>undo_state</code></td><td>What a press of <strong>Undo</strong> would do: <code>nothing</code> (it would be refused), <code>ready</code>, or <code>to public</code> and so on when it would also change the privacy. The <em>Undo</em> preset shows this rather than <code>undo_label</code>: a title in Arabic is a row of boxes on a key.</td></tr>
+                <tr><td><code>undo_state</code></td><td>What a press of <strong>Undo</strong> would do: <code>nothing</code> (it would be refused), <code>ready</code>, <code>to public</code> and so on when it would also change the privacy, or <code>earlier</code> (<code>earlier, to public</code>) when the last preset press landed on another broadcast, so Undo reverts the target's earlier change, not that press. The <em>Undo</em> preset shows this rather than <code>undo_label</code>: a title in Arabic is a row of boxes on a key.</td></tr>
                 <tr><td><code>dashboard_url</code></td><td>The configured base URL — handy for bookmarks and custom integrations.</td></tr>
                 <tr><td><code>slug_png</code> · <code>title_png</code> · <code>press_title_png</code></td><td>The label, full-title and “what a preset press updates” pictures (Arabic-safe) as <code>data:image/png;base64,…</code> text, for an <strong>Image element</strong> on a Companion 5 button. Changes only when the picture does. <code>press_title_png</code> is blank when the next press would create.</td></tr>
                 <tr><td><code>press_action</code></td><td>What the next preset press would do, read as a press of a preset on the default key: <code>update</code>, <code>create</code>, <code>none</code>, or <code>unknown</code> while the link to the app is down.</td></tr>
                 <tr><td><code>press_title</code></td><td>The title of the broadcast that press would update. Blank for a create. May be Arabic: put it on a key with the <strong>Image: what a preset press updates</strong> feedback, not as key text.</td></tr>
                 <tr><td><code>press_text</code></td><td>The same, in a few fixed words with no title: <em>Updates</em>, <em>Creates new</em>, <em>Creates new (next in 3d)</em> (a broadcast waits on the key but outside the reuse window, or too late, or with auto-start off), or why a press would do nothing: <em>Paused</em>, <em>Not known</em>, <em>Can't create</em>, <em>No key set</em>.</td></tr>
-                <tr><td><code>last_press</code></td><td>What the last <strong>Apply preset</strong> press from this module did: <em>Created “…” — link</em> or <em>Updated “…”</em>, with any warning (for example that the new broadcast is not on the OBS key yet). Blank when the press was refused.</td></tr>
+                <tr><td><code>last_press</code></td><td>What the last <strong>Apply preset</strong> press from this module did: <em>Created “…” — link</em> or <em>Updated “…”</em>, adding <em>(not the target, so Undo can’t undo it)</em> when it landed on a broadcast other than the target, with any warning (for example that the new broadcast is not on the OBS key yet). Blank when the press was refused.</td></tr>
               </tbody>
             </table>
           </div>

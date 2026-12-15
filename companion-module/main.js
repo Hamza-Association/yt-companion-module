@@ -871,8 +871,14 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'quota_used', name: 'YouTube quota used' },
 			{ variableId: 'quota_limit', name: 'YouTube quota limit' },
 			{ variableId: 'quota_remaining', name: 'YouTube quota remaining' },
-			{ variableId: 'undo_label', name: 'Undo target label' },
-			{ variableId: 'undo_state', name: 'What Undo would do: nothing, ready, or to public (a privacy it would change)' },
+			{
+				variableId: 'undo_label',
+				name: 'What Undo goes back to; after a press on another broadcast, that Undo reverts the earlier change on the target, not that press',
+			},
+			{
+				variableId: 'undo_state',
+				name: 'What Undo would do: nothing, ready, to public (a privacy it would change), or earlier (the last press was on another broadcast)',
+			},
 			{ variableId: 'target_conflict', name: 'Target conflict code (blank when unambiguous)' },
 			{ variableId: 'target_conflict_message', name: 'Target conflict explanation' },
 			{
@@ -1271,6 +1277,9 @@ class YtMiddlewareInstance extends InstanceBase {
 			},
 			request_fill: {
 				name: 'Request fill (popup on dashboard / phone push)',
+				// Refused, not answered as done, when nothing would show it (caveat rules, 2026-12-15).
+				description:
+					'Pops the fill dialog on every open dashboard, and sends a phone push when one is set up. With no dashboard open and no phone push set up it is refused, with the reason on $(ytmeta:last_error).',
 				options: [
 					{
 						type: 'dropdown',
@@ -1450,10 +1459,10 @@ class YtMiddlewareInstance extends InstanceBase {
 			},
 			privacy_toggle: {
 				name: 'Privacy: toggle private ↔ public',
-				// The server's toggle counts unlisted as visible, so it hides it. Said here, because the
-				// operators' habit is to start unlisted and go public once live (caveats audit, 2026-12-15).
+				// As the dashboard's Toggle privacy: unlisted goes public, so this is the "start unlisted, go
+				// public once live" key (caveat rules, 2026-12-15). Off air the public guard still applies.
 				description:
-					'Private becomes public; public and unlisted become private. To make an unlisted broadcast public (start unlisted, go public once live), use Privacy: set \u2192 public instead.',
+					'Public becomes private; private and unlisted become public, as on the dashboard. On air it makes the live broadcast public. Before going live it only makes a pinned or prepared broadcast public, and a guess is refused.',
 				options: [ON_AIR_ONLY_OPTION],
 				callback: (a) => {
 					if (this.refusedOffAir('privacy_toggle', a.options)) return

@@ -975,7 +975,8 @@
                 <tr><td>Set aside (park)</td><td>Auto-start turned off on another show's broadcast so tonight's cannot air on it.</td></tr>
                 <tr><td>Wake</td><td>Auto-start turned back on, near the broadcast's start.</td></tr>
                 <tr><td>Riding along</td><td>YouTube will not let this channel create broadcasts, so the app only edits ones made in Studio.</td></tr>
-                <tr><td>Quota unit</td><td>YouTube's charge per call, from a daily budget.</td></tr>
+                <tr><td>Quota unit</td><td>YouTube's charge per call, from a daily budget. Used up, presses fail with <code>YOUTUBE_QUOTA_EXCEEDED</code> until midnight Pacific time.</td></tr>
+                <tr><td>Rate limit</td><td>YouTube refusing calls that come too fast, for a short while. Not the daily budget: presses fail with <code>RATE_LIMITED</code>; wait a minute and press again.</td></tr>
               </tbody>
             </table>
           </div>

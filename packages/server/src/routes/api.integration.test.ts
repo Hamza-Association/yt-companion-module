@@ -1225,6 +1225,8 @@ describe("dashboard routes", () => {
 
   it("raises a fill request and broadcasts it — reads don't consume it", async () => {
     const id = await createPreset({ title: "Lesson {topic}" });
+    // A dashboard is open: without one, and with no phone push, nothing would show it.
+    const dash = await openSocket("/api/dashboard/ws");
 
     const raised = await call("POST", "/api/dashboard/fill-request", {
       presetId: id,
@@ -1243,6 +1245,48 @@ describe("dashboard routes", () => {
     expect(second.body.fillRequest).toMatchObject({
       id: raised.body.id,
       presetId: id,
+    });
+    dash.ws.close();
+  });
+
+  // Caveat rules, 2026-12-15: a Request fill key that nothing will show is refused, in words that
+  // say what to do, rather than answered as a success that leaves the operator waiting.
+  describe("a fill request nothing will show", () => {
+    const FILL = "/api/dashboard/fill-request";
+    const closed = (ws: WebSocket) => new Promise<void>((r) => (ws.readyState === ws.CLOSED ? r() : ws.once("close", () => r())));
+
+    it("is refused when no dashboard is open and phone push is not set up, and raises nothing", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      const res = await call("POST", FILL, { presetId: id });
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ success: false, error: { code: "FILL_NOT_SHOWN" } });
+      expect(res.body.error.message).toMatch(/open the dashboard/i);
+      expect(res.body.error.message).toMatch(/Settings → Notifications/);
+      expect((await call("GET", "/api/dashboard/state")).body.fillRequest).toBeNull();
+    });
+
+    it("is refused once the last dashboard closes; Companion's own socket is not a dashboard", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      const deck = await openSocket("/api/feedback/ws");
+      const dash = await openSocket("/api/dashboard/ws");
+      dash.ws.close();
+      await closed(dash.ws);
+      await new Promise((r) => setTimeout(r, 20));
+      expect((await call("POST", FILL, { presetId: id })).body.error?.code).toBe("FILL_NOT_SHOWN");
+      deck.ws.close();
+    });
+
+    it("goes through while a dashboard polls for state (its fallback when the push is down)", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      await call("GET", "/api/dashboard/state?watching=1");
+      expect((await call("POST", FILL, { presetId: id })).body.success).toBe(true);
+    });
+
+    it("goes through with no dashboard open when phone push is set up", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      // A server nobody listens on: the push fails fast, and the request still stands.
+      await call("PUT", "/api/dashboard/notify", { ntfyServer: "http://127.0.0.1:9", ntfyTopic: "masjid-fill", publicBaseUrl: "http://studio.test:8080" });
+      expect((await call("POST", FILL, { presetId: id })).body.success).toBe(true);
     });
   });
 
@@ -3671,6 +3715,28 @@ describe("a preset press after the third review of #121", () => {
     const undo = await call("POST", "/api/action/undo", {});
     expect(undo.body).toMatchObject({ success: true, status: { title: "Title of x" } });
     expect(h.state.upcoming!.find((b) => b.id === "y")!.snippet!.title).toBe("Women");
+  });
+
+  // Caveat rules, 2026-12-15: Undo still reverts the target's earlier change, but now says so, and
+  // names the press it cannot undo. A later change on the target makes the note go away.
+  it("5: after a press off the target, the undo readout names both, and the press says it was off the target", async () => {
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN), on("y", "s-vertical", 20 * MIN)];
+    const plain = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const own = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    await call("POST", "/api/action/refresh");
+    const first = await call("POST", "/api/action/preset", { presetId: plain });
+    expect(first.body.press.offTarget ?? false).toBe(false);
+    expect((await state()).undo?.elsewhere ?? null).toBeNull();
+    const second = await call("POST", "/api/action/preset", { presetId: own });
+    expect(second.body.press).toMatchObject({ id: "y", offTarget: true });
+    await h.refreshesSettled();
+
+    expect((await state()).undo).toMatchObject({ targetTitle: "Main hall", elsewhere: { id: "y", title: "Women" } });
+
+    // A later change on the target is what Undo undoes now: the note goes.
+    await call("POST", "/api/action/preset", { presetId: plain });
+    await h.refreshesSettled();
+    expect((await state()).undo?.elsewhere ?? null).toBeNull();
   });
 
   it("6: a deleted broadcast a press made is forgotten at once", async () => {

@@ -53,6 +53,11 @@ export interface PressOutcome {
   was?: string | null;
   /** For an update: its start had passed, and the same write moved it to now. */
   movedStart?: boolean;
+  /**
+   * It landed on a broadcast other than the target (another key's show, or one created beside it),
+   * so Undo, which acts on the target, cannot take it back.
+   */
+  offTarget?: boolean;
 }
 
 /** An assignable YouTube video category (PRD §3.2 category picker). */
@@ -200,7 +205,18 @@ export interface DashboardState {
    * current privacy: the cache can be stale, so whether undo changes anything is the dashboard's
    * call, not a null that would also mean "none captured".
    */
-  undo: { label: string | null; capturedAt: string; privacy: PrivacyStatus | null } | null;
+  undo: {
+    label: string | null;
+    capturedAt: string;
+    privacy: PrivacyStatus | null;
+    /** The title the change being undone gave the target, when the point recorded it. */
+    targetTitle?: string | null;
+    /**
+     * A preset press landed on another broadcast after this point was saved. Undo still reverts
+     * the change above on the target; this press cannot be undone here. Absent or null otherwise.
+     */
+    elsewhere?: { id: string; title: string | null } | null;
+  } | null;
   /** Master API switch — false means the middleware is making no YouTube calls (PRD kill-switch). */
   apiEnabled: boolean;
   /** Unclaimed fill request from a Companion key, or null. Rides the same push as everything else. */

@@ -294,6 +294,14 @@ describe("ActionRunner: a Companion press makes public only a named broadcast or
       expect(store.get().cache.activePresetId).toBeNull();
     });
 
+    // The toggle now takes unlisted to public, as the dashboard's does: off air on a guess that is
+    // a public press, so it is refused like any other.
+    it("refuses the toggle from unlisted on a guessed broadcast, writing nothing", async () => {
+      broadcasts.bc1 = upcoming("bc1", "unlisted");
+      await expect(runner().runPrivacy({})).rejects.toMatchObject(refusal);
+      expect(writes).toEqual([]);
+    });
+
     it("refuses the privacy key set to public, and its toggle from private", async () => {
       const r = runner();
       await expect(r.runPrivacy({ status: "public" })).rejects.toMatchObject(refusal);
@@ -335,8 +343,8 @@ describe("ActionRunner: a Companion press makes public only a named broadcast or
       const r = runner();
       await r.runPreset("quiet");
       await r.runPrivacy({ status: "private" });
-      // A toggle from unlisted goes to private, so it makes nothing public.
-      broadcasts.bc1.status!.privacyStatus = "unlisted";
+      // A toggle from public goes to private, so it makes nothing public.
+      broadcasts.bc1.status!.privacyStatus = "public";
       await r.runPrivacy({});
       await r.runUpdate({ title: "Just a title" });
       // The Undo of that update restores private: nothing public either.
@@ -489,6 +497,18 @@ describe("ActionRunner: a Companion press makes public only a named broadcast or
       await r.runPrivacy({ status: "public" });
       await r.runPreset("show");
       expect(writes).toEqual(["update bc1 unlisted", "update bc1 public", "update bc1 public"]);
+    });
+
+    // The operator's flow: an unlisted preset, then the toggle once live makes the live one public,
+    // and the preset key stays lit: privacy is not part of what the lit preset says is on air.
+    it("lets the toggle make an unlisted live broadcast public, and keeps the preset lit", async () => {
+      const r = runner();
+      await r.runPreset("quiet");
+      expect(store.get().cache.activePresetId).toBe("quiet");
+      broadcasts.bc1.status!.lifeCycleStatus = "live";
+      await r.runPrivacy({});
+      expect(writes).toEqual(["update bc1 unlisted", "update bc1 public"]);
+      expect(store.get().cache.activePresetId).toBe("quiet");
     });
 
     it("lets an Undo restore public on the broadcast on air", async () => {

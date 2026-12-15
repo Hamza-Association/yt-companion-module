@@ -79,3 +79,7 @@ Consumed via `ACTION_GLOSSARY`. These are the operator actions from PRD-07 §2 (
   surface (issue 066).
 - The state refresh is **Refresh from YouTube** (not "Refresh cache" / "Refresh"); the list
   refresh is **Refresh lists**. The two never share a name.
+- YouTube's two limits keep two names and two codes (caveat rules, 2026-12-15). The **daily quota**
+  (`YOUTUBE_QUOTA_EXCEEDED`) is used up until midnight Pacific time. A **rate limit**
+  (`RATE_LIMITED`) refuses calls that come too fast and passes in a minute: press again. A rate
+  limit is never called "quota", because the operator's next step differs.

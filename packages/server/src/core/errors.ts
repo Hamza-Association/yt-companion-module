@@ -7,6 +7,8 @@ export type ErrorCode =
   | "NO_TARGET_FOUND"
   | "YOUTUBE_AUTH_ERROR"
   | "YOUTUBE_QUOTA_EXCEEDED"
+  | "RATE_LIMITED"
+  | "FILL_NOT_SHOWN"
   | "INVALID_PRESET"
   | "MISSING_TEMPLATE_VARS"
   | "BUSY_TRY_AGAIN"
@@ -48,6 +50,14 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   // pressing again all evening (caveats audit, 2026-12-15).
   YOUTUBE_QUOTA_EXCEEDED:
     "YouTube's daily quota for this app is used up, so YouTube refused this. It resets at midnight Pacific time; until then, edit the broadcast under Content in YouTube Studio.",
+  // YouTube limiting how fast the app may call it, which passes on its own: its own code, so a key
+  // or a log filter does not read it as the day's quota (caveat rules, 2026-12-15).
+  RATE_LIMITED:
+    "YouTube is limiting how fast this app can make changes, so it refused this one. Wait a minute, then press again.",
+  // A Request fill key with nothing to show the request: no dashboard open, no phone push set up
+  // (caveat rules, 2026-12-15). Says both ways to fix it.
+  FILL_NOT_SHOWN:
+    "Nothing would show this fill request: no dashboard is open and phone push is not set up. Open the dashboard, or set up phone push in Settings → Notifications, then press again.",
   INVALID_PRESET: "Preset not found",
   MISSING_TEMPLATE_VARS: "One or more template variables are unresolved and have no fallback",
   // Raised before the press joins the queue: one change is running and another already waits.

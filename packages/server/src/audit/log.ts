@@ -274,7 +274,7 @@ function outcomeOf(status: number): AuditOutcome {
 /**
  * The codes that mean the app or YouTube refused and nothing changed: a switch, a guard, a
  * precondition, a confirmation still to be given, or a limit YouTube applies to the channel
- * (BROADCAST_LIMIT_REACHED, LIVE_NOT_ELIGIBLE, BROADCAST_STATE_LOCKED). Every other code — the
+ * (BROADCAST_LIMIT_REACHED, LIVE_NOT_ELIGIBLE, BROADCAST_STATE_LOCKED, RATE_LIMITED). Every other code — the
  * network, the server, an error YouTube raised mid-write — is a failure of something attempted.
  */
 const REFUSAL_CODES = new Set([
@@ -294,6 +294,9 @@ const REFUSAL_CODES = new Set([
   "INVALID_REQUEST",
   "CONFIRMATION_REQUIRED",
   "BROADCAST_LIMIT_REACHED",
+  // YouTube limiting how fast the app may call it: refused, nothing changed (caveat rules).
+  "RATE_LIMITED",
+  "FILL_NOT_SHOWN",
   "GO_REFUSED",
   "LIVE_NOT_ELIGIBLE",
   "BROADCAST_STATE_LOCKED",

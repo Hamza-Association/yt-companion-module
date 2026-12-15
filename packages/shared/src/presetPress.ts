@@ -440,6 +440,19 @@ export function pressCreatedUndoHint(title: string | null): string {
   return `Nothing to undo. A preset press created \u201c${isolate(title ?? "a broadcast")}\u201d: to undo that, delete it on the Broadcasts page.`;
 }
 
+/**
+ * What Undo says after a preset press landed off the target (another key's show, or one created
+ * beside it): it reverts the target's earlier change, not that press, which cannot be undone here
+ * (caveat rules, 2026-12-15).
+ */
+export function undoElsewhereHint(input: { targetTitle: string | null; label: string | null; elsewhere: string | null }): string {
+  const on = input.targetTitle ? `\u201c${isolate(input.targetTitle)}\u201d` : "the target";
+  // A privacy press kept the title, so "back to" the same title says nothing.
+  const back = input.label && input.label !== input.targetTitle ? `, back to \u201c${isolate(input.label)}\u201d` : "";
+  const press = input.elsewhere ? `on \u201c${isolate(input.elsewhere)}\u201d` : "on another broadcast";
+  return `Reverts the earlier change on ${on}${back}. The last press, ${press}, can\u2019t be undone here.`;
+}
+
 export const PRESS_PAUSED = "The YouTube API is paused, so a preset press sends nothing.";
 export const PRESS_NOT_KNOWN = "Not known: the channel has not been read yet, or YouTube is not answering.";
 export const PRESS_CANNOT_CREATE =

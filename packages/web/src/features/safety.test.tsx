@@ -152,3 +152,16 @@ describe("notices", () => {
     expect(screen.queryAllByRole("alert").filter((n) => n.getAttribute("data-testid") !== "announce-assertive")).toEqual([]);
   });
 });
+
+// Caveat rules, 2026-12-15: after a press off the target, Undo says it reverts the target's earlier
+// change, naming it, and that the last press cannot be undone here.
+describe("Undo after a press on another broadcast", () => {
+  it("names the target's change it reverts, and the press it cannot undo", () => {
+    const undo = { label: "Friday", capturedAt: "2026-12-15T10:00:00Z", privacy: null, targetTitle: "Main hall", elsewhere: { id: "y", title: "Women" } };
+    const d = fakeDashboard({ state: fakeState({ status: { privacyStatus: "private", title: "Main hall" }, undo } as never) });
+    show(<OnAirActions />, d);
+    expect(screen.getByText(/Reverts the earlier change on/).textContent).toBe(
+      "Reverts the earlier change on \u201c\u2068Main hall\u2069\u201d, back to \u201c\u2068Friday\u2069\u201d. The last press, on \u201c\u2068Women\u2069\u201d, can\u2019t be undone here.",
+    );
+  });
+});

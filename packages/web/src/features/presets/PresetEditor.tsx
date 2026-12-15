@@ -44,7 +44,7 @@ export const PRIVACY_HINTS = {
   public:
     "A broadcast a press creates is public at once (the dashboard asks first). From Companion with nothing on air, it goes public only on a pinned or prepared broadcast; on any other the press is refused.",
   unlisted:
-    "Only people with the link can watch. To go public once live, use Toggle privacy on Live, or a Companion Privacy: set → public key.",
+    "Only people with the link can watch. To go public once live, use Toggle privacy on Live, or a Companion Privacy: toggle or Privacy: set → public key.",
   private: "Only you can watch, until someone changes it.",
 } as const satisfies Record<PrivacyStatus, string>;
 

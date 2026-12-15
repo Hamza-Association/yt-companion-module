@@ -54,8 +54,21 @@ describe("mapYouTubeError", () => {
     expect(mapYouTubeError(ytError(403, ["quotaExceeded"])).code).toBe("YOUTUBE_QUOTA_EXCEEDED");
   });
 
-  it("maps rateLimitExceeded to YOUTUBE_QUOTA_EXCEEDED", () => {
-    expect(mapYouTubeError(ytError(403, ["rateLimitExceeded"])).code).toBe("YOUTUBE_QUOTA_EXCEEDED");
+  // Its own code: a rate limit passes in a minute, the daily quota at midnight Pacific, and a
+  // Companion key or a log filter has to tell them apart by code (caveat rules, 2026-12-15).
+  it.each([
+    [403, ["rateLimitExceeded"]],
+    [403, ["userRateLimitExceeded"]],
+    [429, ["rateLimitExceeded"]],
+    [429, []],
+  ])("maps a rate limit (%i %j) to RATE_LIMITED", (status, reasons) => {
+    expect(mapYouTubeError(ytError(status, reasons)).code).toBe("RATE_LIMITED");
+  });
+
+  it("keeps the daily quota on YOUTUBE_QUOTA_EXCEEDED, even beside a rate-limit reason", () => {
+    expect(mapYouTubeError(ytError(403, ["quotaExceeded"])).code).toBe("YOUTUBE_QUOTA_EXCEEDED");
+    expect(mapYouTubeError(ytError(403, ["dailyLimitExceeded"])).code).toBe("YOUTUBE_QUOTA_EXCEEDED");
+    expect(mapYouTubeError(ytError(403, ["rateLimitExceeded", "quotaExceeded"])).code).toBe("YOUTUBE_QUOTA_EXCEEDED");
   });
 
   // A rate limit passes in a minute; the daily quota does not. Telling the operator to wait for

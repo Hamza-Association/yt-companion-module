@@ -1,6 +1,6 @@
 import { cloneElement, useId, useState } from "react";
 import { Eye, PenLine, Undo2 } from "lucide-react";
-import { ACTION_GLOSSARY, isolate, pressCreatedUndoHint } from "@app/shared";
+import { ACTION_GLOSSARY, isolate, pressCreatedUndoHint, undoElsewhereHint } from "@app/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
@@ -44,8 +44,13 @@ export function OnAirActions() {
   // which can be stale — and any other privacy it writes is said before the press.
   const undoPrivacy = s?.undo?.privacy ?? null;
   const undoGoesPublic = makesPublic(undoPrivacy ?? undefined, s, d.liveness);
+  // After a press off the target, Undo still reverts the target's earlier change: said, naming both
+  // (caveat rules, 2026-12-15).
+  const elsewhere = s?.undo?.elsewhere ?? null;
   const undoHint = s?.undo
-    ? `Back to “${isolate(s.undo.label ?? "untitled")}”.` +
+    ? (elsewhere
+        ? undoElsewhereHint({ targetTitle: s.undo.targetTitle ?? null, label: s.undo.label, elsewhere: elsewhere.title })
+        : `Back to “${isolate(s.undo.label ?? "untitled")}”.`) +
       (undoGoesPublic
         ? " This makes it public again, so it asks first."
         : undoPrivacy

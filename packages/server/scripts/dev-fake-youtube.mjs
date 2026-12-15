@@ -26,7 +26,8 @@
  *   FAKE_BIND_REFUSE=1  YouTube refuses to bind a key (500 backendError), so a press's "isn't on the
  *                   OBS key yet" warning can be seen
  *   FAKE_LATENCY=ms delay every fake API call (default 250) — to see loading states
- *   FAKE_FAIL=offline|auth  every call fails as a network fault or a revoked token
+ *   FAKE_FAIL=offline|auth|rate  every call fails as a network fault, a revoked token, or
+ *                    YouTube's rate limit (RATE_LIMITED)
  *   ADMIN_USERNAME + ADMIN_PASSWORD  turn sign-in on, as on a hosted deployment
  */
 import express from "express";
@@ -231,6 +232,7 @@ const wait = async () => {
   await new Promise((r) => setTimeout(r, latency));
   if (fail === "offline") throw Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" });
   if (fail === "auth") throw apiError(401, "authError", "Invalid Credentials");
+  if (fail === "rate") throw apiError(403, "rateLimitExceeded", "Rate Limit Exceeded");
 };
 const clone = (/** @type {any} */ x) => JSON.parse(JSON.stringify(x));
 /** A googleapis-shaped HTTP error, the shape mapYouTubeError reads. */

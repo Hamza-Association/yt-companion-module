@@ -32,6 +32,12 @@ export function fillRequestRouter(ctx: AppContext): Router {
       const { presetId } = requestBody.parse(req.body);
       const preset = ctx.store.get().presets.find((p) => p.id === presetId);
       if (!preset) throw new AppError("INVALID_PRESET");
+      // Nothing would show it: no dashboard is open to pop it and no phone push is set up. Refused,
+      // and nothing raised, rather than a success that leaves the operator waiting (caveat rules,
+      // 2026-12-15). A dashboard with "Fill pop-ups on this device" off still counts as open: the
+      // server cannot see that setting.
+      const notify = ctx.store.get().notify;
+      if (!notify.ntfyTopic.trim() && !ctx.fills.watched()) throw new AppError("FILL_NOT_SHOWN");
       const request = ctx.fills.request(presetId);
       ctx.logger.push({
         level: "info",
@@ -39,7 +45,6 @@ export function fillRequestRouter(ctx: AppContext): Router {
         code: null,
         message: `Fill requested for “${isolate(preset.title)}” — waiting for an operator to pick it up`,
       });
-      const notify = ctx.store.get().notify;
       if (notify.ntfyTopic.trim()) {
         // The link has to be openable on the phone, not just on this box — see phoneBaseUrl. The
         // configured address wins; the host Companion called is only the fallback.

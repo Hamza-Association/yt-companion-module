@@ -39,6 +39,9 @@ describe("useLiveState when the stream goes quiet", () => {
     await advance(0);
     act(() => subs[0]!.onState(fakeState()));
     expect(api.state).toHaveBeenCalledTimes(1);
+    // Its reads say a dashboard is watching, so a Request fill key is not refused while the push
+    // is down and this page polls (caveat rules, 2026-12-15).
+    expect(api.state).toHaveBeenCalledWith({ watching: true });
     expect(subs).toHaveLength(1);
 
     await advance(65_000);

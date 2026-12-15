@@ -62,7 +62,7 @@ export function useLiveState(enabled = true): LiveState {
       recompute();
     };
     const read = () => {
-      api.state().then((s) => !disposed && apply(s), lose);
+      api.state({ watching: true }).then((s) => !disposed && apply(s), lose);
     };
     const startPolling = () => {
       if (poll === null) poll = setInterval(read, POLL_MS);

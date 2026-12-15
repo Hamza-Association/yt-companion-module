@@ -13,7 +13,10 @@ import { buildDashboardState } from "../core/snapshot.js";
 export function stateRouter(ctx: AppContext): Router {
   const router = Router();
 
-  router.get("/", (_req, res) => {
+  router.get("/", (req, res) => {
+    // A dashboard's own reads say so (its first paint, and its polls when the push is down), so a
+    // Request fill key knows something will show the request (caveat rules, 2026-12-15).
+    if (req.query.watching === "1") ctx.fills.polled();
     res.json(buildDashboardState(ctx.store, ctx.cache, ctx.runner, ctx.quota, ctx.fills));
   });
 
