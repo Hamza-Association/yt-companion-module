@@ -531,7 +531,7 @@ export const SETTING_HELP = {
   },
   reuseWindow: {
     title: "Preset presses reuse a broadcast starting within",
-    body: "A preset press updates the broadcast that will air when OBS starts: one waiting on its key (the preset's own stream key, else the key OBS uses), with auto-start on, starting no later than this many minutes from now (or up to 12 hours late; its start then moves to now). When none does, the press creates a new broadcast, starting now. A broadcast further ahead, on another key or with auto-start off is left alone. 0 means only one already due. Something live, or a pin on the Broadcasts page, always wins.",
+    body: "A preset press updates the broadcast that will air when OBS starts: one waiting on its key (the preset's own stream key, else the key OBS uses), with auto-start on, starting no later than this many minutes from now (or up to 12 hours late; more than 5 minutes late, its start moves to now). When none does, the press creates a new broadcast, starting now. A broadcast further ahead, on another key or with auto-start off is left alone. 0 means only one already due. Something live, or a pin on the Broadcasts page, always wins.",
     byDefault: "120 minutes.",
   },
   sharedKey: {

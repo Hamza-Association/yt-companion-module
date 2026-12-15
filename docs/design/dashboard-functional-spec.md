@@ -1340,7 +1340,9 @@ outside cancels.
   else one waiting on the key this press would create on (the preset's
   own key, else the default key; any key for a "Keep the broadcast's key" preset, the default key
   first in a tie) with auto-start on, starting no later than the reuse window (Settings, default
-  120 minutes) and no more than 12 hours late, its start moved to now when it is late; else a new
+  120 minutes) and no more than 12 hours late, its start moved to now when it is more than 5
+  minutes late (`AUTO_START_MINT_MS`, the auto-start mint window; a start only just past, as on a
+  press seconds or minutes after a create, is left as it is and nothing says it moved); else a new
   broadcast made as Prepare makes one, starting now, bound to that key (a Keep preset's new
   broadcast has no key to keep, so the default key), with auto-start and auto-stop. Nothing is
   created beside a live show on the press's own key. While live, a refresh reads the upcoming list

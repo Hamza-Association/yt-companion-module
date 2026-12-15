@@ -25,8 +25,8 @@
  *    would create on (the preset's own key, else the default key in Settings, the key OBS uses;
  *    any key for a "Keep the broadcast's key" preset), auto-start on, scheduled no later than now +
  *    the reuse window (Settings) and no earlier than {@link STALE_OVERDUE_MS} ago. Among several,
- *    the one that airs first by {@link orderForAir}. One whose start has passed is moved to now by
- *    the same update.
+ *    the one that airs first by {@link orderForAir}. One overdue by more than
+ *    {@link AUTO_START_MINT_MS} has its start moved to now by the same update ({@link startIsOverdue}).
  * 5. **No key to create with** (no default key, and the preset has none): the target every other
  *    edit lands on, as presses did before they created; with none, `create`, which the server
  *    refuses for want of a key.
@@ -44,6 +44,7 @@
  * lands on the target (`resolveTarget`) and never creates.
  */
 import {
+  AUTO_START_MINT_MS,
   DEFAULT_SHARED_KEY_POLICY,
   DEFAULT_TIE_WINDOW_MS,
   STALE_OVERDUE_MS,
@@ -177,7 +178,7 @@ export type PressDecision =
       id: string;
       title: string | null;
       why: PressWhy;
-      /** Its start has passed: the update moves it to now (rules 3 and 4). */
+      /** Its start is overdue ({@link startIsOverdue}): the update moves it to now (rules 3 and 4). */
       moveStart: boolean;
       /** A broadcast a press made that is not on its key (its bind failed): bind it to this. */
       rebindTo?: string;
@@ -261,6 +262,16 @@ export function pressKeyOf(f: Pick<PressFacts, "defaultKey" | "pressKey">): stri
  * Whether `b` starts when OBS does and in time for a press to reuse it: auto-start on, scheduled no
  * later than now + the reuse window and no earlier than {@link STALE_OVERDUE_MS} ago. Rules 3 and 4.
  */
+/**
+ * Whether a press moves this start to now: only when it is overdue by more than the auto-start
+ * mint window ({@link AUTO_START_MINT_MS}, 5 minutes), the window airOrder already treats as "now"
+ * for a broadcast just made. A start only just past (a press seconds or minutes after a create)
+ * is left as it is, and nothing says it moved (coordinator, after the QA walkthrough of #121).
+ */
+export function startIsOverdue(startMs: number, nowMs: number): boolean {
+  return Number.isFinite(startMs) && nowMs - startMs > AUTO_START_MINT_MS;
+}
+
 function inReach(b: PressBroadcast, f: Pick<PressFacts, "reuseWindowMs" | "nowMs">): boolean {
   if (b.autoStart === false) return false;
   if (!Number.isFinite(b.startMs)) return false;
@@ -300,7 +311,7 @@ export function decidePress(f: PressFacts): PressDecision {
       id: mine.id,
       title: mine.title,
       why: "waiting",
-      moveStart: Number.isFinite(mine.startMs) && mine.startMs < f.nowMs,
+      moveStart: startIsOverdue(mine.startMs, f.nowMs),
       ...(mine.bound && mine.key === key ? {} : { rebindTo: key }),
     };
   }
@@ -327,7 +338,7 @@ export function decidePress(f: PressFacts): PressDecision {
     const passedOver = passedOverIn(f, key);
     return passedOver ? { action: "create", passedOver } : { action: "create" };
   }
-  return { action: "update", id: first.id, title: first.title, why: "waiting", moveStart: first.startMs < f.nowMs };
+  return { action: "update", id: first.id, title: first.title, why: "waiting", moveStart: startIsOverdue(first.startMs, f.nowMs) };
 }
 
 /**

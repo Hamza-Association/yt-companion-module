@@ -4620,6 +4620,21 @@ describe("a preset press after the QA walkthrough of #121", () => {
     expect(line.message).toMatch(/start moved to now/);
   });
 
+  // Coordinator, after the QA walkthrough: a start only just past (2 minutes) is left as it is,
+  // and nothing says it moved. Over 5 minutes (AUTO_START_MINT_MS) is the test above.
+  it("leaves a start only minutes past as it is, and says nothing moved", async () => {
+    h.state.upcoming = [on("x", "s-obs", -2 * MIN)];
+    const startBefore = h.state.upcoming[0]!.snippet!.scheduledStartTime;
+    const main = await createPreset({ title: "Isha talk", privacyStatus: "private" });
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    const res = await press(main);
+    expect(res.body.press).toMatchObject({ action: "updated", id: "x", movedStart: false });
+    expect(h.state.upcoming.find((b) => b.id === "x")?.snippet?.scheduledStartTime).toBe(startBefore);
+    const line = h.logger.list().filter((e) => e.message.startsWith("Updated broadcast")).at(-1)!;
+    expect(line.message).not.toMatch(/start moved/);
+  });
+
   it("UX 7: Undo after a create points to deleting it on the Broadcasts page", async () => {
     const main = await createPreset({ title: "Fajr lesson", privacyStatus: "private" });
     expect((await press(main)).body.press).toMatchObject({ action: "created", id: "made-1" });

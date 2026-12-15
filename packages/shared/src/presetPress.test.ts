@@ -112,7 +112,17 @@ describe("decidePress", () => {
   it("a window of 0 still reuses one already due, never one still to start", () => {
     const f = { reuseWindowMs: 0 };
     expect(decidePress(facts({ ...f, upcoming: [waiting("soon", 1 * MIN)] }))).toMatchObject({ action: "create" });
-    expect(decidePress(facts({ ...f, upcoming: [waiting("due", -1 * MIN)] }))).toMatchObject({ id: "due", moveStart: true });
+    expect(decidePress(facts({ ...f, upcoming: [waiting("due", -1 * MIN)] }))).toMatchObject({ id: "due", moveStart: false });
+  });
+
+  // Coordinator, after the QA walkthrough of #121: a start only just past is left as it is. It
+  // moves to now only when overdue by more than the auto-start mint window (AUTO_START_MINT_MS).
+  it("moves the start only when it is more than 5 minutes past, for a waiting one and one a press made", () => {
+    expect(decidePress(facts({ upcoming: [waiting("due", -5 * MIN)] }))).toMatchObject({ id: "due", moveStart: false });
+    expect(decidePress(facts({ upcoming: [waiting("due", -5 * MIN - 1)] }))).toMatchObject({ id: "due", moveStart: true });
+    const made = (ms: number) => facts({ upcoming: [waiting("made", ms)], made: [{ id: "made", key: OBS }] });
+    expect(decidePress(made(-30_000))).toMatchObject({ id: "made", moveStart: false });
+    expect(decidePress(made(-6 * MIN))).toMatchObject({ id: "made", moveStart: true });
   });
 
   it("reuses an overdue one up to 12 hours late, moving its start to now", () => {
@@ -226,7 +236,7 @@ describe("decidePress: a broadcast a press made wins the next press (review of #
       id: "made",
       title: "made",
       why: "waiting",
-      moveStart: true,
+      moveStart: false,
       rebindTo: OBS,
     });
   });

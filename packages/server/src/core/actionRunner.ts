@@ -430,8 +430,8 @@ export class ActionRunner {
    *
    * One press updates the broadcast that will air, or creates one when none will
    * (shared/presetPress.ts): the live broadcast, else the pinned one, else one waiting on the OBS
-   * key with auto-start on and starting within the reuse window (its start moved to now if it has
-   * passed), else a new broadcast made by the prepare flow, starting now. The decision is made in
+   * key with auto-start on and starting within the reuse window (its start moved to now when more
+   * than 5 minutes past, shared startIsOverdue), else a new broadcast made by the prepare flow, starting now. The decision is made in
    * the queue, from lists read at the press's turn, so a double press, or presets A then B before
    * OBS starts, never makes two broadcasts: the second press finds the first one's broadcast (and
    * looks it up by id if YouTube's list does not show it yet).
