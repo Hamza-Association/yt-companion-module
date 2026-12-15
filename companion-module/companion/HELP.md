@@ -181,6 +181,10 @@ never touch it.
 - **Image: button label (slug)** — draws the slug/label PNG onto the button.
 - **Image: full live title** — draws the full broadcast-title PNG onto the button.
   Add one as the button's feedback; a two-state button can toggle slug ↔ title.
+- **Image: what a preset press updates** — draws the title of the broadcast the next preset press
+  would update, Arabic-safe; blank when that press would create a new broadcast. The
+  *Arabic-safe: what a preset press updates (image)* preset uses it, beside the *What a preset
+  press does* key.
 - **Image: a preset's label** — draws the chosen preset's label (its slug, or its title when it has
   none) as a picture. The apply keys of presets with an Arabic label use it. It is read with the
   preset list, which follows the app on its own when a preset is saved, renamed or deleted.
