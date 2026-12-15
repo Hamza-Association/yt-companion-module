@@ -470,6 +470,12 @@ export class ActionRunner {
         throw this.refused(new AppError("NOT_ON_AIR", notOnAir(decision)));
       }
       if (decision.action === "create") {
+        // Deliberately no `unnamed(opts)` check here: a public preset whose press creates makes a
+        // public broadcast, because the broadcast it creates counts as named. That is the owner's
+        // decision (2026-12-14), not an oversight. The fallback, if it ever causes trouble (create
+        // unlisted and leave going public to the operator once live), is recorded in the
+        // dashboard functional spec, section 4.12 ("A public preset that creates makes a public
+        // broadcast").
         const made = await this.createForPreset(preset, vars, press);
         // A description that cannot be built leaves the new broadcast's empty, as prepare does.
         return { ...made, resolvedVars: resolved.resolvedVars };

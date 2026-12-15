@@ -377,3 +377,19 @@ describe("pressLeansOnCutList: a list cut short by paging (twelfth review of #12
     expect(pressLeansOnCutList(update("live"), { active: false, upcoming: true }, [])).toBe(true);
   });
 });
+
+describe("decidePress: two shows live on two keys (thirteenth review of #121)", () => {
+  const main = { id: "main", title: "Main", key: OBS };
+  const women = { id: "women", title: "Women", key: "key-women" };
+  const both = { live: women, lives: [main, women] };
+  it("updates the live show on the press's own key, whichever is the target", () => {
+    expect(decidePress(facts(both))).toMatchObject({ action: "update", id: "main", why: "live" });
+    expect(decidePress(facts({ ...both, pressKey: "key-women" }))).toMatchObject({ action: "update", id: "women", why: "live" });
+  });
+  it("a Keep press takes the target's live show, as before", () => {
+    expect(decidePress(facts({ ...both, anyKey: true }))).toMatchObject({ action: "update", id: "women", why: "live" });
+  });
+  it("a press for a key with no show on air goes on to its own key", () => {
+    expect(decidePress(facts({ ...both, pressKey: "key-backup" }))).toEqual({ action: "create" });
+  });
+});

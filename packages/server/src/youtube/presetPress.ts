@@ -9,7 +9,9 @@ import {
   liveTakesPress,
   pressKeyOf,
   pressLeansOnCutList,
+  liveForPress,
   type PressBroadcast,
+  type PressLive,
   type PressDecision,
   type SharedKeyPolicy,
 } from "@app/shared";
@@ -157,15 +159,22 @@ export async function readPress(
       throw err;
     }
   };
-  let live: { id: string; title: string | null; key: string | null } | null = null;
+  const liveOf = (b: youtube_v3.Schema$LiveBroadcast): PressLive => ({
+    id: b.id!,
+    title: b.snippet?.title ?? null,
+    key: b.contentDetails?.boundStreamId ?? null,
+  });
+  let live: PressLive | null = null;
+  // Every show on air: with two live on two keys, the press takes the one on its own key, not only
+  // the target's pick (thirteenth review of #121).
+  const lives: PressLive[] = active.map(liveOf);
   if (active.length > 0) {
     const target = choose([]);
-    const on = active.find((b) => b.id === target?.id) ?? active[0];
-    live = { id: on.id!, title: on.snippet?.title ?? null, key: on.contentDetails?.boundStreamId ?? null };
+    live = liveOf(active.find((b) => b.id === target?.id) ?? active[0]);
     // On this press's key (or the press has none of its own): it updates the show. Else it goes on
     // for its own key and leaves the show alone (sixth review of #121, item 3).
-    if (liveTakesPress(live, opts)) {
-      const decision = trusted(decidePress({ ...facts(opts, []), live }), { active: activeRead.complete, upcoming: true });
+    if (liveTakesPress(liveForPress({ ...opts, live, lives }), opts)) {
+      const decision = trusted(decidePress({ ...facts(opts, []), live, lives }), { active: activeRead.complete, upcoming: true });
       return { active, upcoming: null, target, decision };
     }
   }
@@ -204,13 +213,14 @@ export async function readPress(
         };
       }
       live ??= going;
+      lives.push(going);
       active.push(b!);
     }
   }
   const target = choose(upcoming);
   // A press with no key to create with lands on the target (shared presetPress.ts, rule 5).
   const named = target ? { id: target.id, title: upcoming.find((b) => b.id === target.id)?.snippet?.title ?? null } : null;
-  const decision = decidePress({ ...facts(opts, upcoming.map(pressBroadcastOf)), live, target: named });
+  const decision = decidePress({ ...facts(opts, upcoming.map(pressBroadcastOf)), live, lives, target: named });
   // Only a pin wins over the broadcast the last press made: anything else would land beside it.
   if (unseen && !(decision.action === "update" && decision.why === "pinned")) {
     throw new AppError("BUSY_TRY_AGAIN", MADE_NOT_READABLE);

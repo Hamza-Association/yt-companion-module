@@ -19,10 +19,12 @@ import {
   reuseWindowMs,
   sharedKeyPolicyOf,
   tieWindowMs,
+  liveForPress,
   liveTakesPress,
   pressLeansOnCutList,
   type AirSnapshot,
   type PressBroadcast,
+  type PressLive,
   type PressDecision,
   type PressSpec,
   type SignalKey,
@@ -260,6 +262,11 @@ export class StateCache {
   private pressLists: {
     /** With its key: a press for another key leaves it alone (shared `liveTakesPress`). */
     live: { id: string; title: string | null; key: string | null } | null;
+    /**
+     * Every show on air, from the active list: with two live on two keys, each preset reads the
+     * one on its own key (shared `liveForPress`; thirteenth review of #121).
+     */
+    lives: PressLive[];
     upcoming: PressBroadcast[];
     /** The target the refresh resolved (a press with no key to create with lands there). */
     target: { id: string; title: string | null } | null;
@@ -385,11 +392,12 @@ export class StateCache {
    */
   notePressed(id: string, title: string | null, startMs?: number): void {
     if (!this.pressLists) return;
-    const { live, upcoming, target } = this.pressLists;
+    const { live, lives, upcoming, target } = this.pressLists;
     this.pressLists = {
       ...this.pressLists,
       // The key stays: dropped, every preset would read as the live show's (seventh review, item 2).
       live: live?.id === id ? { ...live, title } : live,
+      lives: lives.map((l) => (l.id === id ? { ...l, title } : l)),
       target: target?.id === id ? { id, title } : target,
       upcoming: upcoming.map((b) => (b.id === id ? { ...b, title, startMs: startMs ?? b.startMs } : b)),
     };
@@ -482,6 +490,7 @@ export class StateCache {
       .map((m) => m.broadcast);
     const decision = decidePress({
       live: this.pressLists.live,
+      lives: this.pressLists.lives,
       upcoming: [...listed, ...remembered],
       pinnedId: this.store.get().targetPin?.id ?? null,
       defaultKey: defaults?.defaultStreamBoundId ?? null,
@@ -510,12 +519,18 @@ export class StateCache {
    * broadcasts (shared `liveTakesPress`), so for it the upcoming list is read too: one unit a
    * refresh, only while live with such a preset. Null when that read failed: the readout stays as it was.
    */
-  private async pressListsWith(lists: ListsRead, live: { key: string | null } | null): Promise<ListsRead | null> {
+  private async pressListsWith(
+    lists: ListsRead,
+    live: { id: string; title: string | null; key: string | null } | null,
+  ): Promise<ListsRead | null> {
     if (!live || lists.upcoming !== null) return lists;
     const s = this.store.get();
     const defaultKey = s.defaults?.defaultStreamBoundId ?? null;
     const specs = [pressSpecOf(null, defaultKey), ...s.presets.map((p) => pressSpecOf(p, defaultKey))];
-    if (specs.every((spec) => liveTakesPress(live, { defaultKey, ...spec }))) return lists;
+    const lives = livesIn(lists);
+    if (specs.every((spec) => liveTakesPress(liveForPress({ live, lives, defaultKey, ...spec }), { defaultKey, ...spec }))) {
+      return lists;
+    }
     try {
       const read = await readBroadcasts(this.yt, { broadcastStatus: "upcoming" });
       return { ...lists, upcoming: read.items, complete: { ...lists.complete, upcoming: read.complete } };
@@ -571,6 +586,7 @@ export class StateCache {
     // One a press made that is on air is stamped aired by noteAired, which ends its reuse.
     this.pressLists = {
       live,
+      lives: livesIn(lists),
       upcoming,
       target,
       upcomingRead: lists.upcoming !== null,
@@ -1397,4 +1413,9 @@ export class StateCache {
       this.scheduleNext();
     }
   }
+}
+
+/** Every show on air in `lists`, as the press rule reads it (shared `PressFacts.lives`). */
+function livesIn(lists: ListsRead): PressLive[] {
+  return (lists.active ?? []).map((b) => ({ id: b.id ?? "", title: b.snippet?.title ?? null, key: b.contentDetails?.boundStreamId ?? null }));
 }

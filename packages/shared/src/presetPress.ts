@@ -93,9 +93,23 @@ export interface PressBroadcast {
   autoStart: boolean;
 }
 
+/** A broadcast on air, as the press rule reads it. */
+export interface PressLive {
+  id: string;
+  title: string | null;
+  /** The key it is on; unknown counts as this press's. */
+  key?: string | null;
+}
+
 export interface PressFacts {
-  /** The broadcast on air, or null when nothing is. */
-  live: { id: string; title: string | null; /** The key it is on; unknown counts as this press's. */ key?: string | null } | null;
+  /** The broadcast on air (the target's pick, when several are), or null when nothing is. */
+  live: PressLive | null;
+  /**
+   * Every broadcast on air, when known. With shows live on two keys at once, the press takes the
+   * one on its own key, not only the target's pick (thirteenth review of #121); see
+   * {@link liveForPress}. Left out: `live` alone.
+   */
+  lives?: readonly PressLive[];
   /** The channel's upcoming broadcasts. */
   upcoming: readonly PressBroadcast[];
   /** The broadcast pinned on the Broadcasts page, or null. */
@@ -191,6 +205,21 @@ export function pressLeansOnCutList(
 }
 
 /**
+ * The broadcast on air a press reads (rule 1): with shows live on several keys, the one on the key
+ * this press creates on; else, and for a Keep press or one with no key, the target's pick (`live`),
+ * as before (thirteenth review of #121). A press for a key with no show on air reads the target's
+ * pick, which then leaves it alone ({@link liveTakesPress}).
+ */
+export function liveForPress(f: Pick<PressFacts, "live" | "lives" | "defaultKey" | "pressKey" | "anyKey">): PressLive | null {
+  const key = pressKeyOf(f);
+  if (f.lives && f.anyKey !== true && key !== null) {
+    const mine = f.lives.find((l) => l.key === key);
+    if (mine) return mine;
+  }
+  return f.live ?? f.lives?.[0] ?? null;
+}
+
+/**
  * Whether a broadcast the press would otherwise have to take (the live one, rule 1; the pinned one,
  * rule 2) takes it: it is on the press's key, or the press has none of its own to keep to (a Keep
  * preset, or no key at all), or the broadcast's key is not known. A press for another key never
@@ -235,8 +264,9 @@ export function reusable(
 
 /** The one decision: update the live, the pinned or the waiting broadcast, else create. */
 export function decidePress(f: PressFacts): PressDecision {
-  if (f.live && liveTakesPress(f.live, f)) {
-    return { action: "update", id: f.live.id, title: f.live.title, why: "live", moveStart: false };
+  const live = liveForPress(f);
+  if (live && liveTakesPress(live, f)) {
+    return { action: "update", id: live.id, title: live.title, why: "live", moveStart: false };
   }
   const pinned = f.pinnedId ? f.upcoming.find((b) => b.id === f.pinnedId) : undefined;
   if (pinned && liveTakesPress(pinned, f)) return { action: "update", id: pinned.id, title: pinned.title, why: "pinned", moveStart: false };

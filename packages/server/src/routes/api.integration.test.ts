@@ -58,6 +58,8 @@ interface FakeState {
   byIdReads?: number;
   /** Awaited by any liveBroadcasts.list whose params it returns a promise for: one slow read. */
   holdList?: (params: youtube_v3.Params$Resource$Livebroadcasts$List) => Promise<void> | undefined;
+  /** More broadcasts on air beside `broadcast` (two shows live on two keys). */
+  liveToo?: youtube_v3.Schema$LiveBroadcast[];
   /** While set, the upcoming list always says there is another page: a list cut short by paging. */
   upcomingCutShort?: boolean;
   /** Thrown by liveBroadcasts.insert while set: an insert YouTube refuses. */
@@ -75,7 +77,7 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
     if (state.gate) await state.gate;
     if (state.error) throw state.error;
   };
-  const items = () => (state.broadcast ? [state.broadcast] : []);
+  const items = () => [...(state.broadcast ? [state.broadcast] : []), ...(state.liveToo ?? [])];
   return {
     liveBroadcasts: {
       list: async (params: youtube_v3.Params$Resource$Livebroadcasts$List) => {
@@ -112,7 +114,9 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
         const index = (state.upcoming ?? []).findIndex((b) => b.id === body.id);
         // YouTube keeps when a broadcast was made across an update (the write does not send it).
         const made = (state.upcoming ?? [])[index]?.snippet?.publishedAt;
+        const also = (state.liveToo ?? []).findIndex((b) => b.id === body.id);
         if (index >= 0) state.upcoming![index] = made ? { ...body, snippet: { ...body.snippet, publishedAt: made } } : body;
+        else if (also >= 0) state.liveToo![also] = body;
         else state.broadcast = body;
         return { data: body };
       },
@@ -4493,5 +4497,68 @@ describe("a preset press after the twelfth review of #121", () => {
     await new Promise((r) => setTimeout(r, 50));
     const record = h.store.get().preparedBroadcasts.find((r) => r.id === "made-1")!;
     expect(record.pressEndedAt ?? null).toBeNull();
+  });
+});
+
+describe("a preset press after the thirteenth review of #121", () => {
+  const state = async () => (await call("GET", "/api/dashboard/state")).body;
+  const press = (presetId: string) => call("POST", "/api/action/preset", { presetId });
+  const onAir = (id: string, key: string, startedAt: string): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    snippet: { title: `Live ${id}`, description: "", scheduledStartTime: startedAt, actualStartTime: startedAt },
+    status: { privacyStatus: "private", lifeCycleStatus: "live" },
+    contentDetails: { boundStreamId: key },
+  });
+
+  beforeEach(async () => {
+    h.state.upcoming = [];
+    h.state.completed = [];
+    h.state.binds = [];
+    h.state.holdList = undefined;
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-obs" });
+    await h.store.update((s) => {
+      s.targetPin = null;
+      s.cache.undoSnapshot = null;
+    });
+    // The main hall live on the default key since 19:00, the women's section on its own since 19:05.
+    h.state.broadcast = onAir("main-live", "s-obs", "2026-12-15T19:00:00.000Z");
+    h.state.liveToo = [onAir("women-live", "s-vertical", "2026-12-15T19:05:00.000Z")];
+  });
+  afterEach(async () => {
+    h.state.liveToo = undefined;
+    h.state.broadcast = null;
+    await h.refreshesSettled();
+  });
+
+  it("1: with two shows live on two keys, each preset updates its own key's show and creates nothing", async () => {
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    const s = await state();
+    expect(s.presetPress[main]).toMatchObject({ action: "update", id: "main-live", why: "live" });
+    expect(s.presetPress[women]).toMatchObject({ action: "update", id: "women-live", why: "live" });
+
+    expect((await press(women)).body).toMatchObject({ success: true, press: { action: "updated", id: "women-live" } });
+    expect((await press(main)).body).toMatchObject({ success: true, press: { action: "updated", id: "main-live" } });
+    expect(h.state.inserts).toHaveLength(0);
+    expect(h.state.liveToo![0].snippet!.title).toBe("Women");
+    expect(h.state.broadcast!.snippet!.title).toBe("Main hall");
+    // The lit preset is the one on the target's show: the other key's press leaves it alone.
+    await h.refreshesSettled();
+    const after = await state();
+    expect(after.activePresetId).toBe(after.status.broadcastId === "main-live" ? main : women);
+    expect(after.status.broadcastId).toBe(s.status.broadcastId);
+  });
+
+  it("1: \"Only when on air\" lets each press update its own key's live show, whichever is the target", async () => {
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    await call("POST", "/api/action/refresh");
+    for (const [presetId, id] of [[main, "main-live"], [women, "women-live"]] as const) {
+      const res = await call("POST", "/api/action/preset", { presetId, onAirOnly: true });
+      expect(res.body).toMatchObject({ success: true, press: { action: "updated", id } });
+    }
+    expect(h.state.inserts).toHaveLength(0);
   });
 });

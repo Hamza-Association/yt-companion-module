@@ -1247,7 +1247,11 @@ outside cancels.
   this press would create on, or the press has no key of its own (a "Keep the broadcast's key"
   preset, or no key at all) (`liveTakesPress`, sixth review of #121); a press for another key
   leaves the live show alone and goes on below for its own key, so with the main hall live the
-  Women preset prepares or creates the women's broadcast and the live title stays as it is; else
+  Women preset prepares or creates the women's broadcast and the live title stays as it is. With
+  shows live on two keys at once, each press takes the one on its own key, whichever is the target
+  (a Keep press, or one with no key, takes the target's), and the readout reads each preset the same
+  way (`liveForPress`; thirteenth review of #121). Updating the other key's show leaves the lit
+  preset and the undo point as they are, and "Only when on air" accepts it; else
   the pinned one, while upcoming, by the same key rule: on this press's key, or the press has no
   key of its own, or the pin has no key (seventh review of #121, item 3). A pin on another key is
   that key's show: a press for another key leaves it alone and goes on below, so the Women preset
