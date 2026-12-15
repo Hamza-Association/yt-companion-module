@@ -9,6 +9,7 @@ import type {
 import type { IngestionState, TargetReadout } from "./glossary.js";
 import type { PreparedReadout } from "./prepared.js";
 import type { AirReadout, AirSnapshot } from "./air.js";
+import type { PressReadout } from "./presetPress.js";
 
 /**
  * HTTP/DTO contract types — the response shapes the server produces and the web app consumes.
@@ -33,7 +34,25 @@ export interface PresetActionResult {
   resolvedVars?: ResolvedVar[];
   /** The press landed, but the preset's description could not be built, so the broadcast kept its own. */
   warning?: string;
+  /** What the press did: which broadcast it updated or created, with its watch link. */
+  press?: PressOutcome;
   error?: { code: string; message: string };
+}
+
+/**
+ * What a preset press did (presetPress.ts): `updated` an existing broadcast or `created` a new one,
+ * starting now. Companion and the fill page say it with the title and the link.
+ */
+export interface PressOutcome {
+  action: "updated" | "created";
+  id: string;
+  title: string | null;
+  /** The public watch link. */
+  url: string;
+  /** For an update: the title the broadcast had before, when the server knew it (QA of #121, UX 6). */
+  was?: string | null;
+  /** For an update: its start had passed, and the same write moved it to now. */
+  movedStart?: boolean;
 }
 
 /** An assignable YouTube video category (PRD §3.2 category picker). */
@@ -159,6 +178,12 @@ export interface DashboardState {
    */
   slugPng: string | null;
   titlePng: string | null;
+  /**
+   * Base64 PNG of the title the next preset press updates (`nextPress.title`), drawn as `titlePng`
+   * is; null for a create, a press that does nothing, or no title. Companion's `press_text` carries
+   * no title, since an Arabic one comes out unshaped as key text (fifteenth review of #121, item 4).
+   */
+  pressTitlePng: string | null;
   health: HealthStatus;
   healthMessage: string | null;
   lastRefreshedAt: string | null;
@@ -277,6 +302,25 @@ export interface DashboardState {
    * automatic is chosen, after about ten minutes, or once the target moves on its own.
    */
   pinGone: PinGoneReadout | null;
+  /**
+   * What the next preset press will do (presetPress.ts): update the broadcast named, create a new
+   * one starting now, or nothing (`none`, with the reason: paused, not known, the channel cannot
+   * create here, or no key to create with). Computed from the lists the background refresh already
+   * read, with the same function the press decides with, so it costs no quota.
+   */
+  nextPress: PressReadout;
+  /**
+   * The same, for each preset by id, read with that preset's own keys (shared `pressSpecOf`): its
+   * stream key, else the default key; any key for a Keep preset. What the dashboard and the fill
+   * page expect when they press that preset, so they expect what the server decides.
+   */
+  presetPress: Record<string, PressReadout>;
+  /**
+   * The newest broadcast a preset press created that has not aired or gone, or null. Undo cannot
+   * take a create back, so the dashboard says to delete it on the Broadcasts page instead (QA of
+   * #121, UX 7). Optional: a server from before sends none.
+   */
+  lastPressCreated?: { id: string; title: string | null } | null;
 }
 
 /** The deleted pinned broadcast (see DashboardState.pinGone). `at` is the server's time of the delete. */

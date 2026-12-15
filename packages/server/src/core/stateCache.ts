@@ -1,7 +1,7 @@
 import type { youtube_v3 } from "googleapis";
 import type { JsonStore } from "../storage/jsonStore.js";
-import type { CacheState, PendingMetadata, TargetConflict } from "../storage/schema.js";
-import { autoStartOffIn, getBroadcast, listBroadcasts, resolveTarget, toStatus } from "../youtube/broadcasts.js";
+import type { CacheState, PendingMetadata, PreparedBroadcast, TargetConflict } from "../storage/schema.js";
+import { autoStartOffIn, getBroadcast, listBroadcasts, readBroadcasts, resolveTarget, toStatus } from "../youtube/broadcasts.js";
 import { isAuthError, isNetworkError, mapYouTubeError } from "../youtube/client.js";
 import { failurePersists, initialHealth, onFailure, onSuccess, type HealthState } from "./health.js";
 import type { StateEvents } from "./events.js";
@@ -11,7 +11,37 @@ import { readIngestion } from "../youtube/ingestion.js";
 import { eligibilityRefusal, isEligibilityError, noteRidingMode } from "../youtube/eligibility.js";
 import { listWhatWillAir } from "../youtube/willAir.js";
 import { airedAtOf } from "../youtube/retire.js";
-import { isolate, sharedKeyPolicyOf, tieWindowMs, type AirSnapshot, type SignalKey } from "@app/shared";
+import {
+  decidePress,
+  isolate,
+  pressSpecOf,
+  STALE_OVERDUE_MS,
+  reuseWindowMs,
+  sharedKeyPolicyOf,
+  tieWindowMs,
+  liveForPress,
+  liveTakesPress,
+  pressLeansOnCutList,
+  pressKeyOf,
+  type AirSnapshot,
+  type PressBroadcast,
+  type PressLive,
+  type PressDecision,
+  type PressSpec,
+  type SignalKey,
+} from "@app/shared";
+import { pressBroadcastOf, readMade, rememberedFate } from "../youtube/presetPress.js";
+
+
+/** A broadcast a preset press made that has not aired or gone, as the press rule reads it. */
+export interface MadeByPress {
+  id: string;
+  /** The key it was made for (`intendedStreamId`), which a failed bind leaves off it. */
+  key: string | null;
+  createdMs: number;
+  /** What the readout adds while the lists lack it, from the record. */
+  broadcast: PressBroadcast;
+}
 
 /** The status lists one refresh read, as resolution hands them over. Null means "not read". */
 interface ListsRead {
@@ -135,6 +165,13 @@ const MAX_REPLAY_REFUSALS = 3;
 const REFRESH_TIMEOUT_MS = 20_000;
 
 /**
+ * The preset-press readout's own reads after a refresh (the upcoming list while live, the reads by
+ * id of what presses made): their own watchdog, short, outside the refresh's. A slow one leaves the
+ * readout as it was and never touches health (ninth review of #121, item 3).
+ */
+const PRESS_READ_TIMEOUT_MS = 8_000;
+
+/**
  * How long a cached ingestion reading stays believable once the loop has stopped re-reading it.
  * Long enough that a manual check while idle is not thrown away on the next tick, short enough
  * that no surface reports "receiving video" about a show that ended hours ago.
@@ -219,6 +256,53 @@ export class StateCache {
   /** The stream the last-seen target broadcast is bound to, if any. See refreshIngestion. */
   private boundStreamId: string | null = null;
   /**
+   * What the last refresh read, as the preset-press rule reads it (shared/presetPress.ts): the
+   * broadcast on air, and the upcoming list (empty while live: it is not read then). Null until a
+   * refresh has read the channel. Kept in memory: the first refresh after a start reads it again.
+   */
+  private pressLists: {
+    /** With its key: a press for another key leaves it alone (shared `liveTakesPress`). */
+    live: { id: string; title: string | null; key: string | null } | null;
+    /**
+     * Every show on air, from the active list: with two live on two keys, each preset reads the
+     * one on its own key (shared `liveForPress`; thirteenth review of #121).
+     */
+    lives: PressLive[];
+    upcoming: PressBroadcast[];
+    /** The target the refresh resolved (a press with no key to create with lands there). */
+    target: { id: string; title: string | null } | null;
+    /**
+     * Whether the upcoming list was read. Not while live, unless a preset on another key needed it
+     * and that read worked: then only a press the live show takes is known (eleventh review of
+     * #121, item 2).
+     */
+    upcomingRead: boolean;
+    /**
+     * Broadcasts presses made that the lists lack and that no read by id has judged this time (it
+     * failed or did not finish): a press that would land on one is not known.
+     */
+    unchecked: ReadonlySet<string>;
+    /** Whether each list read was read to its end; one not read counts as whole (see upcomingRead). */
+    complete: { active: boolean; upcoming: boolean };
+  } | null = null;
+  /**
+   * Records of broadcasts a press made that the store does not hold: the write after the insert
+   * failed (a full disk). Kept only until the store has the record, so even then the next press
+   * updates the broadcast rather than making a second one. Everything else is the store's.
+   */
+  private unrecorded = new Map<string, PreparedBroadcast>();
+  /**
+   * Broadcasts presses made that the last check found missing past the short grace (`missing`): the
+   * press does not reuse them, so neither does the readout. Rebuilt by every check, never persisted.
+   */
+  private madeMissing = new Set<string>();
+  /** What the last refresh read, for the preset-press readout's own reads (refreshPressReadout). */
+  private pressPending: {
+    lists: ListsRead;
+    live: { id: string; title: string | null; key: string | null } | null;
+    target: { id: string; title: string | null } | null;
+  } | null = null;
+  /**
    * Broadcasts a by-id read found that the status lists no longer show — completed ones. Asked
    * about once, so a latch or undo point for a finished show does not cost a unit every refresh.
    */
@@ -242,7 +326,12 @@ export class StateCache {
   constructor(
     private readonly yt: youtube_v3.Youtube,
     private readonly store: JsonStore,
-    private readonly opts: { refreshIntervalMs: number; healthFailureThreshold: number },
+    private readonly opts: {
+      refreshIntervalMs: number;
+      healthFailureThreshold: number;
+      /** How long the preset-press readout's own reads may take; {@link PRESS_READ_TIMEOUT_MS} when left out. */
+      pressReadTimeoutMs?: number;
+    },
     private readonly events?: StateEvents,
     private readonly logger?: Logger,
   ) {}
@@ -289,6 +378,284 @@ export class StateCache {
     return this.store.get().cache;
   }
 
+  /**
+   * The insert of a preset press just answered with `record` (marked `pressMade`), before the
+   * write that stores it: kept here until the store holds it (see {@link unrecorded}).
+   */
+  noteInserted(record: PreparedBroadcast): void {
+    this.unrecorded.set(record.id, record);
+  }
+
+  /**
+   * A preset press just rewrote `id`: the readout names it by its new title (and new start, when
+   * the press moved an overdue one to now) at once, not only after the next refresh. Call before
+   * the write that announces the state.
+   */
+  notePressed(id: string, title: string | null, startMs?: number): void {
+    if (!this.pressLists) return;
+    const { live, lives, upcoming, target } = this.pressLists;
+    this.pressLists = {
+      ...this.pressLists,
+      // The key stays: dropped, every preset would read as the live show's (seventh review, item 2).
+      live: live?.id === id ? { ...live, title } : live,
+      lives: lives.map((l) => (l.id === id ? { ...l, title } : l)),
+      target: target?.id === id ? { id, title } : target,
+      upcoming: upcoming.map((b) => (b.id === id ? { ...b, title, startMs: startMs ?? b.startMs } : b)),
+    };
+  }
+
+  /**
+   * `id` was deleted here: it is off the readout's lists at once, not after a refresh. Its record
+   * is stamped retired by the delete itself, which ends its reuse (see madeByPresses).
+   */
+  forgetCreated(id: string): void {
+    this.unrecorded.delete(id);
+    if (!this.pressLists) return;
+    const { live, upcoming, target } = this.pressLists;
+    this.pressLists = {
+      ...this.pressLists,
+      live,
+      upcoming: upcoming.filter((b) => b.id !== id),
+      target: target?.id === id ? null : target,
+    };
+  }
+
+  /**
+   * The broadcasts preset presses made that may still be reused (shared/presetPress.ts, rule 3),
+   * newest first: their records say a press made them (`pressMade`), and they have not aired, been
+   * retired or deleted, or passed {@link STALE_OVERDUE_MS} late. Persisted, so it holds across a
+   * restart and whatever the bind did (fifth review of #121, item 2). The press and the readout
+   * both read this one list.
+   */
+  madeByPresses(now = Date.now()): MadeByPress[] {
+    const stored = this.store.get().preparedBroadcasts;
+    for (const id of this.unrecorded.keys()) if (stored.some((r) => r.id === id)) this.unrecorded.delete(id);
+    return [...stored, ...this.unrecorded.values()]
+      .filter((r) => r.pressMade === true && r.retiredAt === null && r.airedAt === null && !r.pressEndedAt)
+      .map((r) => {
+        const startMs = Date.parse(r.scheduledStartTime ?? "");
+        const createdMs = Date.parse(r.createdAt);
+        return {
+          id: r.id,
+          key: r.intendedStreamId,
+          createdMs,
+          broadcast: {
+            id: r.id,
+            title: r.title,
+            startMs,
+            createdMs,
+            key: r.streamId,
+            bound: r.streamId !== null,
+            autoStart: true,
+          },
+        };
+      })
+      .filter((m) => !(m.broadcast.startMs < now - STALE_OVERDUE_MS))
+      .sort((a, b) => b.createdMs - a.createdMs);
+  }
+
+  /**
+   * Records that no press reuses a broadcast a press made: a press's or a refresh's read by id found
+   * it ended (`rememberedFate`). Stamped `pressEndedAt` only: whether it aired or is gone, and
+   * retiring it, stay the sweep's findings (sixth review of #121, item 1).
+   */
+  async forgetMade(id: string, now = Date.now()): Promise<void> {
+    this.unrecorded.delete(id);
+    const at = new Date(now).toISOString();
+    await this.store
+      .update((s) => {
+        s.preparedBroadcasts = s.preparedBroadcasts.map((r) => (r.id === id ? { ...r, pressEndedAt: r.pressEndedAt ?? at } : r));
+      })
+      .catch((err: unknown) => console.warn("[stateCache] could not record a broadcast a press made as ended:", err));
+    if (!this.pressLists) return;
+    this.pressLists = { ...this.pressLists, upcoming: this.pressLists.upcoming.filter((b) => b.id !== id) };
+  }
+
+  /**
+   * What the next preset press would do, from the lists the last refresh read: the same rule the
+   * press decides with (shared/presetPress.ts). Null until the channel has been read. The press
+   * itself reads the lists afresh, so a readout one refresh behind never decides a write.
+   *
+   * `spec` is the keys one preset reads with (shared `pressSpecOf`); left out, a preset on the
+   * default key (Companion's `nextPress`).
+   */
+  pressDecision(now = Date.now(), spec?: PressSpec): PressDecision | null {
+    if (!this.pressLists) return null;
+    const defaults = this.store.get().defaults;
+    const listed = this.pressLists.upcoming;
+    const made = this.madeByPresses(now);
+    // Made by a press, and not on the list the refresh read (it lags an insert): from the record.
+    // Not one the last check found missing past the short grace: the press does not reuse those.
+    const remembered = made
+      .filter((m) => !listed.some((b) => b.id === m.id) && !this.madeMissing.has(m.id))
+      .map((m) => m.broadcast);
+    const decision = decidePress({
+      live: this.pressLists.live,
+      lives: this.pressLists.lives,
+      upcoming: [...listed, ...remembered],
+      pinnedId: this.store.get().targetPin?.id ?? null,
+      defaultKey: defaults?.defaultStreamBoundId ?? null,
+      ...(spec ?? pressSpecOf(null, defaults?.defaultStreamBoundId ?? null)),
+      target: this.pressLists.target,
+      made: made.filter((m) => !this.madeMissing.has(m.id)).map(({ id, key }) => ({ id, key })),
+      reuseWindowMs: reuseWindowMs(defaults),
+      nowMs: now,
+      tieWindow: tieWindowMs(defaults),
+      policy: sharedKeyPolicyOf(defaults),
+    });
+    // What the refresh could not read makes a decision that needed it not known, never a confident
+    // wrong one (eleventh review of #121, item 2): with no upcoming list only the live show's press
+    // is known, and a press landing on a press-made broadcast no read by id judged is not.
+    const { upcomingRead, unchecked } = this.pressLists;
+    if (!upcomingRead && !(decision.action === "update" && decision.why === "live")) return null;
+    if (decision.action === "update" && unchecked.has(decision.id)) return null;
+    // As the press: one made for the key this press would create on that no read judged holds back
+    // every answer but a pin (readPress, MADE_NOT_READABLE; fifteenth review of #121, item 2).
+    const createKey = pressKeyOf({ defaultKey: defaults?.defaultStreamBoundId ?? null, ...(spec ?? pressSpecOf(null, defaults?.defaultStreamBoundId ?? null)) });
+    const heldBack = made.some((m) => unchecked.has(m.id) && m.key !== null && m.key === createKey);
+    if (heldBack && !(decision.action === "update" && decision.why === "pinned")) return null;
+    // A list cut short by paging: not known where the press refuses (twelfth review, item 1).
+    if (pressLeansOnCutList(decision, this.pressLists.complete, made.map((m) => m.id))) return null;
+    return decision;
+  }
+
+  /**
+   * The lists the preset-press readout reads. While live the refresh reads no upcoming list, and
+   * every press the live show takes needs none; a preset on another key goes on to its own key's
+   * broadcasts (shared `liveTakesPress`), so for it the upcoming list is read too: one unit a
+   * refresh, only while live with such a preset. Null when that read failed: the readout stays as it was.
+   */
+  private async pressListsWith(
+    lists: ListsRead,
+    live: { id: string; title: string | null; key: string | null } | null,
+  ): Promise<ListsRead | null> {
+    if (!live || lists.upcoming !== null) return lists;
+    const s = this.store.get();
+    const defaultKey = s.defaults?.defaultStreamBoundId ?? null;
+    const specs = [pressSpecOf(null, defaultKey), ...s.presets.map((p) => pressSpecOf(p, defaultKey))];
+    const lives = livesIn(lists);
+    if (specs.every((spec) => liveTakesPress(liveForPress({ live, lives, defaultKey, ...spec }), { defaultKey, ...spec }))) {
+      return lists;
+    }
+    try {
+      const read = await readBroadcasts(this.yt, { broadcastStatus: "upcoming" });
+      return { ...lists, upcoming: read.items, complete: { ...lists.complete, upcoming: read.complete } };
+    } catch (err) {
+      console.warn("[stateCache] could not read the upcoming list for the preset readout:", err);
+      return null;
+    }
+  }
+
+  /**
+   * The preset-press readout from what the refresh just read, with the reads only it needs (the
+   * upcoming list while live, the reads by id of what presses made). Run after the refresh wrote the
+   * cache and outside its watchdog, on {@link PRESS_READ_TIMEOUT_MS}; it never fails the refresh or
+   * touches health. The refresh's own reading (the live show, the target, its lists) always reaches
+   * the readout; of the extra reads only those that worked are folded in, and a preset whose press
+   * needed one that failed or timed out reads not known (eleventh review of #121, item 2).
+   */
+  private async refreshPressReadout(): Promise<void> {
+    const pending = this.pressPending;
+    this.pressPending = null;
+    if (!pending) return;
+    const got: { lists?: ListsRead; unchecked?: Set<string> } = {};
+    let abandoned = false;
+    try {
+      await withTimeout(
+        (async () => {
+          const read = await this.pressListsWith(pending.lists, pending.live);
+          // Timed out meanwhile: what this read finds no longer reaches the readout.
+          if (abandoned || !read) return;
+          got.lists = read;
+          const unchecked = await this.checkMade(read, () => !abandoned);
+          if (!abandoned) got.unchecked = unchecked;
+        })(),
+        this.opts.pressReadTimeoutMs ?? PRESS_READ_TIMEOUT_MS,
+      );
+    } catch (err) {
+      abandoned = true;
+      console.warn("[stateCache] the preset-press readout's reads did not finish:", err);
+    }
+    const lists = got.lists ?? pending.lists;
+    this.notePressLists(lists, pending.live, pending.target, got.unchecked ?? this.unlisted(lists));
+    this.events?.emitChange();
+  }
+
+  /** Keeps what a refresh read for the preset-press readout, noting the creations the list shows. */
+  private notePressLists(
+    lists: ListsRead,
+    live: { id: string; title: string | null; key: string | null } | null,
+    target: { id: string; title: string | null } | null,
+    unchecked: ReadonlySet<string>,
+  ): void {
+    const upcoming = (lists.upcoming ?? []).map(pressBroadcastOf);
+    // One a press made that is on air is stamped aired by noteAired, which ends its reuse.
+    this.pressLists = {
+      live,
+      lives: livesIn(lists),
+      upcoming,
+      target,
+      upcomingRead: lists.upcoming !== null,
+      unchecked,
+      complete: { active: lists.complete.active, upcoming: lists.upcoming === null || lists.complete.upcoming },
+    };
+  }
+
+  /** The broadcasts presses made that `lists` do not show: all unjudged when no read by id worked. */
+  private unlisted(lists: ListsRead): Set<string> {
+    const listed = new Set([...(lists.active ?? []), ...(lists.upcoming ?? [])].map((b) => b.id));
+    return new Set(this.madeByPresses(Date.now()).map((m) => m.id).filter((id) => !listed.has(id)));
+  }
+
+  /**
+   * Reads by id the broadcasts presses made that this refresh's full lists lack, in one call, and
+   * judges each by the rule the press reads them by
+   * (`rememberedFate`): the readout then forgets exactly what the press forgets. Only `ended` is
+   * recorded (`pressEndedAt`); `missing` is held for the readout until the next check. One read,
+   * only while one is missing from lists read to their end; a failed read keeps everything as it
+   * was. A record whose broadcast shows on a list again is cleared of its `pressEndedAt`.
+   *
+   * `alive` says whether the readout still waits for this check: once it timed out, a late answer
+   * changes nothing, no store write and no `madeMissing` (twelfth review of #121, item 3).
+   */
+  private async checkMade(lists: ListsRead, alive: () => boolean = () => true): Promise<Set<string>> {
+    // Not read to its end (or not read): judged as before, by the records (no read by id).
+    if (lists.upcoming === null || !lists.complete.upcoming) return new Set();
+    const all = [...(lists.active ?? []), ...lists.upcoming];
+    const listed = new Set(all.map((b) => b.id));
+    const back = this.store.get().preparedBroadcasts.filter((r) => r.pressEndedAt && listed.has(r.id));
+    if (back.length > 0 && alive()) {
+      await this.store
+        .update((s) => {
+          s.preparedBroadcasts = s.preparedBroadcasts.map((r) => (r.pressEndedAt && listed.has(r.id) ? { ...r, pressEndedAt: null } : r));
+        })
+        .catch(() => {});
+    }
+    const now = Date.now();
+    const missing = this.madeByPresses(now).filter((m) => !listed.has(m.id));
+    if (missing.length === 0) {
+      if (alive()) this.madeMissing = new Set();
+      return new Set();
+    }
+    const read = await readMade(this.yt, missing.map((m) => m.id));
+    // The read failed, or came too late: none of them was judged this time.
+    if (!read || !alive()) return new Set(missing.map((m) => m.id));
+    const stillMissing = new Set<string>();
+    // Unseen (missing inside the grace after its insert): not judged yet. The press refuses over
+    // it (MADE_NOT_READABLE), so the readout must not answer for it (fifteenth review, item 2).
+    const unseen = new Set<string>();
+    for (const m of missing) {
+      const fate = rememberedFate(read.found.find((b) => b.id === m.id) ?? null, now - m.createdMs);
+      if (fate === "ended") {
+        if (!alive()) return new Set(missing.map((x) => x.id));
+        await this.forgetMade(m.id, now);
+      } else if (fate === "missing") stillMissing.add(m.id);
+      else if (fate === "unseen") unseen.add(m.id);
+    }
+    if (alive()) this.madeMissing = stillMissing;
+    return unseen;
+  }
+
   /** Whether refreshes have been failing long enough that cached readings are stale (`health.ts`). */
   failurePersists(): boolean {
     return failurePersists(this.health, this.opts.healthFailureThreshold);
@@ -326,6 +693,9 @@ export class StateCache {
       // secondary read, which is the exact opposite of what refreshIngestion promises. Skipped
       // when the refresh itself failed: YouTube is not answering, and a second call proves it
       // twice at twice the quota.
+      // The preset-press readout's extra reads, for the same reason: after the cache write, outside
+      // the watchdog, on their own short timeout (ninth review of #121, item 3).
+      if (reached) await this.refreshPressReadout();
       if (reached) await this.refreshIngestion();
     })().finally(() => {
       // Only clear if no later forced refresh has since taken the slot.
@@ -344,6 +714,7 @@ export class StateCache {
     // we are about to read stale, and reconciling a fresh preset against a pre-action title would
     // clear it the instant it was pressed. See reconcileActivePreset.
     const presetEpoch = this.presetEpoch;
+    this.pressPending = null;
     // Filled in by resolution as it reads, so the air readout costs no call of its own (PRD-18).
     const lists: ListsRead = { active: null, upcoming: null, complete: { active: false, upcoming: false } };
     try {
@@ -375,6 +746,9 @@ export class StateCache {
       // Skipping the reconcile leaves the preset lit; if the replay fails, activePresetId stops
       // reporting it, because the preset is not on this broadcast.
       const replaying = this.replayEligible(previous, onAir);
+      const live = target.isLive ? { id: target.id, title: status.title, key: this.boundStreamId } : null;
+      // Read for the preset-press readout after this refresh's write (refreshPressReadout).
+      this.pressPending = { lists, live, target: { id: target.id, title: status.title } };
       await this.writeCache({
         status: { ...status, noTarget: false },
         health: "ok",
@@ -408,6 +782,7 @@ export class StateCache {
       if (mapped.code === "NO_TARGET_FOUND") {
         // No broadcast, so nothing is bound to anything; fall back to the named default key.
         this.boundStreamId = null;
+        this.pressPending = { lists, live: null, target: null };
         this.health = onSuccess(this.health);
         this.logRecovery(wasUnhealthy);
         await this.writeCache({
@@ -1048,4 +1423,9 @@ export class StateCache {
       this.scheduleNext();
     }
   }
+}
+
+/** Every show on air in `lists`, as the press rule reads it (shared `PressFacts.lives`). */
+function livesIn(lists: ListsRead): PressLive[] {
+  return (lists.active ?? []).map((b) => ({ id: b.id ?? "", title: b.snippet?.title ?? null, key: b.contentDetails?.boundStreamId ?? null }));
 }

@@ -320,6 +320,16 @@ describe("Undo that would make the target public asks first", () => {
     expect(d.undo).toHaveBeenCalledWith({ targetId: "b1", undoAt: "2026-12-07T10:00:00.000Z" });
   });
 
+  it("after a preset press created a broadcast, says to delete it on the Broadcasts page (QA of #121, UX 7)", () => {
+    render(
+      <WithDashboard value={fakeDashboard({ state: fakeState({ undo: null, lastPressCreated: { id: "n1", title: "Fajr lesson" } }) })}>
+        <OnAirActions />
+      </WithDashboard>,
+    );
+    expect((undoButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(hintOf(undoButton())).toBe("Nothing to undo. A preset press created “\u2068Fajr lesson\u2069”: to undo that, delete it on the Broadcasts page.");
+  });
+
   it("says there is nothing to undo on this broadcast when the server offers no undo", () => {
     // The server offers none both before any change and once the last change was made to a
     // broadcast that is no longer the target (#87): "yet" would be wrong for the second.

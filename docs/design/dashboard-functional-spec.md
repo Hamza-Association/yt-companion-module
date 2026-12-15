@@ -378,8 +378,21 @@ This is available on every dashboard page. It holds:
   | nothing | "Nothing will air" | "No broadcast is attached to the encoder's key with auto-start on, so starting OBS now airs nothing. YouTube receives the stream but has no broadcast to put it on. Prepare one first." |
   | unknown | "Not known" | "The app cannot tell what would air: no default ingestion key is set, or it has not read the channel yet." |
 
+  - **One of ours airs first** (QA of #121, UX 2). When several broadcasts are on the key with
+    auto-start on, but the soonest is one this app made and starts strictly before the others (a
+    preset press's broadcast beside a later one), the readout is "Will air" with that one, and says
+    as information: "“{first}” airs first when OBS starts; “{later}” stays for later." The
+    Broadcasts list marks only that one, says the later ones stay for later, and its verdict reads
+    the same. A tie, or a soonest this app did not make, stays "Two could air". This follows
+    YouTube airing the soonest on a shared key (owner's observation, 2026-12-10).
   - "Not known" must never read as "Nothing will air". "Two could air" and "Nothing will air" are
     warnings; "Nothing will air" is the most serious of the five.
+  - **Waiting for go-live** (the latch) says where the title is and what happens next, true for a
+    broadcast a press created too (QA of #121, UX 4): "“{title}” ({privacy}) is on “{broadcast}”."
+    (or "on the broadcast waiting to air"), then "If YouTube airs a different broadcast on
+    “{key}” instead, the app puts this title on that one too." With no key known: "… is on the
+    broadcast it was written to." and "That broadcast is not on a stream key, so no other
+    broadcast gets this title when one goes live."
   - How it escalates to an urgent warning: 5.6.
 - **Target.** Today one of:
   - "None" (no target);
@@ -730,10 +743,11 @@ It is the afternoon's job, done once, at a keyboard (issue 062).
 **Safety rules (exact intent):**
 - Creating a broadcast is only ever an explicit press of an action made for that purpose:
   - this page's create action;
-  - Companion's "Prepare" or "Prepare and go" key (4.6.1).
+  - Companion's "Prepare" or "Prepare and go" key (4.6.1);
+  - a preset press when nothing will air (owner's decision, 2026-12-13; below).
 
-  Nothing creates one as a side effect: not applying a preset, not picking a target, not an ad-hoc
-  update, not any other Companion key.
+  Nothing else creates one as a side effect: not picking a target, not an ad-hoc update, not any
+  other Companion key.
 - Preparing never creates an ingestion key. It binds to an existing one.
 - A new broadcast opens on **public** unless a preset says otherwise. An untouched control must not
   put a service out unlisted (issue 074).
@@ -1217,6 +1231,12 @@ roles.
     or imported before the choice existed has no `keepStream`, reads as false, and stays here.
   - One of the channel's keys.
 
+  Under the choice, the editor says what a press reaches (QA of #121, UX 3): Keep "A press updates
+  whichever broadcast is next on any key and leaves it on its key, or creates one on the default
+  key when none is waiting. Choosing a key instead keeps the preset to that room."; Default and a
+  key "A press updates or creates the broadcast on {the default key from Settings | this key only},
+  and leaves broadcasts on other keys alone." The default choice and the rule do not change.
+
   Every path that applies a preset honours it: the action bus, "Apply now", the fill step and the
   phone's fill page; Undo after it puts the title back and leaves the key; the go-live latch never
   carries a key. A prepare (Schedule, Companion's prepare, prepare-and-go) makes a new broadcast,
@@ -1239,10 +1259,177 @@ outside cancels.
 
 **Applying.**
 - A preset with no variables is applied at once: `POST /api/dashboard/action/preset {presetId}`.
-  - Message: `Applied “{title}” to YouTube`, or the error.
+  - Message: `Applied “{title}” to YouTube`, or the error. When the press retitled a broadcast
+    that had another title, `Updated “{was}” on YouTube: now “{title}”`; a start moved to now adds
+    ", its start moved to now"; a create says `Created “{title}” on YouTube, starting now` (QA of
+    #121, UX 6). The press answer carries `was` and `movedStart` for this, and the Activity entry
+    reads `Updated broadcast — “{title}” (was “{was}”); its start moved to now`.
+  - **After the QA walkthrough of #121** (2026-12-15):
+    - **Why it creates.** When the press creates although a broadcast waits on its key (outside
+      the reuse window, more than 12 hours late, or auto-start off), the readout says which and why:
+      "Next preset press creates a new broadcast, starting now. “Friday khutbah” starts in 3 days,
+      outside the 2 h reuse window (Settings)." Companion's `press_text` says it briefly and with
+      no title: "Creates new (next in 3d)" (`createNote`, readout `note` / `short`).
+    - **No title as Companion key text** (fifteenth review of #121, item 4). `press_text` is a short
+      fixed vocabulary: "Updates", "Creates new", "Creates new (next in 3d | next 12h+ late | next
+      no auto-start)", or a none reason. The title an update lands on is pushed as an Arabic-safe
+      PNG (`pressTitlePng`, as `titlePng` is), drawn by the module's **Image: what a preset press
+      updates** feedback on its own key and offered as `press_title_png`; `press_title` keeps the text.
+    - **The public question follows the pressed preset.** An update names the broadcast and where it
+      stands: "It is on air now, and it is the target shown in Status.", "It is on air now, on this
+      preset's stream key. It is not the target shown in Status.", "It is the target shown in
+      Status." or "It waits to air on this preset's stream key. It is not the target shown in
+      Status." A create reads "Create a public broadcast?" / "This press creates a new broadcast,
+      starting now, on the “{key}” stream key. It is public as soon as it is created: anyone can
+      find and watch it on YouTube straight away.", with **Cancel** and **Create public broadcast**.
+    - **Every write updates the readout at once**, an Undo included, as a press does; it does not
+      wait for the next refresh.
+    - **Undo after a create.** A create is not undone. With no undo point, Undo says "Nothing to
+      undo. A preset press created “{title}”: to undo that, delete it on the Broadcasts page.", on
+      the dashboard (`lastPressCreated` in the state) and in the server's NO_UNDO_AVAILABLE refusal.
+    - **The warning toast is amber** (sonner rich colours, the theme's `--warning`), held 12 s.
+  - **Fifteenth review of #121** (2026-12-15):
+    - A live show whose key is not known takes a press before the target's pick on another key
+      (shared `liveForPress`), so a press never creates beside a show that may be on its key.
+    - A press-made broadcast that is unseen (missing inside the 2-minute grace after its insert)
+      makes the readout "Not known" wherever the press would refuse with MADE_NOT_READABLE: every
+      answer but a pin, for a press on the key it was made for.
+    - After a create, the app's own notes (the go-live latch, the lit preset, the status) failing
+      to save are logged as a warning; the press still answers created, with its link.
+    - Companion's `last_press` is blanked first in every Apply preset press, so a press the module
+      refuses itself never shows an earlier "Created …".
 - A preset with variables opens the fill step.
-- **Applying a preset never creates a broadcast** **(exact intent)**. It edits the target. With no
-  target there is nothing to edit.
+- **A preset press updates the broadcast that will air, or creates one** **(owner's decision,
+  2026-12-13; `shared/presetPress.ts`)**. In order: the live broadcast, when it is on the key
+  this press would create on, or the press has no key of its own (a "Keep the broadcast's key"
+  preset, or no key at all) (`liveTakesPress`, sixth review of #121); a press for another key
+  leaves the live show alone and goes on below for its own key, so with the main hall live the
+  Women preset prepares or creates the women's broadcast and the live title stays as it is. With
+  shows live on two keys at once, each press takes the one on its own key, whichever is the target
+  (a Keep press, or one with no key, takes the target's), and the readout reads each preset the same
+  way (`liveForPress`; thirteenth review of #121). Updating the other key's show leaves the lit
+  preset and the undo point as they are, and "Only when on air" accepts it; else
+  the pinned one, while upcoming, by the same key rule: on this press's key, or the press has no
+  key of its own, or the pin has no key (seventh review of #121, item 3). A pin on another key is
+  that key's show: a press for another key leaves it alone and goes on below, so the Women preset
+  never retitles the main hall's pinned show or rebinds it to the women's key. That includes a
+  preset without its own key when the pin is not on the default key; a "Keep the broadcast's
+  key" preset is the one to press for a pinned broadcast on another key; else one an earlier press created for the key this press would create on, bound to
+  that key or to none (its bind may have failed: the update binds it again, and a refusal is a
+  warning, never a second broadcast), with auto-start on, within the reuse window and no more than
+  12 hours late. One bound to another key was moved there on purpose (Update metadata, Studio): it
+  is left there and this rule skips it, and a write here that moves it carries its record's key
+  (`intendedStreamId`) along, so the presses for its new key reuse it (ninth review of #121,
+  item 2).
+  A press whose broadcast ends up on no key (a create's bind failed, or the rebind above was
+  refused again) still succeeds, with a warning said plainly: "“…” was created (or updated), but it
+  isn't on the OBS key yet, so it won't air when OBS starts. Press the preset again to retry the
+  bind." The dashboard flashes it as a warning (amber, 12 s), not the green success; `/fill`
+  stays on the page, without "It goes live when OBS starts streaming", and shows it in a "Won't air
+  yet" alert; Companion puts it after what landed on `last_press` and on `last_error` (tenth review
+  of #121).
+  "Created by a press" is persisted: the press marks the broadcast's "Made here" record
+  (`pressMade`, with the key it was made for) from the moment YouTube's insert answers, so it
+  holds across a restart (a broadcast whose record write failed is kept in memory until it is
+  written). A record stops counting once the broadcast aired, was retired or deleted here, or a
+  read by id found it complete or revoked, or still missing the sweep's 30 minutes after its
+  insert (`MISSING_GRACE_MS`). That finding is kept apart from the sweep's: it stamps
+  `pressEndedAt`, which only presses read, never `retiredAt` or `airedAt`, so a wrong finding
+  never hides a broadcast from cleanup, and the mark is cleared when the broadcast shows on a list
+  again. It needs no proof that the read answered (after a reconnect to another channel nothing
+  answers): at worst a press stops reusing a broadcast that is not on this channel, until it is
+  seen again. Stamped, the broadcast is not read by id again; left unstamped it was read on every
+  refresh for 12 hours (seventh review, item 5). Missing between 2 and 30 minutes it is not
+  reused, nothing is recorded, and each refresh still reads it. A miss within 2 minutes of the insert, or a read that
+  failed, is YouTube lagging: a press that would create on its key then sends nothing (one made
+  for another key never holds a press back, a Keep press included; ninth review, item 1) and says "The broadcast the
+  last preset press created is not showing on YouTube yet. Press again in a moment. Nothing was
+  sent." While the lists lack it, the press reads it by id (only the ones made for its own key;
+  any key for a Keep preset; a press never fails over a broadcast it would not touch), and so
+  does a refresh that read the lists in full (one unit, only then), both by one rule
+  (`rememberedFate`), so the readout and the press agree. In its preview (`testStarting`,
+  `testing`) it counts as upcoming, starting to go live (`liveStarting`) as the live one: the
+  press updates it when it is on the press's key (or the press has none), else it is another key's
+  show and the press goes on to its own key's pin and waiting broadcasts, as for any live show on
+  another key (eleventh review, item 1);
+  else one waiting on the key this press would create on (the preset's
+  own key, else the default key; any key for a "Keep the broadcast's key" preset, the default key
+  first in a tie) with auto-start on, starting no later than the reuse window (Settings, default
+  120 minutes) and no more than 12 hours late, its start moved to now when it is more than 5
+  minutes late (`AUTO_START_MINT_MS`, the auto-start mint window; a start only just past, as on a
+  press seconds or minutes after a create, is left as it is and nothing says it moved); else a new
+  broadcast made as Prepare makes one, starting now, bound to that key (a Keep preset's new
+  broadcast has no key to keep, so the default key), with auto-start and auto-stop. Nothing is
+  created beside a live show on the press's own key. While live, a refresh reads the upcoming list
+  too (one unit) only when some preset, or the default-key readout, is on another key, so those
+  rows say what their press would do. These reads for the readout, and the refresh's reads by id
+  of what presses made, run after the refresh has written the cache, outside its 20-second
+  watchdog, on their own 8 seconds, and never fail the refresh or touch health (ninth review, item
+  3). The readout always takes the refresh's own reading (the live show, the target, its lists) and
+  folds in only the extra reads that worked; one that finishes after the 8 seconds changes nothing,
+  no record and no held finding (twelfth review, item 3). A preset whose press needed one that failed or did not
+  finish reads *Not known* instead of a confident wrong answer: with no upcoming list, every press
+  the live show does not take; with no read by id, a press that would land on a broadcast a press
+  made that the lists lack (eleventh review, item 2). With no key to create with (no default key, and the preset has
+  none), the press lands on the target every other edit lands on, as presses did before they
+  created; only with no target either is it refused, saying to set the key OBS uses in Settings.
+  Presses are serialized on the server, so two presses never make two broadcasts on one key.
+  A press that creates replaces a go-live latch for its key with its own, for the new broadcast,
+  as an update arms one: a latch from an earlier press on another broadcast on that key can no
+  longer replay its title over the new one when OBS starts it, even after a restart. There is one
+  latch, so a press that lands off the target, or creates on another key, never takes it from
+  the target: it arms its own only when none is armed, or the armed one is for its key or its
+  broadcast. The Women preset on its own key leaves the main hall's latch where it is, and does
+  not count as newer than it: a latch is only dropped at go-live for a write after it
+  (`lastAppliedAt`), and a press that leaves another key's latch standing does not stamp that, so
+  the main show still airs with its title (seventh review, item 1). A press that lands on a
+  broadcast that is not the target (its own key, a Keep preset, an overdue one) keeps the undo
+  point of the change before, as a Broadcasts-page edit of another broadcast does: Undo acts on
+  the target, so a point for the other broadcast could never be used; with no point saved, it saves
+  none (twelfth review, item 2). It leaves the lit preset
+  (`activePresetId`, Companion's lit key) as it is too: the show on the target did not change. A
+  create lights its preset only with no target, or a target on its key that is not live
+  (seventh review, item 4).
+  - **Each preset reads with its own key** (second review of #121). The state push carries
+    `presetPress`, what a press of each preset would do, decided with that preset's keys
+    (`pressSpecOf`), beside `nextPress`, which reads as a preset on the default key (Companion's
+    readout). The Presets page, the fill step and `/fill` expect, and hold Apply by, the
+    readout of the preset pressed, so the server, which decides with the same keys, never refuses
+    a dashboard press for expecting another preset's decision. `/fill` opened while that readout
+    is *Not known* (just after the server starts, or after a readout read failed) shows "Checking
+    what a press would do…" with Apply held, reads the state again every 1.5 s, and goes on as if
+    just opened once it is known: Apply is never held for good on a passing *Not known* (twelfth
+    review, item 4).
+  - **A list cut short by paging** (more than 200 upcoming broadcasts, 4 pages of 50). A press
+    whose decision leans on the part not read (a create, a waiting broadcast, the target) is
+    refused: "YouTube lists more broadcasts than this app reads in one go, so it cannot tell what
+    this press would land on. Nothing was sent. Pin the broadcast to update, or delete old
+    broadcasts under Content in YouTube Studio." A found pin, a broadcast a press made, and the live show (on a
+    whole active list) still stand. The readout says *Not known* by the same rule
+    (`pressLeansOnCutList`; twelfth review, item 1). The line above the list says what
+    the next press of a preset on the default key does: "Next preset press updates “X”" or
+    "creates a new broadcast, starting now". A preset whose own press differs says so on its row:
+    "This preset's press creates a new broadcast, starting now", "This preset's press updates
+    “Y”", or "Can't apply: {reason}". When the line above the list says Apply is held for the
+    default key and some row differs, it adds "A preset that says otherwise below still can."
+  - **A public preset that creates makes a public broadcast** **(owner's decision, 2026-12-14)**.
+    A broadcast the press itself creates counts as named, so the public-needs-a-named-broadcast
+    rule (`PUBLIC_NEEDS_NAMED_TARGET`, `core/publicNeedsNamed.ts`) does not stop it: it is made
+    public, as the preset says. That rule still refuses a public preset on a guessed existing
+    broadcast off air. If creating public ever causes trouble, the fallback is to create unlisted
+    and tell the operator to press Public once live.
+  - **The public question follows the pressed preset's own decision** (eighth review of #121).
+    The dashboard (Apply now and the fill step) skips "This makes it public" only when that
+    preset's readout (`presetPress`) updates the live broadcast (why "live"), contact is live, and
+    the show on air is already public (`pressMakesPublic`). Every create, and every update of
+    another broadcast (a preset on another key while a public show is live), asks first. `/fill`
+    asks for every public preset, as before: it has no live contact to vouch with.
+  - **Companion's "Only when on air" reaches the server** (eighth review of #121). Apply preset
+    sends `onAirOnly: true` with it set (`POST /api/action/preset`), beside the module's own check
+    that a show is live. The press then updates the broadcast on air or nothing: a press that would
+    create one, or update another, is refused with `NOT_ON_AIR` before any write, saying what it
+    would have done ("… would have created a new broadcast, starting now." / "… would have updated
+    “Y”, which is not on air."), and nothing is sent to YouTube.
 
 **The fill step: `Fill “{title}”`.**
 - Note: "Fill the variables, then apply. Blank uses the greyed default or the field’s fallback."
@@ -1287,9 +1474,9 @@ outside cancels.
   - "Will update “{title}” (the broadcast on air)"; or
   - "Will update “{title}” (pinned)"; or
   - "Will update “{title}” (the app's best guess: pin it on Broadcasts to be sure)"; or, with no
-    target, the meaning: "This channel has nothing on air and nothing scheduled, so there is
-    nothing to edit — create a broadcast or go live on YouTube first." It never promises a write it
-    cannot make.
+    broadcast that will air, "Will create a new broadcast, starting now", and Apply reads "Create
+    broadcast". When a press could do nothing (paused, not read yet, no key to create with) it says
+    why. It never promises a write it cannot make.
 - **Inputs:**
   - Title: required, has focus, direction from content;
   - Description;
@@ -1304,8 +1491,8 @@ outside cancels.
   - Failure: the error message.
 - **Availability.**
   - Unavailable while paused: "YouTube API is paused".
-  - **[PR #70]** Also unavailable with no target: "No broadcast to update — prepare one on Schedule,
-    or go live".
+  - **[PR #70, changed 2026-12-13]** Also unavailable when a press could do nothing (the reason the
+    state's `nextPress` gives). With no broadcast to update it stays available and creates one.
 - Escape, a press outside, or Cancel closes it.
 
 ### 4.14 On-air actions: Undo and Toggle privacy
@@ -1579,6 +1766,10 @@ change the app's settings."); `GET` stays open to any session and to device keys
   before Public. A Companion button whose own privacy and preset's are blank uses it too, but is
   refused rather than made public by this setting alone. It never changes a broadcast that already
   exists."
+- **Preset presses reuse a broadcast starting within** (2026-12-13). Whole minutes, 0–1440,
+  default 120; admin-only writes; saves when left (`reuseWindowMinutes`). A preset press updates
+  one waiting on its key (the preset's own, else the default key; any key for a Keep preset) with auto-start on that starts
+  within this many minutes (or up to 12 hours late); otherwise it creates one, starting now (4.10). Something live on the preset's key, or a pin, wins.
 - **Same-slot window.** 15, 30 (default), 45 or 60 minutes. Before the setting the window was a
   fixed 15 minutes; the default widens it to 30. Saves when left (`tieWindowMinutes`).
   The tie window of the target's ranking (`orderForAir`): broadcasts whose start is this much
@@ -2121,7 +2312,9 @@ from a person. Companion cannot show a prompt (issues 002, 003).
 - **Preset without variables.** It is applied **once**, guarded so a reload does not apply it again:
   `Applying “{title}”…` / "Firing the preset action.". Then:
   - with a redirect, the browser goes there ("Returning to Companion…");
-  - otherwise "Applied “{title}”" / "Live target updated on YouTube."
+  - otherwise "Applied “{title}”" / "Live target updated on YouTube." A create is headed
+    "Created", and an update names the broadcast it retitled: "Updated “{was}” on YouTube.", with
+    "Its start moved to now." when it was (QA of #121, UX 6).
 - **Refused redirect [REDESIGN].** A redirect outside the allowed targets (6.1) is never followed.
   - The page says that the preset was applied, and why it is not returning. It names the refused
     address, and points to Settings → Companion address (4.16.9), where an admin can allow it.
@@ -2133,7 +2326,9 @@ from a person. Companion cannot show a prompt (issues 002, 003).
 - **Failure.** "Can’t apply", the error, and "Open dashboard". The page stays put; it never
   redirects after a failure.
 - The current phase is announced as status.
-- Applying edits the target and never creates a broadcast.
+- Applying follows the preset-press rule (4.10): with nothing that will air, the page says "Will
+  create a new broadcast, starting now" and creates it on "Create broadcast", never just by
+  opening the link.
 
 ---
 
@@ -2752,7 +2947,7 @@ One line per feature or behaviour. **[T]** = asserted by a current web test.
 ### Apply and fill
 
 212. A preset without variables applies at once; a preset with variables opens the fill step.
-213. Applying never creates a broadcast.
+213. A preset press updates the broadcast that will air, or creates one starting now (2026-12-13).
 214. One input per variable. [T]
 215. The default shown as example text; a bare variable marked required. [T]
 216. A variable with a whole-sentence fallback counts as optional. [T]

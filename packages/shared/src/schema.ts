@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { airSnapshotSchema } from "./air.js";
 import { DEFAULT_SHARED_KEY_POLICY, DEFAULT_TIE_WINDOW_MINUTES, SHARED_KEY_POLICIES, TIE_WINDOW_MINUTES } from "./airOrder.js";
+import { DEFAULT_REUSE_WINDOW_MINUTES, REUSE_WINDOW_MAX_MINUTES, REUSE_WINDOW_MIN_MINUTES } from "./presetPress.js";
 
 export const privacyStatusSchema = z.enum(["public", "unlisted", "private"]);
 export type PrivacyStatus = z.infer<typeof privacyStatusSchema>;
@@ -51,6 +52,14 @@ export const LATENCY_PREFERENCES = ["normal", "low", "ultraLow"] as const;
 export const latencyPreferenceSchema = z.enum(LATENCY_PREFERENCES);
 export type LatencyPreference = z.infer<typeof latencyPreferenceSchema>;
 
+/** The reuse window's rule, in Settings and in the store alike: whole minutes, 0 to a day. */
+const REUSE_WINDOW_RULE = `reuseWindowMinutes must be a whole number of minutes from ${REUSE_WINDOW_MIN_MINUTES} to ${REUSE_WINDOW_MAX_MINUTES}.`;
+export const reuseWindowMinutesSchema = z
+  .number({ error: REUSE_WINDOW_RULE })
+  .int({ error: REUSE_WINDOW_RULE })
+  .min(REUSE_WINDOW_MIN_MINUTES, { error: REUSE_WINDOW_RULE })
+  .max(REUSE_WINDOW_MAX_MINUTES, { error: REUSE_WINDOW_RULE });
+
 /** App-level default settings — the baseline fallback for every update (PRD §3.1). */
 export const defaultSettingsSchema = z.object({
   defaultCategory: z.string().min(1).nullable().default(null),
@@ -87,6 +96,13 @@ export const defaultSettingsSchema = z.object({
    * change once a broadcast is testing or live, and an existing one is not this setting's to change.
    */
   latencyPreference: latencyPreferenceSchema.nullable().default(null),
+  /**
+   * The reuse window, in whole minutes (presetPress.ts): a preset press updates a broadcast waiting
+   * on the OBS key only when it starts no later than this from now, and leaves alone any starting
+   * later (Friday's, its link already shared), creating a new one instead. Defaulted, so a store
+   * from before the setting loads with it.
+   */
+  reuseWindowMinutes: reuseWindowMinutesSchema.default(DEFAULT_REUSE_WINDOW_MINUTES),
 });
 export type DefaultSettings = z.infer<typeof defaultSettingsSchema>;
 
@@ -94,13 +110,15 @@ export type DefaultSettings = z.infer<typeof defaultSettingsSchema>;
  * The fallback for a saved setting the store cannot read, when it loads: never the less safe
  * value. An unreadable privacy becomes private (a missing one is still public, the owner's
  * default), an unreadable shared-key policy becomes refuse, an unreadable window the default, and
- * an unreadable latency none (YouTube's own, as before the setting).
+ * an unreadable latency none (YouTube's own, as before the setting), an unreadable reuse window
+ * the default.
  */
 const UNREADABLE_FALLBACK = {
   defaultPrivacy: "private",
   tieWindowMinutes: DEFAULT_TIE_WINDOW_MINUTES,
   sharedKeyPolicy: "refuse",
   latencyPreference: null,
+  reuseWindowMinutes: DEFAULT_REUSE_WINDOW_MINUTES,
 } as const;
 
 /**
@@ -669,6 +687,19 @@ export const preparedBroadcastSchema = z.object({
    * "on another key". A broadcast made on purpose for the Vertical key is prepared, not yellow.
    */
   intendedStreamId: z.string().nullable().default(null),
+  /**
+   * A preset press made it (one-click create), for the key in `intendedStreamId`. Persisted, so the
+   * next press reuses it rather than making another, across a restart and whatever its bind did
+   * (shared/presetPress.ts, rule 3). Absent on a record from Schedule, prepare-and-go, or before.
+   */
+  pressMade: z.boolean().optional(),
+  /**
+   * When a preset press stopped reusing it: a read by id found it complete or revoked, or missing
+   * for the sweep's grace while the read answered for something else. Only presses read this; the
+   * sweep keeps its own `airedAt` and `retiredAt`, so a wrong finding never hides a broadcast from
+   * cleanup, and it is cleared if the broadcast shows on a list again (sixth review of #121).
+   */
+  pressEndedAt: z.string().nullable().optional(),
 });
 export type PreparedBroadcast = z.infer<typeof preparedBroadcastSchema>;
 
@@ -688,6 +719,7 @@ export const storeSchema = z.object({
     tieWindowMinutes: DEFAULT_TIE_WINDOW_MINUTES,
     sharedKeyPolicy: "soonest",
     latencyPreference: null,
+    reuseWindowMinutes: DEFAULT_REUSE_WINDOW_MINUTES,
   }),
   accounts: z.array(accountSchema).prefault([]),
   sessions: z.array(sessionSchema).prefault([]),

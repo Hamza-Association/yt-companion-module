@@ -32,6 +32,7 @@ function fakeContext() {
     cache: {
       activePresetId: () => null,
       failurePersists: () => false,
+      pressDecision: () => null,
       signalKey: () => null,
       snapshot: () =>
         cacheSchema.parse({

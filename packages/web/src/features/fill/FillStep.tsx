@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { CircleAlert, TriangleAlert } from "lucide-react";
-import { isolate } from "@app/shared";
+import { isolate, type PressOutcome } from "@app/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -9,7 +9,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Bidi, BidiLines } from "@/components/bidi";
 import { cn } from "@/lib/utils";
 import { api, type Preset } from "../../api.js";
-import { NO_BROADCAST } from "../../lib/decidedTarget.js";
+import { PRESS_NOT_READ, type DecidedPress } from "../../lib/decidedTarget.js";
 import { announce } from "../../lib/announcer.js";
 import { messageOf } from "../../lib/flash.js";
 import { readLastFill, rememberFill, typedValues } from "../../lib/fillMemory.js";
@@ -51,6 +51,11 @@ export interface FillStepProps {
   noteId?: string;
   /** Larger inputs and buttons, for the phone-first fill page. */
   roomy?: boolean;
+  /**
+   * The press creates a new broadcast rather than updating one (shared/presetPress.ts): the
+   * button reads "Create broadcast" instead of "Apply now".
+   */
+  creates?: boolean;
 }
 
 /** `Fill “{title}”`, the title isolated: the heading a dialog or the fill page puts above the step. */
@@ -107,15 +112,24 @@ export async function applyPresetVars(
   presetId: string,
   vars: Record<string, string>,
   /**
-   * The broadcast the operator decided on; the server refuses if the target moved. Null means no
-   * broadcast was decided on, and nothing is sent (recheck of #85, item 2).
+   * What the press was decided on (shared/presetPress.ts): the broadcast it updates, sent as
+   * `expectTargetId`, or null for a press that creates. The server refuses if its own decision
+   * differs. A press decided on `none` sends nothing, and says why (recheck of #85, item 2).
    */
-  expectTargetId: string | null,
+  press: DecidedPress,
+  /**
+   * Hears what the press did, when it landed: updated or created, and which broadcast, with the
+   * server's warning when part of it did not land (the broadcast is not on the OBS key).
+   */
+  onPress?: (outcome: PressOutcome, warning: string | null) => void,
 ): Promise<FillApplyOutcome> {
-  if (!expectTargetId) return { error: NO_BROADCAST };
+  if (press.action === "none") return { error: press.reason ?? PRESS_NOT_READ };
   try {
-    const res = await api.action.preset(presetId, vars, expectTargetId);
-    if (res.success) return "applied";
+    const res = await api.action.preset(presetId, vars, press.action === "update" ? press.id : null);
+    if (res.success) {
+      if (res.press) onPress?.(res.press, res.warning ?? null);
+      return "applied";
+    }
     return { error: res.error?.message ?? "The preset was not applied.", code: res.error?.code };
   } catch (err) {
     return { error: messageOf(err) };
@@ -140,6 +154,7 @@ export function FillStep({
   landing = null,
   noteId,
   roomy = false,
+  creates = false,
 }: FillStepProps) {
   const id = useId();
   const note = noteId ?? `${id}-note`;
@@ -286,7 +301,7 @@ export function FillStep({
             aria-describedby={unavailable ? applyHint : undefined}
           >
             {phase === "applying" && <Spinner data-icon="inline-start" role={undefined} aria-hidden />}
-            {phase === "applying" ? "Applying…" : "Apply now"}
+            {phase === "applying" ? (creates ? "Creating…" : "Applying…") : creates ? "Create broadcast" : "Apply now"}
           </Button>
         </div>
         {unavailable && (

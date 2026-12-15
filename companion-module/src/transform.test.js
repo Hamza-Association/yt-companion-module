@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  presetPressBody,
   actionRejection,
   answerRejection,
   lastErrorAfter,
@@ -59,6 +60,9 @@ import {
   WATCHDOG_TIMEOUT_MS,
   WS_HANDSHAKE_TIMEOUT_MS,
   listsLastError,
+  pressVariables,
+  PRESS_UNKNOWN,
+  pressAnswer,
 } from './transform.js';
 
 const rgb = (r, g, b) => (r << 16) | (g << 8) | b;
@@ -1353,5 +1357,134 @@ describe('listsLastError', () => {
     expect(listsLastError(['/api/dashboard/presets (HTTP 401)'], 'Device token required (HTTP 401) — paste one.')).toBe(
       'UNAUTHENTICATED: Device token required (HTTP 401) — paste one.',
     );
+  });
+});
+
+describe('pressVariables (what the next preset press does)', () => {
+  // Fifteenth review, item 4: press_text is a short fixed vocabulary with no titles. A raw title on
+  // a key comes out unshaped when Arabic and overflows when long; the title stays in press_title.
+  it('says briefly why it creates beside a waiting broadcast, with no title (QA of #121, UX 1)', () => {
+    const state = { nextPress: { action: 'create', id: null, title: null, why: null, reason: null, short: 'next in 3d' } };
+    expect(pressVariables(state, 'connected').press_text).toBe('Creates new (next in 3d)');
+  });
+  const frame = (nextPress) => ({ nextPress });
+  const REASONS = {
+    paused: 'The YouTube API is paused, so a preset press sends nothing.',
+    unknown: 'Not known: the channel has not been read yet, or YouTube is not answering.',
+    cannot:
+      'Nothing to update, and YouTube will not let this channel create broadcasts from here, so a press is refused.',
+    noKey:
+      'Nothing to update, and no default stream key to create a broadcast with: set the key OBS uses in Settings (a preset with its own key still creates).',
+  };
+
+  it('says the broadcast an update lands on', () => {
+    expect(
+      pressVariables(frame({ action: 'update', id: 'x', title: 'Tonight', why: 'waiting', reason: null }), 'connected'),
+    ).toEqual({ press_action: 'update', press_title: 'Tonight', press_text: 'Updates' });
+    const arabic = 'صلاة التراويح — الليلة السابعة عشرة';
+    expect(pressVariables(frame({ action: 'update', id: 'x', title: arabic, why: 'live', reason: null }), 'connected')).toEqual({
+      press_action: 'update',
+      press_title: arabic,
+      press_text: 'Updates',
+    });
+  });
+
+  it('says an update with no title the same way', () => {
+    expect(pressVariables(frame({ action: 'update', id: 'x', title: null, why: 'live', reason: null }), 'connected')).toEqual({
+      press_action: 'update',
+      press_title: '',
+      press_text: 'Updates',
+    });
+  });
+
+  it('says create', () => {
+    expect(pressVariables(frame({ action: 'create', id: null, title: null, why: null, reason: null }), 'connected')).toEqual({
+      press_action: 'create',
+      press_title: '',
+      press_text: 'Creates new',
+    });
+  });
+
+  it.each([
+    [REASONS.paused, 'Paused'],
+    [REASONS.unknown, 'Not known'],
+    [REASONS.cannot, "Can't create"],
+    [REASONS.noKey, 'No key set'],
+    ['Something the module has not heard of.', 'No press'],
+    [null, 'No press'],
+  ])('shortens a none of %j to %j', (reason, text) => {
+    expect(pressVariables(frame({ action: 'none', id: null, title: null, why: null, reason }), 'connected')).toEqual({
+      press_action: 'none',
+      press_title: '',
+      press_text: text,
+    });
+  });
+
+  it('is unknown while the link is down, whatever the last frame said', () => {
+    const f = frame({ action: 'update', id: 'x', title: 'Tonight', why: 'waiting', reason: null });
+    expect(pressVariables(f, 'disconnected')).toEqual(PRESS_UNKNOWN);
+    expect(pressVariables(f, 'connecting')).toEqual(PRESS_UNKNOWN);
+    expect(PRESS_UNKNOWN).toEqual({ press_action: 'unknown', press_title: '', press_text: 'Not known' });
+  });
+
+  it('is unknown with no frame, or a frame from a server that does not say', () => {
+    expect(pressVariables(undefined, 'connected')).toEqual(PRESS_UNKNOWN);
+    expect(pressVariables({}, 'connected')).toEqual(PRESS_UNKNOWN);
+    expect(pressVariables(frame({ action: 'bogus' }), 'connected')).toEqual(PRESS_UNKNOWN);
+  });
+
+  it('rides mapVariables, with the link', () => {
+    const f = frame({ action: 'create', id: null, title: null, why: null, reason: null });
+    expect(mapVariables(f, [], 'connected')).toMatchObject({ press_action: 'create', press_text: 'Creates new' });
+    expect(mapVariables(f, [], 'disconnected')).toMatchObject(PRESS_UNKNOWN);
+    // No link given (an early caller): read the frame as it is.
+    expect(mapVariables(f)).toMatchObject({ press_action: 'create' });
+  });
+});
+
+describe('pressAnswer (what a preset press did)', () => {
+  it('says a created broadcast with its link', () => {
+    expect(
+      pressAnswer({ success: true, press: { action: 'created', id: 'abc', title: 'Tonight', url: 'https://www.youtube.com/watch?v=abc' } }),
+    ).toBe('Created \u201cTonight\u201d \u2014 https://www.youtube.com/watch?v=abc');
+  });
+
+  it('says an updated broadcast', () => {
+    expect(pressAnswer({ success: true, press: { action: 'updated', id: 'abc', title: 'Tonight', url: 'u' } })).toBe(
+      'Updated \u201cTonight\u201d',
+    );
+    expect(pressAnswer({ success: true, press: { action: 'updated', id: 'abc', title: null, url: 'u' } })).toBe('Updated the broadcast');
+  });
+
+  it('is null for a refusal, or an answer from a server that does not say', () => {
+    expect(pressAnswer({ success: false, error: { code: 'X', message: 'no' } })).toBeNull();
+    expect(pressAnswer({ success: true })).toBeNull();
+    expect(pressAnswer(undefined)).toBeNull();
+  });
+});
+
+describe('presetPressBody (eighth review of #121)', () => {
+  it('sends the preset and its values, and nothing about air when the key does not ask', () => {
+    expect(presetPressBody({ presetId: 'p1' }, undefined)).toEqual({ presetId: 'p1' });
+    expect(presetPressBody({ presetId: 'p1', onAirOnly: false }, { name: 'x' })).toEqual({ presetId: 'p1', vars: { name: 'x' } });
+  });
+  it('carries "Only when on air" to the server, which alone knows where the press lands', () => {
+    expect(presetPressBody({ presetId: 'p1', onAirOnly: true }, undefined)).toEqual({ presetId: 'p1', onAirOnly: true });
+  });
+});
+
+describe('a press that landed but is not on the OBS key (tenth review of #121)', () => {
+  const W = '\u201cTonight\u201d was created, but it isn\u2019t on the OBS key yet, so it won\u2019t air when OBS starts. Press the preset again to retry the bind.';
+  const json = {
+    success: true,
+    press: { action: 'created', id: 'n1', title: 'Tonight', url: 'https://www.youtube.com/watch?v=n1' },
+    warning: W,
+  };
+  it('says so on last_press, not just "Created"', () => {
+    expect(pressAnswer(json)).toBe(`Created \u201cTonight\u201d. ${W} \u2014 https://www.youtube.com/watch?v=n1`);
+    expect(pressAnswer({ ...json, press: { ...json.press, action: 'updated' } })).toBe(`Updated \u201cTonight\u201d. ${W}`);
+  });
+  it('and on last_error, so a key can show it', () => {
+    expect(lastErrorAfter(json)).toBe(W);
   });
 });

@@ -41,6 +41,7 @@ export function PresetRow({
   applying,
   applyBlocked,
   applyBlockedId,
+  pressNote = null,
   busy,
   canChange,
   onApply,
@@ -54,9 +55,14 @@ export function PresetRow({
   streams: StreamInfo[];
   baseUrl: BaseUrlInfo | null;
   applying: boolean;
-  /** Why no preset can be applied now; said once above the list, under `applyBlockedId`. */
+  /** Why this preset cannot be applied now; said above the list under `applyBlockedId`, or in `pressNote`. */
   applyBlocked: string | null;
   applyBlockedId: string;
+  /**
+   * What this preset's press does, when it differs from the line above the list (its own key, or
+   * Keep): "This preset's press creates …", or "Can't apply: …". Null when it does the same.
+   */
+  pressNote?: string | null;
   /** Duplicating is in flight. */
   busy: boolean;
   /** May edit, duplicate and delete: an admin, or anyone on an install without accounts. */
@@ -110,12 +116,18 @@ export function PresetRow({
           />
         </dl>
 
+        {pressNote && (
+          <p id={`${id}-press`} className="text-sm text-muted-foreground">
+            {pressNote}
+          </p>
+        )}
+
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
             variant="outline"
             disabled={!!applyBlocked || applying}
-            aria-describedby={applyBlocked ? applyBlockedId : undefined}
+            aria-describedby={pressNote ? `${id}-press` : applyBlocked ? applyBlockedId : undefined}
             aria-label={`${applying ? "Applying…" : "Apply now"}: ${name}`}
             onClick={onApply}
           >

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { PRESS_NOT_KNOWN } from "@app/shared";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -13,15 +14,14 @@ import { DashboardContext, type Dashboard } from "./dashboard.js";
  */
 export function fakeState(over: Record<string, unknown> = {}): DashboardState {
   const { status, ...rest } = over as { status?: Record<string, unknown> };
+  const shown = { broadcastId: "b1", title: "Friday khutbah", privacyStatus: "unlisted", isLive: false, noTarget: false, ...status };
   return {
-    status: {
-      broadcastId: "b1",
-      title: "Friday khutbah",
-      privacyStatus: "unlisted",
-      isLive: false,
-      noTarget: false,
-      ...status,
-    },
+    status: shown,
+    // What a preset press does: by default it updates the broadcast in Status, and with none it is
+    // not known yet. A test about creating passes its own.
+    nextPress: shown.broadcastId
+      ? { action: "update", id: shown.broadcastId, title: shown.title, why: shown.isLive ? "live" : "pinned", reason: null }
+      : { action: "none", id: null, title: null, why: null, reason: PRESS_NOT_KNOWN },
     target: { state: "pinned", label: "Pinned", title: "Friday khutbah" },
     busy: false,
     undo: null,

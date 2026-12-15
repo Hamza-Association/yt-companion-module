@@ -263,9 +263,25 @@
                 broadcast has no key to keep. <strong>Save preset</strong> stores it.
               </li>
               <li>
-                <strong>Apply now</strong> writes the preset to the target. A preset with variables
-                opens the fill dialog first. Applying never creates a broadcast: with no target there
-                is nothing to edit.
+                <strong>Apply now</strong> runs one press of the preset. A preset with variables
+                opens the fill dialog first. One press updates the broadcast that will air, or
+                creates one. The preset's key is its own stream key, else the default key in
+                Settings. In order, the press updates:
+                <ol>
+                  <li>the broadcast on air on the preset's key;</li>
+                  <li>else the broadcast pinned on the Broadcasts page, when it is on the preset's key;</li>
+                  <li>else one waiting on the preset's key with auto-start on that starts within the
+                    <strong>reuse window</strong> (Settings → Targeting, 120 minutes unless changed)
+                    and is no more than 12 hours late. One more than 5 minutes late has its start moved to now;</li>
+                  <li>else it <strong>creates</strong> a new broadcast on that key, starting now.</li>
+                </ol>
+                A press never changes a broadcast on another key: with the main hall live, the
+                women's preset creates or updates the women's broadcast and leaves the live title
+                alone. A <strong>Keep the broadcast's key</strong> preset updates whichever broadcast
+                is next on any key, and creates on the default key when none waits. A
+                <strong>Public</strong> preset that creates makes the new broadcast public as soon as
+                it exists, so the dashboard asks first. The line above the list and each row say
+                what the next press does, and why it creates when one waits outside the window.
               </li>
               <li>
                 <strong>Edit</strong> reopens the editor. The <strong>⋯</strong> menu holds

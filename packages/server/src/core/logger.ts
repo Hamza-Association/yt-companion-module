@@ -78,6 +78,7 @@ const REFUSALS: ReadonlySet<string> = new Set([
   "UNDO_CHANGED",
   "NO_UNDO_AVAILABLE",
   "PUBLIC_NEEDS_NAMED_TARGET",
+  "NOT_ON_AIR",
   "MISSING_TEMPLATE_VARS",
 ]);
 

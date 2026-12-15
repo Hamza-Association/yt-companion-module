@@ -18,6 +18,11 @@ describe("messageOf", () => {
 });
 
 describe("flash", () => {
+  it("shows a warning in the theme's amber, held longer (QA of #121, bug 3)", () => {
+    const warn = vi.spyOn(toast, "warning");
+    flash("Won't air yet", "warn");
+    expect(warn).toHaveBeenCalledWith("Won't air yet", expect.objectContaining({ richColors: true, duration: 12_000 }));
+  });
   afterEach(() => vi.restoreAllMocks());
 
   // A newer flash replaces the older one, and only that one: a toast with its own life, such as a

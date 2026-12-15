@@ -23,6 +23,8 @@ const presetBody = z.object({
   // Optional fill-in values for `{name}` template variables (PRD §4).
   vars: templateVars().optional(),
   expectTargetId,
+  // Companion's "Only when on air": refused unless the press updates the broadcast on air.
+  onAirOnly: z.boolean().optional(),
 });
 
 // `keepStream: true` leaves the broadcast on the key it is bound to now. Without it, an update that
@@ -71,8 +73,8 @@ export function actionRouter(ctx: AppContext): Router {
 
   router.post("/preset", async (req, res) => {
     try {
-      const { presetId, vars, expectTargetId } = presetBody.parse(req.body);
-      const result = await ctx.runner.runPreset(presetId, vars, { expectTargetId });
+      const { presetId, vars, expectTargetId, onAirOnly } = presetBody.parse(req.body);
+      const result = await ctx.runner.runPreset(presetId, vars, { expectTargetId, onAirOnly });
       res.json({ success: true, ...result });
     } catch (err) {
       res.json(handle(err, ctx, req));

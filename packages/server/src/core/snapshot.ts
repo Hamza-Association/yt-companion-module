@@ -11,6 +11,7 @@ export type { DashboardState } from "@app/shared";
 import { describeIngestion, describeTargetState, type DashboardState, type IngestionReadout } from "@app/shared";
 import { sharedKeyPolicyOf, summarizePrepared, tieWindowMs, type IngestionSnapshot } from "@app/shared";
 import { describeAir, type AirReadout, type AirSnapshot, type CacheState } from "@app/shared";
+import { describePress, pressSpecOf, type PressReadout, type PressSpec } from "@app/shared";
 
 /** Assembles the current state from its sources — the single source of truth for the state
  *  route, the SSE stream, and webhook payloads. */
@@ -25,12 +26,15 @@ export function buildDashboardState(
   const activePresetId = cache.activePresetId();
   const displayLabel = resolveDisplayLabel(store, activePresetId);
   const air = airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt);
+  const press = pressReadouts(store, cache);
   return {
     status: c.status,
     activePresetId,
     displayLabel,
     slugPng: renderTextPng(displayLabel, "slug"),
     titlePng: c.status.title ? renderTextPng(c.status.title, "title") : null,
+    // The title the next press updates, Arabic-safe for a Companion key (fifteenth review, item 4).
+    pressTitlePng: press.nextPress.action === "update" && press.nextPress.title ? renderTextPng(press.nextPress.title, "title") : null,
     health: c.health,
     healthMessage: c.healthMessage,
     lastRefreshedAt: c.lastRefreshedAt,
@@ -78,6 +82,11 @@ export function buildDashboardState(
     latch: latchReadout(c, store.get().service.apiEnabled, store.get().preparedBroadcasts),
     presetsVersion: presetsVersion(store.get().presets),
     pinGone: pinGoneFor(store).read({ targetId: c.status.broadcastId, pinnedId: store.get().targetPin?.id ?? null }),
+    // From the lists the last refresh read, by the rule the press itself decides with — so a
+    // Companion key can say "Updates “X”" or "Creates new" before the press, at no quota.
+    ...press,
+    // Undo cannot take a create back: the dashboard points to Delete instead (QA of #121, UX 7).
+    lastPressCreated: lastPressCreated(cache),
   };
 }
 
@@ -267,5 +276,50 @@ export function changeSignature(s: DashboardState): string {
     s.presetsVersion,
     // Every tab says the pinned broadcast was deleted, and stops saying it, together.
     s.pinGone?.id ?? null,
+    // What the next preset press does: a deck key shows it, so a change pushes on its own.
+    [s.nextPress.action, s.nextPress.id, s.nextPress.title, s.nextPress.reason, s.nextPress.short ?? null],
+    s.lastPressCreated?.id ?? null,
+    JSON.stringify(s.presetPress),
   ]);
+}
+
+/**
+ * What a preset press would do: for a preset on the default key (`nextPress`, Companion's readout),
+ * and for each preset with its own keys (`presetPress`), so the dashboard and the fill page expect
+ * what the server decides for that preset (second review of #121). Decided once per distinct set of
+ * keys, from the lists the last refresh read: no quota.
+ */
+function pressReadouts(
+  store: JsonStore,
+  cache: Pick<StateCache, "pressDecision" | "failurePersists">,
+): { nextPress: PressReadout; presetPress: Record<string, PressReadout> } {
+  const s = store.get();
+  const defaultKey = s.defaults?.defaultStreamBoundId ?? null;
+  const now = Date.now();
+  const bySpec = new Map<string, PressReadout>();
+  const read = (spec: PressSpec): PressReadout => {
+    const key = `${spec.anyKey ? "any" : "own"}:${spec.pressKey ?? ""}`;
+    let readout = bySpec.get(key);
+    if (!readout) {
+      readout = describePress({
+        decision: cache.pressDecision(now, spec),
+        apiEnabled: s.service.apiEnabled,
+        known: !cache.failurePersists(),
+        riding: s.liveEligibility.mode === "riding",
+        createKey: spec.pressKey,
+      });
+      bySpec.set(key, readout);
+    }
+    return readout;
+  };
+  const presetPress: Record<string, PressReadout> = {};
+  for (const p of s.presets) presetPress[p.id] = read(pressSpecOf(p, defaultKey));
+  return { nextPress: read(pressSpecOf(null, defaultKey)), presetPress };
+}
+
+/** The newest broadcast a preset press created that may still be reused, named for the Undo hint. */
+function lastPressCreated(cache: Partial<Pick<StateCache, "madeByPresses">>): { id: string; title: string | null } | null {
+  // Optional: a cache stand-in that knows no presses has none.
+  const made = cache.madeByPresses?.()[0];
+  return made ? { id: made.id, title: made.broadcast.title } : null;
 }

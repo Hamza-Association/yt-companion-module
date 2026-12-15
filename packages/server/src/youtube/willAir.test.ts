@@ -591,3 +591,35 @@ describe("listWhatWillAir — the air readout and Studio leftovers (Test 4 shape
     expect(listing.air).toEqual({ state: "unknown", id: null, title: null, leftovers: null });
   });
 });
+
+// QA of #121, UX 2: a press creates beside a later broadcast on the same key. The soonest airs
+// first (Omar's channel, 2026-12-10), so when it is ours and strictly sooner, say so, not "two".
+describe("listWhatWillAir: one of ours airs first, the others later", () => {
+  const on = (id: string, title: string, at: string) => ({
+    id,
+    snippet: { title, scheduledStartTime: at },
+    status: { lifeCycleStatus: "ready" },
+    contentDetails: { boundStreamId: "stream-A", enableAutoStart: true },
+  });
+  const input = (appCreated: string[], later = "2026-08-08T22:00:00Z") => ({
+    active: [],
+    upcoming: [on("made", "Isha talk", "2026-08-05T22:00:00Z"), on("friday", "Friday khutbah", later)],
+    streams: [{ id: "stream-A", title: "OBS key", keyHint: "…abcd" }],
+    defaultStreamBoundId: "stream-A",
+    appCreatedIds: new Set(appCreated),
+  });
+
+  it("names the one that airs first and the one that stays for later, without the alarm", () => {
+    const listing = listWhatWillAir(input(["made", "friday"]));
+    expect(listing.contested).toBe(false);
+    expect(listing.air).toMatchObject({ state: "will-air", id: "made", title: "Isha talk", later: [{ id: "friday", title: "Friday khutbah" }] });
+    expect(listing.verdict).toBe("“⁨Isha talk⁩” airs first when the encoder starts; “⁨Friday khutbah⁩” stays for later.");
+    expect(listing.entries.filter((e) => e.willAir).map((e) => e.id)).toEqual(["made"]);
+    expect(byId(listing, "friday").reason).toMatch(/starts sooner and airs first/);
+  });
+
+  it("keeps the alarm when the soonest is not ours, or two start together", () => {
+    expect(listWhatWillAir(input(["friday"])).air.state).toBe("contested");
+    expect(listWhatWillAir(input(["made", "friday"], "2026-08-05T22:00:00Z")).air.state).toBe("contested");
+  });
+});

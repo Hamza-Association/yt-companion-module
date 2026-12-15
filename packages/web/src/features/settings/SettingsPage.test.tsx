@@ -174,6 +174,7 @@ describe("the app's settings, read-only for a user", () => {
     tieWindowMinutes: 45,
     sharedKeyPolicy: "refuse",
     latencyPreference: "low",
+    reuseWindowMinutes: 120,
   };
   const streams = [{ id: "s1", title: "Main", keyHint: "…mnop" }];
   const region = (name: string) => screen.getByRole("region", { name });
@@ -225,6 +226,10 @@ describe("the app's settings, read-only for a user", () => {
       fireEvent.change(select, { target: { value: "" } });
       fireEvent.blur(select);
     }
+    const reuse = screen.getByLabelText("Preset presses reuse a broadcast starting within (minutes)") as HTMLInputElement;
+    expect(reuse.disabled).toBe(true);
+    fireEvent.change(reuse, { target: { value: "10" } });
+    fireEvent.blur(reuse);
     const key = screen.getByLabelText("Default stream key") as HTMLInputElement;
     fireEvent.change(key, { target: { value: "s-other" } });
     fireEvent.keyDown(key, { key: "Enter" });
@@ -358,11 +363,11 @@ describe("the default stream binding", () => {
     { id: "s2", title: "Backup", keyHint: null },
   ];
   beforeEach(() => {
-    api.settings.mockResolvedValue({ defaultCategory: null, defaultStreamBoundId: "s1", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null });
+    api.settings.mockResolvedValue({ defaultCategory: null, defaultStreamBoundId: "s1", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 });
   });
 
   it("asks before changing it, naming From and To, and Cancel puts the saved value back", async () => {
-    page("no-accounts", "/settings", { streams, settings: { defaultCategory: null, defaultStreamBoundId: "s1", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null } });
+    page("no-accounts", "/settings", { streams, settings: { defaultCategory: null, defaultStreamBoundId: "s1", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 } });
     const input = (await screen.findByLabelText("Default stream key")) as HTMLInputElement;
     expect(input.value).toBe("s1");
     fireEvent.change(input, { target: { value: "s2" } });
@@ -377,7 +382,7 @@ describe("the default stream binding", () => {
   });
 
   it("saves once confirmed, and warns when the change clears it", async () => {
-    page("no-accounts", "/settings", { streams, settings: { defaultCategory: null, defaultStreamBoundId: "s1", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null } });
+    page("no-accounts", "/settings", { streams, settings: { defaultCategory: null, defaultStreamBoundId: "s1", defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 } });
     const input = (await screen.findByLabelText("Default stream key")) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -388,6 +393,30 @@ describe("the default stream binding", () => {
     // Only the field edited: another tab's category is never written over with this tab's copy.
     await waitFor(() => expect(api.patchSettings).toHaveBeenCalledWith({ defaultStreamBoundId: null }));
     expect(api.saveSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe("the preset-press reuse window", () => {
+  const LABEL = "Preset presses reuse a broadcast starting within (minutes)";
+
+  it("shows 120 by default and saves whole minutes when left, sending only the window", async () => {
+    pageOf("no-accounts");
+    const field = (await screen.findByLabelText(LABEL)) as HTMLInputElement;
+    expect(field.value).toBe("120");
+    fireEvent.change(field, { target: { value: "45" } });
+    expect(api.patchSettings).not.toHaveBeenCalled();
+    fireEvent.blur(field);
+    await waitFor(() => expect(api.patchSettings).toHaveBeenCalledWith({ reuseWindowMinutes: 45 }));
+  });
+
+  it.each(["1441", "-1", "30.5", ""])("says what it takes and saves nothing for %j", async (typed) => {
+    pageOf("no-accounts");
+    const field = (await screen.findByLabelText(LABEL)) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: typed } });
+    fireEvent.blur(field);
+    expect(await screen.findByText(/Whole minutes from 0 to 1440\. Nothing was saved\./)).toBeTruthy();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(api.patchSettings).not.toHaveBeenCalled();
   });
 });
 
@@ -407,7 +436,7 @@ describe("the default category", () => {
     await waitFor(() => expect(api.patchSettings).toHaveBeenCalledTimes(1));
     expect(api.patchSettings).toHaveBeenCalledWith({ defaultCategory: "27" });
     expect(api.saveSettings).not.toHaveBeenCalled();
-    await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null }));
+    await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 }));
   });
 
   it("hands the saved category on even when the page is left before the save answers", async () => {
@@ -425,8 +454,8 @@ describe("the default category", () => {
     fireEvent.blur(select);
     await waitFor(() => expect(api.patchSettings).toHaveBeenCalledTimes(1));
     view.unmount();
-    await act(async () => answer({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null }));
-    expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null });
+    await act(async () => answer({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 }));
+    expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 });
   });
 
   it("sends nothing when it is left unchanged", async () => {
@@ -439,9 +468,9 @@ describe("the default category", () => {
   });
 
   it("hands a change read from another tab to the rest of the dashboard", async () => {
-    api.settings.mockResolvedValue({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null });
+    api.settings.mockResolvedValue({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 });
     const d = pageOf("no-accounts", { categories });
-    await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null }));
+    await waitFor(() => expect(d.applySettings).toHaveBeenCalledWith({ defaultCategory: "27", defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 }));
   });
 });
 
@@ -473,7 +502,7 @@ describe("privacy for new broadcasts and the same-slot window", () => {
         defaultStreamBoundId: null,
         defaultPrivacy: "unlisted",
         tieWindowMinutes: 30,
-        sharedKeyPolicy: "soonest", latencyPreference: null,
+        sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120,
       }),
     );
   });
@@ -504,7 +533,7 @@ describe("privacy for new broadcasts and the same-slot window", () => {
   });
 
   it("shows what another tab saved", async () => {
-    api.settings.mockResolvedValue({ defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "private", tieWindowMinutes: 60, sharedKeyPolicy: "refuse", latencyPreference: null });
+    api.settings.mockResolvedValue({ defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "private", tieWindowMinutes: 60, sharedKeyPolicy: "refuse", latencyPreference: null, reuseWindowMinutes: 120 });
     const d = pageOf("no-accounts", {});
     await waitFor(() => expect((screen.getByLabelText("Privacy for new broadcasts") as HTMLSelectElement).value).toBe("private"));
     expect((screen.getByLabelText("Same-slot window") as HTMLSelectElement).value).toBe("60");
@@ -523,7 +552,7 @@ describe("the latency for new broadcasts", () => {
     await screen.findByRole("button", { name: "More YouTube options" });
     expect(screen.queryByLabelText("Latency")).toBeNull();
     await act(async () =>
-      answer({ defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: "low" }),
+      answer({ defaultCategory: null, defaultStreamBoundId: null, defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: "low", reuseWindowMinutes: 120 }),
     );
     expect(((await screen.findByLabelText("Latency")) as HTMLSelectElement).value).toBe("low");
   });

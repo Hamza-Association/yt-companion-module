@@ -5,6 +5,7 @@ import {
   LATENCY_PREFERENCES,
   TIE_WINDOW_MINUTES,
   defaultSettingsSchema,
+  reuseWindowMinutesSchema,
   sharedKeyPolicySchema,
   type DefaultSettings,
 } from "../storage/schema.js";
@@ -25,6 +26,8 @@ const fields = {
   latencyPreference: z
     .enum(LATENCY_PREFERENCES, { error: `latencyPreference must be one of ${LATENCY_PREFERENCES.join(", ")}, or null.` })
     .nullable(),
+  /** The reuse window for a preset press, in whole minutes (shared/presetPress.ts). */
+  reuseWindowMinutes: reuseWindowMinutesSchema,
 };
 
 /**
@@ -39,6 +42,7 @@ const body = z.object({
   tieWindowMinutes: fields.tieWindowMinutes.optional(),
   sharedKeyPolicy: fields.sharedKeyPolicy.optional(),
   latencyPreference: fields.latencyPreference.optional(),
+  reuseWindowMinutes: fields.reuseWindowMinutes.optional(),
 });
 
 /**
@@ -94,6 +98,7 @@ export function settingsRouter(ctx: AppContext): Router {
           sharedKeyPolicy: sent.sharedKeyPolicy ?? kept.sharedKeyPolicy,
           // Null is a value here ("YouTube's own"), so only a field left out keeps the saved one.
           latencyPreference: sent.latencyPreference === undefined ? kept.latencyPreference : sent.latencyPreference,
+          reuseWindowMinutes: sent.reuseWindowMinutes ?? kept.reuseWindowMinutes,
         });
         s.defaults = defaults;
       });

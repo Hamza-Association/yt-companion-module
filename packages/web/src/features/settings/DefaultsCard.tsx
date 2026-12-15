@@ -1,7 +1,11 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
+  DEFAULT_REUSE_WINDOW_MINUTES,
   DEFAULT_TIE_WINDOW_MINUTES,
+  REUSE_WINDOW_MAX_MINUTES,
+  REUSE_WINDOW_MIN_MINUTES,
+  isReuseWindowMinutes,
   TIE_WINDOW_MINUTES,
   type DefaultSettings,
   type LatencyPreference,
@@ -9,7 +13,8 @@ import {
   type SharedKeyPolicy,
   type TieWindowMinutes,
 } from "@app/shared";
-import { Field, FieldDescription } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { api } from "../../api.js";
 import { useDashboard } from "../../app/dashboard.js";
@@ -28,6 +33,7 @@ const NONE: DefaultSettings = {
   tieWindowMinutes: DEFAULT_TIE_WINDOW_MINUTES,
   sharedKeyPolicy: "soonest",
   latencyPreference: null,
+  reuseWindowMinutes: DEFAULT_REUSE_WINDOW_MINUTES,
 };
 
 /** True when two readings hold the same settings, field by field. */
@@ -39,7 +45,8 @@ function sameSettings(a: DefaultSettings | null | undefined, b: DefaultSettings)
     a.defaultPrivacy === b.defaultPrivacy &&
     a.tieWindowMinutes === b.tieWindowMinutes &&
     a.sharedKeyPolicy === b.sharedKeyPolicy &&
-    (a.latencyPreference ?? null) === (b.latencyPreference ?? null)
+    (a.latencyPreference ?? null) === (b.latencyPreference ?? null) &&
+    a.reuseWindowMinutes === b.reuseWindowMinutes
   );
 }
 
@@ -218,7 +225,8 @@ export function NewBroadcastsCard({ defaults }: { defaults: Defaults }) {
 
 /**
  * Targeting, for everyone: how the app picks the broadcast a press changes when several are
- * scheduled close together. A pin on Broadcasts outranks it, and the section says where that is.
+ * scheduled close together, and how far ahead a preset press reuses one rather than creating one
+ * (shared/presetPress.ts). A pin on Broadcasts outranks both, and the section says where that is.
  */
 export function TargetingCard({ defaults }: { defaults: Defaults }) {
   const { saved, save } = defaults;
@@ -247,7 +255,74 @@ export function TargetingCard({ defaults }: { defaults: Defaults }) {
           </NativeSelectOption>
         ))}
       </SelectSetting>
+      <ReuseWindowSetting
+        disabled={readOnly}
+        value={saved.reuseWindowMinutes ?? DEFAULT_REUSE_WINDOW_MINUTES}
+        onSave={(next) => save({ reuseWindowMinutes: next })}
+      />
     </SectionCard>
+  );
+}
+
+/**
+ * The reuse window: whole minutes, 0 to a day. Saves when the operator leaves it, as the choices
+ * do; a value outside the range is not sent, and says what it takes.
+ */
+function ReuseWindowSetting({
+  value,
+  onSave,
+  disabled,
+}: {
+  value: number;
+  onSave: (next: number) => Promise<boolean>;
+  disabled: boolean;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const typed = draft ?? String(value);
+  const next = typed.trim() === "" ? NaN : Number(typed);
+  const wrong = draft !== null && !isReuseWindowMinutes(next);
+  return (
+    <Field data-invalid={wrong || undefined}>
+      <SettingLabel htmlFor={id} help={SETTING_HELP.reuseWindow}>
+        Preset presses reuse a broadcast starting within (minutes)
+      </SettingLabel>
+      <Input
+        id={id}
+        type="number"
+        inputMode="numeric"
+        min={REUSE_WINDOW_MIN_MINUTES}
+        max={REUSE_WINDOW_MAX_MINUTES}
+        step={1}
+        className="w-full sm:max-w-40"
+        value={typed}
+        disabled={saving || disabled}
+        aria-invalid={wrong || undefined}
+        aria-describedby={`${id}-desc`}
+        onChange={(e) => !disabled && setDraft(e.target.value)}
+        onBlur={async () => {
+          if (draft === null || disabled || wrong) return;
+          if (next !== value) {
+            setSaving(true);
+            await onSave(next);
+            setSaving(false);
+          }
+          setDraft(null);
+        }}
+      />
+      {wrong ? (
+        <FieldError id={`${id}-desc`}>
+          Whole minutes from {REUSE_WINDOW_MIN_MINUTES} to {REUSE_WINDOW_MAX_MINUTES}. Nothing was saved.
+        </FieldError>
+      ) : (
+        <FieldDescription id={`${id}-desc`}>
+          {saving
+            ? "Saving…"
+            : `A preset press updates one waiting on its key (the preset's own, else the key OBS uses) that starts within this many minutes; otherwise it creates a new broadcast, starting now. ${DEFAULT_REUSE_WINDOW_MINUTES} by default.`}
+        </FieldDescription>
+      )}
+    </Field>
   );
 }
 

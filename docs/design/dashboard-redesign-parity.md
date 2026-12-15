@@ -317,7 +317,7 @@ Totals: Done, tested 261, Done 49, Changed 15, Server 16, Superseded 4, Out of s
 | # | Item | Status | Where | Note |
 |---|---|---|---|---|
 | 212 | A preset without variables applies at once; a preset with variables opens the fill step. | Done, tested | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` |  |
-| 213 | Applying never creates a broadcast. | Done | server applies to the target only |  |
+| 213 | A preset press updates the broadcast that will air, or creates one (2026-12-13). | Done | `shared/presetPress.ts`, decided in the action queue |  |
 | 214 | One input per variable. [T] | Done, tested | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` |  |
 | 215 | The default shown as example text; a bare variable marked required. [T] | Changed | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` | Checkpoint 2 review: a needed box has one hint, "Required", and no example text; it is marked invalid once left empty or Apply is pressed. Needed is judged per field, as the server does. |
 | 216 | A variable with a whole-sentence fallback counts as optional. [T] | Done, tested | `features/fill/FillStep.tsx`, `features/presets/PresetFillHost.tsx`, `lib/presetFill.ts`, `lib/fillMemory.ts`; `FillStep.test.tsx`, `PresetFillHost.test.tsx` |  |

@@ -1065,6 +1065,11 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     dir = await fs.mkdtemp(path.join(os.tmpdir(), "runner-undo-"));
     store = new JsonStore(path.join(dir, "store.json"));
     await store.init();
+    // The key OBS uses, which the broadcasts here are on: a preset press with nothing live updates
+    // the one waiting on it (presetPress.ts), where with no key set it would create one.
+    await store.update((s) => {
+      s.defaults.defaultStreamBoundId = "stream-main";
+    });
     writes = [];
     calls = 0;
     refuseNextUpdate = null;
@@ -1199,11 +1204,16 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     // Review of 02704a2: Undo restored the title and private, then its re-bind failed. The undo
     // point had become the misfired state, so pressing Undo again made the broadcast public.
     broadcasts.bc1.status!.lifeCycleStatus = "complete";
-    await addEidPreset({ privacyStatus: "public", streamBoundId: "stream-backup" });
+    // A preset on its own key no longer lands on a pin on another key (seventh review of #121,
+    // item 3), so the misfire is the same change sent as an edit of the pinned broadcast: public,
+    // and moved to another key.
+    await store.update((s) => {
+      s.targetPin = { id: "bc2", label: null, pinnedAt: new Date().toISOString() };
+    });
     const r = runner();
     // Pressed on the dashboard, naming bc2: a Companion press could not make an inferred target
     // public off air (PUBLIC_NEEDS_NAMED_TARGET).
-    await r.runPreset("eid", {}, { expectTargetId: "bc2" });
+    await r.runUpdate({ title: "Eid prayer", privacyStatus: "public", streamBoundId: "stream-backup" }, { expectTargetId: "bc2" });
     expect(broadcasts.bc2.status?.privacyStatus).toBe("public");
     refuseNextBind = new Error("bind refused");
     await expect(r.runUndo()).rejects.toThrow();
@@ -1537,9 +1547,13 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
     it("takes back the undone preset's latch even when Undo's re-bind fails after its write landed", async () => {
       // Review of 5d4025f: when Undo's re-bind failed, the latch step never ran, and the Eid latch
       // replayed onto the auto-started broadcast.
-      await addEidPreset({ streamBoundId: "stream-backup" });
+      // The same change as the Eid preset, sent as an edit of the pinned broadcast: a preset on its
+      // own key no longer lands on a pin on another key (seventh review of #121, item 3).
+      await store.update((s) => {
+        s.targetPin = { id: "bc2", label: null, pinnedAt: new Date().toISOString() };
+      });
       const r = runner();
-      await r.runPreset("eid");
+      await r.runUpdate({ title: "Eid prayer", privacyStatus: "private", streamBoundId: "stream-backup" });
       refuseNextBind = new Error("bind refused");
 
       await expect(r.runUndo()).rejects.toThrow();
@@ -1580,6 +1594,12 @@ describe("ActionRunner.runUndo only undoes on the broadcast it was saved on", ()
 
     /** Check of bc389d8: a latch kept armed past another broadcast renamed a later show. */
     describe("never puts tonight's title on a later show on the same key", () => {
+      // No default key: these updates must not re-bind the test broadcast on air to it.
+      beforeEach(async () => {
+        await store.update((s) => {
+          s.defaults.defaultStreamBoundId = null;
+        });
+      });
       const dropped =
         "The broadcast now live is not known to be on the stream key of the one you changed, so your change will not be re-applied — apply the preset again if the show needs it.";
 

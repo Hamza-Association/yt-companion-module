@@ -95,7 +95,7 @@ async function newestAuditEntry(count: number): Promise<AuditEntry> {
 
 const SETTINGS = "/api/dashboard/settings";
 /** The two settings added after the first two, at their defaults: what every record carries. */
-const NEW_FIELDS = { defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null };
+const NEW_FIELDS = { defaultPrivacy: "public", tieWindowMinutes: 30, sharedKeyPolicy: "soonest", latencyPreference: null, reuseWindowMinutes: 120 };
 const NOTIFY = "/api/dashboard/notify";
 
 describe("PATCH /api/dashboard/settings", () => {
@@ -208,6 +208,7 @@ describe("PATCH /api/dashboard/settings", () => {
       tieWindowMinutes: 45,
       sharedKeyPolicy: "refuse",
       latencyPreference: null,
+      reuseWindowMinutes: 120,
     };
     expect(policy.body).toEqual(all);
     expect(store.get().defaults).toEqual(all);
@@ -220,6 +221,11 @@ describe("PATCH /api/dashboard/settings", () => {
     [{ tieWindowMinutes: "30" }, "tieWindowMinutes must be one of 15, 30, 45, 60."],
     [{ sharedKeyPolicy: "guess" }, "sharedKeyPolicy must be soonest or refuse."],
     [{ latencyPreference: "fastest" }, "latencyPreference must be one of normal, low, ultraLow, or null."],
+    [{ reuseWindowMinutes: 1441 }, "reuseWindowMinutes must be a whole number of minutes from 0 to 1440."],
+    [{ reuseWindowMinutes: -1 }, "reuseWindowMinutes must be a whole number of minutes from 0 to 1440."],
+    [{ reuseWindowMinutes: 30.5 }, "reuseWindowMinutes must be a whole number of minutes from 0 to 1440."],
+    [{ reuseWindowMinutes: "120" }, "reuseWindowMinutes must be a whole number of minutes from 0 to 1440."],
+    [{ reuseWindowMinutes: null }, "reuseWindowMinutes must be a whole number of minutes from 0 to 1440."],
   ])("refuses %j with a 400 and keeps what was saved", async (field, message) => {
     await send("PATCH", SETTINGS, { defaultPrivacy: "private", tieWindowMinutes: 60 });
 
@@ -239,8 +245,8 @@ describe("PATCH /api/dashboard/settings", () => {
     const res = await send("PUT", SETTINGS, { defaultCategory: "10" });
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ...saved, defaultCategory: "10", defaultStreamBoundId: null, latencyPreference: null });
-    expect(store.get().defaults).toEqual({ ...saved, defaultCategory: "10", defaultStreamBoundId: null, latencyPreference: null });
+    expect(res.body).toEqual({ ...saved, defaultCategory: "10", defaultStreamBoundId: null, latencyPreference: null, reuseWindowMinutes: 120 });
+    expect(store.get().defaults).toEqual({ ...saved, defaultCategory: "10", defaultStreamBoundId: null, latencyPreference: null, reuseWindowMinutes: 120 });
 
     await send("PUT", SETTINGS, { defaultCategory: "10", defaultPrivacy: "unlisted", tieWindowMinutes: 15, sharedKeyPolicy: "soonest" });
     expect(store.get().defaults).toEqual({
@@ -250,7 +256,18 @@ describe("PATCH /api/dashboard/settings", () => {
       tieWindowMinutes: 15,
       sharedKeyPolicy: "soonest",
       latencyPreference: null,
+      reuseWindowMinutes: 120,
     });
+  });
+
+  it("saves the reuse window by itself, keeps it on a PUT that leaves it out, and sets it on one that sends it", async () => {
+    const res = await send("PATCH", SETTINGS, { reuseWindowMinutes: 45 });
+    expect(res.status).toBe(200);
+    expect(store.get().defaults.reuseWindowMinutes).toBe(45);
+    await send("PUT", SETTINGS, { defaultCategory: "10" });
+    expect(store.get().defaults.reuseWindowMinutes).toBe(45);
+    await send("PUT", SETTINGS, { defaultCategory: "10", reuseWindowMinutes: 0 });
+    expect(store.get().defaults.reuseWindowMinutes).toBe(0);
   });
 
   it.each([

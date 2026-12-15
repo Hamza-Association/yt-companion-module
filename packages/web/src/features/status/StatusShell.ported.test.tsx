@@ -107,9 +107,11 @@ describe("Status panel (ported from StatusRail and HealthExplainer)", () => {
     const streams = [{ id: "s1", title: "Main hall", keyHint: null }];
     show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: true, latch }), streams } as never));
     // The replay lands on a different broadcast going live on the key; the one written to has it.
-    const line = screen.getByText(/Waiting to apply/).closest("p")!;
-    expect(line.textContent).toBe("Waiting to apply “Tonight's lesson” (Unlisted) when another broadcast goes live on “Main hall”.");
-    expect(screen.getByText(/Already on/).closest("p")!.textContent).toBe("Already on “Friday khutbah”.");
+    // Worded true for a broadcast a press created too (QA of #121, UX 4).
+    expect(screen.getByText(/is on/).closest("p")!.textContent).toBe("“Tonight's lesson” (Unlisted) is on “Friday khutbah”.");
+    expect(screen.getByText(/If YouTube airs/).closest("p")!.textContent).toBe(
+      "If YouTube airs a different broadcast on “Main hall” instead, the app puts this title on that one too.",
+    );
     // Review of #118, item 7: asks first, and Keep it changes nothing.
     fireEvent.click(screen.getByRole("button", { name: "Disarm…" }));
     const dialog = await screen.findByRole("alertdialog");
@@ -124,22 +126,23 @@ describe("Status panel (ported from StatusRail and HealthExplainer)", () => {
   it("does not repeat the title when the broadcast it was written to already carries it", () => {
     const latch = { title: "Tonight's lesson", privacyStatus: null, targetId: "b1", targetTitle: "Tonight's lesson", streamId: "s1", capturedAt: "2026-12-10T10:00:00Z" };
     show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: true, latch }) }));
-    expect(screen.getByText("Already on the target broadcast.")).toBeTruthy();
+    expect(screen.getByText(/is on/).closest("p")!.textContent).toBe("“Tonight's lesson” is on the broadcast waiting to air.");
   });
 
   // Review of #118, item 6: with no key known the replay never lands, so promising one is wrong.
   it("says it will not be re-applied when the key it was on is not known", () => {
     const latch = { title: "Tonight's lesson", privacyStatus: null, targetId: "b1", targetTitle: null, streamId: null, capturedAt: "2026-12-10T10:00:00Z" };
     show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: true, latch }) }));
-    expect(screen.queryByText(/Waiting to apply/)).toBeNull();
-    expect(screen.getByText(/will not be re-applied/).closest("p")!.textContent).toBe(
-      "“Tonight's lesson” was applied while nothing was on air. It will not be re-applied to another broadcast: the stream key it was on is not known.",
+    expect(screen.queryByText(/If YouTube airs/)).toBeNull();
+    expect(screen.getByText(/is on/).closest("p")!.textContent).toBe("“Tonight's lesson” is on the broadcast it was written to.");
+    expect(screen.getByText(/not on a stream key/).closest("p")!.textContent).toBe(
+      "That broadcast is not on a stream key, so no other broadcast gets this title when one goes live.",
     );
   });
 
   it("shows no waiting line when nothing is armed", () => {
     show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: false, latch: null }) }));
-    expect(screen.queryByText(/Waiting to apply/)).toBeNull();
+    expect(screen.queryByText(/If YouTube airs/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Disarm" })).toBeNull();
   });
 

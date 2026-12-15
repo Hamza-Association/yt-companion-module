@@ -68,7 +68,75 @@ export function mapVariables(state, presets = [], link = undefined) {
     ...ingestionVariables(s),
     ...preparedVariables(s),
     ...airVariables(s),
+    // No link given (an early caller) reads the frame as it is.
+    ...pressVariables(s, link === undefined ? 'connected' : link),
   };
+}
+
+/** What the press readout reads while it is not known: the link is down, or no frame says. */
+export const PRESS_UNKNOWN = Object.freeze({ press_action: 'unknown', press_title: '', press_text: 'Not known' });
+
+/**
+ * The server's reasons for a press that would do nothing, shortened for a key. Matched on words
+ * the server's sentences carry (shared/presetPress.ts), since this module is bundled standalone and
+ * cannot import them; anything else reads "No press", which is still true.
+ */
+const PRESS_NONE_TEXT = [
+  [/paused/i, 'Paused'],
+  [/^not known/i, 'Not known'],
+  [/will not let this channel create/i, "Can't create"],
+  [/no default stream key/i, 'No key set'],
+];
+
+/**
+ * What the next preset press will do (DashboardState.nextPress), as Companion variables: it
+ * updates the broadcast named, creates a new one starting now, or does nothing (`none`). The server
+ * decides it with the same rule the press uses. While the link is down the last frame is as old as
+ * the outage, so it reads unknown, as health does.
+ * @param {Record<string, any> | undefined} state
+ * @param {unknown} link
+ * @returns {{ press_action: string, press_title: string, press_text: string }}
+ */
+export function pressVariables(state, link) {
+  const next = state?.nextPress ?? null;
+  if (isLinkDown(link) || !next) return { ...PRESS_UNKNOWN };
+  if (next.action === 'update') {
+    const title = typeof next.title === 'string' ? next.title : '';
+    // No title in press_text: plain text on a key leaves an Arabic title unshaped and a long one
+    // overflowing. The title stays in press_title, and press_title_image draws it Arabic-safe
+    // (fifteenth review of #121, item 4).
+    return { press_action: 'update', press_title: title, press_text: 'Updates' };
+  }
+  // Beside a broadcast waiting on its key, briefly why that one is not reused, with no title
+  // (QA of #121, UX 1): "Creates new (next in 3d)".
+  if (next.action === 'create') {
+    const why = typeof next.short === 'string' && next.short ? ` (${next.short})` : '';
+    return { press_action: 'create', press_title: '', press_text: `Creates new${why}` };
+  }
+  if (next.action === 'none') {
+    const reason = typeof next.reason === 'string' ? next.reason : '';
+    const hit = PRESS_NONE_TEXT.find(([pattern]) => /** @type {RegExp} */ (pattern).test(reason));
+    return { press_action: 'none', press_title: '', press_text: hit ? /** @type {string} */ (hit[1]) : 'No press' };
+  }
+  return { ...PRESS_UNKNOWN };
+}
+
+/**
+ * What a preset press did, from its answer's `press`: "Created “X” — link" or "Updated “X”", for
+ * `$(ytmeta:last_press)` and the log. A press that landed with part of it undone (its broadcast is
+ * not on the OBS key, so it won't air) carries the server's warning after it, so the key showing
+ * `last_press` never reads as a clean landing (tenth review of #121); `last_error` has it too
+ * ({@link lastErrorAfter}). Null for a refusal, or a server that does not say.
+ * @param {any} json
+ * @returns {string | null}
+ */
+export function pressAnswer(json) {
+  const press = json?.success === true ? json.press : null;
+  if (!press || (press.action !== 'created' && press.action !== 'updated')) return null;
+  const named = typeof press.title === 'string' && press.title ? `\u201c${press.title}\u201d` : 'the broadcast';
+  const warning = typeof json.warning === 'string' && json.warning.trim() ? `. ${json.warning.trim()}` : '';
+  if (press.action === 'updated') return `Updated ${named}${warning}`;
+  return `Created ${named}${warning}${typeof press.url === 'string' && press.url ? ` \u2014 ${press.url}` : ''}`;
 }
 
 /**
@@ -583,6 +651,8 @@ export const LIST_FEEDBACK_IDS = Object.freeze(['preset_label_image', 'preset_mi
 export const IMAGE_FEEDBACKS = Object.freeze([
   { feedbackId: 'slug_image', field: 'slugPng', variableId: 'slug_png' },
   { feedbackId: 'title_image', field: 'titlePng', variableId: 'title_png' },
+  // The title the next preset press updates (fifteenth review of #121, item 4).
+  { feedbackId: 'press_title_image', field: 'pressTitlePng', variableId: 'press_title_png' },
 ]);
 
 /**
@@ -629,6 +699,7 @@ export const STATE_FEEDBACK_IDS = Object.freeze([
   'nothing_will_air',
   'studio_leftover',
   'air_state',
+  'press_action',
 ]);
 
 /**
@@ -1134,4 +1205,21 @@ export const NO_PRESET_CHOSEN = 'No preset on this key yet: edit the button and 
  */
 export function presetChoicesOrNone(presets) {
   return [{ id: '', label: '— choose a preset —' }, ...presetChoices(presets)];
+}
+
+/**
+ * The body of an Apply preset press. "Only when on air" goes to the server as `onAirOnly`: the
+ * module only knows that a show is live, and only the server knows where the press lands. It
+ * refuses (NOT_ON_AIR) a press that would create a broadcast or update one that is not on air
+ * (eighth review of #121). The module's own check stays the first gate.
+ * @param {{ presetId?: unknown, onAirOnly?: unknown }} options
+ * @param {Record<string, unknown> | undefined} vars the parsed template values, if any
+ * @returns {{ presetId: unknown, vars?: Record<string, unknown>, onAirOnly?: true }}
+ */
+export function presetPressBody(options, vars) {
+  /** @type {{ presetId: unknown, vars?: Record<string, unknown>, onAirOnly?: true }} */
+  const body = { presetId: options.presetId };
+  if (vars !== undefined) body.vars = vars;
+  if (options.onAirOnly === true) body.onAirOnly = true;
+  return body;
 }

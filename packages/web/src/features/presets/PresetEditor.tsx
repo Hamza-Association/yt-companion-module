@@ -29,9 +29,10 @@ export const STALE_KEY_WARNING =
 
 /** Under the key choice: what applying the preset does to the broadcast's key. */
 export const KEY_HINTS = {
-  keep: "Applying leaves the broadcast on the key it has. A broadcast prepared from this preset uses the default key.",
-  inherit: "Applying moves the broadcast onto the default key from Settings.",
-  own: "Applying moves the broadcast onto this key.",
+  // What a press of a Keep preset reaches, said where the choice is made (QA of #121, UX 3).
+  keep: "A press updates whichever broadcast is next on any key and leaves it on its key, or creates one on the default key when none is waiting. Choosing a key instead keeps the preset to that room.",
+  inherit: "A press updates or creates the broadcast on the default key from Settings, and leaves broadcasts on other keys alone.",
+  own: "A press updates or creates the broadcast on this key only, and leaves broadcasts on other keys alone.",
 } as const;
 
 /**

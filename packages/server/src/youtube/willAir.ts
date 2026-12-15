@@ -92,12 +92,16 @@ export function listWhatWillAir(raw: WillAirInput): WillAirResult {
       )
     : [];
   const onAir = blocking.length > 0;
+  const appCreatedIds = input.appCreatedIds ?? EMPTY_IDS;
+  // The soonest airs first (Omar's channel, 2026-12-10). When the soonest is one this app made and
+  // it starts strictly before the others (a preset press's broadcast beside a later one), that is
+  // said as information, not as "two could air" (QA of #121, UX 2). A tie, or a soonest this app
+  // did not make, stays contested.
+  const firstAirs = !onAir && contenders.length > 1 ? airsFirst(contenders, appCreatedIds) : null;
   // Two things can be genuinely undecidable: several upcoming broadcasts on the encoder's key,
   // and several broadcasts already live at once (a missed transition, or a simulcast). Both
   // leave more than one row marked, and the marker means nothing unless the panel says why.
-  const contested = (!onAir && contenders.length > 1) || input.active.length > 1;
-
-  const appCreatedIds = input.appCreatedIds ?? EMPTY_IDS;
+  const contested = (!onAir && contenders.length > 1 && firstAirs === null) || input.active.length > 1;
   const entries: BroadcastListEntry[] = [
     ...input.active.map(
       (b): BroadcastListEntry => ({
@@ -118,14 +122,20 @@ export function listWhatWillAir(raw: WillAirInput): WillAirResult {
         !onAir &&
         encoderStreamId !== null &&
         row.boundStreamId === encoderStreamId &&
-        row.autoStart;
+        row.autoStart &&
+        (firstAirs === null || row.id === firstAirs.first.id);
+      const later = contenders.length - 1;
       return {
         ...row,
         isLive: false,
         willAir: qualifies,
         leftover: isLeftover(row, encoderStreamId),
-        reason: !qualifies
+        reason: firstAirs && row.id !== firstAirs.first.id && row.boundStreamId === encoderStreamId && row.autoStart
+          ? `On “${isolate(row.boundStreamTitle)}”, the encoder's key, with auto-start on, but “${isolate(firstAirs.first.snippet?.title ?? firstAirs.first.id)}” starts sooner and airs first. This one stays for later.`
+          : !qualifies
           ? whyNot(row, encoderStreamId, onAir)
+          : firstAirs
+            ? `On “${isolate(row.boundStreamTitle)}”, the encoder's key, with auto-start on. It starts first when the encoder does; ${later === 1 ? "the later broadcast" : `${later} later broadcasts`} on this key stay${later === 1 ? "s" : ""} for later.`
           : contenders.length > 1
             ? `Competing for “${isolate(row.boundStreamTitle)}” with ${contenders.length - 1} other auto-start broadcast${contenders.length === 2 ? "" : "s"}. Only one airs.`
             : `On “${isolate(row.boundStreamTitle)}”, the encoder's key, with auto-start on. It starts when the encoder does.`,
@@ -152,8 +162,12 @@ export function listWhatWillAir(raw: WillAirInput): WillAirResult {
       : null,
     encoderSource,
     contested,
-    air: airOf({ entries, blocking, contenders, encoderStreamId, upcomingRead }),
-    verdict: verdictFor({
+    air: airOf({ entries, blocking, contenders, encoderStreamId, upcomingRead, firstAirs }),
+    verdict: firstAirs
+      ? `“${isolate(firstAirs.first.snippet?.title ?? firstAirs.first.id)}” airs first when the encoder starts; ${firstAirs.later
+          .map((b) => `“${isolate(b.snippet?.title ?? b.id)}”`)
+          .join(", ")} ${firstAirs.later.length === 1 ? "stays" : "stay"} for later.`
+      : verdictFor({
       live: winners.filter((w) => w.isLive),
       upcoming: winners.filter((w) => !w.isLive),
       encoderLabel: encoderName(input.streams, encoderStreamId),
@@ -185,6 +199,7 @@ function airOf(v: {
   contenders: youtube_v3.Schema$LiveBroadcast[];
   encoderStreamId: string | null;
   upcomingRead: boolean;
+  firstAirs: FirstAirs | null;
 }): AirSnapshot {
   const named = (b: youtube_v3.Schema$LiveBroadcast) => ({ id: b.id ?? null, title: b.snippet?.title ?? b.id ?? null });
   const leftovers: AirLeftover[] | null = v.upcomingRead
@@ -205,9 +220,30 @@ function airOf(v: {
   if (v.encoderStreamId === null || !v.upcomingRead) {
     return { state: "unknown", id: null, title: null, leftovers };
   }
+  if (v.firstAirs) {
+    return { state: "will-air", ...named(v.firstAirs.first), leftovers, later: v.firstAirs.later.map(named) };
+  }
   if (v.contenders.length > 1) return { state: "contested", id: null, title: null, leftovers };
   if (v.contenders.length === 1) return { state: "will-air", ...named(v.contenders[0]), leftovers };
   return { state: "nothing", id: null, title: null, leftovers };
+}
+
+interface FirstAirs {
+  first: youtube_v3.Schema$LiveBroadcast;
+  later: youtube_v3.Schema$LiveBroadcast[];
+}
+
+/**
+ * The one of several auto-start broadcasts on the encoder's key that airs first, when it is one
+ * this app made and starts strictly before every other; null otherwise (see listWhatWillAir).
+ */
+function airsFirst(contenders: youtube_v3.Schema$LiveBroadcast[], appCreatedIds: ReadonlySet<string>): FirstAirs | null {
+  const at = (b: youtube_v3.Schema$LiveBroadcast) => Date.parse(b.snippet?.scheduledStartTime ?? "");
+  if (contenders.some((b) => !Number.isFinite(at(b)))) return null;
+  const sorted = [...contenders].sort((a, b) => at(a) - at(b));
+  const [first, next] = sorted;
+  if (!appCreatedIds.has(first.id ?? "") || !(at(first) < at(next))) return null;
+  return { first, later: sorted.slice(1) };
 }
 
 /** The name to call the encoder's key by in copy, falling back to its raw id. */

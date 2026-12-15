@@ -12,6 +12,7 @@ import type { StateCache } from "./stateCache.js";
 import type { ActionRunner } from "./actionRunner.js";
 import type { QuotaTracker } from "./quota.js";
 import type { FillRequests } from "./fillRequests.js";
+import { renderTextPng } from "./titleImage.js";
 import { describeAir, describeTargetState, summarizePrepared, type AirSnapshot } from "@app/shared";
 
 /** Minimal JsonStore stand-in exposing just the presets `resolveDisplayLabel` reads. */
@@ -41,6 +42,7 @@ function state(over: Partial<DashboardState> = {}): DashboardState {
     displayLabel: "Custom",
     slugPng: null,
     titlePng: null,
+    pressTitlePng: null,
     health: "ok",
     healthMessage: null,
     lastRefreshedAt: "2026-07-03T00:00:00.000Z",
@@ -64,6 +66,8 @@ function state(over: Partial<DashboardState> = {}): DashboardState {
     latch: null,
     presetsVersion: "v1",
     pinGone: null,
+    nextPress: { action: "update", id: "bc1", title: "T", why: "waiting", reason: null },
+    presetPress: {},
     ...over,
   };
 }
@@ -72,6 +76,18 @@ describe("changeSignature", () => {
   it("changes when the pinned broadcast is deleted, so every tab says so at once (LIV-10)", () => {
     expect(changeSignature(state())).not.toBe(
       changeSignature(state({ pinGone: { id: "bc1", title: "T", at: "2026-07-03T00:00:00.000Z" } })),
+    );
+  });
+
+  it("changes when what the next preset press does changes, so a deck key follows it", () => {
+    expect(changeSignature(state())).not.toBe(
+      changeSignature(state({ nextPress: { action: "create", id: null, title: null, why: null, reason: null } })),
+    );
+  });
+
+  it("changes when what one preset's press does changes, so the dashboard expects what the server decides", () => {
+    expect(changeSignature(state())).not.toBe(
+      changeSignature(state({ presetPress: { p1: { action: "create", id: null, title: null, why: null, reason: null } } })),
     );
   });
 
@@ -408,7 +424,7 @@ describe("buildDashboardState and the armed latch (spec 5.6)", () => {
             preparedBroadcasts: [],
           }) as unknown as Store,
       } as JsonStore,
-      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false, signalKey: () => null } as unknown as StateCache,
+      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false, pressDecision: () => null, signalKey: () => null } as unknown as StateCache,
       { isBusy: () => false } as unknown as ActionRunner,
       {
         snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }),
@@ -421,6 +437,32 @@ describe("buildDashboardState and the armed latch (spec 5.6)", () => {
     capturedAt,
   });
   const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+
+  // Fifteenth review of #121, item 4: Companion's press_text carries no title; the title an update
+  // lands on is pushed as an Arabic-safe PNG instead, as the live title is.
+  it("pushes the title a press updates as a PNG, and none for a create", () => {
+    const withDecision = (decision: unknown) =>
+      buildDashboardState(
+        {
+          get: () =>
+            ({
+              presets: [],
+              service: { apiEnabled: true },
+              targetPin: null,
+              liveEligibility: { mode: "unknown", reason: null, message: null, checkedAt: null },
+              preparedBroadcasts: [],
+            }) as unknown as Store,
+        } as JsonStore,
+        { snapshot: () => cacheWith(), activePresetId: () => null, failurePersists: () => false, pressDecision: () => decision, signalKey: () => null } as unknown as StateCache,
+        { isBusy: () => false } as unknown as ActionRunner,
+        { snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }) } as unknown as QuotaTracker,
+        { pending: () => null } as unknown as FillRequests,
+      );
+    const update = withDecision({ action: "update", id: "b1", title: "صلاة التراويح", why: "waiting", moveStart: false });
+    expect(update.pressTitlePng).toBe(renderTextPng("صلاة التراويح", "title"));
+    expect(update.pressTitlePng).toMatch(/^iVBOR/);
+    expect(withDecision({ action: "create" }).pressTitlePng).toBeNull();
+  });
 
   it("is not armed with no latch", () => {
     expect(build(cacheWith()).armed).toBe(false);
@@ -479,7 +521,7 @@ describe("buildDashboardState and what undo would restore", () => {
             preparedBroadcasts: [],
           }) as unknown as Store,
       } as JsonStore,
-      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false, signalKey: () => null } as unknown as StateCache,
+      { snapshot: () => cache, activePresetId: () => cache.activePresetId, failurePersists: () => false, pressDecision: () => null, signalKey: () => null } as unknown as StateCache,
       { isBusy: () => false } as unknown as ActionRunner,
       {
         snapshot: () => ({ date: "2026-12-07", used: 0, limit: 10000, remaining: 10000 }),
@@ -626,6 +668,7 @@ describe("buildDashboardState: the prepared key and the signal key", () => {
         snapshot: () => cache,
         activePresetId: () => null,
         failurePersists: () => false,
+        pressDecision: () => null,
         signalKey: () => opts.signal ?? null,
       } as unknown as StateCache,
       { isBusy: () => false } as unknown as ActionRunner,
@@ -713,6 +756,7 @@ describe("buildDashboardState: the waiting latch", () => {
         snapshot: () => cache,
         activePresetId: () => null,
         failurePersists: () => false,
+        pressDecision: () => null,
         signalKey: () => null,
       } as unknown as StateCache,
       { isBusy: () => false } as unknown as ActionRunner,
