@@ -58,8 +58,10 @@ Open the **Presets** tab for ready-made buttons — the quickest way to build a 
   prepare key after dropping it: it ships with neither, because a button that guessed them would
   create a public broadcast from a guess. Also here: *Will anything air?* (amber when nothing will,
   when two broadcasts could air, or when a broadcast this app did not make is on the OBS key; its
-  second line says which), *What a preset press does* (its second line reads *Updates: …*,
-  *Creates new*, or why a press would do nothing, amber then), *Undo* (its second line says what a press would do: `nothing`, `ready`,
+  second line says which), *What a preset press does* (its second line reads *Updates*,
+  *Creates new*, *Creates new (next in 3d)* or why a press would do nothing, amber then; no title,
+  which as key text would come out unshaped in Arabic), *Arabic-safe: what a preset press updates
+  (image)* (the title that press updates, drawn as the live title is; blank for a create), *Undo* (its second line says what a press would do: `nothing`, `ready`,
   or `to public` when it would also change the privacy) and the
   *Prepare and go* key (see **Going live from one key** below).
 
@@ -98,7 +100,7 @@ the label picture for it), `live_title`, `active_preset_id`,
 `api_enabled`, `quota_used`, `quota_limit`, `quota_remaining`, `undo_label`, `undo_state` (`nothing`,
 `ready`, or `to public` and so on when undo would change the privacy; Undo works once, so it reads
 `nothing` again after an Undo lands), `last_error`, `dashboard_url`,
-`link`, `link_up`, `press_action`, `press_title`, `press_text`, `last_press`, `slug_png`, `title_png`.
+`link`, `link_up`, `press_action`, `press_title`, `press_text`, `last_press`, `slug_png`, `title_png`, `press_title_png`.
 
 `slug_png` and `title_png` are the two Arabic-safe pictures (the same ones the image feedbacks
 draw) as `data:image/png;base64,…` text, for an **Image element** on a Companion 5 button. They
@@ -148,10 +150,14 @@ start on the default key; `press_title` names it. It reads as a press of a prese
 key: a preset with its own stream key follows that key instead, and a *Keep the broadcast's key*
 preset also reuses one about to start on another key), `create` (none will air, so a press creates one
 starting now; when one waits on the key but outside the reuse window, more than 12 hours late or with
-auto-start off, `press_text` says which, briefly: *Creates new — “Friday khutbah” in 3d*) or `none` (it would do nothing: `press_text` reads *Paused*, *Not known*, *Can't
-create* or *No key set*). Like `health`, they read `unknown` / *Not known* while the link is down.
+auto-start off, `press_text` says which, briefly and with no title: *Creates new (next in 3d)*,
+*Creates new (next 12h+ late)* or *Creates new (next no auto-start)*) or `none` (it would do nothing: `press_text` reads *Paused*, *Not known*, *Can't
+create* or *No key set*). `press_text` is a short fixed vocabulary, never a title: an update reads
+*Updates*, and the title is in `press_title`, and drawn Arabic-safe by the **Image: what a preset
+press updates** feedback (`press_title_png` for an Image element). Like `health`, they read `unknown` / *Not known* while the link is down.
 `last_press` says what the last **Apply preset** press did: "Created “…” — link" or "Updated “…”",
-blank while a press is in flight or when it is refused. When the broadcast is not on the OBS key
+blank while a press is in flight or when it is refused, by the app or by this module (no preset
+chosen, or *Only when on air* while nothing is live). When the broadcast is not on the OBS key
 (its bind failed), it adds "… isn't on the OBS key yet, so it won't air when OBS starts. Press the
 preset again to retry the bind.", and `last_error` says the same: press the preset again. An app from before module 2.15.0 sends no
 reading for these, so they stay `unknown`: update the app first.

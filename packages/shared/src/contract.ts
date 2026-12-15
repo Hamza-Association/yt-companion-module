@@ -178,6 +178,12 @@ export interface DashboardState {
    */
   slugPng: string | null;
   titlePng: string | null;
+  /**
+   * Base64 PNG of the title the next preset press updates (`nextPress.title`), drawn as `titlePng`
+   * is; null for a create, a press that does nothing, or no title. Companion's `press_text` carries
+   * no title, since an Arabic one comes out unshaped as key text (fifteenth review of #121, item 4).
+   */
+  pressTitlePng: string | null;
   health: HealthStatus;
   healthMessage: string | null;
   lastRefreshedAt: string | null;

@@ -225,7 +225,8 @@ export function pressLeansOnCutList(
 
 /**
  * The broadcast on air a press reads (rule 1): with shows live on several keys, the one on the key
- * this press creates on; else, and for a Keep press or one with no key, the target's pick (`live`),
+ * this press creates on, else one whose key is not known; else, and for a Keep press or one with
+ * no key, the target's pick (`live`),
  * as before (thirteenth review of #121). A press for a key with no show on air reads the target's
  * pick, which then leaves it alone ({@link liveTakesPress}).
  */
@@ -234,6 +235,11 @@ export function liveForPress(f: Pick<PressFacts, "live" | "lives" | "defaultKey"
   if (f.lives && f.anyKey !== true && key !== null) {
     const mine = f.lives.find((l) => l.key === key);
     if (mine) return mine;
+    // One whose key is not known may be on this key: it takes the press (liveTakesPress), so it
+    // comes before the target's pick on another key, which would leave the press to create beside
+    // it (fifteenth review of #121, item 3).
+    const unknown = f.lives.find((l) => l.key == null);
+    if (unknown) return unknown;
   }
   return f.live ?? f.lives?.[0] ?? null;
 }
@@ -389,17 +395,18 @@ export function createNote(decision: PressDecision | null): { note: string; shor
   const p = decision.passedOver;
   const title = p.title ?? "A broadcast";
   const named = `\u201c${isolate(title)}\u201d`;
-  const plain = `\u201c${title}\u201d`;
+  // `short` carries no title: it goes on a Companion key as plain text, where an Arabic title
+  // comes out unshaped and a long one overflows (fifteenth review of #121, item 4).
   if (p.reason === "autoStartOff") {
-    return { note: `${named} has auto-start off, so it would not start when OBS does`, short: `${plain} no auto-start` };
+    return { note: `${named} has auto-start off, so it would not start when OBS does`, short: "next no auto-start" };
   }
   if (p.reason === "overdue") {
-    return { note: `${named} is more than 12 hours past its start`, short: `${plain} 12h+ late` };
+    return { note: `${named} is more than 12 hours past its start`, short: "next 12h+ late" };
   }
   const off = roughly(p.startMs - p.nowMs);
   return {
     note: `${named} starts in ${off.long}, outside the ${windowWords(p.reuseWindowMs)} reuse window (Settings)`,
-    short: `${plain} in ${off.short}`,
+    short: `next in ${off.short}`,
   };
 }
 

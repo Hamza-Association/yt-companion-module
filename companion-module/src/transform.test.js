@@ -1361,9 +1361,11 @@ describe('listsLastError', () => {
 });
 
 describe('pressVariables (what the next preset press does)', () => {
-  it('says briefly why it creates beside a waiting broadcast (QA of #121, UX 1)', () => {
-    const state = { nextPress: { action: 'create', id: null, title: null, why: null, reason: null, short: '\u201cFriday\u201d in 3d' } };
-    expect(pressVariables(state, 'connected').press_text).toBe('Creates new \u2014 \u201cFriday\u201d in 3d');
+  // Fifteenth review, item 4: press_text is a short fixed vocabulary with no titles. A raw title on
+  // a key comes out unshaped when Arabic and overflows when long; the title stays in press_title.
+  it('says briefly why it creates beside a waiting broadcast, with no title (QA of #121, UX 1)', () => {
+    const state = { nextPress: { action: 'create', id: null, title: null, why: null, reason: null, short: 'next in 3d' } };
+    expect(pressVariables(state, 'connected').press_text).toBe('Creates new (next in 3d)');
   });
   const frame = (nextPress) => ({ nextPress });
   const REASONS = {
@@ -1378,14 +1380,20 @@ describe('pressVariables (what the next preset press does)', () => {
   it('says the broadcast an update lands on', () => {
     expect(
       pressVariables(frame({ action: 'update', id: 'x', title: 'Tonight', why: 'waiting', reason: null }), 'connected'),
-    ).toEqual({ press_action: 'update', press_title: 'Tonight', press_text: 'Updates: Tonight' });
+    ).toEqual({ press_action: 'update', press_title: 'Tonight', press_text: 'Updates' });
+    const arabic = 'صلاة التراويح — الليلة السابعة عشرة';
+    expect(pressVariables(frame({ action: 'update', id: 'x', title: arabic, why: 'live', reason: null }), 'connected')).toEqual({
+      press_action: 'update',
+      press_title: arabic,
+      press_text: 'Updates',
+    });
   });
 
-  it('says an update with no title without a dangling colon', () => {
+  it('says an update with no title the same way', () => {
     expect(pressVariables(frame({ action: 'update', id: 'x', title: null, why: 'live', reason: null }), 'connected')).toEqual({
       press_action: 'update',
       press_title: '',
-      press_text: 'Updates broadcast',
+      press_text: 'Updates',
     });
   });
 

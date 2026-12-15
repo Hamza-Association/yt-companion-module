@@ -252,6 +252,21 @@ describe('the preset-press readout key', () => {
     expect(feedbacks.press_action).toBeDefined();
   });
 
+  // Fifteenth review, item 4: the readout key shows a short fixed word; the title an update lands
+  // on is drawn Arabic-safe on its own key, as the live title is.
+  it('draws the title a press updates on its own image key, Arabic-safe', () => {
+    const { presets } = definitions();
+    expect(IMAGE_FEEDBACKS).toContainEqual({ feedbackId: 'press_title_image', field: 'pressTitlePng', variableId: 'press_title_png' });
+    expect(presets.press_title_image.style.text).toBe('');
+    expect(presets.press_title_image.feedbacks.map((/** @type {any} */ fb) => fb.feedbackId)).toEqual(['press_title_image', 'link_down']);
+    const instance = new captured.Instance();
+    instance.defineFeedbacks();
+    instance.latest = { pressTitlePng: 'iVBORw0KGgoCCCC=' };
+    expect(instance.feedbackDefinitions.press_title_image.callback()).toEqual({ png64: 'iVBORw0KGgoCCCC=' });
+    instance.latest = { pressTitlePng: null };
+    expect(instance.feedbackDefinitions.press_title_image.callback()).toEqual({});
+  });
+
   it('reads the press as not known while the link is down, whatever the last frame said', () => {
     const instance = new captured.Instance();
     instance.defineFeedbacks();

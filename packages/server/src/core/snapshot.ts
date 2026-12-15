@@ -26,12 +26,15 @@ export function buildDashboardState(
   const activePresetId = cache.activePresetId();
   const displayLabel = resolveDisplayLabel(store, activePresetId);
   const air = airReadout(c.air, store.get().service.apiEnabled, cache.failurePersists(), c.lastRefreshedAt);
+  const press = pressReadouts(store, cache);
   return {
     status: c.status,
     activePresetId,
     displayLabel,
     slugPng: renderTextPng(displayLabel, "slug"),
     titlePng: c.status.title ? renderTextPng(c.status.title, "title") : null,
+    // The title the next press updates, Arabic-safe for a Companion key (fifteenth review, item 4).
+    pressTitlePng: press.nextPress.action === "update" && press.nextPress.title ? renderTextPng(press.nextPress.title, "title") : null,
     health: c.health,
     healthMessage: c.healthMessage,
     lastRefreshedAt: c.lastRefreshedAt,
@@ -81,7 +84,7 @@ export function buildDashboardState(
     pinGone: pinGoneFor(store).read({ targetId: c.status.broadcastId, pinnedId: store.get().targetPin?.id ?? null }),
     // From the lists the last refresh read, by the rule the press itself decides with — so a
     // Companion key can say "Updates “X”" or "Creates new" before the press, at no quota.
-    ...pressReadouts(store, cache),
+    ...press,
     // Undo cannot take a create back: the dashboard points to Delete instead (QA of #121, UX 7).
     lastPressCreated: lastPressCreated(cache),
   };

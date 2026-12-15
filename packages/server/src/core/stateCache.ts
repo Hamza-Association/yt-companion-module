@@ -22,6 +22,7 @@ import {
   liveForPress,
   liveTakesPress,
   pressLeansOnCutList,
+  pressKeyOf,
   type AirSnapshot,
   type PressBroadcast,
   type PressLive,
@@ -508,6 +509,11 @@ export class StateCache {
     const { upcomingRead, unchecked } = this.pressLists;
     if (!upcomingRead && !(decision.action === "update" && decision.why === "live")) return null;
     if (decision.action === "update" && unchecked.has(decision.id)) return null;
+    // As the press: one made for the key this press would create on that no read judged holds back
+    // every answer but a pin (readPress, MADE_NOT_READABLE; fifteenth review of #121, item 2).
+    const createKey = pressKeyOf({ defaultKey: defaults?.defaultStreamBoundId ?? null, ...(spec ?? pressSpecOf(null, defaults?.defaultStreamBoundId ?? null)) });
+    const heldBack = made.some((m) => unchecked.has(m.id) && m.key !== null && m.key === createKey);
+    if (heldBack && !(decision.action === "update" && decision.why === "pinned")) return null;
     // A list cut short by paging: not known where the press refuses (twelfth review, item 1).
     if (pressLeansOnCutList(decision, this.pressLists.complete, made.map((m) => m.id))) return null;
     return decision;
@@ -635,15 +641,19 @@ export class StateCache {
     // The read failed, or came too late: none of them was judged this time.
     if (!read || !alive()) return new Set(missing.map((m) => m.id));
     const stillMissing = new Set<string>();
+    // Unseen (missing inside the grace after its insert): not judged yet. The press refuses over
+    // it (MADE_NOT_READABLE), so the readout must not answer for it (fifteenth review, item 2).
+    const unseen = new Set<string>();
     for (const m of missing) {
       const fate = rememberedFate(read.found.find((b) => b.id === m.id) ?? null, now - m.createdMs);
       if (fate === "ended") {
         if (!alive()) return new Set(missing.map((x) => x.id));
         await this.forgetMade(m.id, now);
       } else if (fate === "missing") stillMissing.add(m.id);
+      else if (fate === "unseen") unseen.add(m.id);
     }
     if (alive()) this.madeMissing = stillMissing;
-    return new Set();
+    return unseen;
   }
 
   /** Whether refreshes have been failing long enough that cached readings are stale (`health.ts`). */

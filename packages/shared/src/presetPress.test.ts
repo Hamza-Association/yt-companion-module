@@ -403,6 +403,14 @@ describe("decidePress: two shows live on two keys (thirteenth review of #121)", 
   it("a press for a key with no show on air goes on to its own key", () => {
     expect(decidePress(facts({ ...both, pressKey: "key-backup" }))).toMatchObject({ action: "create" });
   });
+  // Fifteenth review, item 3: a live show whose key is not known may be on this press's key. It
+  // takes the press (liveTakesPress) before the target's pick on another key, never a create beside it.
+  it("takes a live show whose key is not known before the target's pick on another key", () => {
+    const unknown = { id: "unknown", title: "Unknown key", key: null };
+    expect(decidePress(facts({ live: women, lives: [women, unknown] }))).toMatchObject({ action: "update", id: "unknown", why: "live" });
+    // A show on the press's own key still wins over it.
+    expect(decidePress(facts({ live: women, lives: [unknown, main, women] }))).toMatchObject({ id: "main" });
+  });
 });
 
 describe("createNote: why a press creates although one waits on its key (QA of #121, UX 1)", () => {
@@ -414,11 +422,11 @@ describe("createNote: why a press creates although one waits on its key (QA of #
   it("names one outside the reuse window", () => {
     expect(create({ upcoming: [waiting("Friday khutbah", 3 * DAY)] })).toEqual({
       note: "\u201c\u2068Friday khutbah\u2069\u201d starts in 3 days, outside the 2 h reuse window (Settings)",
-      short: "\u201cFriday khutbah\u201d in 3d",
+      short: "next in 3d",
     });
   });
   it("names one more than 12 hours late, and one with auto-start off", () => {
-    expect(create({ upcoming: [waiting("Old", -13 * HOUR)] })?.short).toBe("\u201cOld\u201d 12h+ late");
+    expect(create({ upcoming: [waiting("Old", -13 * HOUR)] })?.short).toBe("next 12h+ late");
     expect(create({ upcoming: [waiting("Manual", 30 * MIN, { autoStart: false })] })?.note).toMatch(/auto-start off/);
   });
   it("says nothing when nothing waits on the key", () => {
@@ -428,7 +436,7 @@ describe("createNote: why a press creates although one waits on its key (QA of #
   it("reaches the readout", () => {
     const decision = decidePress(facts({ upcoming: [waiting("Friday khutbah", 3 * DAY)] }));
     const r = describePress({ decision, apiEnabled: true, known: true, riding: false, createKey: OBS });
-    expect(r).toMatchObject({ action: "create", short: "\u201cFriday khutbah\u201d in 3d" });
+    expect(r).toMatchObject({ action: "create", short: "next in 3d" });
     expect(r.note).toMatch(/outside the 2 h reuse window/);
   });
 });

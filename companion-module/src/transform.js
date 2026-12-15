@@ -102,11 +102,15 @@ export function pressVariables(state, link) {
   if (isLinkDown(link) || !next) return { ...PRESS_UNKNOWN };
   if (next.action === 'update') {
     const title = typeof next.title === 'string' ? next.title : '';
-    return { press_action: 'update', press_title: title, press_text: title ? `Updates: ${title}` : 'Updates broadcast' };
+    // No title in press_text: plain text on a key leaves an Arabic title unshaped and a long one
+    // overflowing. The title stays in press_title, and press_title_image draws it Arabic-safe
+    // (fifteenth review of #121, item 4).
+    return { press_action: 'update', press_title: title, press_text: 'Updates' };
   }
-  // Beside a broadcast waiting on its key, briefly why that one is not reused (QA of #121, UX 1).
+  // Beside a broadcast waiting on its key, briefly why that one is not reused, with no title
+  // (QA of #121, UX 1): "Creates new (next in 3d)".
   if (next.action === 'create') {
-    const why = typeof next.short === 'string' && next.short ? ` \u2014 ${next.short}` : '';
+    const why = typeof next.short === 'string' && next.short ? ` (${next.short})` : '';
     return { press_action: 'create', press_title: '', press_text: `Creates new${why}` };
   }
   if (next.action === 'none') {
@@ -647,6 +651,8 @@ export const LIST_FEEDBACK_IDS = Object.freeze(['preset_label_image', 'preset_mi
 export const IMAGE_FEEDBACKS = Object.freeze([
   { feedbackId: 'slug_image', field: 'slugPng', variableId: 'slug_png' },
   { feedbackId: 'title_image', field: 'titlePng', variableId: 'title_png' },
+  // The title the next preset press updates (fifteenth review of #121, item 4).
+  { feedbackId: 'press_title_image', field: 'pressTitlePng', variableId: 'press_title_png' },
 ]);
 
 /**

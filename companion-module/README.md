@@ -158,8 +158,9 @@ usual cause.
 | `prepared_url` | Its share link, ready to read off a key the moment the broadcast exists. |
 | `press_action` | What the next preset press would do: `update`, `create` (none will air, so it makes one starting now), `none` (it would do nothing), or `unknown` while the link is down. |
 | `press_title` | Title of the broadcast an update would land on; blank otherwise. |
-| `press_text` | The same, short, for a key: *Updates: …*, *Creates new*, or why not (*Paused*, *Not known*, *Can't create*, *No key set*). |
-| `last_press` | What the last **Apply preset** press did: *Created “…” — link* or *Updated “…”*. Blank while a press is in flight or when it is refused. |
+| `press_text` | The same, short, for a key, and never a title (Arabic key text comes out unshaped): *Updates*, *Creates new*, *Creates new (next in 3d)* (a broadcast waits on the key but is not reused; also *next 12h+ late*, *next no auto-start*), or why not (*Paused*, *Not known*, *Can't create*, *No key set*). |
+| `press_title_png` | The title an update would land on as a picture (Arabic-safe), as `data:image/png;base64,…` for an Image element; blank otherwise. The **Image: what a preset press updates** feedback draws the same picture. |
+| `last_press` | What the last **Apply preset** press did: *Created “…” — link* or *Updated “…”*. Blank while a press is in flight or when it is refused, by the app or by this module. |
 | `link_up` | `true` only while the socket is up. Every other variable in this table is a reading the server pushed, so while this is `false` they are all as old as the outage. |
 | `slug_png` / `title_png` | The label and full-title pictures (Arabic-safe, the same ones the image feedbacks draw) as `data:image/png;base64,…` text, for an **Image element** on a Companion 5 button: set the element's Image to the expression `$(ytmeta:slug_png)`. Set only when the picture changes; blank when there is none. See *Arabic image as an element* below. |
 
@@ -172,7 +173,7 @@ is fully editable afterwards.
 | Category | What drops |
 |---|---|
 | **Apply preset** | One button **per middleware preset** (kept in step with the app's presets on its own; a deleted preset's key shows **NO PRESET**): its slug as the text (its title when it has none; an Arabic label as a picture, through the **Image: a preset's label** feedback), the **Apply preset** action bound to that preset, and the **Active preset is…** feedback pointed at it — so the key applies, self-labels, and lights violet when it’s the one on air. |
-| **State & controls** | Fixed helpers: *Server link*, *Arabic-safe live title (image)*, *Arabic-safe button label (image)*, *On-air indicator*, *Busy indicator*, *Privacy toggle*, *Undo last change*, *Refresh from YouTube*, *Refresh lists*, *API kill switch (toggle)*, *Prepare tonight's broadcast*, *Prepared broadcast*, *What a preset press does* (second line: *Updates: …*, *Creates new*, or why a press would do nothing, amber then). |
+| **State & controls** | Fixed helpers: *Server link*, *Arabic-safe live title (image)*, *Arabic-safe button label (image)*, *On-air indicator*, *Busy indicator*, *Privacy toggle*, *Undo last change*, *Refresh from YouTube*, *Refresh lists*, *API kill switch (toggle)*, *Prepare tonight's broadcast*, *Prepared broadcast*, *What a preset press does* (second line: *Updates*, *Creates new*, *Creates new (next in 3d)*, or why a press would do nothing, amber then), *Arabic-safe: what a preset press updates (image)*. |
 
 > The state-showing presets (*Server link*, both images, *On-air indicator*, *Busy indicator*)
 > carry the **Server unreachable** feedback as their last layer, so they turn magenta the moment

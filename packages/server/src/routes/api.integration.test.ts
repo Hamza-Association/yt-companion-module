@@ -3807,7 +3807,10 @@ describe("a preset press after the fifth review of #121", () => {
     h.state.upcoming = [];
 
     await call("POST", "/api/action/refresh");
-    expect((await state()).presetPress[id]).toMatchObject({ action: "update", id: "made-1" });
+    await h.refreshesSettled();
+    // Not known while unseen, as the press refuses over it (fifteenth review, item 2): it no
+    // longer reads "updates" a broadcast the press will not touch yet.
+    expect((await state()).presetPress[id]).toMatchObject({ action: "none", reason: PRESS_NOT_KNOWN });
     const second = await call("POST", "/api/action/preset", { presetId: id });
     expect(second.body.success).toBe(false);
     expect(second.body.error.message).toMatch(/Press again in a moment/);
@@ -4633,6 +4636,42 @@ describe("a preset press after the QA walkthrough of #121", () => {
     expect(h.state.upcoming.find((b) => b.id === "x")?.snippet?.scheduledStartTime).toBe(startBefore);
     const line = h.logger.list().filter((e) => e.message.startsWith("Updated broadcast")).at(-1)!;
     expect(line.message).not.toMatch(/start moved/);
+  });
+
+  // Fifteenth review, item 2: a press-made broadcast the list lags and a read by id cannot find yet
+  // (inside the grace) is unseen. The press refuses (MADE_NOT_READABLE); the readout said "updates".
+  it("15.2: the readout says not known while a press-made broadcast is unseen, as the press refuses", async () => {
+    const main = await createPreset({ title: "Fajr lesson", privacyStatus: "private" });
+    expect((await press(main)).body.press).toMatchObject({ action: "created", id: "made-1" });
+    await h.refreshesSettled();
+    h.state.upcoming = [];
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    expect((await state()).presetPress[main]).toMatchObject({ action: "none", reason: PRESS_NOT_KNOWN });
+    expect((await press(main)).body).toMatchObject({ success: false, error: { code: "BUSY_TRY_AGAIN" } });
+  });
+
+  // Fifteenth review, item 5: the bookkeeping after a create (the latch, the lit preset, the
+  // status) failing turned a broadcast YouTube made into a failure answer, with no link.
+  it("15.5: a create whose bookkeeping writes fail still answers created, with its link", async () => {
+    const cache = (h.runner as unknown as { cache: StateCache }).cache;
+    const spies = [
+      vi.spyOn(cache, "setPendingMetadata").mockRejectedValueOnce(new Error("disk full")),
+      vi.spyOn(cache, "setActivePreset").mockRejectedValueOnce(new Error("disk full")),
+      vi.spyOn(cache, "writeCache").mockRejectedValueOnce(new Error("disk full")),
+    ];
+    try {
+      const main = await createPreset({ title: "Fajr lesson", privacyStatus: "private" });
+      const res = await press(main);
+      expect(res.body).toMatchObject({
+        success: true,
+        press: { action: "created", id: "made-1", url: "https://www.youtube.com/watch?v=made-1" },
+      });
+      expect(h.state.inserts).toHaveLength(1);
+      expect(h.logger.list().some((e) => e.level === "warn" && /disk full/.test(e.message))).toBe(true);
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
   });
 
   it("UX 7: Undo after a create points to deleting it on the Broadcasts page", async () => {

@@ -1268,8 +1268,13 @@ outside cancels.
     - **Why it creates.** When the press creates although a broadcast waits on its key (outside
       the reuse window, more than 12 hours late, or auto-start off), the readout says which and why:
       "Next preset press creates a new broadcast, starting now. “Friday khutbah” starts in 3 days,
-      outside the 2 h reuse window (Settings)." Companion's `press_text` says it briefly:
-      "Creates new — “Friday khutbah” in 3d" (`createNote`, readout `note` / `short`).
+      outside the 2 h reuse window (Settings)." Companion's `press_text` says it briefly and with
+      no title: "Creates new (next in 3d)" (`createNote`, readout `note` / `short`).
+    - **No title as Companion key text** (fifteenth review of #121, item 4). `press_text` is a short
+      fixed vocabulary: "Updates", "Creates new", "Creates new (next in 3d | next 12h+ late | next
+      no auto-start)", or a none reason. The title an update lands on is pushed as an Arabic-safe
+      PNG (`pressTitlePng`, as `titlePng` is), drawn by the module's **Image: what a preset press
+      updates** feedback on its own key and offered as `press_title_png`; `press_title` keeps the text.
     - **The public question follows the pressed preset.** An update names the broadcast and where it
       stands: "It is on air now, and it is the target shown in Status.", "It is on air now, on this
       preset's stream key. It is not the target shown in Status.", "It is the target shown in
@@ -1283,6 +1288,16 @@ outside cancels.
       undo. A preset press created “{title}”: to undo that, delete it on the Broadcasts page.", on
       the dashboard (`lastPressCreated` in the state) and in the server's NO_UNDO_AVAILABLE refusal.
     - **The warning toast is amber** (sonner rich colours, the theme's `--warning`), held 12 s.
+  - **Fifteenth review of #121** (2026-12-15):
+    - A live show whose key is not known takes a press before the target's pick on another key
+      (shared `liveForPress`), so a press never creates beside a show that may be on its key.
+    - A press-made broadcast that is unseen (missing inside the 2-minute grace after its insert)
+      makes the readout "Not known" wherever the press would refuse with MADE_NOT_READABLE: every
+      answer but a pin, for a press on the key it was made for.
+    - After a create, the app's own notes (the go-live latch, the lit preset, the status) failing
+      to save are logged as a warning; the press still answers created, with its link.
+    - Companion's `last_press` is blanked first in every Apply preset press, so a press the module
+      refuses itself never shows an earlier "Created …".
 - A preset with variables opens the fill step.
 - **A preset press updates the broadcast that will air, or creates one** **(owner's decision,
   2026-12-13; `shared/presetPress.ts`)**. In order: the live broadcast, when it is on the key

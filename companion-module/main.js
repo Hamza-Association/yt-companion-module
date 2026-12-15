@@ -898,7 +898,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'studio_leftover_title', name: 'Title of the first one (auto-start first)' },
 			{ variableId: 'press_action', name: 'What a preset press would do (update/create/none; unknown while the link is down)' },
 			{ variableId: 'press_title', name: 'Title of the broadcast a preset press would update' },
-			{ variableId: 'press_text', name: 'What a preset press would do, short ("Updates: …", "Creates new", "Creates new — “…” in 3d", "Paused")' },
+			{ variableId: 'press_text', name: 'What a preset press would do, short and with no title ("Updates", "Creates new", "Creates new (next in 3d)", "Paused")' },
 			{ variableId: 'last_press', name: 'What the last preset press did ("Created “…” — link" / "Updated “…”")' },
 			{ variableId: 'go_state', name: 'Last prepare-and-go answer (working/ready/refused/failed)' },
 			{ variableId: 'go_message', name: 'Last prepare-and-go answer, in words' },
@@ -910,6 +910,10 @@ class YtMiddlewareInstance extends InstanceBase {
 			// (image property as the expression $(ytmeta:slug_png)). Set only when the picture changes.
 			{ variableId: 'slug_png', name: 'Button label image (PNG data URI, for an Image element)' },
 			{ variableId: 'title_png', name: 'Live title image (PNG data URI, for an Image element)' },
+			{
+				variableId: 'press_title_png',
+				name: 'What a preset press updates, as an image (PNG data URI, for an Image element; blank for a create)',
+			},
 		])
 	}
 
@@ -933,6 +937,17 @@ class YtMiddlewareInstance extends InstanceBase {
 				options: [],
 				callback: () => {
 					const png64 = imageFeedbackPng('title_image', this.latest)
+					return png64 ? { png64 } : {}
+				},
+			},
+			press_title_image: {
+				type: 'advanced',
+				name: 'Image: what a preset press updates',
+				description:
+					'Draws the title of the broadcast the next preset press updates as a PNG (Arabic-safe), as $(ytmeta:press_title) names it. Blank when the press would create one or do nothing; $(ytmeta:press_text) says which.',
+				options: [],
+				callback: () => {
+					const png64 = imageFeedbackPng('press_title_image', this.latest)
 					return png64 ? { png64 } : {}
 				},
 			},
@@ -1228,6 +1243,10 @@ class YtMiddlewareInstance extends InstanceBase {
 					PRESET_ON_AIR_ONLY_OPTION,
 				],
 				callback: async (a) => {
+					// What the press did, on a key: blank first, while it is in flight and whoever refuses it
+					// (this module or the server), so "Created" from an earlier press never reads as this
+					// one's answer (fifteenth review of #121, item 1).
+					this.setVariableValues({ last_press: '' })
 					this.refuseNoPreset('apply_preset', a.options.presetId)
 					if (this.refusedOffAir('apply_preset', a.options)) return
 					/** @type {Record<string, any> | undefined} */
@@ -1242,9 +1261,6 @@ class YtMiddlewareInstance extends InstanceBase {
 					}
 					// "Only when on air" travels too: only the server knows where the press lands.
 					const body = presetPressBody(a.options, vars)
-					// What the press did, on a key: blank while it is in flight or when it is refused, so
-					// "Created" from an earlier press never reads as this one's answer.
-					this.setVariableValues({ last_press: '' })
 					const json = await this.postAction('/api/action/preset', body)
 					const done = pressAnswer(json)
 					// With a warning (its broadcast is not on the OBS key, so it won't air), `last_press` says it
@@ -1567,6 +1583,14 @@ class YtMiddlewareInstance extends InstanceBase {
 				style: { text: '', size, color: white, bgcolor: idle },
 				steps: [{ down: [], up: [] }],
 				feedbacks: [{ feedbackId: 'title_image', options: {} }, linkDownOverlay],
+			},
+			press_title_image: {
+				type: 'button',
+				category: 'State & controls',
+				name: 'Arabic-safe: what a preset press updates (image)',
+				style: { text: '', size, color: white, bgcolor: idle },
+				steps: [{ down: [], up: [] }],
+				feedbacks: [{ feedbackId: 'press_title_image', options: {} }, linkDownOverlay],
 			},
 			slug_label_image: {
 				type: 'button',

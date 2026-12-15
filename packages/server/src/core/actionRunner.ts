@@ -626,24 +626,26 @@ export class ActionRunner {
       latched.title = made.title;
       latched.description = resolved.descriptionMissing.length > 0 ? undefined : resolved.description;
       if (made.privacyStatus) latched.privacyStatus = made.privacyStatus;
-      await this.cache.setPendingMetadata(pendingFrom(latched, made.id, made.streamId));
+      await this.cache.setPendingMetadata(pendingFrom(latched, made.id, made.streamId)).catch((e: unknown) => this.unkept(made.title, e));
     }
     // The lit preset follows the press only where the new broadcast is the show: no target, or a
     // target on its key that is not live (it airs before one later on that key). Beside another
     // key's target the lit preset stays (seventh review of #121, item 4).
     const targetKey = press.target ? press.upcoming?.find((b) => b.id === press.target!.id)?.contentDetails?.boundStreamId ?? null : null;
     if (press.target === null || (!press.target.isLive && targetKey === made.streamId)) {
-      await this.cache.setActivePreset(preset.id, made.title, made.id);
+      await this.cache.setActivePreset(preset.id, made.title, made.id).catch((e: unknown) => this.unkept(made.title, e));
     }
     const status = { broadcastId: made.id, title: made.title, privacyStatus: made.privacyStatus, isLive: false };
     // The channel had no target: the new broadcast is it now, said at once rather than after the
     // refresh the prepare flow started (which still names it, or whatever else it finds).
     if (press.target === null) {
-      await this.cache.writeCache({
-        status: { ...status, noTarget: false },
-        lastTargetId: made.id,
-        targetConflict: this.keptDrift(),
-      });
+      await this.cache
+        .writeCache({
+          status: { ...status, noTarget: false },
+          lastTargetId: made.id,
+          targetConflict: this.keptDrift(),
+        })
+        .catch((e: unknown) => this.unkept(made.title, e));
     }
     return {
       status: { title: made.title, privacyStatus: made.privacyStatus, isLive: false },
@@ -1587,6 +1589,20 @@ export class ActionRunner {
       category: "action",
       code: null,
       message: `The change landed, but the "Made here" list could not be updated: ${(err as Error).message}`,
+    });
+  }
+
+  /**
+   * Says that a press's broadcast was created but the app's own note of it (the go-live latch, the
+   * lit preset, the status) could not be written. The broadcast exists on YouTube, so the press
+   * still answers created, with its link (fifteenth review of #121, item 5).
+   */
+  private unkept(title: string | null, err: unknown): void {
+    this.logger?.push({
+      level: "warn",
+      category: "action",
+      code: null,
+      message: `Created \u201c${isolate(title ?? "the broadcast")}\u201d on YouTube, but the app could not record all of it: ${(err as Error).message}`,
     });
   }
 

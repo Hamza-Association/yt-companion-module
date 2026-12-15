@@ -487,4 +487,21 @@ describe('Apply preset says what the press did (one-click press)', () => {
     await expect(press(m, 'apply_preset', { presetId: 'jumuah' })).rejects.toThrow();
     expect(m.variables.last_press).toBe('');
   });
+
+  // Fifteenth review of #121, item 1: a press the module refuses itself (no preset chosen, or
+  // "Only when on air" off air) blanked nothing, so an earlier "Created …" read as its answer.
+  it('blanks last_press when the module itself refuses the next press', async () => {
+    const m = await moduleWith();
+    answer = { success: true, press: { action: 'created', id: 'abc', title: 'Tonight', url: 'u' } };
+    await press(m, 'apply_preset', { presetId: 'jumuah' });
+    expect(m.variables.last_press).not.toBe('');
+    await expect(press(m, 'apply_preset', { presetId: '' })).rejects.toThrow();
+    expect(m.variables.last_press).toBe('');
+    await press(m, 'apply_preset', { presetId: 'jumuah' });
+    expect(m.variables.last_press).not.toBe('');
+    m.latest = null;
+    await press(m, 'apply_preset', { presetId: 'jumuah', onAirOnly: true });
+    expect(m.variables.last_error).toMatch(/NOT_ON_AIR/);
+    expect(m.variables.last_press).toBe('');
+  });
 });
