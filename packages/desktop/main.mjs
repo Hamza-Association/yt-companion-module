@@ -76,6 +76,9 @@ function createWindow() {
     title: "YT Companion",
     icon: fileExists(windowIconPath) ? windowIconPath : undefined,
     autoHideMenuBar: true,
+    // backgroundThrottling stays on (Electron's default): with it off, a window hidden to the tray
+    // still reports `visible` through the Page Visibility API, and the server would count it as a
+    // dashboard showing fill pop-ups (third review of #124, item 3). win.hide() reports `hidden`.
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

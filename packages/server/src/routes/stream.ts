@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import type { AppContext } from "./context.js";
 import { buildDashboardState, changeSignature } from "../core/snapshot.js";
 import { admittedTokenless } from "../auth/actor.js";
+import { visibleFromQuery } from "../core/fillRequests.js";
 
 export const HEARTBEAT_MS = 25000;
 
@@ -95,13 +96,15 @@ export function streamHandler(ctx: AppContext, opts: StreamOptions = {}) {
     // client that has stopped reading never closes: its socket holds the unflushed frames, so the
     // close handler alone would leave the timer and the subscription writing into an ended stream.
     let stopWatchingGrace: (() => void) | null = null;
-    const unwatch = opts.dashboard ? ctx.fills.watch() : () => undefined;
+    // Visible or not, as the page says on connect (`?visible=0`); the page reopens the stream when
+    // that changes, since an event stream carries nothing back (third review of #124, item 3).
+    const watcher = opts.dashboard ? ctx.fills.watch(visibleFromQuery(req.query.visible)) : null;
     const teardown = (): void => {
       clearInterval(heartbeat);
       unsubscribe();
       res.off("drain", sendHeld);
       stopWatchingGrace?.();
-      unwatch();
+      watcher?.release();
     };
 
     // A stream admitted with no key, under grace mode, is ended the moment the key requirement is

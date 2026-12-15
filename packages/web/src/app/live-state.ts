@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, onNetworkFailure, type DashboardState } from "../api.js";
+import { api, onNetworkFailure, pageVisible, type DashboardState } from "../api.js";
 import { livenessOf, STALE_AFTER_MS, type Liveness } from "../lib/liveness.js";
 
 /** Fallback 2: a plain read this often once the event stream has failed (spec 2.3). */
@@ -62,7 +62,9 @@ export function useLiveState(enabled = true): LiveState {
       recompute();
     };
     const read = () => {
-      api.state({ watching: true }).then((s) => !disposed && apply(s), lose);
+      // Watching only while someone can see the page: the server's 15 s grace for a poll is for a
+      // visible one (third review of #124, item 3).
+      api.state({ watching: pageVisible() }).then((s) => !disposed && apply(s), lose);
     };
     const startPolling = () => {
       if (poll === null) poll = setInterval(read, POLL_MS);

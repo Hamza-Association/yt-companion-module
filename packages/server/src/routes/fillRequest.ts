@@ -12,10 +12,10 @@ import { requiredText } from "./fields.js";
 
 /** FILL_NOT_SHOWN when phone push is set up but has no address a phone could open. */
 const FILL_NO_PHONE_ADDRESS =
-  "Nothing would show this fill request: no dashboard is open, and phone push has no address a phone can open (Companion called this app over localhost or a container-only name). Set a Public base URL under Settings → Companion & phones, or open the dashboard, then press again.";
+  "Nothing would show this fill request: no dashboard is open on screen, and phone push has no address a phone can open (Companion called this app over localhost or a container-only name). Set a Public base URL under Settings → Companion & phones, or open the dashboard, then press again.";
 /** FILL_NOT_SHOWN when the phone push did not go through and no dashboard is open. */
 const FILL_PUSH_FAILED =
-  "Nothing would show this fill request: no dashboard is open and the phone push did not go through. Check phone push in Settings → Notifications, or open the dashboard, then press again.";
+  "Nothing would show this fill request: no dashboard is open on screen and the phone push did not go through. Check phone push in Settings → Notifications, or open the dashboard, then press again.";
 
 // Companion sends this (its Request fill action), so the field says what it takes — see ./fields.ts.
 const requestBody = z.object({

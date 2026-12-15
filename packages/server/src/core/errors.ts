@@ -57,7 +57,7 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   // A Request fill key with nothing to show the request: no dashboard open, no phone push set up
   // (caveat rules, 2026-12-15). Says both ways to fix it.
   FILL_NOT_SHOWN:
-    "Nothing would show this fill request: no dashboard is open and phone push is not set up. Open the dashboard, or set up phone push in Settings → Notifications, then press again.",
+    "Nothing would show this fill request: no dashboard is open on screen (a window closed to the tray or a tab in the background does not count) and phone push is not set up. Open the dashboard, or set up phone push in Settings → Notifications, then press again.",
   INVALID_PRESET: "Preset not found",
   MISSING_TEMPLATE_VARS: "One or more template variables are unresolved and have no fallback",
   // Raised before the press joins the queue: one change is running and another already waits.

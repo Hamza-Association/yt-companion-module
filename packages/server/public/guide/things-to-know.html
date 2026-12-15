@@ -274,7 +274,9 @@
             <li>
               <strong>Request fill needs someone to answer it.</strong> It opens the fill page on
               every open dashboard (unless <em>Fill pop-ups on this device</em> is off) and sends a
-              phone push if ntfy is set up. With no dashboard open and no phone push that reaches a
+              phone push if ntfy is set up. A dashboard counts only while it is on screen: the
+              desktop window closed to the tray, or a tab in the background, shows nobody the
+              pop-up. With no dashboard on screen and no phone push that reaches a
               phone (none set up, no address a phone can open, or ntfy not taking it), the press is
               refused and <code>last_error</code> reads <code>FILL_NOT_SHOWN</code>, saying which:
               open the dashboard, or fix phone push in Settings. The app cannot see

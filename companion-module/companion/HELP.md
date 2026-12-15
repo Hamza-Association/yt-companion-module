@@ -349,8 +349,9 @@ configured in the dashboard (**Settings → Notifications → Phone push**) the 
 gets a tap-to-open notification carrying the `/fill` deep link. Unclaimed requests expire after
 30 s. A dashboard whose **Fill pop-ups on this device** is off (same section, kept in that browser
 only, such as on the stream computer) does not pop the dialog; the others and the phone still do.
-With **no dashboard open and no phone push that reaches a phone** (none set up, no address a phone
-can open, or ntfy not taking the push), nothing would show the request, so the press is refused and
+With **no dashboard open on screen and no phone push that reaches a phone** (none set up, no address
+a phone can open, or ntfy not taking the push), nothing would show the request (the desktop window
+closed to the tray, or a dashboard tab in the background, does not count), so the press is refused and
 nothing is left raised: `last_error` reads `FILL_NOT_SHOWN: Nothing would show this fill request: …`,
 saying which. Open the dashboard, or fix phone push, then press again. The app cannot see the
 *Fill pop-ups on this device* switch, so a dashboard open with it off still counts as open.

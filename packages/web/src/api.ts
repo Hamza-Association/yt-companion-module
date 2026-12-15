@@ -138,6 +138,11 @@ export function onNetworkFailure(handler: () => void): () => void {
 export const UNREACHABLE_MESSAGE =
   "Can't reach the app. Check it is running and this device is on its network.";
 
+/** Whether anyone can see this page (Page Visibility API). Without a document, visible. */
+export function pageVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
+}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
@@ -471,7 +476,8 @@ export const api = {
   },
   /**
    * `watching`: the dashboard's own reads (first paint, and its polls while the push is down), so
-   * the server knows a page would pop a fill request (caveat rules, 2026-12-15).
+   * the server knows a page would pop a fill request (caveat rules, 2026-12-15). Only while the
+   * page is visible: a hidden page shows nobody the pop-up (third review of #124, item 3).
    */
   state: (opts?: { watching?: boolean }) =>
     req<DashboardState>(opts?.watching ? "/api/dashboard/state?watching=1" : "/api/dashboard/state"),
@@ -531,13 +537,24 @@ export const api = {
    * SSE also errors, `onError` fires so the caller can fall back to 5s polling. Returns an
    * unsubscribe function that tears down whichever transport is active.
    */
+  /*
+   * The page also says whether anyone can see it: on connect (`?visible=0|1`), then on each change,
+   * a frame on the socket or a new event stream (which carries nothing back). The server counts
+   * only a visible dashboard as one that shows a fill pop-up: the desktop window closed to the tray
+   * or a phone tab in the background keeps its push open with nobody looking (third review of
+   * #124, item 3).
+   */
   streamState: (onState: (s: DashboardState) => void, onError: () => void): (() => void) => {
     let closed = false;
     let active: (() => void) | null = null;
+    /** What to do when the page is shown or hidden, for the transport open now. */
+    let onVisibility: (() => void) | null = null;
+    const visibilityChanged = () => onVisibility?.();
+    document.addEventListener("visibilitychange", visibilityChanged);
 
     const startSSE = () => {
       if (closed) return;
-      const es = new EventSource("/api/dashboard/stream");
+      const es = new EventSource(`/api/dashboard/stream?visible=${pageVisible() ? 1 : 0}`);
       es.addEventListener("state", (e) => {
         try {
           onState(JSON.parse((e as MessageEvent).data));
@@ -547,18 +564,32 @@ export const api = {
       });
       es.addEventListener("error", onError);
       active = () => es.close();
+      onVisibility = () => {
+        es.close();
+        startSSE();
+      };
     };
 
     const startWS = () => {
       if (closed) return;
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       let ws: WebSocket;
+      let told = pageVisible();
       try {
-        ws = new WebSocket(`${proto}//${location.host}/api/dashboard/ws`);
+        ws = new WebSocket(`${proto}//${location.host}/api/dashboard/ws?visible=${told ? 1 : 0}`);
       } catch {
         startSSE();
         return;
       }
+      const tell = () => {
+        const visible = pageVisible();
+        if (visible === told || ws.readyState !== WebSocket.OPEN) return;
+        told = visible;
+        ws.send(JSON.stringify({ visible }));
+      };
+      // A change before the socket opened is said once it opens.
+      ws.addEventListener("open", tell);
+      onVisibility = tell;
       ws.addEventListener("message", (e) => {
         try {
           const frame = JSON.parse((e as MessageEvent).data);
@@ -577,6 +608,8 @@ export const api = {
     startWS();
     return () => {
       closed = true;
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      onVisibility = null;
       active?.();
     };
   },

@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 import type { AppContext } from "./context.js";
 import { buildDashboardState, changeSignature } from "../core/snapshot.js";
 import { readBearer } from "../auth/actor.js";
+import { visibilityFrame, visibleFromQuery } from "../core/fillRequests.js";
 
 const HEARTBEAT_MS = 25000;
 
@@ -161,7 +162,9 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
   wss.on("connection", (ws: WebSocket, req: import("node:http").IncomingMessage) => {
     // A dashboard's socket is one that pops a fill request; Companion's is not (caveat rules).
     const dashboard = new URL(req?.url ?? "/", "http://localhost").pathname === "/api/dashboard/ws";
-    const unwatch = dashboard ? ctx.fills.watch() : () => undefined;
+    // Visible or not, as the page says on connect (`?visible=0`) and in `{ "visible": bool }`
+    // frames after: a hidden page shows no fill popup (third review of #124, item 3).
+    const watcher = dashboard ? ctx.fills.watch(visibleFromQuery(new URL(req?.url ?? "/", "http://localhost").searchParams.get("visible"))) : null;
     let lastSignature: string | null = null;
     // `force` re-delivers the current state even when unchanged — used for resync (inbound
     // request or periodic heartbeat) so a button added after connect isn't stuck blank
@@ -181,7 +184,11 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
     // Any inbound frame is a resync request (Companion "send message" action, generic text or
     // hex — content is ignored): a button configured after connect can pull current state on
     // demand instead of waiting for a state change to reach it.
-    ws.on("message", () => send(true));
+    ws.on("message", (data) => {
+      const visible = watcher ? visibilityFrame(data) : null;
+      if (visible !== null) watcher!.setVisible(visible);
+      send(true);
+    });
     // Ping keeps intermediaries from dropping an idle socket; the client pongs automatically.
     // The forced resend on the same cadence re-delivers full state so a newly configured
     // button converges within one interval even with no state change and no manual pull.
@@ -194,7 +201,7 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
     const teardown = (): void => {
       clearInterval(heartbeat);
       unsubscribe();
-      unwatch();
+      watcher?.release();
     };
     ws.on("close", teardown);
     ws.on("error", teardown);

@@ -715,9 +715,6 @@ describe("the messages Companion shows for a body it got wrong", () => {
     ["POST", "/api/action/privacy", { status: "hidden" }, `status ${PRIVACY}`],
     ["POST", "/api/action/privacy", { mode: "flip" }, 'mode can only be "toggle".'],
     ["POST", "/api/action/privacy", { unlistedTo: "private" }, 'unlistedTo can only be "public".'],
-    // Strict from now on (second review of #124, item 2): a field this app does not know is refused,
-    // not dropped, so a newer caller's request is never quietly read as an older one.
-    ["POST", "/api/action/privacy", { mode: "toggle", unlistedTo: "public", toPublic: true }, 'Unrecognized key: "toPublic"'],
     ["POST", "/api/dashboard/fill-request", {}, "presetId is required."],
     ["PUT", "/api/dashboard/service", { apiEnabled: "yes" }, "apiEnabled must be true or false."],
     ["POST", "/api/dashboard/broadcasts/prepare", {}, "scheduledStartTime is required."],
@@ -1255,6 +1252,14 @@ describe("dashboard routes", () => {
 
   // QA of #124, note 1: unlisted -> public is asked for by the module that knows it (2.16.0 sends
   // unlistedTo: "public"); an older key, which says unlisted goes private, still gets private.
+  // Third review of #124, item 2: Generic HTTP buttons and scripts send extra fields (onAirOnly),
+  // so an unknown field is still accepted; old apps are told apart by the unlistedTo echo alone.
+  it("accepts a privacy request with a field it does not know", async () => {
+    await call("POST", "/api/action/privacy", { status: "unlisted" });
+    const res = await call("POST", "/api/action/privacy", { mode: "toggle", unlistedTo: "public", onAirOnly: true });
+    expect(res.body).toMatchObject({ success: true, unlistedTo: "public", status: { privacyStatus: "public" } });
+  });
+
   it("toggles an unlisted broadcast to private without unlistedTo, and to public with it", async () => {
     await call("POST", "/api/action/privacy", { status: "unlisted" });
     const old = await call("POST", "/api/action/privacy", {});
@@ -1291,6 +1296,34 @@ describe("dashboard routes", () => {
       await new Promise((r) => setTimeout(r, 20));
       expect((await call("POST", FILL, { presetId: id })).body.error?.code).toBe("FILL_NOT_SHOWN");
       deck.ws.close();
+    });
+
+    // Third review of #124, item 3: only a dashboard someone can see counts. The page says whether
+    // it is visible when it connects and when that changes.
+    it("is refused while the only dashboard is hidden, and goes through once it is shown", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      const dash = await openSocket("/api/dashboard/ws?visible=0");
+      expect((await call("POST", FILL, { presetId: id })).body.error?.code).toBe("FILL_NOT_SHOWN");
+      dash.ws.send(JSON.stringify({ visible: true }));
+      await dash.roundTrip();
+      expect((await call("POST", FILL, { presetId: id })).body.success).toBe(true);
+      dash.ws.send(JSON.stringify({ visible: false }));
+      await dash.roundTrip();
+      expect((await call("POST", FILL, { presetId: id })).body.error?.code).toBe("FILL_NOT_SHOWN");
+      dash.ws.close();
+      await closed(dash.ws);
+    });
+
+    it("does not count a hidden dashboard on the event stream, and counts a visible one", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      const hidden = await openEventStream("/api/dashboard/stream?visible=0");
+      await new Promise((r) => setTimeout(r, 20));
+      expect((await call("POST", FILL, { presetId: id })).body.error?.code).toBe("FILL_NOT_SHOWN");
+      const shown = await openEventStream("/api/dashboard/stream?visible=1");
+      await new Promise((r) => setTimeout(r, 20));
+      expect((await call("POST", FILL, { presetId: id })).body.success).toBe(true);
+      hidden.close();
+      shown.close();
     });
 
     it("goes through while a dashboard polls for state (its fallback when the push is down)", async () => {
