@@ -193,6 +193,7 @@ Image feedbacks are the reason this module exists; boolean feedbacks recolour ke
 |---|---|---|
 | **Image: button label (slug)** | advanced (`png64`) | Draws the slug/label PNG (Arabic-safe). |
 | **Image: full live title** | advanced (`png64`) | Draws the full broadcast-title PNG (Arabic-safe). |
+| **Image: what a preset press updates** | advanced (`png64`) | Draws the title of the broadcast the next preset press would update (Arabic-safe); blank when that press would create. |
 | **On Air** | boolean | While `is_live`. Default style: red bg. |
 | **Busy** | boolean | While an action is in progress. Default: blue bg. |
 | **API disabled** | boolean | When the kill switch is off. Default: amber bg, black text. |
@@ -200,6 +201,7 @@ Image feedbacks are the reason this module exists; boolean feedbacks recolour ke
 | **Signal in is…** | boolean | When YouTube's view of the ingestion key equals the dropdown value (`receiving` / `problems` / `no-data` / `unknown`) — is video actually arriving? Not health: the middleware can be reaching YouTube fine while the encoder is pushing nothing. Default: amber bg, black text. |
 | **Active preset is…** | boolean | When the dropdown-selected preset is the active one — highlights the applied preset’s key. Default: violet bg. |
 | **Prepared broadcast is…** | boolean | When the next broadcast this app created is in the dropdown state (`prepared` / `unbound` / `none`) — is tonight's broadcast made, and will the encoder reach it? *Prepared, not bound* is the one worth a key: the link works and nothing arrives on it. Default: amber bg, black text. |
+| **A preset press would…** | boolean | When the next preset press would do the dropdown value: `update`, `create`, `none` (default, amber: it would do nothing) or `unknown` (the link is down). |
 | **Server unreachable (no live link)** | boolean | Whenever the module is not holding the state socket — connecting, reconnecting or given up. Default: magenta bg. Distinct from `offline` health, which is the *server* saying it cannot reach YouTube; this one means the module cannot reach the server, so every reading on the deck is stale and every press lands nowhere. |
 
 ### Actions
