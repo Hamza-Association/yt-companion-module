@@ -46,6 +46,19 @@
       ],
     },
     {
+      file: "things-to-know.html",
+      group: "Ground",
+      title: "Things to know",
+      sections: [
+        ["tk-presets", "Pressing a preset"],
+        ["tk-privacy", "Privacy"],
+        ["tk-which", "Which broadcast"],
+        ["tk-golive", "Going live"],
+        ["tk-companion", "On the Stream Deck"],
+        ["tk-limits", "Limits and switches"],
+      ],
+    },
+    {
       file: "dashboard.html",
       group: "Dashboard",
       title: "The dashboard",

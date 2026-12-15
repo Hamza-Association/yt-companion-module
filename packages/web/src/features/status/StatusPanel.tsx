@@ -261,7 +261,7 @@ function LatchLine({ latch }: { latch: NonNullable<DashboardState["latch"]> }) {
       {key ? (
         <p className="mt-1 text-muted-foreground">
           If YouTube airs a different broadcast on <Quoted>{key}</Quoted> instead, the app puts this title on that one
-          too.
+          too{latch.publicLeft ? ", but not public: make it public yourself once it is live" : ""}.
         </p>
       ) : (
         // No key known: the replay matches nothing (stateCache replaysOnto), so promise none.

@@ -44,10 +44,14 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   // for a thing that cannot exist instead of at the real cause: nothing is scheduled (issue 066).
   NO_TARGET_FOUND: TARGET_GLOSSARY.none.meaning,
   YOUTUBE_AUTH_ERROR: "YouTube API rejected the request due to token issues",
-  YOUTUBE_QUOTA_EXCEEDED: "YouTube API quota exceeded, try again later",
+  // Says when it comes back and what still works, since "try again later" left the operator
+  // pressing again all evening (caveats audit, 2026-12-15).
+  YOUTUBE_QUOTA_EXCEEDED:
+    "YouTube's daily quota for this app is used up, so YouTube refused this. It resets at midnight Pacific time; until then, edit the broadcast under Content in YouTube Studio.",
   INVALID_PRESET: "Preset not found",
   MISSING_TEMPLATE_VARS: "One or more template variables are unresolved and have no fallback",
-  BUSY_TRY_AGAIN: "A request is already in flight and the queue slot is full",
+  // Raised before the press joins the queue: one change is running and another already waits.
+  BUSY_TRY_AGAIN: "Busy: one change is running and another is waiting. Nothing was sent. Press again in a moment.",
   NO_UNDO_AVAILABLE: "Nothing to undo",
   // The caller said which broadcast it meant (`expectTargetId`) and the fresh resolution before
   // the write named another, so nothing was written (review item 2). Worded for the dashboard,

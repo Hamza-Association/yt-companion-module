@@ -58,6 +58,15 @@ describe("mapYouTubeError", () => {
     expect(mapYouTubeError(ytError(403, ["rateLimitExceeded"])).code).toBe("YOUTUBE_QUOTA_EXCEEDED");
   });
 
+  // A rate limit passes in a minute; the daily quota does not. Telling the operator to wait for
+  // midnight Pacific over a rate limit would stop the show for nothing (caveats audit, 2026-12-15).
+  it("words a rate limit apart from the daily quota", () => {
+    const rate = mapYouTubeError(ytError(403, ["rateLimitExceeded"])).message;
+    expect(rate).not.toMatch(/midnight/i);
+    expect(rate).toMatch(/press again/i);
+    expect(mapYouTubeError(ytError(403, ["quotaExceeded"])).message).toMatch(/midnight Pacific/i);
+  });
+
   // Issue 064: the channel is full of broadcasts, which is a 403 with a limit-shaped reason —
   // before this it fell through to YOUTUBE_AUTH_ERROR and raised a reconnect banner over a
   // perfectly good sign-in, while the actual fix (delete some) went unsaid.

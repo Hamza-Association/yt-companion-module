@@ -281,7 +281,13 @@ export interface DashboardState {
    */
   latch: {
     title: string | null;
+    /** The privacy the replay sends: never public, which it leaves out (see `publicLeft`). */
     privacyStatus: PrivacyStatus | null;
+    /**
+     * The change was public, and the replay leaves that out: the broadcast YouTube starts instead
+     * gets the title but keeps its own privacy. Absent from an app before the caveats audit.
+     */
+    publicLeft?: boolean;
     targetId: string;
     /** That broadcast's title when the app holds it (the target, or one it prepared); else null. */
     targetTitle: string | null;

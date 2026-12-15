@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Things to know · Operator Manual</title>
+    <script src="../theme/shell.js"></script>
+    <link rel="stylesheet" href="../theme/tokens.css" />
+    <link rel="stylesheet" href="../theme/shell.css" />
+    <link rel="stylesheet" href="./assets/guide.css" />
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to content</a>
+    <div class="shell">
+      <aside class="sidebar" id="sidebar" aria-label="Operator manual">
+        <div class="sidebar__head">
+          <a class="brand" href="./index.html">
+            <span class="brand__mark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg></span>
+            <span class="brand__text">
+              <span class="brand__name">Broadcast Control</span>
+              <span class="brand__sub">Operator manual</span>
+            </span>
+          </a>
+        </div>
+        <!-- Rendered by assets/nav.js from the shared page manifest. -->
+        <nav class="toc" aria-label="Contents"></nav>
+        <div class="side-group side-group--end">
+          <p class="side-label">This app</p>
+          <ul class="side-list">
+            <li><a class="side-link side-link--sm" href="/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg><span>Dashboard</span></a></li>
+            <li><a class="side-link side-link--sm" href="/docs/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg><span>API console</span></a></li>
+          </ul>
+        </div>
+      </aside>
+      <div class="sidebar-scrim" aria-hidden="true"></div>
+      <div class="inset">
+        <header class="bar">
+          <button type="button" class="btn btn--ghost btn--icon btn--sm" data-sidebar-toggle aria-controls="sidebar" aria-label="Contents"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></button>
+          <span class="bar__sep" aria-hidden="true"></span>
+          <h1 class="bar__title">Things to know</h1>
+          <div class="bar__end menu-anchor">
+            <button type="button" class="btn btn--ghost btn--icon" data-theme-toggle aria-label="Appearance"><span class="only-light"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span><span class="only-dark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span></button>
+          </div>
+        </header>
+
+        <main class="page" id="content">
+          <p class="intro">The places where the app does something other than what you would naturally assume, grouped by what you are doing at the time. Each one says what happens, why, and what to do. Most are also said on screen when they happen; this page is for reading before the show.</p>
+
+          <div class="callout tip">
+            <p>
+              <strong>Where to look.</strong> Before a press: the line above the list on the
+              Presets page, or <code>$(ytmeta:press_text)</code> on a key, says whether the next
+              preset press updates or creates. After it: the message on the dashboard, or
+              <code>$(ytmeta:last_press)</code> and <code>$(ytmeta:last_error)</code> on a key.
+              Everything else, including what the app did on its own, is on the
+              <a href="./dashboard.html#activity">Activity</a> page.
+            </p>
+          </div>
+
+        <section id="tk-presets">
+          <h2>Pressing a preset</h2>
+          <p class="lede">One press updates the broadcast that will air, or creates one.</p>
+          <ul>
+            <li>
+              <strong>A press can create a broadcast.</strong> When nothing on the preset's key
+              will air, the press creates a new broadcast, starting now, instead of updating one.
+              Check the Presets page or <code>$(ytmeta:press_text)</code> first; afterwards the
+              message says "Created" or "Updated".
+            </li>
+            <li>
+              <strong>It can create even when one is waiting.</strong> A waiting broadcast is only
+              reused when it starts within the reuse window (Settings, 120 minutes unless changed),
+              is no more than 12 hours late, and has auto-start on. The Presets page says which of
+              these stopped it, for example "starts in 3 days"; pin that broadcast on Broadcasts if
+              it is the one you mean.
+            </li>
+            <li>
+              <strong>A late broadcast's start moves to now.</strong> If the broadcast a press
+              updates is more than 5 minutes past its start, the same press moves its start to
+              now, so YouTube starts it when OBS does. The link stays the same; the message says
+              "its start moved to now".
+            </li>
+            <li>
+              <strong>The key can come from Settings, not the preset.</strong> A preset whose key
+              is "Default" uses the default key in Settings, and only updates or creates broadcasts
+              on that key. A preset with a key of its own leaves broadcasts on other keys alone, so
+              the Women preset never retitles the main hall's show. "Keep the broadcast's key"
+              updates whichever broadcast is next on any key.
+            </li>
+            <li>
+              <strong>The lit preset can stay on another one.</strong> A press that lands on a
+              broadcast other than the target (a preset for another key) does not light its key:
+              the lit preset belongs to the show on the target, which did not change. A privacy
+              press (toggle or set) turns the lit preset off.
+            </li>
+            <li>
+              <strong>A missing description keeps the old one.</strong> If the description needs a
+              value nobody gave and has no fallback, the press still sets the title and leaves the
+              description as it was, with a warning. A title that cannot be built stops the whole
+              press before anything is sent.
+            </li>
+            <li>
+              <strong>Undo has limits.</strong> It takes back the last change once; a second press
+              says "Nothing to undo". It cannot undo a press that created a broadcast: delete that
+              one on the Broadcasts page. Undo always acts on the target, so after a press on
+              another key's broadcast it takes back the target's last change, not that press. It
+              puts privacy back too: the dashboard asks first when that makes a broadcast public,
+              and a key's <code>undo_state</code> reads <code>to public</code>.
+            </li>
+          </ul>
+        </section>
+
+        <section id="tk-privacy">
+          <h2>Privacy</h2>
+          <p class="lede">Public is the one change you cannot take back once someone has seen it.</p>
+          <ul>
+            <li>
+              <strong>A public preset that creates makes a public broadcast.</strong> The new
+              broadcast is public as soon as it exists. The dashboard asks first; a Companion key
+              does not. Use an unlisted preset and go public once live if you want to check first.
+            </li>
+            <li>
+              <strong>From Companion, off air, public needs a chosen broadcast.</strong> A press
+              that would make an existing broadcast public while nothing is live goes ahead only on
+              the pinned broadcast, or the one this app prepared while it is less than 5 minutes
+              past its start. On any other, the whole press is refused and nothing is written, not
+              even the title. Pin it on Broadcasts, or go live first. The dashboard asks instead.
+              <a href="./companion.html#public-off-air">More</a>.
+            </li>
+            <li>
+              <strong>Toggle privacy treats unlisted differently on Companion.</strong> On the
+              dashboard, Toggle privacy makes an unlisted broadcast public, and asks first. The
+              Companion <em>Privacy: toggle</em> action makes an unlisted broadcast private. To go
+              public from unlisted on a key, use <em>Privacy: set</em> → public.
+            </li>
+            <li>
+              <strong>A title waiting for go-live moves, public does not.</strong> If YouTube airs
+              a different broadcast than the one you changed, the app puts your title on it, but
+              never makes it public. Make it public yourself once it is live; the Status panel
+              says so while the change waits.
+            </li>
+            <li>
+              <strong>Settings never makes a Companion broadcast public on its own.</strong>
+              <em>Privacy for new broadcasts</em> (Public unless changed) is where the Schedule
+              form starts. A Companion Prepare or Prepare and go button whose own privacy and
+              preset's are blank is refused rather than made public by it. It never changes a
+              broadcast that already exists.
+            </li>
+            <li>
+              <strong>Prepare and go refuses anything public nobody chose.</strong> A public
+              broadcast on the key that the button did not ask for (a Studio leftover, one from
+              another preset) stops it, and <code>$(ytmeta:go_message)</code> says which. Delete
+              it, or choose public on the button.
+            </li>
+          </ul>
+        </section>
+
+        <section id="tk-which">
+          <h2>Which broadcast a press changes</h2>
+          <p class="lede">On air it is exact. Off air it can be a guess.</p>
+          <ul>
+            <li>
+              <strong>Off air, the target can be a guess.</strong> With nothing on air, edits go to
+              the pinned broadcast, else the one this app prepared, else the upcoming one the app
+              ranked highest. "Target is a guess" means the last; pin the right broadcast on
+              Broadcasts to be sure. <a href="./how-youtube-live-works.html#yt-target">How it
+              ranks</a>.
+            </li>
+            <li>
+              <strong>Old broadcasts are ignored.</strong> A broadcast more than 12 hours past its
+              start is never the target and is never reused by a press. Delete it if it is still
+              listed.
+            </li>
+            <li>
+              <strong>On a shared key, the soonest airs.</strong> Several broadcasts on one key is
+              normal. YouTube airs the one that starts first and Studio flags the others; under
+              <em>Use the soonest</em> (Settings) the target and Prepare and go follow that one.
+            </li>
+            <li>
+              <strong>"The target changed" means nothing was written.</strong> The dashboard showed
+              one broadcast and, by the time the press ran, another was the target. Look at the new
+              target and press again if it is right.
+            </li>
+            <li>
+              <strong>A press can ask you to wait.</strong> Just after a press creates a broadcast,
+              YouTube may not list it yet; the next press says so and sends nothing. Press again in
+              a moment. With more than 200 upcoming broadcasts the app cannot read them all, and a
+              press that depends on the rest is refused: delete old ones under Content in YouTube
+              Studio, or pin the broadcast to update.
+            </li>
+          </ul>
+        </section>
+
+        <section id="tk-golive">
+          <h2>Going live</h2>
+          <p class="lede">What starting OBS actually does.</p>
+          <ul>
+            <li>
+              <strong>Only a broadcast on OBS's key with auto-start on airs.</strong> A broadcast
+              with auto-start off, or on another key, does not air when OBS starts.
+              "Nothing will air" and "Two could air" on the dashboard and on keys say so before you
+              start.
+            </li>
+            <li>
+              <strong>Opening Studio's Stream page makes a broadcast.</strong> It creates a
+              broadcast on the key, often public, with the last show's title. The app flags it as a
+              Studio leftover but never deletes it for you: delete it on Broadcasts.
+            </li>
+            <li>
+              <strong>A change made off air is remembered for 6 hours.</strong> If YouTube then airs
+              a different broadcast on the same key, the app puts the same title on it after it
+              goes live (not public), and Activity says so. A broadcast on another key gets nothing.
+              Disarm it from the Status panel if you do not want that.
+            </li>
+            <li>
+              <strong>A broadcast not on the OBS key will not air.</strong> If attaching the key
+              failed, the press still lands but warns that it "isn't on the OBS key yet". Press the
+              preset again to retry.
+            </li>
+            <li>
+              <strong>Prepare and go never starts OBS.</strong> Only <code>ready</code> on
+              <code>$(ytmeta:go_state)</code> means starting OBS airs this app's broadcast; wire
+              OBS behind that check (<a href="./companion.html#companion-actions">Going live from
+              one key</a>). It may set aside another of this app's broadcasts by turning its
+              auto-start off, and says which.
+            </li>
+            <li>
+              <strong>The app deletes its own unused broadcasts.</strong> A broadcast this app made
+              that never aired is deleted 12 hours after its start, the next time a broadcast is
+              made, so YouTube's limit on scheduled broadcasts is never reached. Activity lists each
+              one. Broadcasts made elsewhere are only deleted when you press Delete.
+            </li>
+          </ul>
+        </section>
+
+        <section id="tk-companion">
+          <h2>On the Stream Deck</h2>
+          <p class="lede">The keys show the app's last word.</p>
+          <ul>
+            <li>
+              <strong>Magenta means the readings are old.</strong> While the module has no link to
+              the app, every key shows what the app last said and a press goes nowhere. Health and
+              the press readout read "unknown" until the link is back.
+            </li>
+            <li>
+              <strong>"Only when on air" also refuses while the link is down.</strong> With it on, a
+              press sends nothing unless a show is live; on Apply preset it also refuses a press
+              that would create a broadcast or update one that is not on air. Turn it on for keys
+              you press mid-show.
+            </li>
+            <li>
+              <strong>Arabic text on a key shows as boxes.</strong> Companion's fonts cannot draw
+              it. Use the image feedbacks, or <code>slug_png</code> and <code>title_png</code> in an
+              Image element. <a href="./companion.html#arabic">How</a>.
+            </li>
+            <li>
+              <strong>Request fill needs someone to answer it.</strong> It opens the fill page on
+              every open dashboard (unless <em>Fill pop-ups on this device</em> is off) and sends a
+              phone push if ntfy is set up. With neither, nothing appears. A request nobody opens
+              ends after 30 seconds; a fill page someone has typed in is never closed under them.
+            </li>
+            <li>
+              <strong>The fill page asks before every public preset.</strong> It cannot see what
+              is live, so it asks each time.
+            </li>
+            <li>
+              <strong><code>last_error</code> keeps the last failure.</strong> It stays until the
+              next action lands, so an old error can still be showing. State updates never clear
+              it.
+            </li>
+            <li>
+              <strong>Keys keep the look they were dropped with.</strong> After a module update,
+              drag a key from the Presets tab again to get the new look. The pictures update on
+              their own.
+            </li>
+          </ul>
+        </section>
+
+        <section id="tk-limits">
+          <h2>YouTube's limits and the app's switches</h2>
+          <p class="lede">Things outside the press that still decide what it does.</p>
+          <ul>
+            <li>
+              <strong>Changes made in Studio take up to a minute to show.</strong> The app reads
+              YouTube every 60 seconds, every 10 seconds while a change waits for go-live, and
+              after each of its own presses. Press <em>Refresh from YouTube</em> to read it now.
+            </li>
+            <li>
+              <strong>The daily quota can run out.</strong> YouTube gives the app 10,000 units a
+              day, reset at midnight Pacific time; a press costs a few. When it runs out every
+              write is refused until then: edit the broadcast under Content in YouTube Studio (not
+              its Stream page, which makes a new broadcast).
+              <a href="./how-youtube-live-works.html#yt-quota">Costs</a>.
+            </li>
+            <li>
+              <strong>The API switch stops everything.</strong> While the YouTube API is paused,
+              the app calls nothing, refuses every press (Refresh too), and its readouts stop
+              updating. Turn it back on from the dashboard or a Companion key.
+            </li>
+            <li>
+              <strong>Riding along means the app cannot create broadcasts.</strong> When YouTube
+              will not let this channel create broadcasts, a press that would create one fails.
+              Schedule broadcasts in YouTube Studio (Live Control Room, Manage tab, Schedule stream)
+              with the privacy you want, and the app updates them. It is YouTube's choice, so reconnecting does not change it.
+            </li>
+            <li>
+              <strong>YouTube limits how many broadcasts a channel holds.</strong> Past it, creating
+              is refused. Delete the broadcasts you are not going to use.
+            </li>
+            <li>
+              <strong>Some settings lock once the encoder is attached.</strong> YouTube will not
+              change how a broadcast is set up after an encoder has bound to it; the title,
+              description and privacy stay editable.
+            </li>
+            <li>
+              <strong>Anyone on the network can press.</strong> A desktop install has no accounts.
+              Keep it on your own network.
+            </li>
+          </ul>
+        </section>
+
+        <footer>
+          On an install without accounts, anyone who can reach this app's port can change the
+          broadcast: keep it on your own network.<br />
+          Interactive API console at <code>/docs</code> · dashboard at
+          <code>/</code>.
+        </footer>
+      </main>
+      </div>
+    </div>
+
+    <script src="./assets/nav.js"></script>
+  </body>
+</html>

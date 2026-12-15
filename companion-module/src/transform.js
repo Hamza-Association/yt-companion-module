@@ -122,8 +122,8 @@ export function pressVariables(state, link) {
 }
 
 /**
- * What a preset press did, from its answer's `press`: "Created “X” — link" or "Updated “X”", for
- * `$(ytmeta:last_press)` and the log. A press that landed with part of it undone (its broadcast is
+ * What a preset press did, from its answer's `press`: "Created “X” — link" or "Updated “X”" (with
+ * ", its start moved to now" when it was), for `$(ytmeta:last_press)` and the log. A press that landed with part of it undone (its broadcast is
  * not on the OBS key, so it won't air) carries the server's warning after it, so the key showing
  * `last_press` never reads as a clean landing (tenth review of #121); `last_error` has it too
  * ({@link lastErrorAfter}). Null for a refusal, or a server that does not say.
@@ -135,7 +135,9 @@ export function pressAnswer(json) {
   if (!press || (press.action !== 'created' && press.action !== 'updated')) return null;
   const named = typeof press.title === 'string' && press.title ? `\u201c${press.title}\u201d` : 'the broadcast';
   const warning = typeof json.warning === 'string' && json.warning.trim() ? `. ${json.warning.trim()}` : '';
-  if (press.action === 'updated') return `Updated ${named}${warning}`;
+  // Its start had passed and the same write moved it to now, as the dashboard says it.
+  const moved = press.movedStart === true ? ', its start moved to now' : '';
+  if (press.action === 'updated') return `Updated ${named}${moved}${warning}`;
   return `Created ${named}${warning}${typeof press.url === 'string' && press.url ? ` \u2014 ${press.url}` : ''}`;
 }
 

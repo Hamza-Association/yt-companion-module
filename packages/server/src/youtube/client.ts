@@ -33,6 +33,10 @@ const NETWORK_ERROR_CODES = new Set([
   "ECONNABORTED",
 ]);
 
+/** Said when YouTube is limiting how fast the app may call it, which passes on its own. */
+export const RATE_LIMITED =
+  "YouTube is limiting how fast this app can make changes, so it refused this one. Wait a minute, then press again.";
+
 /** Maps a googleapis/GaxiosError into one of the PRD §7 error codes. */
 export function mapYouTubeError(err: unknown): AppError {
   if (err instanceof AppError) return err;
@@ -141,6 +145,11 @@ function classifyYouTubeError(err: unknown): AppError {
     // (issue 070). The state is the fact, and the operator can act on it.
     if (reasons.includes("liveBroadcastBindingNotAllowed")) {
       return new AppError("BROADCAST_STATE_LOCKED");
+    }
+    // Same code, its own words: a rate limit passes in a minute, the daily quota at midnight
+    // Pacific, and the operator's next step differs (caveats audit, 2026-12-15).
+    if (reasons.includes("rateLimitExceeded") && !reasons.some((r) => r === "quotaExceeded" || r === "dailyLimitExceeded")) {
+      return new AppError("YOUTUBE_QUOTA_EXCEEDED", RATE_LIMITED);
     }
     const quotaReasons = ["quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded"];
     if (reasons.some((r) => quotaReasons.includes(r))) {

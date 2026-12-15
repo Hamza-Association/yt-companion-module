@@ -47,6 +47,22 @@ describe("guide pages render", () => {
   });
 });
 
+describe("the Things to know page", () => {
+  // Caveats audit, 2026-12-15: every surprise an operator should know before the show, grouped by
+  // situation. Reachable from the sidebar and the index, and every section is in the sidebar.
+  it("lists each of its sections in the sidebar, and the index links to it", () => {
+    const { doc, errors } = render("guide/things-to-know.html");
+    expect(errors).toEqual([]);
+    const sections = [...doc.querySelectorAll("nav.toc a[data-section]")].map((a) => a.getAttribute("data-section"));
+    const onPage = [...doc.querySelectorAll("main section[id]")].map((s) => s.id);
+    expect(onPage).toEqual(sections);
+    expect(sections).toEqual(["tk-presets", "tk-privacy", "tk-which", "tk-golive", "tk-companion", "tk-limits"]);
+    const index = render("guide/index.html").doc;
+    expect([...index.querySelectorAll("main a")].some((a) => a.getAttribute("href") === "./things-to-know.html")).toBe(true);
+    expect([...index.querySelectorAll("nav.toc a")].map((a) => a.textContent)).toContain("Things to know");
+  });
+});
+
 describe("docs console pages render", () => {
   it("draws only its own bus, as testable endpoint strips", () => {
     const { doc, errors } = render("docs/action.html");

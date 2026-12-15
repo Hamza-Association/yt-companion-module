@@ -123,6 +123,17 @@ describe("Status panel (ported from StatusRail and HealthExplainer)", () => {
     await waitFor(() => expect(disarm).toHaveBeenCalledTimes(1));
   });
 
+  // Caveats audit, 2026-12-15: the title moves to the broadcast YouTube airs instead, but public
+  // does not. Said where the move is promised, not only in the disclosure.
+  it("says public does not move with the title when the waiting change was public", () => {
+    const latch = { title: "Tonight's lesson", privacyStatus: null, publicLeft: true, targetId: "b1", targetTitle: "Friday khutbah", streamId: "s1", capturedAt: "2026-12-10T10:00:00Z" };
+    const streams = [{ id: "s1", title: "Main hall", keyHint: null }];
+    show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: true, latch }), streams } as never));
+    expect(screen.getByText(/If YouTube airs/).closest("p")!.textContent).toBe(
+      "If YouTube airs a different broadcast on “Main hall” instead, the app puts this title on that one too, but not public: make it public yourself once it is live.",
+    );
+  });
+
   it("does not repeat the title when the broadcast it was written to already carries it", () => {
     const latch = { title: "Tonight's lesson", privacyStatus: null, targetId: "b1", targetTitle: "Tonight's lesson", streamId: "s1", capturedAt: "2026-12-10T10:00:00Z" };
     show(<StatusPanel />, fakeDashboard({ state: panelState({ armed: true, latch }) }));

@@ -120,6 +120,25 @@ describe('Privacy: set', () => {
   });
 });
 
+// What a press does that an operator would not assume, said in the action picker where the key is
+// built (caveats audit, 2026-12-15). Not a rule: these are the server's, worded where they bite.
+describe('the surprises, said where the action is chosen', () => {
+  it('Privacy: toggle says an unlisted broadcast becomes private, and how to go public from unlisted', async () => {
+    const m = await moduleWith();
+    const text = m.actions.privacy_toggle.description;
+    expect(text).toMatch(/unlisted.*private/i);
+    expect(text).toMatch(/Privacy: set/);
+  });
+
+  it('Apply preset says a public preset off air needs a pinned or prepared broadcast', async () => {
+    const m = await moduleWith();
+    const text = m.actions.apply_preset.description;
+    expect(text).toMatch(/public/i);
+    expect(text).toMatch(/pinned/i);
+    expect(text).toMatch(/refused/i);
+  });
+});
+
 describe('Update live metadata: the stream key', () => {
   it('starts a newly added action on keeping the current key, and sends keepStream', async () => {
     const m = await moduleWith();

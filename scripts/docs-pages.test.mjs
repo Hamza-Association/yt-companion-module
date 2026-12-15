@@ -47,6 +47,7 @@ describe("guide pages", () => {
       "index.html",
       "layouts.html",
       "setup.html",
+      "things-to-know.html",
     ]);
     expect(fs.existsSync(path.join(publicDir, "guide.html"))).toBe(false);
   });
