@@ -51,6 +51,7 @@ import {
   orderForAir,
   type SharedKeyPolicy,
 } from "./airOrder.js";
+import { isolate } from "./bidi.js";
 
 /** The reuse window when Settings has none saved: two hours. */
 export const DEFAULT_REUSE_WINDOW_MINUTES = 120;
@@ -181,7 +182,24 @@ export type PressDecision =
       /** A broadcast a press made that is not on its key (its bind failed): bind it to this. */
       rebindTo?: string;
     }
-  | { action: "create" };
+  | {
+      action: "create";
+      /**
+       * The broadcast waiting on this press's key that it passed over, and why, when there is one:
+       * the operator is told why the press creates beside it (QA of #121, UX 1). See {@link createNote}.
+       */
+      passedOver?: PassedOver;
+    };
+
+/** A broadcast on the press's key that the press did not reuse, and why (see {@link createNote}). */
+export interface PassedOver {
+  title: string | null;
+  /** Starts after the reuse window; more than 12 hours past its start; auto-start off. */
+  reason: "later" | "overdue" | "autoStartOff";
+  startMs: number;
+  reuseWindowMs: number;
+  nowMs: number;
+}
 
 /**
  * Whether `decision` leans on a list YouTube cut short by paging (more broadcasts than one read
@@ -306,9 +324,72 @@ export function decidePress(f: PressFacts): PressDecision {
     if (key === null && f.target) {
       return { action: "update", id: f.target.id, title: f.target.title, why: "target", moveStart: false };
     }
-    return { action: "create" };
+    const passedOver = passedOverIn(f, key);
+    return passedOver ? { action: "create", passedOver } : { action: "create" };
   }
   return { action: "update", id: first.id, title: first.title, why: "waiting", moveStart: first.startMs < f.nowMs };
+}
+
+/**
+ * The soonest broadcast on the key this press creates on (any key for a Keep press) that it did not
+ * reuse, and why: out of reach (the reuse window, 12 hours late) or auto-start off. Null when none.
+ */
+function passedOverIn(f: PressFacts, key: string | null): PassedOver | null {
+  const onKey = f.upcoming
+    .filter((b) => b.bound && (f.anyKey === true || (key !== null && b.key === key)) && Number.isFinite(b.startMs))
+    .sort((a, b) => a.startMs - b.startMs);
+  for (const b of onKey) {
+    const reason: PassedOver["reason"] | null =
+      b.autoStart === false
+        ? "autoStartOff"
+        : b.startMs > f.nowMs + f.reuseWindowMs
+          ? "later"
+          : b.startMs < f.nowMs - STALE_OVERDUE_MS
+            ? "overdue"
+            : null;
+    if (reason) return { title: b.title, reason, startMs: b.startMs, reuseWindowMs: f.reuseWindowMs, nowMs: f.nowMs };
+  }
+  return null;
+}
+
+/** "45 min", "5 h", "3 days": how far off a start is, said roughly. */
+function roughly(ms: number): { long: string; short: string } {
+  const min = Math.max(1, Math.round(ms / 60_000));
+  if (min < 120) return { long: `${min} min`, short: `${min}m` };
+  const h = Math.round(min / 60);
+  if (h < 48) return { long: `${h} h`, short: `${h}h` };
+  const d = Math.round(h / 24);
+  return { long: `${d} days`, short: `${d}d` };
+}
+
+/** The reuse window as Settings states it, in words: "2 h", "90 min". */
+function windowWords(ms: number): string {
+  const min = Math.round(ms / 60_000);
+  return min % 60 === 0 && min > 0 ? `${min / 60} h` : `${min} min`;
+}
+
+/**
+ * Why a press creates although a broadcast waits on its key, in two lengths: `note` for the
+ * dashboard ("“Friday khutbah” starts in 3 days, outside the 2 h reuse window (Settings)") and
+ * `short` for a Companion key ("“Friday khutbah” in 3d"). Null for any other decision.
+ */
+export function createNote(decision: PressDecision | null): { note: string; short: string } | null {
+  if (decision?.action !== "create" || !decision.passedOver) return null;
+  const p = decision.passedOver;
+  const title = p.title ?? "A broadcast";
+  const named = `\u201c${isolate(title)}\u201d`;
+  const plain = `\u201c${title}\u201d`;
+  if (p.reason === "autoStartOff") {
+    return { note: `${named} has auto-start off, so it would not start when OBS does`, short: `${plain} no auto-start` };
+  }
+  if (p.reason === "overdue") {
+    return { note: `${named} is more than 12 hours past its start`, short: `${plain} 12h+ late` };
+  }
+  const off = roughly(p.startMs - p.nowMs);
+  return {
+    note: `${named} starts in ${off.long}, outside the ${windowWords(p.reuseWindowMs)} reuse window (Settings)`,
+    short: `${plain} in ${off.short}`,
+  };
 }
 
 /**
@@ -325,6 +406,20 @@ export interface PressReadout {
   why: PressWhy | null;
   /** Why the press would do nothing, for `none`; null otherwise. */
   reason: string | null;
+  /**
+   * For a create beside a broadcast waiting on its key: why it is not reused, for the dashboard
+   * (`note`) and a Companion key (`short`). Absent or null otherwise (see {@link createNote}).
+   */
+  note?: string | null;
+  short?: string | null;
+}
+
+/**
+ * What Undo says when there is nothing to undo but a preset press created a broadcast: a create is
+ * not undone, the broadcast is deleted (QA of #121, UX 7).
+ */
+export function pressCreatedUndoHint(title: string | null): string {
+  return `Nothing to undo. A preset press created \u201c${isolate(title ?? "a broadcast")}\u201d: to undo that, delete it on the Broadcasts page.`;
 }
 
 export const PRESS_PAUSED = "The YouTube API is paused, so a preset press sends nothing.";
@@ -352,5 +447,6 @@ export function describePress(input: {
   if (d.action === "update") return { action: "update", id: d.id, title: d.title, why: d.why, reason: null };
   if (input.riding) return none(PRESS_CANNOT_CREATE);
   if (input.createKey === null) return none(PRESS_NO_KEY);
-  return { action: "create", id: null, title: null, why: null, reason: null };
+  const why = createNote(d);
+  return { action: "create", id: null, title: null, why: null, reason: null, ...(why ? { note: why.note, short: why.short } : {}) };
 }

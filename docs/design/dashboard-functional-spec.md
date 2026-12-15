@@ -378,8 +378,21 @@ This is available on every dashboard page. It holds:
   | nothing | "Nothing will air" | "No broadcast is attached to the encoder's key with auto-start on, so starting OBS now airs nothing. YouTube receives the stream but has no broadcast to put it on. Prepare one first." |
   | unknown | "Not known" | "The app cannot tell what would air: no default ingestion key is set, or it has not read the channel yet." |
 
+  - **One of ours airs first** (QA of #121, UX 2). When several broadcasts are on the key with
+    auto-start on, but the soonest is one this app made and starts strictly before the others (a
+    preset press's broadcast beside a later one), the readout is "Will air" with that one, and says
+    as information: "“{first}” airs first when OBS starts; “{later}” stays for later." The
+    Broadcasts list marks only that one, says the later ones stay for later, and its verdict reads
+    the same. A tie, or a soonest this app did not make, stays "Two could air". This follows
+    YouTube airing the soonest on a shared key (owner's observation, 2026-12-10).
   - "Not known" must never read as "Nothing will air". "Two could air" and "Nothing will air" are
     warnings; "Nothing will air" is the most serious of the five.
+  - **Waiting for go-live** (the latch) says where the title is and what happens next, true for a
+    broadcast a press created too (QA of #121, UX 4): "“{title}” ({privacy}) is on “{broadcast}”."
+    (or "on the broadcast waiting to air"), then "If YouTube airs a different broadcast on
+    “{key}” instead, the app puts this title on that one too." With no key known: "… is on the
+    broadcast it was written to." and "That broadcast is not on a stream key, so no other
+    broadcast gets this title when one goes live."
   - How it escalates to an urgent warning: 5.6.
 - **Target.** Today one of:
   - "None" (no target);
@@ -1218,6 +1231,12 @@ roles.
     or imported before the choice existed has no `keepStream`, reads as false, and stays here.
   - One of the channel's keys.
 
+  Under the choice, the editor says what a press reaches (QA of #121, UX 3): Keep "A press updates
+  whichever broadcast is next on any key and leaves it on its key, or creates one on the default
+  key when none is waiting. Choosing a key instead keeps the preset to that room."; Default and a
+  key "A press updates or creates the broadcast on {the default key from Settings | this key only},
+  and leaves broadcasts on other keys alone." The default choice and the rule do not change.
+
   Every path that applies a preset honours it: the action bus, "Apply now", the fill step and the
   phone's fill page; Undo after it puts the title back and leaves the key; the go-live latch never
   carries a key. A prepare (Schedule, Companion's prepare, prepare-and-go) makes a new broadcast,
@@ -1240,7 +1259,30 @@ outside cancels.
 
 **Applying.**
 - A preset with no variables is applied at once: `POST /api/dashboard/action/preset {presetId}`.
-  - Message: `Applied “{title}” to YouTube`, or the error.
+  - Message: `Applied “{title}” to YouTube`, or the error. When the press retitled a broadcast
+    that had another title, `Updated “{was}” on YouTube: now “{title}”`; a start moved to now adds
+    ", its start moved to now"; a create says `Created “{title}” on YouTube, starting now` (QA of
+    #121, UX 6). The press answer carries `was` and `movedStart` for this, and the Activity entry
+    reads `Updated broadcast — “{title}” (was “{was}”); its start moved to now`.
+  - **After the QA walkthrough of #121** (2026-12-15):
+    - **Why it creates.** When the press creates although a broadcast waits on its key (outside
+      the reuse window, more than 12 hours late, or auto-start off), the readout says which and why:
+      "Next preset press creates a new broadcast, starting now. “Friday khutbah” starts in 3 days,
+      outside the 2 h reuse window (Settings)." Companion's `press_text` says it briefly:
+      "Creates new — “Friday khutbah” in 3d" (`createNote`, readout `note` / `short`).
+    - **The public question follows the pressed preset.** An update names the broadcast and where it
+      stands: "It is on air now, and it is the target shown in Status.", "It is on air now, on this
+      preset's stream key. It is not the target shown in Status.", "It is the target shown in
+      Status." or "It waits to air on this preset's stream key. It is not the target shown in
+      Status." A create reads "Create a public broadcast?" / "This press creates a new broadcast,
+      starting now, on the “{key}” stream key. It is public as soon as it is created: anyone can
+      find and watch it on YouTube straight away.", with **Cancel** and **Create public broadcast**.
+    - **Every write updates the readout at once**, an Undo included, as a press does; it does not
+      wait for the next refresh.
+    - **Undo after a create.** A create is not undone. With no undo point, Undo says "Nothing to
+      undo. A preset press created “{title}”: to undo that, delete it on the Broadcasts page.", on
+      the dashboard (`lastPressCreated` in the state) and in the server's NO_UNDO_AVAILABLE refusal.
+    - **The warning toast is amber** (sonner rich colours, the theme's `--warning`), held 12 s.
 - A preset with variables opens the fill step.
 - **A preset press updates the broadcast that will air, or creates one** **(owner's decision,
   2026-12-13; `shared/presetPress.ts`)**. In order: the live broadcast, when it is on the key
@@ -2253,7 +2295,9 @@ from a person. Companion cannot show a prompt (issues 002, 003).
 - **Preset without variables.** It is applied **once**, guarded so a reload does not apply it again:
   `Applying “{title}”…` / "Firing the preset action.". Then:
   - with a redirect, the browser goes there ("Returning to Companion…");
-  - otherwise "Applied “{title}”" / "Live target updated on YouTube."
+  - otherwise "Applied “{title}”" / "Live target updated on YouTube." A create is headed
+    "Created", and an update names the broadcast it retitled: "Updated “{was}” on YouTube.", with
+    "Its start moved to now." when it was (QA of #121, UX 6).
 - **Refused redirect [REDESIGN].** A redirect outside the allowed targets (6.1) is never followed.
   - The page says that the preset was applied, and why it is not returning. It names the refused
     address, and points to Settings → Companion address (4.16.9), where an admin can allow it.

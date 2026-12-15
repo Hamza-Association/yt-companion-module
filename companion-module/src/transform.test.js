@@ -1361,6 +1361,10 @@ describe('listsLastError', () => {
 });
 
 describe('pressVariables (what the next preset press does)', () => {
+  it('says briefly why it creates beside a waiting broadcast (QA of #121, UX 1)', () => {
+    const state = { nextPress: { action: 'create', id: null, title: null, why: null, reason: null, short: '\u201cFriday\u201d in 3d' } };
+    expect(pressVariables(state, 'connected').press_text).toBe('Creates new \u2014 \u201cFriday\u201d in 3d');
+  });
   const frame = (nextPress) => ({ nextPress });
   const REASONS = {
     paused: 'The YouTube API is paused, so a preset press sends nothing.',

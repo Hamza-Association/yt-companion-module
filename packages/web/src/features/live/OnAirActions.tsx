@@ -1,6 +1,6 @@
 import { cloneElement, useId, useState } from "react";
 import { Eye, PenLine, Undo2 } from "lucide-react";
-import { ACTION_GLOSSARY, isolate } from "@app/shared";
+import { ACTION_GLOSSARY, isolate, pressCreatedUndoHint } from "@app/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
@@ -28,6 +28,8 @@ export function OnAirActions() {
   // No id is "no broadcast" too, known or not yet read (the cache before its first refresh).
   const noTarget = !s?.status.broadcastId || s.status.noTarget;
 
+  // A create is not undone: after one, Undo says to delete it on the Broadcasts page (QA of #121, UX 7).
+  const nothingToUndo = s?.lastPressCreated ? pressCreatedUndoHint(s.lastPressCreated.title) : "Nothing to undo on this broadcast";
   const undoReason = !s
     ? "Waiting for the connection…"
     : paused
@@ -35,7 +37,7 @@ export function OnAirActions() {
       : busy
         ? "Busy with a change. Wait a moment."
         : !s.undo
-          ? "Nothing to undo on this broadcast"
+          ? nothingToUndo
           : null;
   // Undo writes the privacy its undo point captured (the server says which). Writing public asks
   // by the same rule as every other way to go public — not by comparing with the cached privacy,
@@ -49,7 +51,7 @@ export function OnAirActions() {
         : undoPrivacy
           ? ` Privacy goes back to ${undoPrivacy}.`
           : "")
-    : "Nothing to undo on this broadcast";
+    : nothingToUndo;
   // The undo point shown is the one undone: its capturedAt is sent with the broadcast, so an undo
   // queued behind another change is refused rather than undoing that change (recheck, item 1).
   const pressUndo = () => {

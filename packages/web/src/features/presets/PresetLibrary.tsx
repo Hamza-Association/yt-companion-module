@@ -199,6 +199,8 @@ export function PresetLibrary() {
         onOpenChange={(open) => !open && apply.dismiss()}
         title={apply.question.title}
         creates={apply.question.creates}
+        createsOn={apply.question.createsOn}
+        actsOn={apply.question.actsOn}
         onConfirm={apply.confirm}
       />
     </Card>

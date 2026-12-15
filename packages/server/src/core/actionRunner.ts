@@ -17,7 +17,7 @@ import type { StateEvents } from "./events.js";
 import { categoryForCode, isRefusal, levelForCode, noteLogged, wasLogged, type Logger } from "./logger.js";
 import { mapYouTubeError } from "../youtube/client.js";
 import { categoryOf, type CategoryWriteHooks } from "../youtube/category.js";
-import { isolate, pressSpecOf, reuseWindowMs, sharedKeyPolicyOf, tieWindowMs, type PressDecision, type PressOutcome, type PressSpec } from "@app/shared";
+import { isolate, pressCreatedUndoHint, pressSpecOf, reuseWindowMs, sharedKeyPolicyOf, tieWindowMs, type PressDecision, type PressOutcome, type PressSpec } from "@app/shared";
 import { readPress, type PressRead } from "../youtube/presetPress.js";
 import { watchUrlFor } from "../youtube/prepare.js";
 import { privacyStatusSchema } from "../storage/schema.js";
@@ -529,6 +529,10 @@ export class ActionRunner {
         id: result.target.id,
         title: result.status.title,
         url: watchUrlFor(result.target.id),
+        // What it was called, and that its start moved to now: the operator is told which broadcast
+        // was retitled (QA of #121, UX 6).
+        was: decision.title,
+        movedStart: moveStartTo !== undefined,
       };
       const warnings = [
         ...(result.warning ? [result.warning] : []),
@@ -878,7 +882,11 @@ export class ActionRunner {
           : new AppError("UNDO_CHANGED", "The change you saw is no longer there to undo — nothing changed."),
       );
     }
-    if (!point) throw new AppError("NO_UNDO_AVAILABLE");
+    if (!point) {
+      // A create is not undone: the broadcast is deleted. Said when one is the last thing a press did.
+      const made = this.cache.madeByPresses()[0];
+      throw new AppError("NO_UNDO_AVAILABLE", made ? pressCreatedUndoHint(made.broadcast.title) : undefined);
+    }
     if (!point.targetId) {
       throw new AppError(
         "NO_UNDO_AVAILABLE",
@@ -1265,6 +1273,7 @@ export class ActionRunner {
       if (missed) throw missed.refusal();
       if (opts.replay && target.id !== opts.replay.targetId) throw new ReplayRefused();
       const current = await getBroadcast(this.yt, target.id);
+      const wasTitle = current.snippet?.title ?? null;
       // After the GET: whether a prepared broadcast is past its start is read off YouTube's start
       // now, not the one recorded at prepare time (Studio can move it).
       const guessed =
@@ -1421,6 +1430,9 @@ export class ActionRunner {
         ...toStatus(plan.broadcast),
         noTarget: false,
       };
+      // Every write names its broadcast anew on the preset-press readout at once, before the state
+      // is announced: an Undo or an edit, not only a press (QA of #121, bug 1).
+      this.cache.notePressed(target.id, status.title ?? null, opts.moveStartTo ? Date.parse(opts.moveStartTo) : undefined);
       if (opts.pressed && !opts.pressed.isTarget) {
         // A preset press landed on a broadcast that is not the target every other edit uses
         // (the reuse rule ranks fewer broadcasts): the status stays the target's, and a refresh
@@ -1444,7 +1456,11 @@ export class ActionRunner {
         level: "info",
         category: "action",
         code: null,
-        message: `Updated broadcast${status.title ? ` — “${isolate(status.title)}”` : ""}`,
+        // Which broadcast it changed, as it was named before, and a start moved to now (QA of #121, UX 6).
+        message:
+          `Updated broadcast${status.title ? ` — “${isolate(status.title)}”` : ""}` +
+          (wasTitle && wasTitle !== status.title ? ` (was “${isolate(wasTitle)}”)` : "") +
+          (opts.moveStartTo ? `; its start moved to now` : ""),
       });
       return { status, target, ...(bindWarning ? { warning: bindWarning } : {}) };
     } catch (err) {

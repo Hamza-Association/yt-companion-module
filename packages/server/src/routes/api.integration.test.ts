@@ -4562,3 +4562,71 @@ describe("a preset press after the thirteenth review of #121", () => {
     expect(h.state.inserts).toHaveLength(0);
   });
 });
+
+describe("a preset press after the QA walkthrough of #121", () => {
+  const MIN = 60_000;
+  const state = async () => (await call("GET", "/api/dashboard/state")).body;
+  const on = (id: string, key: string, inMs: number): youtube_v3.Schema$LiveBroadcast => ({
+    id,
+    snippet: {
+      title: `Title of ${id}`,
+      description: "",
+      scheduledStartTime: new Date(Date.now() + inMs).toISOString(),
+      publishedAt: new Date(Date.now() - 2 * 24 * 60 * MIN).toISOString(),
+    },
+    status: { privacyStatus: "private", lifeCycleStatus: "ready" },
+    contentDetails: { boundStreamId: key, enableAutoStart: true },
+  });
+  const press = (presetId: string) => call("POST", "/api/action/preset", { presetId });
+
+  beforeEach(async () => {
+    h.state.broadcast = null;
+    h.state.liveToo = undefined;
+    h.state.upcoming = [];
+    h.state.completed = [];
+    h.state.binds = [];
+    await call("PUT", "/api/dashboard/settings", { defaultCategory: null, defaultStreamBoundId: "s-obs" });
+    await h.store.update((s) => {
+      s.targetPin = null;
+      s.cache.undoSnapshot = null;
+    });
+  });
+  afterEach(async () => {
+    await h.refreshesSettled();
+  });
+
+  it("bug 1: Undo puts the readout back at once, as a press does", async () => {
+    h.state.upcoming = [on("x", "s-obs", 30 * MIN)];
+    const main = await createPreset({ title: "Isha talk", privacyStatus: "private" });
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    expect((await press(main)).body.press).toMatchObject({ action: "updated", id: "x" });
+    expect((await state()).presetPress[main]).toMatchObject({ id: "x", title: "Isha talk" });
+    expect((await call("POST", "/api/action/undo", {})).body).toMatchObject({ success: true });
+    // No refresh in between.
+    expect((await state()).presetPress[main]).toMatchObject({ id: "x", title: "Title of x" });
+  });
+
+  it("UX 6: the answer and the Activity entry name the broadcast it retitled, and a start moved to now", async () => {
+    h.state.upcoming = [on("x", "s-obs", -30 * MIN)];
+    const main = await createPreset({ title: "Isha talk", privacyStatus: "private" });
+    await call("POST", "/api/action/refresh");
+    await h.refreshesSettled();
+    const res = await press(main);
+    expect(res.body.press).toMatchObject({ action: "updated", id: "x", title: "Isha talk", was: "Title of x", movedStart: true });
+    const line = h.logger.list().find((e) => e.message.startsWith("Updated broadcast"))!;
+    expect(line.message).toContain("Isha talk");
+    expect(line.message).toContain("was “⁨Title of x⁩”");
+    expect(line.message).toMatch(/start moved to now/);
+  });
+
+  it("UX 7: Undo after a create points to deleting it on the Broadcasts page", async () => {
+    const main = await createPreset({ title: "Fajr lesson", privacyStatus: "private" });
+    expect((await press(main)).body.press).toMatchObject({ action: "created", id: "made-1" });
+    await h.refreshesSettled();
+    expect((await state()).lastPressCreated).toMatchObject({ id: "made-1", title: "Fajr lesson" });
+    const undo = await call("POST", "/api/action/undo", {});
+    expect(undo.body).toMatchObject({ success: false, error: { code: "NO_UNDO_AVAILABLE" } });
+    expect(undo.body.error.message).toMatch(/created “⁨Fajr lesson⁩”.*delete it on the Broadcasts page/);
+  });
+});

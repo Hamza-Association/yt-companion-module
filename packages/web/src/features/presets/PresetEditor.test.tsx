@@ -66,6 +66,10 @@ describe("a new preset", () => {
     expect(key.options[0]?.textContent).toBe("Keep the broadcast's key");
     expect(key.options[1]?.textContent).toMatch(/^Default/);
     expect(screen.getByText(KEY_HINTS.keep)).toBeTruthy();
+    // What a press of a Keep preset does, and that a key keeps it to one room (QA of #121, UX 3).
+    expect(KEY_HINTS.keep).toMatch(/whichever broadcast is next on any key/);
+    expect(KEY_HINTS.keep).toMatch(/default key/);
+    expect(KEY_HINTS.keep).toMatch(/keeps the preset to that room/);
     fireEvent.change(key, { target: { value: key.options[1]!.value } });
     expect(screen.getByText(KEY_HINTS.inherit)).toBeTruthy();
   });

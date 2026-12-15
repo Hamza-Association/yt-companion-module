@@ -147,7 +147,8 @@ flags them and has the delete.
 start on the default key; `press_title` names it. It reads as a press of a preset on the default
 key: a preset with its own stream key follows that key instead, and a *Keep the broadcast's key*
 preset also reuses one about to start on another key), `create` (none will air, so a press creates one
-starting now) or `none` (it would do nothing: `press_text` reads *Paused*, *Not known*, *Can't
+starting now; when one waits on the key but outside the reuse window, more than 12 hours late or with
+auto-start off, `press_text` says which, briefly: *Creates new — “Friday khutbah” in 3d*) or `none` (it would do nothing: `press_text` reads *Paused*, *Not known*, *Can't
 create* or *No key set*). Like `health`, they read `unknown` / *Not known* while the link is down.
 `last_press` says what the last **Apply preset** press did: "Created “…” — link" or "Updated “…”",
 blank while a press is in flight or when it is refused. When the broadcast is not on the OBS key

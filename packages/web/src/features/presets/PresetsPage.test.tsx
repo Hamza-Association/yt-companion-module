@@ -155,6 +155,54 @@ describe("Apply now", () => {
     await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   });
 
+  it("names the broadcast a public preset updates on another key, without claiming it is the target (QA of #121, bug 2)", async () => {
+    const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
+    const state = fakeState({
+      status: { broadcastId: "main", title: "Main hall live", privacyStatus: "public", isLive: true },
+      presetPress: { isha: { action: "update", id: "w", title: "Women circle", why: "waiting", reason: null } },
+    });
+    withLibrary([preset({ privacyStatus: "public", streamBoundId: "s-women" })], fakeDashboard({ state }));
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByRole("heading").textContent).toContain("Women circle");
+    expect(dialog.textContent).not.toMatch(/It is the target shown in Status/);
+    expect(dialog.textContent).toMatch(/not the target shown in Status/);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("names the broadcast it retitled, and a start moved to now (QA of #121, UX 6)", async () => {
+    vi.spyOn(api.action, "preset").mockResolvedValue({
+      success: true,
+      press: { action: "updated", id: "x", title: "Isha talk", url: "", was: "Dhuhr", movedStart: true },
+    } as never);
+    const ok = vi.spyOn(toast, "success");
+    withLibrary([preset()]);
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    await waitFor(() =>
+      expect(ok).toHaveBeenCalledWith("Updated “⁨Dhuhr⁩” on YouTube: now “⁨Isha talk⁩”, its start moved to now", expect.anything()),
+    );
+  });
+
+  it("says what a public create makes, on which key, with Cancel (QA of #121, UX 5)", async () => {
+    const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
+    const state = fakeState({
+      status: { broadcastId: "main", title: "Main hall live", privacyStatus: "public", isLive: true },
+      presetPress: { isha: { action: "create", id: null, title: null, why: null, reason: null } },
+    });
+    withLibrary(
+      [preset({ privacyStatus: "public", streamBoundId: "s-women" })],
+      fakeDashboard({ state, streams: [{ id: "s-women", title: "Women's section" } as never] }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Apply now/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).not.toMatch(/Nothing waits to air/);
+    expect(dialog.textContent).toMatch(/Women's section/);
+    expect(dialog.textContent).toMatch(/public as soon as it is created/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("does not ask when the public broadcast on air is the target, read over live contact", async () => {
     const run = vi.spyOn(api.action, "preset").mockResolvedValue({ success: true });
     const onAir = fakeState({ status: { privacyStatus: "public", isLive: true }, target: { state: "live", label: "On air", title: "Jumuah" } as never });

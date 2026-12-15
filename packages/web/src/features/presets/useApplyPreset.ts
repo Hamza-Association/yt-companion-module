@@ -5,7 +5,7 @@ import { useDashboard } from "../../app/dashboard.js";
 import { decidedPress, PRESS_NOT_READ, type DecidedPress } from "../../lib/decidedTarget.js";
 import { flash, messageOf } from "../../lib/flash.js";
 import { openFill } from "../../lib/presetFill.js";
-import { pressMakesPublic } from "../../lib/presetLibrary.js";
+import { pressActsOn, pressCreatesOn, pressMakesPublic } from "../../lib/presetLibrary.js";
 import { extractVars } from "../../lib/template.js";
 
 /** The public question: the preset and the press it was opened about, kept while it fades. */
@@ -19,7 +19,10 @@ interface Question {
 export function pressFlash(preset: Pick<Preset, "title">, outcome: PressOutcome | undefined): string {
   const title = outcome?.title ?? preset.title;
   if (outcome?.action === "created") return `Created “${isolate(title)}” on YouTube, starting now`;
-  return `Applied “${isolate(title)}” to YouTube`;
+  // Which broadcast it retitled, and a start moved to now (QA of #121, UX 6).
+  const moved = outcome?.movedStart ? ", its start moved to now" : "";
+  if (outcome?.was && outcome.was !== title) return `Updated “${isolate(outcome.was)}” on YouTube: now “${isolate(title)}”${moved}`;
+  return `Applied “${isolate(title)}” to YouTube${moved}`;
 }
 
 /** {@link pressFlash}, followed by the server's warning when the press landed with one. */
@@ -90,8 +93,17 @@ export function useApplyPreset() {
   return {
     applyingId,
     start,
-    /** The public question: open, the title of the broadcast it names, and whether it creates one. */
-    question: { open: question.open, title: question.target.title, creates: question.target.action === "create" },
+    /**
+     * The public question: open, the title of the broadcast it names, whether it creates one and on
+     * which key, and where the broadcast it updates stands (QA of #121, bug 2 and UX 5).
+     */
+    question: {
+      open: question.open,
+      title: question.target.title,
+      creates: question.target.action === "create",
+      createsOn: question.preset ? pressCreatesOn(question.preset, d.settings, d.streams) : null,
+      actsOn: question.preset ? pressActsOn(d.state, question.preset.id) : undefined,
+    },
     /** Settles when the apply has; the question stays open until then. */
     confirm: async () => {
       if (question.preset) await send(question.preset, question.target);

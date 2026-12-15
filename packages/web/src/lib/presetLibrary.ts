@@ -226,6 +226,31 @@ export function pressMakesPublic(
 }
 
 /**
+ * Where the public question says the broadcast a preset press updates stands, from that preset's
+ * own readout: on air or waiting, and the target in Status only when it is (QA of #121, bug 2).
+ */
+export function pressActsOn(state: DashboardState | null, presetId: string): string {
+  const press = pressReadoutFor(state, presetId);
+  const isTarget = !!press?.id && press.id === state?.status.broadcastId;
+  if (press?.why === "live") {
+    return isTarget ? "It is on air now, and it is the target shown in Status." : "It is on air now, on this preset's stream key. It is not the target shown in Status.";
+  }
+  return isTarget
+    ? "It is the target shown in Status."
+    : "It waits to air on this preset's stream key. It is not the target shown in Status.";
+}
+
+/** The stream key a preset's press creates on, by name: its own, else the default key. */
+export function pressCreatesOn(
+  preset: Pick<Preset, "streamBoundId" | "keepStream">,
+  settings: DefaultSettings | null,
+  streams: StreamInfo[],
+): string | null {
+  const key = (!preset.keepStream && preset.streamBoundId) || settings?.defaultStreamBoundId || null;
+  return key ? bindingLabel(key, streams) : null;
+}
+
+/**
  * Why no preset can be applied now, whatever it is (spec 4.10: unavailable while busy or paused),
  * or null. {@link applyBlockedReason} adds what one preset's press would do.
  */
@@ -285,7 +310,8 @@ export function nextPressLine(press: PressReadout | null | undefined): string | 
 }
 
 function pressLine(subject: string, press: PressReadout): string {
-  if (press.action === "create") return `${subject} creates a new broadcast, starting now`;
+  // Beside a broadcast waiting on its key: why that one is not reused (QA of #121, UX 1).
+  if (press.action === "create") return `${subject} creates a new broadcast, starting now${press.note ? `. ${press.note}.` : ""}`;
   const named = press.title ? `“${isolate(press.title)}”` : "the broadcast that will air";
   const why = press.why === "live" ? " (on air)" : press.why === "pinned" ? " (pinned)" : "";
   return `${subject} updates ${named}${why}`;

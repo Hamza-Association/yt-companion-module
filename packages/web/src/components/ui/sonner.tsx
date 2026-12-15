@@ -17,7 +17,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
           <InfoIcon className="size-4" />
         ),
         warning: (
-          <TriangleAlertIcon className="size-4" />
+          <TriangleAlertIcon className="size-4 text-warning" />
         ),
         error: (
           <OctagonXIcon className="size-4" />
@@ -32,6 +32,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
           "--border-radius": "var(--radius)",
+          // A warning toast (shown with richColors) in the theme's amber, as the warning Alert.
+          "--warning-bg": "color-mix(in oklab, var(--warning) 18%, var(--popover))",
+          "--warning-border": "color-mix(in oklab, var(--warning) 60%, transparent)",
+          "--warning-text": "var(--popover-foreground)",
         } as React.CSSProperties
       }
       toastOptions={{

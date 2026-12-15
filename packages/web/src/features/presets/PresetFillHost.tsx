@@ -21,7 +21,7 @@ import {
   useFillSession,
   type FillSession,
 } from "../../lib/presetFill.js";
-import { applyBlockedReason, pressMakesPublic } from "../../lib/presetLibrary.js";
+import { applyBlockedReason, pressActsOn, pressCreatesOn, pressMakesPublic } from "../../lib/presetLibrary.js";
 import { ensurePresets, getPresets, readPresets } from "../../lib/presetStore.js";
 import { resolvePresetText, templateLabel } from "../../lib/template.js";
 import { FillStep, FillTitle, applyPresetVars, fillTitleText } from "../fill/FillStep.js";
@@ -245,6 +245,8 @@ function PresetFillDialog({ session }: { session: FillSession | null }) {
             }}
             title={decided.title}
             creates={decided.action === "create"}
+            createsOn={pressCreatesOn(preset, d.settings, d.streams)}
+            actsOn={pressActsOn(d.state, preset.id)}
             onConfirm={() => settle(true)}
           />
         </DialogContent>

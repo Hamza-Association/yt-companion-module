@@ -104,7 +104,11 @@ export function pressVariables(state, link) {
     const title = typeof next.title === 'string' ? next.title : '';
     return { press_action: 'update', press_title: title, press_text: title ? `Updates: ${title}` : 'Updates broadcast' };
   }
-  if (next.action === 'create') return { press_action: 'create', press_title: '', press_text: 'Creates new' };
+  // Beside a broadcast waiting on its key, briefly why that one is not reused (QA of #121, UX 1).
+  if (next.action === 'create') {
+    const why = typeof next.short === 'string' && next.short ? ` \u2014 ${next.short}` : '';
+    return { press_action: 'create', press_title: '', press_text: `Creates new${why}` };
+  }
   if (next.action === 'none') {
     const reason = typeof next.reason === 'string' ? next.reason : '';
     const hit = PRESS_NONE_TEXT.find(([pattern]) => /** @type {RegExp} */ (pattern).test(reason));

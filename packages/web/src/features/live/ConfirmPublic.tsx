@@ -25,6 +25,7 @@ export function ConfirmPublic({
   detail,
   actsOn = "It is the target shown in Status.",
   creates = false,
+  createsOn = null,
   onConfirm,
 }: {
   open: boolean;
@@ -37,6 +38,8 @@ export function ConfirmPublic({
   actsOn?: string;
   /** The press creates a new broadcast, starting now, rather than changing one (a preset press). */
   creates?: boolean;
+  /** The stream key a create makes its broadcast on, by name, when known. */
+  createsOn?: string | null;
   onConfirm: () => unknown;
 }) {
   const { busy, locked, guardOpenChange, confirm } = useConfirmOnce(open, onConfirm, onOpenChange);
@@ -57,7 +60,8 @@ export function ConfirmPublic({
           </AlertDialogTitle>
           <AlertDialogDescription>
             {creates
-              ? "Nothing waits to air, so this press creates a new broadcast, starting now. Anyone can find and watch it on YouTube straight away."
+              ? // What is made, where, and that it is public at once (QA of #121, UX 5).
+                `This press creates a new broadcast, starting now${createsOn ? `, on the “${createsOn}” stream key` : ""}. It is public as soon as it is created: anyone can find and watch it on YouTube straight away.`
               : (
                 <>
                   {detail ? `${detail} ` : null}Anyone can find and watch it on YouTube straight away. {actsOn}
@@ -66,7 +70,8 @@ export function ConfirmPublic({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={locked}>Keep it as it is</AlertDialogCancel>
+          {/* Nothing exists to keep before a create: plain Cancel. */}
+          <AlertDialogCancel disabled={locked}>{creates ? "Cancel" : "Keep it as it is"}</AlertDialogCancel>
           <AlertDialogAction disabled={locked} onClick={confirm}>
             {busy && <Spinner data-icon="inline-start" />}
             {creates ? "Create public broadcast" : "Make public"}

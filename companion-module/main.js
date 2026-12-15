@@ -898,7 +898,7 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'studio_leftover_title', name: 'Title of the first one (auto-start first)' },
 			{ variableId: 'press_action', name: 'What a preset press would do (update/create/none; unknown while the link is down)' },
 			{ variableId: 'press_title', name: 'Title of the broadcast a preset press would update' },
-			{ variableId: 'press_text', name: 'What a preset press would do, short ("Updates: …", "Creates new", "Paused")' },
+			{ variableId: 'press_text', name: 'What a preset press would do, short ("Updates: …", "Creates new", "Creates new — “…” in 3d", "Paused")' },
 			{ variableId: 'last_press', name: 'What the last preset press did ("Created “…” — link" / "Updated “…”")' },
 			{ variableId: 'go_state', name: 'Last prepare-and-go answer (working/ready/refused/failed)' },
 			{ variableId: 'go_message', name: 'Last prepare-and-go answer, in words' },

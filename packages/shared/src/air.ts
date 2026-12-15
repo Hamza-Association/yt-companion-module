@@ -13,6 +13,7 @@
  * bundled standalone and cannot import this glossary at runtime.
  */
 import { z } from "zod";
+import { isolate } from "./bidi.js";
 
 /**
  * - `on-air`: a broadcast on the encoder's key is live now.
@@ -52,6 +53,12 @@ export const airSnapshotSchema = z.object({
    * which happens while something is on air, because resolution stops at the live broadcast.
    */
   leftovers: z.array(airLeftoverSchema).nullable(),
+  /**
+   * With `will-air`: other auto-start broadcasts on the key that start later. The one named is
+   * this app's and starts first, so it airs first and these stay for later (QA of #121, UX 2).
+   * Optional: a snapshot saved before this field still parses.
+   */
+  later: z.array(z.object({ id: z.string().nullable(), title: z.string().nullable() })).optional(),
 });
 export type AirSnapshot = z.infer<typeof airSnapshotSchema>;
 
@@ -94,5 +101,16 @@ export interface AirReadout extends AirSnapshot, AirTerm {
 }
 
 export function describeAir(snapshot: AirSnapshot, refreshedAt: string | null = null): AirReadout {
-  return { ...snapshot, ...AIR_GLOSSARY[snapshot.state], refreshedAt };
+  const term = AIR_GLOSSARY[snapshot.state];
+  // One of ours airs first, others on the key later: said as information (QA of #121, UX 2).
+  if (snapshot.state === "will-air" && snapshot.later && snapshot.later.length > 0) {
+    const later = snapshot.later.map((b) => `\u201c${isolate(b.title ?? b.id ?? "a broadcast")}\u201d`).join(", ");
+    return {
+      ...snapshot,
+      ...term,
+      meaning: `\u201c${isolate(snapshot.title ?? snapshot.id ?? "")}\u201d airs first when OBS starts; ${later} ${snapshot.later.length === 1 ? "stays" : "stay"} for later.`,
+      refreshedAt,
+    };
+  }
+  return { ...snapshot, ...term, refreshedAt };
 }

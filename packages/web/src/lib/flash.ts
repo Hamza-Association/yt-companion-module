@@ -24,7 +24,9 @@ export function flash(message: string, kind: FlashKind = "ok"): void {
     kind === "err"
       ? toast.error(message, { duration: FLASH_MS })
       : kind === "warn"
-        ? toast.warning(message, { duration: WARN_MS })
+        ? // Rich colours for warnings only: amber from the theme (components/ui/sonner.tsx), so it
+          // never reads as a plain success (QA of #121, bug 3).
+          toast.warning(message, { duration: WARN_MS, richColors: true })
         : toast.success(message, { duration: FLASH_MS });
 }
 

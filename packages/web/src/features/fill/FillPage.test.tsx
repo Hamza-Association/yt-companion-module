@@ -199,6 +199,22 @@ describe("FillPage — where it returns after applying (ported from PR #79)", ()
     expect(await screen.findByText(/Will update/)).toBeTruthy();
   });
 
+  it("heads a create with Created, and names the broadcast an update retitled (QA of #121, UX 6)", async () => {
+    readState.mockResolvedValue(stateWith(null, null));
+    apply.mockResolvedValue({ success: true, press: { action: "created", id: "n1", title: "x", url: "" } } as PresetActionResult);
+    show({ presetId: "khutbah", redirect: null });
+    fireEvent.click(await screen.findByRole("button", { name: "Create broadcast" }));
+    expect(await screen.findByRole("heading", { name: /^Created/ })).toBeTruthy();
+    cleanup();
+    readState.mockResolvedValue(stateWith("b1"));
+    apply.mockResolvedValue({
+      success: true,
+      press: { action: "updated", id: "b1", title: "Jumu'ah", url: "", was: "Friday khutbah", movedStart: true },
+    } as PresetActionResult);
+    show({ presetId: "jumuah", redirect: null });
+    expect(await screen.findByText(/Updated “.?Friday khutbah.?” on YouTube\. Its start moved to now\./)).toBeTruthy();
+  });
+
   it("does not read the address at all when the link has no redirect", async () => {
     show({ presetId: "jumuah", redirect: null });
 

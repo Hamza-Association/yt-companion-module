@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CircleAlert, CircleCheck, CornerDownLeft, SearchX, TriangleAlert, Tv } from "lucide-react";
-import { PRESS_NOT_KNOWN, isolate, type CompanionAddressSetting } from "@app/shared";
+import { PRESS_NOT_KNOWN, isolate, type CompanionAddressSetting, type PressOutcome } from "@app/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
@@ -49,8 +49,11 @@ type Phase =
       created?: boolean;
       /** The server's warning: part of the press did not land (the broadcast is not on the OBS key). */
       warning?: string | null;
+      /** For an update: what the broadcast was called before, and whether its start moved to now. */
+      was?: string | null;
+      movedStart?: boolean;
     }
-  | { kind: "returning"; title: string; to: string }
+  | { kind: "returning"; title: string; to: string; created?: boolean }
   /** `preset` is the one to try again; null when the page never got as far as one. */
   | { kind: "failed"; preset: Preset | null; message: string };
 
@@ -130,12 +133,13 @@ export function FillPage({
   /** After a successful apply: return if the link asks and the rule allows, otherwise stay and say. */
   const afterApply = async (title: string, created = false, warning: string | null = null) => {
     const redirect = route?.redirect ?? null;
+    const named = { was: landed.current?.was ?? null, movedStart: landed.current?.movedStart === true };
     // With a warning the page stays, so the person who pressed reads it before OBS starts.
     if (!redirect || warning) {
-      setPhase({ kind: "applied", title, checking: false, refused: null, again: false, created, warning });
+      setPhase({ kind: "applied", title, checking: false, refused: null, again: false, created, warning, ...named });
       return;
     }
-    setPhase({ kind: "applied", title, checking: true, refused: null, again: false, created });
+    setPhase({ kind: "applied", title, checking: true, refused: null, again: false, created, ...named });
     const verdict = await decideReturn(redirect, {
       origin,
       address: address.current ?? (() => api.companionAddress.get()),
@@ -143,10 +147,10 @@ export function FillPage({
     });
     if (!alive.current) return;
     if (verdict.ok) {
-      setPhase({ kind: "returning", title, to: returnLabel(verdict) });
+      setPhase({ kind: "returning", title, to: returnLabel(verdict), created });
       leave.current(verdict.url);
     } else {
-      setPhase({ kind: "applied", title, checking: false, refused: { target: verdict.target, reason: verdict.reason }, again: false, created });
+      setPhase({ kind: "applied", title, checking: false, refused: { target: verdict.target, reason: verdict.reason }, again: false, created, ...named });
     }
   };
 
@@ -167,6 +171,7 @@ export function FillPage({
   // server's warning when part of it did not land.
   const created = useRef(false);
   const warned = useRef<string | null>(null);
+  const landed = useRef<PressOutcome | null>(null);
 
   /** Sends the apply as decided: to the broadcast it updates, or creating one. */
   const send = async (preset: Preset, vars: Record<string, string>, to: DecidedPress): Promise<FillApplyOutcome> => {
@@ -175,7 +180,9 @@ export function FillPage({
     const before = api.state().catch(() => null);
     created.current = false;
     warned.current = null;
+    landed.current = null;
     const outcome = await applyPresetVars(preset.id, vars, to, (o, w) => {
+      landed.current = o;
       created.current = o.action === "created";
       warned.current = w;
     });
@@ -409,7 +416,7 @@ function phaseAnnouncement(phase: Phase): [string, Politeness] {
     case "returning":
       return [`Returning to ${phase.to}…`, "polite"];
     case "applied": {
-      const head = `Applied “${spoken(phase.title)}”. ${noteFor(phase)}${phase.warning ? ` ${phase.warning}` : ""}`;
+      const head = `${phase.created ? "Created" : "Applied"} “${spoken(phase.title)}”. ${noteFor(phase)}${phase.warning ? ` ${phase.warning}` : ""}`;
       if (phase.refused) {
         return [
           `${head} Not returning to Companion. ${phase.refused.reason} The link asked to return to ${isolate(phase.refused.target)}.`,
@@ -431,10 +438,12 @@ const CREATED_WARNED_NOTE = "Created on YouTube, starting now.";
 const NOT_ON_KEY_TITLE = "Won't air yet";
 
 /** The line under "Applied": what landed, and that it goes live with OBS only when nothing was left undone. */
-function noteFor(phase: { again: boolean; created?: boolean; warning?: string | null }): string {
+function noteFor(phase: { again: boolean; created?: boolean; warning?: string | null; was?: string | null; movedStart?: boolean }): string {
   if (phase.again) return AGAIN_NOTE;
   if (phase.created) return phase.warning ? CREATED_WARNED_NOTE : CREATED_NOTE;
-  return APPLIED_NOTE;
+  // Which broadcast it retitled, and a start moved to now (QA of #121, UX 6).
+  const updated = phase.was ? `Updated “${isolate(phase.was)}” on YouTube.` : APPLIED_NOTE;
+  return phase.movedStart ? `${updated} Its start moved to now.` : updated;
 }
 const NO_PRESET_TITLE = "This link names no preset";
 const NO_PRESET_HINT = "Copy the fill link again from the Presets page. It ends with ?preset= and the preset id.";
@@ -656,7 +665,7 @@ function FillCard({
     case "returning":
       return (
         <>
-          <Heading icon={<CircleCheck aria-hidden />} tone="success" status="Applied" name={phase.title} />
+          <Heading icon={<CircleCheck aria-hidden />} tone="success" status={phase.created ? "Created" : "Applied"} name={phase.title} />
           <CardContent className="flex items-center gap-2 text-sm text-muted-foreground">
             <CornerDownLeft aria-hidden className="size-4 shrink-0" />
             <span>Returning to {phase.to}…</span>
@@ -668,7 +677,7 @@ function FillCard({
     case "applied":
       return (
         <>
-          <Heading icon={<CircleCheck aria-hidden />} tone="success" status="Applied" name={phase.title} />
+          <Heading icon={<CircleCheck aria-hidden />} tone="success" status={phase.created ? "Created" : "Applied"} name={phase.title} />
           <CardContent className="grid gap-4">
             <p className="text-sm text-muted-foreground">{noteFor(phase)}</p>
             {phase.warning && (

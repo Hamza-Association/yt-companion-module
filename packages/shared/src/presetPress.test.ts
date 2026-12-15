@@ -8,6 +8,7 @@ import {
   liveTakesPress,
   pressLeansOnCutList,
   reuseWindowMs,
+  createNote,
   PRESS_NO_KEY,
   type PressBroadcast,
   type PressFacts,
@@ -59,7 +60,7 @@ describe("reuseWindowMs", () => {
 
 describe("decidePress", () => {
   it("creates when the channel has nothing", () => {
-    expect(decidePress(facts())).toEqual({ action: "create" });
+    expect(decidePress(facts())).toMatchObject({ action: "create" });
   });
 
   it("updates the live broadcast, whatever else waits, and never moves its start", () => {
@@ -88,7 +89,7 @@ describe("decidePress", () => {
       id: "soon",
       why: "waiting",
     });
-    expect(decidePress(facts({ pinnedId: "gone" }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ pinnedId: "gone" }))).toMatchObject({ action: "create" });
   });
 
   it("updates one waiting within the window", () => {
@@ -102,15 +103,15 @@ describe("decidePress", () => {
   });
 
   it("leaves alone one further ahead than the window, and creates", () => {
-    expect(decidePress(facts({ upcoming: [waiting("friday", 3 * DAY)] }))).toEqual({ action: "create" });
-    expect(decidePress(facts({ upcoming: [waiting("later", 121 * MIN)] }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ upcoming: [waiting("friday", 3 * DAY)] }))).toMatchObject({ action: "create" });
+    expect(decidePress(facts({ upcoming: [waiting("later", 121 * MIN)] }))).toMatchObject({ action: "create" });
     // The edge is inside.
     expect(decidePress(facts({ upcoming: [waiting("edge", 120 * MIN)] }))).toMatchObject({ id: "edge" });
   });
 
   it("a window of 0 still reuses one already due, never one still to start", () => {
     const f = { reuseWindowMs: 0 };
-    expect(decidePress(facts({ ...f, upcoming: [waiting("soon", 1 * MIN)] }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ ...f, upcoming: [waiting("soon", 1 * MIN)] }))).toMatchObject({ action: "create" });
     expect(decidePress(facts({ ...f, upcoming: [waiting("due", -1 * MIN)] }))).toMatchObject({ id: "due", moveStart: true });
   });
 
@@ -125,7 +126,7 @@ describe("decidePress", () => {
   });
 
   it("leaves alone one more than 12 hours overdue", () => {
-    expect(decidePress(facts({ upcoming: [waiting("stale", -13 * HOUR)] }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ upcoming: [waiting("stale", -13 * HOUR)] }))).toMatchObject({ action: "create" });
   });
 
   it("leaves alone one on another key, one with auto-start off, an unbound one and an undated one", () => {
@@ -135,11 +136,11 @@ describe("decidePress", () => {
       waiting("stub", 10 * MIN, { key: null, bound: false }),
       waiting("undated", 0, { startMs: Number.NaN }),
     ];
-    expect(decidePress(facts({ upcoming: others }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ upcoming: others }))).toMatchObject({ action: "create" });
   });
 
   it("reuses nothing when no default key is set", () => {
-    expect(decidePress(facts({ defaultKey: null, upcoming: [waiting("soon", 10 * MIN)] }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ defaultKey: null, upcoming: [waiting("soon", 10 * MIN)] }))).toMatchObject({ action: "create" });
   });
 
   it("among several that qualify, takes the one that airs first", () => {
@@ -208,11 +209,11 @@ describe("decidePress: the key a press would create on (review of #121, item 1)"
   });
 
   it("leaves one on the default key alone when the preset creates on its own key", () => {
-    expect(decidePress(facts({ pressKey: VERTICAL, upcoming: [waiting("obs", 5 * MIN)] }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ pressKey: VERTICAL, upcoming: [waiting("obs", 5 * MIN)] }))).toMatchObject({ action: "create" });
   });
 
   it("reads the default key when no preset is named (the readout)", () => {
-    expect(decidePress(facts({ upcoming: [waiting("a", 5 * MIN, { key: VERTICAL })] }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ upcoming: [waiting("a", 5 * MIN, { key: VERTICAL })] }))).toMatchObject({ action: "create" });
     expect(decidePress(facts({ upcoming: [waiting("obs", 5 * MIN)] }))).toMatchObject({ action: "update", id: "obs" });
   });
 });
@@ -248,8 +249,8 @@ describe("decidePress: a broadcast a press made wins the next press (review of #
 
   it("is not one made for another key, nor one no longer upcoming", () => {
     const other = waiting("vertical", -1 * MIN, { key: null, bound: false });
-    expect(decidePress(facts({ upcoming: [other], made: [{ id: "vertical", key: "key-vertical" }] }))).toEqual({ action: "create" });
-    expect(decidePress(facts({ upcoming: [], made: [{ id: "gone", key: OBS }] }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ upcoming: [other], made: [{ id: "vertical", key: "key-vertical" }] }))).toMatchObject({ action: "create" });
+    expect(decidePress(facts({ upcoming: [], made: [{ id: "gone", key: OBS }] }))).toMatchObject({ action: "create" });
   });
 
   it("still loses to live and to a pin", () => {
@@ -282,7 +283,7 @@ describe("decidePress: a Keep preset (second review of #121, item C)", () => {
       waiting("far", 3 * DAY, { key: "key-vertical" }),
       waiting("old", -13 * HOUR, { key: "key-vertical" }),
     ];
-    expect(decidePress(facts({ anyKey: true, upcoming }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ anyKey: true, upcoming }))).toMatchObject({ action: "create" });
     const tie = [waiting("vertical", 10 * MIN, { key: "key-vertical" }), waiting("obs", 10 * MIN)];
     expect(decidePress(facts({ anyKey: true, upcoming: tie }))).toMatchObject({ id: "obs" });
   });
@@ -301,12 +302,12 @@ describe("decidePress: no key to create with (second review of #121, item B)", (
   });
 
   it("decides create (which the server refuses for want of a key) only when there is no target either", () => {
-    expect(decidePress(facts({ defaultKey: null, target: null }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ defaultKey: null, target: null }))).toMatchObject({ action: "create" });
   });
 
   it("does not use the target while there is a key to create with", () => {
     const friday = waiting("friday", 3 * DAY);
-    expect(decidePress(facts({ upcoming: [friday], target: { id: "friday", title: "F" } }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ upcoming: [friday], target: { id: "friday", title: "F" } }))).toMatchObject({ action: "create" });
   });
 
   it("is said as a refusal only when the press would create with no key", () => {
@@ -321,7 +322,7 @@ describe("decidePress: no key to create with (second review of #121, item B)", (
 describe("decidePress: a live show on another key (sixth review of #121, item 3)", () => {
   const live = { id: "main", title: "Main hall", key: OBS };
   it("leaves another key's live show alone and goes on for its own key", () => {
-    expect(decidePress(facts({ live, pressKey: "key-vertical" }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ live, pressKey: "key-vertical" }))).toMatchObject({ action: "create" });
     const y = waiting("y", 20 * MIN, { key: "key-vertical" });
     expect(decidePress(facts({ live, pressKey: "key-vertical", upcoming: [y] }))).toMatchObject({ action: "update", id: "y" });
   });
@@ -337,7 +338,7 @@ describe("decidePress: a live show on another key (sixth review of #121, item 3)
 describe("decidePress: a pin on another key (seventh review of #121, item 3)", () => {
   const p = (key: string | null) => waiting("p", 3 * 24 * 60 * MIN, { key, bound: key !== null });
   it("leaves a pin on another key alone and goes on for its own key", () => {
-    expect(decidePress(facts({ upcoming: [p(OBS)], pinnedId: "p", pressKey: "key-vertical" }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ upcoming: [p(OBS)], pinnedId: "p", pressKey: "key-vertical" }))).toMatchObject({ action: "create" });
   });
   it("takes the press on its key, for a Keep preset, with no key, or when the pin has none", () => {
     expect(decidePress(facts({ upcoming: [p(OBS)], pinnedId: "p" }))).toMatchObject({ id: "p", why: "pinned" });
@@ -350,7 +351,7 @@ describe("decidePress: a pin on another key (seventh review of #121, item 3)", (
 describe("decidePress: a press-made broadcast moved to another key (ninth review of #121, item 2)", () => {
   it("is left on the key it was moved to: the press goes on, and binds nothing back", () => {
     const moved = waiting("made", 5 * MIN, { key: "key-vertical" });
-    expect(decidePress(facts({ upcoming: [moved], made: [{ id: "made", key: OBS }] }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ upcoming: [moved], made: [{ id: "made", key: OBS }] }))).toMatchObject({ action: "create" });
     const other = waiting("x", 10 * MIN);
     expect(decidePress(facts({ upcoming: [moved, other], made: [{ id: "made", key: OBS }] }))).toMatchObject({ id: "x" });
   });
@@ -390,6 +391,34 @@ describe("decidePress: two shows live on two keys (thirteenth review of #121)", 
     expect(decidePress(facts({ ...both, anyKey: true }))).toMatchObject({ action: "update", id: "women", why: "live" });
   });
   it("a press for a key with no show on air goes on to its own key", () => {
-    expect(decidePress(facts({ ...both, pressKey: "key-backup" }))).toEqual({ action: "create" });
+    expect(decidePress(facts({ ...both, pressKey: "key-backup" }))).toMatchObject({ action: "create" });
+  });
+});
+
+describe("createNote: why a press creates although one waits on its key (QA of #121, UX 1)", () => {
+  const create = (over: Partial<PressFacts>) => {
+    const d = decidePress(facts(over));
+    expect(d.action).toBe("create");
+    return createNote(d);
+  };
+  it("names one outside the reuse window", () => {
+    expect(create({ upcoming: [waiting("Friday khutbah", 3 * DAY)] })).toEqual({
+      note: "\u201c\u2068Friday khutbah\u2069\u201d starts in 3 days, outside the 2 h reuse window (Settings)",
+      short: "\u201cFriday khutbah\u201d in 3d",
+    });
+  });
+  it("names one more than 12 hours late, and one with auto-start off", () => {
+    expect(create({ upcoming: [waiting("Old", -13 * HOUR)] })?.short).toBe("\u201cOld\u201d 12h+ late");
+    expect(create({ upcoming: [waiting("Manual", 30 * MIN, { autoStart: false })] })?.note).toMatch(/auto-start off/);
+  });
+  it("says nothing when nothing waits on the key", () => {
+    expect(create({ upcoming: [waiting("Elsewhere", 30 * MIN, { key: "key-other" })] })).toBeNull();
+    expect(create({})).toBeNull();
+  });
+  it("reaches the readout", () => {
+    const decision = decidePress(facts({ upcoming: [waiting("Friday khutbah", 3 * DAY)] }));
+    const r = describePress({ decision, apiEnabled: true, known: true, riding: false, createKey: OBS });
+    expect(r).toMatchObject({ action: "create", short: "\u201cFriday khutbah\u201d in 3d" });
+    expect(r.note).toMatch(/outside the 2 h reuse window/);
   });
 });

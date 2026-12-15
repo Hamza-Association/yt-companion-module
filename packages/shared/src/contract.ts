@@ -49,6 +49,10 @@ export interface PressOutcome {
   title: string | null;
   /** The public watch link. */
   url: string;
+  /** For an update: the title the broadcast had before, when the server knew it (QA of #121, UX 6). */
+  was?: string | null;
+  /** For an update: its start had passed, and the same write moved it to now. */
+  movedStart?: boolean;
 }
 
 /** An assignable YouTube video category (PRD §3.2 category picker). */
@@ -305,6 +309,12 @@ export interface DashboardState {
    * page expect when they press that preset, so they expect what the server decides.
    */
   presetPress: Record<string, PressReadout>;
+  /**
+   * The newest broadcast a preset press created that has not aired or gone, or null. Undo cannot
+   * take a create back, so the dashboard says to delete it on the Broadcasts page instead (QA of
+   * #121, UX 7). Optional: a server from before sends none.
+   */
+  lastPressCreated?: { id: string; title: string | null } | null;
 }
 
 /** The deleted pinned broadcast (see DashboardState.pinGone). `at` is the server's time of the delete. */

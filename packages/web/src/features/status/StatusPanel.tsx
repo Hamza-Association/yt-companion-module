@@ -121,6 +121,8 @@ function Readouts({ state, asOf, airAt }: { state: DashboardState; asOf: number 
               <Bidi className="block">{air.title}</Bidi>
             </p>
           )}
+          {/* One of ours airs first and others on the key wait for later: said, not alarmed (QA of #121, UX 2). */}
+          {air.state === "will-air" && air.later && air.later.length > 0 && <p className="mt-1 text-muted-foreground">{air.meaning}</p>}
           {suffix && <p className={cn("mt-1", airAt != null ? "text-muted-foreground" : "text-warning")}>{suffix}</p>}
         </Readout>
       )}
@@ -238,29 +240,33 @@ function LatchLine({ latch }: { latch: NonNullable<DashboardState["latch"]> }) {
   };
   return (
     <Readout label="Waiting for go-live" asOf={null} explain={LATCH_MEANING}>
+      {/*
+        Where the title is now, then what happens if YouTube airs another broadcast on its key:
+        true for a broadcast a press created too, which is the one waiting (QA of #121, UX 4).
+      */}
+      <p>
+        {what}
+        {latch.privacyStatus ? ` (${privacyLabel(latch.privacyStatus)})` : ""} is{" "}
+        {latch.targetTitle && latch.targetTitle !== latch.title ? (
+          <>
+            on <Quoted>{latch.targetTitle}</Quoted>
+          </>
+        ) : key ? (
+          "on the broadcast waiting to air"
+        ) : (
+          "on the broadcast it was written to"
+        )}
+        .
+      </p>
       {key ? (
-        <p>
-          Waiting to apply {latch.title ? <Quoted>{latch.title}</Quoted> : "the last change"}
-          {latch.privacyStatus ? ` (${privacyLabel(latch.privacyStatus)})` : ""} when another broadcast goes live on{" "}
-          <Quoted>{key}</Quoted>.
+        <p className="mt-1 text-muted-foreground">
+          If YouTube airs a different broadcast on <Quoted>{key}</Quoted> instead, the app puts this title on that one
+          too.
         </p>
       ) : (
         // No key known: the replay matches nothing (stateCache replaysOnto), so promise none.
-        <p>
-          {what} was applied while nothing was on air. It will not be re-applied to another broadcast: the stream key it
-          was on is not known.
-        </p>
-      )}
-      {/* Which broadcast already has it. Once applied, that one usually carries this very title. */}
-      {latch.targetTitle && (
         <p className="mt-1 text-muted-foreground">
-          {latch.targetTitle === latch.title ? (
-            "Already on the target broadcast."
-          ) : (
-            <>
-              Already on <Quoted>{latch.targetTitle}</Quoted>.
-            </>
-          )}
+          That broadcast is not on a stream key, so no other broadcast gets this title when one goes live.
         </p>
       )}
       <Button size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => setAsking(true)}>
@@ -288,7 +294,7 @@ function LatchLine({ latch }: { latch: NonNullable<DashboardState["latch"]> }) {
 }
 
 const LATCH_MEANING =
-  "A preset or update was applied while nothing was on air. For six hours, if YouTube starts a different broadcast on the same stream key, the app applies it to that broadcast too (never making it public). Disarm drops it; nothing is sent to YouTube.";
+  "A preset or update was written to a broadcast that is not on air yet. For six hours, if YouTube starts a different broadcast on the same stream key, the app puts the same title on that one too (never making it public). Disarm drops it; nothing is sent to YouTube.";
 
 function Controls() {
   const d = useDashboard();

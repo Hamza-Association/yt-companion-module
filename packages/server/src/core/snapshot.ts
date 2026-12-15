@@ -82,6 +82,8 @@ export function buildDashboardState(
     // From the lists the last refresh read, by the rule the press itself decides with — so a
     // Companion key can say "Updates “X”" or "Creates new" before the press, at no quota.
     ...pressReadouts(store, cache),
+    // Undo cannot take a create back: the dashboard points to Delete instead (QA of #121, UX 7).
+    lastPressCreated: lastPressCreated(cache),
   };
 }
 
@@ -272,7 +274,8 @@ export function changeSignature(s: DashboardState): string {
     // Every tab says the pinned broadcast was deleted, and stops saying it, together.
     s.pinGone?.id ?? null,
     // What the next preset press does: a deck key shows it, so a change pushes on its own.
-    [s.nextPress.action, s.nextPress.id, s.nextPress.title, s.nextPress.reason],
+    [s.nextPress.action, s.nextPress.id, s.nextPress.title, s.nextPress.reason, s.nextPress.short ?? null],
+    s.lastPressCreated?.id ?? null,
     JSON.stringify(s.presetPress),
   ]);
 }
@@ -309,4 +312,11 @@ function pressReadouts(
   const presetPress: Record<string, PressReadout> = {};
   for (const p of s.presets) presetPress[p.id] = read(pressSpecOf(p, defaultKey));
   return { nextPress: read(pressSpecOf(null, defaultKey)), presetPress };
+}
+
+/** The newest broadcast a preset press created that may still be reused, named for the Undo hint. */
+function lastPressCreated(cache: Partial<Pick<StateCache, "madeByPresses">>): { id: string; title: string | null } | null {
+  // Optional: a cache stand-in that knows no presses has none.
+  const made = cache.madeByPresses?.()[0];
+  return made ? { id: made.id, title: made.broadcast.title } : null;
 }

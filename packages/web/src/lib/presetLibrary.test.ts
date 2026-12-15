@@ -324,6 +324,11 @@ describe("applyBlockedReason", () => {
 });
 
 describe("nextPressLine", () => {
+  it("says why it creates beside a broadcast waiting on its key (QA of #121, UX 1)", () => {
+    expect(
+      nextPressLine({ action: "create", id: null, title: null, why: null, reason: null, note: "“Friday” starts in 3 days, outside the 2 h reuse window (Settings)" }),
+    ).toBe("Next preset press creates a new broadcast, starting now. “Friday” starts in 3 days, outside the 2 h reuse window (Settings).");
+  });
   it("says what the next preset press does, and nothing when it would do nothing", () => {
     expect(nextPressLine({ action: "create", id: null, title: null, why: null, reason: null })).toBe(
       "Next preset press creates a new broadcast, starting now",
