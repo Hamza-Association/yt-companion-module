@@ -140,7 +140,10 @@
               key. Off air it is refused unless the broadcast is pinned or prepared, as above.
               On a key this <strong>needs module 2.16.0</strong>: a key from an older module sends
               no request for it, so the app still takes unlisted to private, as that key's
-              description says.
+              description says. Updating the module changes the toggle keys already on the deck:
+              pressed on unlisted they now go public. With module 2.16.0 and an older app, the
+              toggle makes unlisted private, and <code>last_error</code> says the app is older and
+              to update it.
             </li>
             <li>
               <strong>To hide a stream, use Go private, not the toggle.</strong> Pressed on an

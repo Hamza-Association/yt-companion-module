@@ -59,6 +59,7 @@ import {
 	updateStreamChoices,
 	updateStreamFields,
 	presetPressBody,
+	toggleIgnoredByOldApp,
 } from './src/transform.js'
 import { UpgradeScripts } from './src/upgrades.js'
 
@@ -1467,11 +1468,20 @@ class YtMiddlewareInstance extends InstanceBase {
 				description:
 					'Public becomes private; private and unlisted become public, as on the dashboard. On air it makes the live broadcast public. Before going live it only makes a pinned or prepared broadcast public, and a guess is refused. Not a way to hide a stream: pressed on an unlisted broadcast it makes it public. To hide, use Privacy: set \u2192 private (the Go private preset).',
 				options: [ON_AIR_ONLY_OPTION],
-				callback: (a) => {
+				callback: async (a) => {
 					if (this.refusedOffAir('privacy_toggle', a.options)) return
 					// unlistedTo: an app answering a key that does not send it keeps unlisted -> private, which
 					// is what an older module's description promises (QA of #124, note 1).
-					return this.postAction('/api/action/privacy', { mode: 'toggle', unlistedTo: 'public' })
+					const before = this.latest?.status?.privacyStatus
+					const json = await this.postAction('/api/action/privacy', { mode: 'toggle', unlistedTo: 'public' })
+					// An app older than 2.16.0 drops unlistedTo and took unlisted to private: say so, since
+					// the key's name says public (second review of #124, item 2).
+					const oldApp = toggleIgnoredByOldApp(before, json)
+					if (oldApp) {
+						this.log('warn', `privacy_toggle: ${oldApp}`)
+						this.setVariableValues({ last_error: oldApp })
+					}
+					return json
 				},
 			},
 			privacy_set: {

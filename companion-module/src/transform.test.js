@@ -5,6 +5,8 @@ import {
   answerRejection,
   lastErrorAfter,
   NO_PRESET_CHOSEN,
+  toggleIgnoredByOldApp,
+  OLD_APP_TOGGLE,
   presetChoicesOrNone,
   presetsChanged,
   KEEP_CURRENT_KEY,
@@ -1544,5 +1546,29 @@ describe('a press that landed but is not on the OBS key (tenth review of #121)',
   });
   it('and on last_error, so a key can show it', () => {
     expect(lastErrorAfter(json)).toBe(W);
+  });
+});
+
+// Second review of #124, item 2: an app from before 2.16.0 drops `unlistedTo` and toggles unlisted
+// to private, the opposite of what this module's toggle key now says it does.
+describe('toggleIgnoredByOldApp', () => {
+  it('says so when unlisted came back private and the answer does not echo the flag', () => {
+    expect(toggleIgnoredByOldApp('unlisted', { success: true, status: { privacyStatus: 'private' } })).toBe(OLD_APP_TOGGLE);
+    expect(OLD_APP_TOGGLE).toMatch(/older than this module/);
+    expect(OLD_APP_TOGGLE).toMatch(/Update the app/);
+  });
+
+  it('is quiet when the app went public, or echoed the flag it honoured', () => {
+    expect(toggleIgnoredByOldApp('unlisted', { success: true, status: { privacyStatus: 'public' } })).toBeNull();
+    // A newer app echoes the flag: a private result then means the read was stale, not an old app.
+    expect(toggleIgnoredByOldApp('unlisted', { success: true, unlistedTo: 'public', status: { privacyStatus: 'private' } })).toBeNull();
+  });
+
+  it('is quiet from public or private, on a refusal, or with no privacy in the answer', () => {
+    expect(toggleIgnoredByOldApp('public', { success: true, status: { privacyStatus: 'private' } })).toBeNull();
+    expect(toggleIgnoredByOldApp('private', { success: true, status: { privacyStatus: 'public' } })).toBeNull();
+    expect(toggleIgnoredByOldApp('unlisted', { success: false, error: { code: 'X' } })).toBeNull();
+    expect(toggleIgnoredByOldApp('unlisted', { success: true })).toBeNull();
+    expect(toggleIgnoredByOldApp(undefined, { success: true, status: { privacyStatus: 'private' } })).toBeNull();
   });
 });

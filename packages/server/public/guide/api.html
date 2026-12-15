@@ -204,7 +204,11 @@
                 to toggle: public becomes private, private becomes public.
                 Unlisted becomes private, or public with
                 <code>"unlistedTo": "public"</code>, as the dashboard does (Companion
-                module 2.16.0 sends it). It leaves the lit preset as it is.
+                module 2.16.0 sends it), and the answer then carries
+                <code>"unlistedTo": "public"</code> back, so a caller can tell this
+                app from an older one that ignored it. A field the route does not
+                know is refused with <code>INVALID_REQUEST</code>, not dropped. It
+                leaves the lit preset as it is.
               </p>
               <pre>{ <span class="p">"status"</span>: <span class="s">"private"</span> }  <span class="c">// public | unlisted | private</span></pre>
             </div>

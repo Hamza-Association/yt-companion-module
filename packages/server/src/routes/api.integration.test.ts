@@ -715,6 +715,9 @@ describe("the messages Companion shows for a body it got wrong", () => {
     ["POST", "/api/action/privacy", { status: "hidden" }, `status ${PRIVACY}`],
     ["POST", "/api/action/privacy", { mode: "flip" }, 'mode can only be "toggle".'],
     ["POST", "/api/action/privacy", { unlistedTo: "private" }, 'unlistedTo can only be "public".'],
+    // Strict from now on (second review of #124, item 2): a field this app does not know is refused,
+    // not dropped, so a newer caller's request is never quietly read as an older one.
+    ["POST", "/api/action/privacy", { mode: "toggle", unlistedTo: "public", toPublic: true }, 'Unrecognized key: "toPublic"'],
     ["POST", "/api/dashboard/fill-request", {}, "presetId is required."],
     ["PUT", "/api/dashboard/service", { apiEnabled: "yes" }, "apiEnabled must be true or false."],
     ["POST", "/api/dashboard/broadcasts/prepare", {}, "scheduledStartTime is required."],
@@ -1258,7 +1261,9 @@ describe("dashboard routes", () => {
     expect(old.body).toMatchObject({ success: true, status: { privacyStatus: "private" } });
     await call("POST", "/api/action/privacy", { status: "unlisted" });
     const next = await call("POST", "/api/action/privacy", { unlistedTo: "public" });
-    expect(next.body).toMatchObject({ success: true, status: { privacyStatus: "public" } });
+    // The flag is echoed, so the module can tell this app from one that ignored it.
+    expect(next.body).toMatchObject({ success: true, unlistedTo: "public", status: { privacyStatus: "public" } });
+    expect(old.body).not.toHaveProperty("unlistedTo");
   });
 
   // Caveat rules, 2026-12-15: a Request fill key that nothing will show is refused, in words that
@@ -3781,6 +3786,33 @@ describe("a preset press after the third review of #121", () => {
     await h.refreshesSettled();
     expect(h.store.get().cache.lastPressElsewhere ?? null).toBeNull();
     expect((await state()).undo?.elsewhere ?? null).toBeNull();
+  });
+
+  // Second review of #124, item 3: the key this write binds counts. An unbound broadcast a press
+  // made, bound to the OBS key by the next press, becomes the target and is not "not the target".
+  it("5b: a press that binds an unbound broadcast it made to the OBS key is not called off the target", async () => {
+    h.state.upcoming = [on("friday", "s-obs", 3 * 24 * 60 * MIN)];
+    h.state.bindError = httpError(500);
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/refresh");
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.press).toMatchObject({ action: "created", id: "made-1" });
+    await h.refreshesSettled();
+    // Made a while ago, starting in 10 minutes: not the mint, so its key decides. Beside it, a bound
+    // broadcast about as close on the OBS key, which is the target while made-1 is a stub.
+    const made = h.state.upcoming!.find((b) => b.id === "made-1")!;
+    made.snippet = { ...made.snippet, publishedAt: new Date(Date.now() - 2 * 60 * MIN).toISOString(), scheduledStartTime: new Date(Date.now() + 10 * MIN).toISOString() };
+    h.state.upcoming!.push(on("evening", "s-obs", 12 * MIN));
+    await call("POST", "/api/action/refresh");
+    expect((await state()).status.broadcastId).toBe("evening");
+    h.state.bindError = undefined;
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+    expect(res.body.press).toMatchObject({ action: "updated", id: "made-1" });
+    expect(h.state.upcoming!.find((b) => b.id === "made-1")!.contentDetails?.boundStreamId).toBe("s-obs");
+    expect(res.body.press.offTarget ?? false).toBe(false);
+    await h.refreshesSettled();
+    await call("POST", "/api/action/refresh");
+    expect((await state()).status.broadcastId).toBe("made-1");
+    expect(h.store.get().cache.lastPressElsewhere ?? null).toBeNull();
   });
 
   it("6: a deleted broadcast a press made is forgotten at once", async () => {

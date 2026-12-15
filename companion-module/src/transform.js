@@ -1178,6 +1178,25 @@ export function answerRejection(json, http) {
   return actionRejection(json);
 }
 
+/** `last_error` when an app older than this module took an unlisted toggle to private. */
+export const OLD_APP_TOGGLE =
+  'The app is older than this module, so the toggle made it private. Update the app.';
+
+/**
+ * Whether the app ignored the toggle's `unlistedTo: "public"`: an app from before module 2.16.0
+ * drops the field and takes unlisted to private, the opposite of what the key now says (second
+ * review of #124, item 2). A newer app echoes `unlistedTo` when it honours it, so a private result
+ * with the echo is a stale read (say, a Studio edit just before), not an old app.
+ * @param {string | null | undefined} before the privacy the module last read
+ * @param {any} json the toggle's answer
+ * @returns {string | null} `OLD_APP_TOGGLE`, or null
+ */
+export function toggleIgnoredByOldApp(before, json) {
+  if (before !== 'unlisted' || json?.success !== true) return null;
+  if (json.unlistedTo === 'public') return null;
+  return json.status?.privacyStatus === 'private' ? OLD_APP_TOGGLE : null;
+}
+
 /**
  * What `$(ytmeta:last_error)` reads once an answer to a press is in: the refusal for a refused
  * press (answerRejection), the warning for one that landed with a part left undone (a preset whose

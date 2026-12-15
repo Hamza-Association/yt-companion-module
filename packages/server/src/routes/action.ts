@@ -48,8 +48,11 @@ const updateBody = z
 
 // `status` sets an explicit privacy; omit it (or pass mode:"toggle") to flip private<->public.
 // An unlisted broadcast toggles to private, or to public with `unlistedTo: "public"`, which the
-// Companion module sends from 2.16.0 (QA of #124, note 1).
-const privacyBody = z.object({
+// Companion module sends from 2.16.0 (QA of #124, note 1). Strict: an unknown field is refused,
+// not dropped, so a newer caller's request is never quietly read as an older one, the way an app
+// before 2.16.0 dropped unlistedTo (second review of #124, item 2). Every caller sends only these
+// fields: the dashboard `status` (+ `expectTargetId`), every module version `mode` or `status`.
+const privacyBody = z.strictObject({
   status: privacy("status").optional(),
   mode: z.literal("toggle", { error: 'mode can only be "toggle".' }).optional(),
   unlistedTo: z.literal("public", { error: 'unlistedTo can only be "public".' }).optional(),
@@ -103,7 +106,8 @@ export function actionRouter(ctx: AppContext): Router {
     try {
       const { status, unlistedTo, expectTargetId } = privacyBody.parse(req.body);
       const result = await ctx.runner.runPrivacy({ status, unlistedTo, expectTargetId });
-      res.json({ success: true, ...result });
+      // Echoed when honoured, so the module can tell this app from an older one that dropped it.
+      res.json({ success: true, ...result, ...(unlistedTo && !status ? { unlistedTo } : {}) });
     } catch (err) {
       res.json(handle(err, ctx, req));
     }

@@ -3,6 +3,14 @@
 Connects Companion to the middleware that drives YouTube Live metadata. It holds a **live
 WebSocket** to the cached feedback endpoint (zero YouTube quota) and never calls YouTube directly.
 
+**Changed in 2.16.0: existing toggle keys now take unlisted to public.** A *Privacy: toggle* key
+already on your deck keeps working after the update, but pressed on an unlisted broadcast it now
+makes it **public** (it used to make it private). That is the "start unlisted, go public once live"
+key. **To hide a stream, use the new *Go private* key** (Privacy: set → private), never the toggle.
+Update the app too: an app older than this module still takes unlisted to private, and the module
+then says so on `$(ytmeta:last_error)` ("The app is older than this module, so the toggle made it
+private. Update the app.").
+
 How YouTube Live decides what airs, and why the app works the way it does:
 `http://<APP_IP>:8080/guide/how-youtube-live-works.html` in the app's operator manual.
 
@@ -299,7 +307,9 @@ as the preset says.
 **Privacy: toggle (unlisted/private → public, public → private)** works as the dashboard's Toggle
 privacy: public becomes private, private and unlisted become public. This needs module 2.16.0 and
 an app as new: the module asks the app for unlisted → public (`unlistedTo: "public"`), and a key
-from an older module, which does not ask, still takes unlisted to private, as its description says. So a toggle key is the "start
+from an older module, which does not ask, still takes unlisted to private, as its description says.
+On an app older than 2.16.0 the toggle makes unlisted private, and `last_error` says "The app is
+older than this module, so the toggle made it private. Update the app." So a toggle key is the "start
 unlisted, go public once live" key: on air it makes the live broadcast public. Off air it is a
 public press like any other, so it only makes a pinned or prepared broadcast public, and on a guess
 it is refused (see *Making a broadcast public off air* below). A privacy press leaves the lit preset
