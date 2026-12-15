@@ -131,6 +131,20 @@ describe('the surprises, said where the action is chosen', () => {
     expect(text).toMatch(/unlisted.*public/i);
     expect(text).not.toMatch(/unlisted become private/i);
     expect(text).toMatch(/pinned or prepared/i);
+    // Not a hide key (review of #124, item 3).
+    expect(text).toMatch(/Go private/);
+  });
+
+  // QA of #124, notes 1 and 2: this module asks for unlisted -> public (an app answering a key
+  // that does not ask keeps unlisted -> private), and the name says what happens to unlisted.
+  it('Privacy: toggle asks the app for unlisted -> public, and its name says so', async () => {
+    const m = await moduleWith();
+    // Companion keeps the link state out of a unit test: the off-air check reads it as up and live.
+    m.refusedOffAir = () => false;
+    await press(m, 'privacy_toggle');
+    expect(sent.at(-1)).toMatchObject({ body: { unlistedTo: 'public' } });
+    expect(sent.at(-1).url).toMatch(/\/api\/action\/privacy$/);
+    expect(m.actions.privacy_toggle.name).toMatch(/unlisted/i);
   });
 
   it('Request fill says it is refused when nothing would show it', async () => {

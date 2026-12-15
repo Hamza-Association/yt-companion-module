@@ -43,8 +43,11 @@ function undoLabel(s) {
   if (!undo.elsewhere) return undo.label ?? '';
   const on = undo.targetTitle ? `\u201c${undo.targetTitle}\u201d` : 'the target';
   const back = undo.label && undo.label !== undo.targetTitle ? `, back to \u201c${undo.label}\u201d` : '';
+  // The privacy it puts back, when that differs: all a privacy-only change leaves to say (QA of
+  // #124, note 6).
+  const privacy = undo.privacy && undo.privacy !== s.status?.privacyStatus ? ` (privacy back to ${undo.privacy})` : '';
   const press = undo.elsewhere.title ? `on \u201c${undo.elsewhere.title}\u201d` : 'on another broadcast';
-  return `Reverts the earlier change on ${on}${back}. The last press, ${press}, can\u2019t be undone here.`;
+  return `Reverts the earlier change on ${on}${back}${privacy}. The last press, ${press}, can\u2019t be undone here.`;
 }
 
 /**

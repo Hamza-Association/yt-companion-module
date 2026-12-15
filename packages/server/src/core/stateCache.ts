@@ -3,6 +3,7 @@ import type { JsonStore } from "../storage/jsonStore.js";
 import type { CacheState, PendingMetadata, PreparedBroadcast, TargetConflict } from "../storage/schema.js";
 import { autoStartOffIn, getBroadcast, listBroadcasts, readBroadcasts, resolveTarget, toStatus } from "../youtube/broadcasts.js";
 import { isAuthError, isNetworkError, mapYouTubeError } from "../youtube/client.js";
+import { RATE_LIMITED_READ } from "./errors.js";
 import { failurePersists, initialHealth, onFailure, onSuccess, type HealthState } from "./health.js";
 import type { StateEvents } from "./events.js";
 import { categoryForCode, levelForCode, type Logger } from "./logger.js";
@@ -958,10 +959,12 @@ export class StateCache {
       return;
     }
     const kind = isAuthError(mapped) ? "auth" : isNetworkError(mapped) ? "network" : "transient";
+    // A read nobody pressed: the rate limit said without "press again" (QA of #124, note 4).
+    const message = mapped.code === "RATE_LIMITED" ? RATE_LIMITED_READ : mapped.message;
     this.health = onFailure(this.health, {
       kind,
       threshold: this.opts.healthFailureThreshold,
-      message: mapped.message,
+      message,
     });
     // targetConflict/lastTargetId are deliberately left alone: the call failed, so we learned
     // nothing new about the target. Clearing them would drop a real conflict on one flaky
@@ -974,9 +977,9 @@ export class StateCache {
       level: levelForCode(mapped.code),
       category: categoryForCode(mapped.code),
       code: mapped.code,
-      message: mapped.message,
+      message,
     });
-    console.warn(`[stateCache] refresh failed (${mapped.code}): ${mapped.message}`);
+    console.warn(`[stateCache] refresh failed (${mapped.code}): ${message}`);
   }
 
   /**

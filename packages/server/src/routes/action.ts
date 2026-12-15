@@ -47,9 +47,12 @@ const updateBody = z
   });
 
 // `status` sets an explicit privacy; omit it (or pass mode:"toggle") to flip private<->public.
+// An unlisted broadcast toggles to private, or to public with `unlistedTo: "public"`, which the
+// Companion module sends from 2.16.0 (QA of #124, note 1).
 const privacyBody = z.object({
   status: privacy("status").optional(),
   mode: z.literal("toggle", { error: 'mode can only be "toggle".' }).optional(),
+  unlistedTo: z.literal("public", { error: 'unlistedTo can only be "public".' }).optional(),
   expectTargetId,
 });
 
@@ -98,8 +101,8 @@ export function actionRouter(ctx: AppContext): Router {
 
   router.post("/privacy", async (req, res) => {
     try {
-      const { status, expectTargetId } = privacyBody.parse(req.body);
-      const result = await ctx.runner.runPrivacy({ status, expectTargetId });
+      const { status, unlistedTo, expectTargetId } = privacyBody.parse(req.body);
+      const result = await ctx.runner.runPrivacy({ status, unlistedTo, expectTargetId });
       res.json({ success: true, ...result });
     } catch (err) {
       res.json(handle(err, ctx, req));

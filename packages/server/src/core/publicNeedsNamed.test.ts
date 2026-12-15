@@ -298,7 +298,7 @@ describe("ActionRunner: a Companion press makes public only a named broadcast or
     // a public press, so it is refused like any other.
     it("refuses the toggle from unlisted on a guessed broadcast, writing nothing", async () => {
       broadcasts.bc1 = upcoming("bc1", "unlisted");
-      await expect(runner().runPrivacy({})).rejects.toMatchObject(refusal);
+      await expect(runner().runPrivacy({ unlistedTo: "public" })).rejects.toMatchObject(refusal);
       expect(writes).toEqual([]);
     });
 
@@ -506,7 +506,7 @@ describe("ActionRunner: a Companion press makes public only a named broadcast or
       await r.runPreset("quiet");
       expect(store.get().cache.activePresetId).toBe("quiet");
       broadcasts.bc1.status!.lifeCycleStatus = "live";
-      await r.runPrivacy({});
+      await r.runPrivacy({ unlistedTo: "public" });
       expect(writes).toEqual(["update bc1 unlisted", "update bc1 public"]);
       expect(store.get().cache.activePresetId).toBe("quiet");
     });

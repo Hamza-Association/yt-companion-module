@@ -9,7 +9,7 @@ import type {
   UndoSnapshot,
 } from "../storage/schema.js";
 import { AppError } from "./errors.js";
-import { applyPlan, autoStartOffIn, bindStream, getBroadcast, resolveTarget, toStatus } from "../youtube/broadcasts.js";
+import { applyPlan, autoStartOffIn, bindStream, chooseTarget, getBroadcast, resolveTarget, toStatus } from "../youtube/broadcasts.js";
 import { resolve, presetToPayload, type BroadcastResource, type MetadataPayload } from "./resolve.js";
 import { resolvePresetText, type ResolvedVar } from "./template.js";
 import { hasReplayableField, ReplayRefused, replayablePayload, type StateCache } from "./stateCache.js";
@@ -31,14 +31,19 @@ import { makesPublic, namedBy, publicNeedsNamedTarget } from "./publicNeedsNamed
 type PayloadInput = MetadataPayload | ((current: BroadcastResource) => MetadataPayload);
 
 /**
- * The privacy toggle, as the dashboard's Toggle privacy decides it (OnAirActions): public becomes
- * private, private and unlisted become public, so "start unlisted, go public once live" works from a
- * Companion toggle key too (caveat rules, 2026-12-15). A privacy the read did not report becomes
- * private: the dashboard can ask before public on an unknown, a key cannot. Going public still
- * passes the off-air guard (publicNeedsNamed.ts) like any other public press.
+ * The privacy toggle. Public becomes private and private becomes public. Unlisted becomes what the
+ * caller asks for: `unlistedTo: "public"`, as the dashboard's Toggle privacy decides it
+ * (OnAirActions), so "start unlisted, go public once live" works from a Companion toggle key
+ * (caveat rules, 2026-12-15); else private, as before. The new mapping is asked for by the module
+ * that describes it (2.16.0): a key from an older module, whose description says unlisted goes
+ * private, still gets private from a newer app (QA of #124, note 1). A privacy the read did not
+ * report becomes private: the dashboard can ask before public on an unknown, a key cannot. Going
+ * public still passes the off-air guard (publicNeedsNamed.ts) like any other public press.
  */
-export function togglePrivacy(current: PrivacyStatus | string | null | undefined): PrivacyStatus {
-  return current === "private" || current === "unlisted" ? "public" : "private";
+export function togglePrivacy(current: PrivacyStatus | string | null | undefined, unlistedTo?: "public"): PrivacyStatus {
+  if (current === "private") return "public";
+  if (current === "unlisted" && unlistedTo === "public") return "public";
+  return "private";
 }
 
 const PRIVACY_VALUES: readonly string[] = ["public", "unlisted", "private"];
@@ -531,8 +536,14 @@ export class ActionRunner {
         );
       }
       // Off the target: Undo acts on the target and keeps the point from before, so it cannot take
-      // this press back. Recorded for the undo readout, and said in the answer (caveat rules).
-      const offTarget = press.target !== null && press.target.id !== decision.id;
+      // this press back. Recorded for the undo readout, and said in the answer (caveat rules). Not
+      // for a broadcast the press makes the target, such as one whose start it moved to now
+      // (review of #124, item 1).
+      const landed = press.upcoming?.find((b) => b.id === decision.id) ?? press.active.find((b) => b.id === decision.id) ?? { id: decision.id };
+      const offTarget = this.staysOffTarget(
+        press,
+        moveStartTo ? { ...landed, snippet: { ...landed.snippet, scheduledStartTime: moveStartTo } } : landed,
+      );
       if (offTarget) await this.notePressElsewhere(result.target.id, result.status.title ?? resolved.title);
       const outcome: PressOutcome = {
         action: "updated",
@@ -556,6 +567,33 @@ export class ActionRunner {
         press: outcome,
       };
     });
+  }
+
+  /**
+   * Whether a press that landed on `landed` left the target elsewhere: the target the refresh will
+   * name, chosen as it chooses, from the lists the press read with `landed` as the write left it (a
+   * start moved to now, a broadcast just made). The same chooseTarget the refresh runs, so the
+   * answer and the readout say what the next push will show (review of #124, item 1). Not known
+   * (no target can be chosen): not said.
+   */
+  private staysOffTarget(press: PressRead, landed: youtube_v3.Schema$LiveBroadcast): boolean {
+    if (press.target === null || press.target.id === landed.id) return false;
+    const upcoming = [...(press.upcoming ?? []).filter((b) => b.id !== landed.id), landed];
+    const defaults = this.store.get().defaults;
+    try {
+      const next = chooseTarget(
+        press.active,
+        press.active.some((b) => b.id === landed.id) ? press.upcoming ?? [] : upcoming,
+        Date.now(),
+        this.store.get().targetPin?.id ?? null,
+        defaults?.defaultStreamBoundId ?? null,
+        tieWindowMs(defaults),
+        sharedKeyPolicyOf(defaults),
+      );
+      return next.id !== landed.id;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -668,8 +706,16 @@ export class ActionRunner {
         })
         .catch((e: unknown) => this.unkept(made.title, e));
     }
-    // Made beside a target: Undo still acts on the target (caveat rules, 2026-12-15).
-    const offTarget = press.target !== null;
+    // Made beside a target that stays the target (another key's live show, a pin): Undo still acts
+    // on that target (caveat rules, 2026-12-15). One starting now beside a show days out becomes the
+    // target once the refresh reads it, so it is not called off the target (review of #124, item 1).
+    const nowIso = new Date().toISOString();
+    const offTarget = this.staysOffTarget(press, {
+      id: made.id,
+      snippet: { title: made.title, scheduledStartTime: made.scheduledStartTime ?? nowIso, publishedAt: nowIso },
+      status: { privacyStatus: made.privacyStatus ?? undefined, lifeCycleStatus: made.streamId ? "ready" : "created" },
+      contentDetails: { boundStreamId: made.streamId ?? undefined, enableAutoStart: true },
+    });
     if (offTarget) await this.notePressElsewhere(made.id, made.title);
     return {
       status: { title: made.title, privacyStatus: made.privacyStatus, isLive: false },
@@ -719,12 +765,12 @@ export class ActionRunner {
    * operators' flow is an unlisted preset, then the public key once live, with the preset still
    * the show (caveat rules, 2026-12-15).
    */
-  async runPrivacy(arg: { status?: PrivacyStatus } & ActionOptions): Promise<ActionResult> {
+  async runPrivacy(arg: { status?: PrivacyStatus; unlistedTo?: "public" } & ActionOptions): Promise<ActionResult> {
     this.assertEnabled();
     return this.enqueue(async () => {
       const result = await this.applyPayload(
         (current) => ({
-          privacyStatus: arg.status ?? togglePrivacy(current.status?.privacyStatus),
+          privacyStatus: arg.status ?? togglePrivacy(current.status?.privacyStatus, arg.unlistedTo),
         }),
         // A privacy flip must not silently re-apply the default category or re-bind the
         // default stream mid-broadcast — touch privacy only.

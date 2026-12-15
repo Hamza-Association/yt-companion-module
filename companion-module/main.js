@@ -1458,15 +1458,20 @@ class YtMiddlewareInstance extends InstanceBase {
 				},
 			},
 			privacy_toggle: {
-				name: 'Privacy: toggle private ↔ public',
+				// Named for what happens to unlisted, the case that changed (QA of #124, note 2). The id stays,
+				// so keys on the deck keep working with no upgrade script.
+				name: 'Privacy: toggle (unlisted/private \u2192 public, public \u2192 private)',
 				// As the dashboard's Toggle privacy: unlisted goes public, so this is the "start unlisted, go
 				// public once live" key (caveat rules, 2026-12-15). Off air the public guard still applies.
+				// Not a hide key: the Go private preset is (review of #124, item 3).
 				description:
-					'Public becomes private; private and unlisted become public, as on the dashboard. On air it makes the live broadcast public. Before going live it only makes a pinned or prepared broadcast public, and a guess is refused.',
+					'Public becomes private; private and unlisted become public, as on the dashboard. On air it makes the live broadcast public. Before going live it only makes a pinned or prepared broadcast public, and a guess is refused. Not a way to hide a stream: pressed on an unlisted broadcast it makes it public. To hide, use Privacy: set \u2192 private (the Go private preset).',
 				options: [ON_AIR_ONLY_OPTION],
 				callback: (a) => {
 					if (this.refusedOffAir('privacy_toggle', a.options)) return
-					return this.postAction('/api/action/privacy', { mode: 'toggle' })
+					// unlistedTo: an app answering a key that does not send it keeps unlisted -> private, which
+					// is what an older module's description promises (QA of #124, note 1).
+					return this.postAction('/api/action/privacy', { mode: 'toggle', unlistedTo: 'public' })
 				},
 			},
 			privacy_set: {
@@ -1626,12 +1631,20 @@ class YtMiddlewareInstance extends InstanceBase {
 					linkDownOverlay,
 				],
 			},
+			// Public becomes private, private and unlisted become public: the "go public once live" key,
+			// not a way to hide a stream (review of #124, item 3). Go private, below, is that key.
 			privacy_toggle_btn: util(
-				'Privacy toggle',
+				'Privacy toggle (public ↔ private; unlisted goes public)',
 				'PRIVACY\\n$(ytmeta:privacy)',
 				idle,
 				'privacy_toggle',
 			),
+			// The hide key: always private, whatever the broadcast was, so a press never makes anything
+			// public (review of #124, item 3).
+			go_private_btn: {
+				...util('Go private (hide the broadcast)', 'GO\\nPRIVATE', idle),
+				steps: [{ down: [{ actionId: 'privacy_set', options: { status: 'private', onAirOnly: false } }], up: [] }],
+			},
 			undo_btn: {
 				// What a press would do, not the title it would put back: an Arabic title is a row of
 				// boxes on a key. "nothing" when it would be refused, "to public" when it changes privacy

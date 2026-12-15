@@ -63,6 +63,18 @@ export class FillRequests {
   }
 
   /**
+   * Withdraws the request `id` if it is still the pending one (a fill nothing will show, review of
+   * #124), and signals subscribers. A newer request is left alone.
+   */
+  cancel(id: string): void {
+    if (this.slot?.id !== id) return;
+    this.slot = null;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.events.emitChange();
+  }
+
+  /**
    * A dashboard opened its state push. Returns the release to call when it closes (once; a second
    * call does nothing). Companion's own socket is not a dashboard and is not counted.
    */

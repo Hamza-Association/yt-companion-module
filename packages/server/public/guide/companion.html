@@ -210,11 +210,15 @@
                 </tr>
                 <tr>
                   <td><strong>Privacy toggle</strong></td>
-                  <td>Public becomes private; private and unlisted become public. Its second line shows the current <code>$(ytmeta:privacy)</code>.</td>
+                  <td>Public becomes private; private and unlisted become public. Its second line shows the current <code>$(ytmeta:privacy)</code>. Not a hide key: on an unlisted broadcast it makes it public.</td>
+                </tr>
+                <tr>
+                  <td><strong>Go private</strong></td>
+                  <td><em>Privacy: set</em> → private: hides the broadcast, whatever it was. The key to press when something must come down. It never makes anything public.</td>
                 </tr>
                 <tr>
                   <td><strong>Undo last change</strong></td>
-                  <td>Reverts the last change; its second line shows <code>$(ytmeta:undo_state)</code>, what a press would do: <code>nothing</code> when it would be refused, <code>ready</code>, <code>to public</code> (and so on) when it would also change the privacy, or <code>earlier</code> when the last preset press landed on another broadcast and Undo would revert the target's earlier change instead.</td>
+                  <td>Reverts this app's last change on the target, or, after a preset press on another broadcast, the target's earlier change (that press cannot be undone here). Its second line shows <code>$(ytmeta:undo_state)</code>, what a press would do: <code>nothing</code> when it would be refused, <code>ready</code>, <code>to public</code> (and so on) when it would also change the privacy, or <code>earlier</code> when the last preset press landed on another broadcast and Undo would revert the target's earlier change instead.</td>
                 </tr>
                 <tr>
                   <td><strong>Refresh from YouTube</strong> / <strong>Refresh lists</strong></td>
@@ -308,7 +312,8 @@
                     configured the phone gets a tap-to-open notification. With no
                     dashboard open and no phone push set up, nothing would show it, so
                     it is refused and <code>$(ytmeta:last_error)</code> reads
-                    <code>FILL_NOT_SHOWN</code>. See
+                    <code>FILL_NOT_SHOWN</code>. The same when phone push is set up but has no
+                    address a phone can open, or ntfy did not take the push. See
                     <a href="./fill-flow.html">Redirect / fill flow</a>.
                   </td>
                 </tr>
@@ -324,15 +329,18 @@
                   </td>
                 </tr>
                 <tr>
-                  <td><strong>Privacy: toggle private ↔ public</strong></td>
+                  <td><strong>Privacy: toggle (unlisted/private → public, public → private)</strong></td>
                   <td>—</td>
                   <td>
-                    A one-key "go public / go private" panic switch. Pair it with
-                    the <em>Privacy toggle</em> preset so the key label always
-                    shows the current state. As on the dashboard, public becomes private,
-                    and private and <strong>unlisted</strong> become public: start unlisted,
-                    go live, then press it to go public. The lit preset stays lit. Toggling
-                    to public off air: see
+                    Public becomes private; private and <strong>unlisted</strong> become
+                    public, as on the dashboard. It is the "go public once live" key: start
+                    unlisted, go live, then press it. It is <strong>not</strong> a way to hide a
+                    stream, since pressed on an unlisted broadcast it makes it public; use the
+                    <em>Go private</em> preset (<em>Privacy: set</em> → private) for that. Pair it
+                    with the <em>Privacy toggle</em> preset so the key label shows the current
+                    privacy. The lit preset stays lit. Unlisted to public needs module
+                    2.16.0, which asks the app for it; a key from an older module still takes
+                    unlisted to private. Toggling to public off air: see
                     <a href="#public-off-air">Off air, public needs a chosen broadcast</a>.
                   </td>
                 </tr>
@@ -555,7 +563,7 @@
                 <tr><td><code>press_action</code></td><td>What the next preset press would do, read as a press of a preset on the default key: <code>update</code>, <code>create</code>, <code>none</code>, or <code>unknown</code> while the link to the app is down.</td></tr>
                 <tr><td><code>press_title</code></td><td>The title of the broadcast that press would update. Blank for a create. May be Arabic: put it on a key with the <strong>Image: what a preset press updates</strong> feedback, not as key text.</td></tr>
                 <tr><td><code>press_text</code></td><td>The same, in a few fixed words with no title: <em>Updates</em>, <em>Creates new</em>, <em>Creates new (next in 3d)</em> (a broadcast waits on the key but outside the reuse window, or too late, or with auto-start off), or why a press would do nothing: <em>Paused</em>, <em>Not known</em>, <em>Can't create</em>, <em>No key set</em>.</td></tr>
-                <tr><td><code>last_press</code></td><td>What the last <strong>Apply preset</strong> press from this module did: <em>Created “…” — link</em> or <em>Updated “…”</em>, adding <em>(not the target, so Undo can’t undo it)</em> when it landed on a broadcast other than the target, with any warning (for example that the new broadcast is not on the OBS key yet). Blank when the press was refused.</td></tr>
+                <tr><td><code>last_press</code></td><td>What the last <strong>Apply preset</strong> press from this module did: <em>Created “…” — link</em> or <em>Updated “…”</em>, adding <em>(not the target, so Undo can’t undo it)</em> when it landed on a broadcast that stays off the target (not one the press makes the target, such as one it creates starting now), with any warning (for example that the new broadcast is not on the OBS key yet). Blank when the press was refused.</td></tr>
               </tbody>
             </table>
           </div>

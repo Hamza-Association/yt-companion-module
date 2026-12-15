@@ -58,7 +58,7 @@ Open the **Presets** tab for ready-made buttons — the quickest way to build a 
   Arabic label goes on the key as a picture, because Companion's fonts draw Arabic as boxes. A key
   whose preset is deleted shows **NO PRESET** (module 2.12.0 and later; see the feedback below).
 - **State & controls** category — Arabic-safe title/label images, on-air & busy indicators,
-  privacy toggle, undo, refresh, the API kill-switch toggle, and the *Prepare tonight's broadcast*
+  privacy toggle, *Go private* (Privacy set → private, the key that hides a stream), undo, refresh, the API kill-switch toggle, and the *Prepare tonight's broadcast*
   key with its *Prepared broadcast* readout beside it. Set the preset and start time on the
   prepare key after dropping it: it ships with neither, because a button that guessed them would
   create a public broadcast from a guess. Also here: *Will anything air?* (amber when nothing will,
@@ -163,7 +163,7 @@ create* or *No key set*). `press_text` is a short fixed vocabulary, never a titl
 press updates** feedback (`press_title_png` for an Image element). Like `health`, they read `unknown` / *Not known* while the link is down.
 `last_press` says what the last **Apply preset** press did: "Created “…” — link" or "Updated “…”"
 (with ", its start moved to now" when the broadcast was more than 5 minutes late and the press moved its start, module 2.15.1 and later;
-with "(not the target, so Undo can’t undo it)" when it landed on a broadcast other than the target, module 2.16.0 and later),
+with "(not the target, so Undo can’t undo it)" when it landed on a broadcast that stays off the target, such as another key's show beside a live or pinned one; not for one the press makes the target, like a broadcast it creates starting now, module 2.16.0 and later),
 blank while a press is in flight or when it is refused, by the app or by this module (no preset
 chosen, or *Only when on air* while nothing is live). When the broadcast is not on the OBS key
 (its bind failed), it adds "… isn't on the OBS key yet, so it won't air when OBS starts. Press the
@@ -178,8 +178,9 @@ press also clears `last_error`.
 
 `last_error` holds the code + message of the most recent **failed** action (e.g.
 `INVALID_PRESET: no such preset`, `MISSING_TEMPLATE_VARS: …`). YouTube's limits have two codes:
-`RATE_LIMITED` means YouTube is limiting how fast the app makes changes, which passes in a minute,
-so press again then; `YOUTUBE_QUOTA_EXCEEDED` means the day's quota is used up until midnight
+`RATE_LIMITED` means YouTube is limiting how fast the app calls it, which passes in a minute: the
+change it refused was not made (a press that makes several calls may have landed the ones before
+it), so check the broadcast and press again then; `YOUTUBE_QUOTA_EXCEEDED` means the day's quota is used up until midnight
 Pacific time. A press the app refused is also
 reported to Companion as a failed action. By default action errors surface only in Companion's
 **log panel**; bind `last_error` to a button's text to see the latest failure
@@ -295,18 +296,25 @@ only with none at all is it refused. A public preset that creates makes the new 
 as the preset says.
 `$(ytmeta:press_text)` says which before you press; `$(ytmeta:last_press)` says which it did.
 
-**Privacy toggle** works as the dashboard's Toggle privacy: public becomes private, private and
-unlisted become public (module 2.16.0 and later, with an app as new). So a toggle key is the "start
+**Privacy: toggle (unlisted/private → public, public → private)** works as the dashboard's Toggle
+privacy: public becomes private, private and unlisted become public. This needs module 2.16.0 and
+an app as new: the module asks the app for unlisted → public (`unlistedTo: "public"`), and a key
+from an older module, which does not ask, still takes unlisted to private, as its description says. So a toggle key is the "start
 unlisted, go public once live" key: on air it makes the live broadcast public. Off air it is a
 public press like any other, so it only makes a pinned or prepared broadcast public, and on a guess
 it is refused (see *Making a broadcast public off air* below). A privacy press leaves the lit preset
-lit: the preset is still what is on air, apart from who can watch.
+lit: the preset is still what is on air, apart from who can watch. The toggle is **not** a way to
+hide a stream: pressed on an unlisted broadcast it makes it public. To hide, use the **Go private**
+preset (State & controls), which is *Privacy set* → `private` and never makes anything public.
 
 **Undo after a press on another broadcast.** A preset press that lands on a broadcast other than the
-target (another key's show, or one created beside it) keeps the undo point of the change before it.
+target and stays off it (another key's show, or one created beside a live or pinned show) keeps the
+undo point of the change before it.
 Undo then reverts that earlier change on the target, not the last press: `undo_state` reads
 `earlier`, and `undo_label` says so, naming both ("Reverts the earlier change on “…”, back to “…”.
-The last press, on “…”, can’t be undone here.").
+The last press, on “…”, can’t be undone here."). When the earlier change was a privacy change it
+says the privacy Undo puts back instead: "Reverts the earlier change on “…” (privacy back to
+unlisted). …".
 
 Update live metadata's **Stream key** starts on **Keep current key** for a new action: the
 broadcast stays on the key it has. **Default key from Settings** moves it to the app's default key
@@ -331,9 +339,10 @@ configured in the dashboard (**Settings → Notifications → Phone push**) the 
 gets a tap-to-open notification carrying the `/fill` deep link. Unclaimed requests expire after
 30 s. A dashboard whose **Fill pop-ups on this device** is off (same section, kept in that browser
 only, such as on the stream computer) does not pop the dialog; the others and the phone still do.
-With **no dashboard open and no phone push set up**, nothing would show the request, so the press is
-refused and nothing is raised: `last_error` reads `FILL_NOT_SHOWN: Nothing would show this fill
-request: …`. Open the dashboard, or set up phone push, then press again. The app cannot see the
+With **no dashboard open and no phone push that reaches a phone** (none set up, no address a phone
+can open, or ntfy not taking the push), nothing would show the request, so the press is refused and
+nothing is left raised: `last_error` reads `FILL_NOT_SHOWN: Nothing would show this fill request: …`,
+saying which. Open the dashboard, or fix phone push, then press again. The app cannot see the
 *Fill pop-ups on this device* switch, so a dashboard open with it off still counts as open.
 
 There is no on-demand connection-check action: the module holds a live WebSocket, so health arrives

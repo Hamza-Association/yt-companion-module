@@ -417,6 +417,14 @@ describe('Undo after a press on another broadcast', () => {
       'Reverts the earlier change on \u201cMain hall\u201d. The last press, on \u201cWomen\u201d, can\u2019t be undone here.',
     );
   });
+  // QA of #124, note 6: a privacy-only earlier change keeps the title, so the label says what
+  // Undo puts back instead: the privacy.
+  it('says the privacy Undo puts back when the earlier change was a privacy change', () => {
+    const undo = { ...point('unlisted'), label: 'Main hall' };
+    expect(mapVariables({ status: { privacyStatus: 'public' }, undo }).undo_label).toBe(
+      'Reverts the earlier change on \u201cMain hall\u201d (privacy back to unlisted). The last press, on \u201cWomen\u201d, can\u2019t be undone here.',
+    );
+  });
   it('leaves undo_label as the label when the last press was on the target', () => {
     expect(mapVariables({ status, undo: { label: 'Friday', capturedAt: 't', privacy: null, elsewhere: null } }).undo_label).toBe('Friday');
   });

@@ -136,8 +136,9 @@
               a key pressed with nobody watching never pops a stale dialog later.
             </li>
             <li>
-              With <strong>no dashboard open and no phone push set up</strong>, nothing
-              would show the request, so the key is refused and nothing is raised:
+              With <strong>no dashboard open and no phone push that reaches a phone</strong>
+              (none set up, no address a phone can open, or ntfy not taking the push), nothing
+              would show the request, so the key is refused and nothing is left raised:
               <code>$(ytmeta:last_error)</code> reads <code>FILL_NOT_SHOWN</code>. Open
               the dashboard, or set up phone push, then press again.
             </li>

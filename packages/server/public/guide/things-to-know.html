@@ -138,6 +138,15 @@
               and unlisted become public. The dashboard asks first; a key does not. On air, a key
               makes the live broadcast public, which is the "start unlisted, go public once live"
               key. Off air it is refused unless the broadcast is pinned or prepared, as above.
+              On a key this <strong>needs module 2.16.0</strong>: a key from an older module sends
+              no request for it, so the app still takes unlisted to private, as that key's
+              description says.
+            </li>
+            <li>
+              <strong>To hide a stream, use Go private, not the toggle.</strong> Pressed on an
+              unlisted broadcast, <em>Privacy: toggle</em> makes it public. The ready-made
+              <em>Go private</em> key (<em>Privacy: set</em> → private, under State &amp;
+              controls) always hides it and never makes anything public.
             </li>
             <li>
               <strong>A title waiting for go-live moves, public does not.</strong> If YouTube airs
@@ -262,9 +271,10 @@
             <li>
               <strong>Request fill needs someone to answer it.</strong> It opens the fill page on
               every open dashboard (unless <em>Fill pop-ups on this device</em> is off) and sends a
-              phone push if ntfy is set up. With no dashboard open and no phone push, the press is
-              refused and <code>last_error</code> reads <code>FILL_NOT_SHOWN</code>: open the
-              dashboard, or set up phone push in Settings → Notifications. The app cannot see
+              phone push if ntfy is set up. With no dashboard open and no phone push that reaches a
+              phone (none set up, no address a phone can open, or ntfy not taking it), the press is
+              refused and <code>last_error</code> reads <code>FILL_NOT_SHOWN</code>, saying which:
+              open the dashboard, or fix phone push in Settings. The app cannot see
               <em>Fill pop-ups on this device</em>, so a dashboard open with it off still counts.
               A request nobody opens ends after 30 seconds; a fill page someone has typed in is
               never closed under them.
@@ -304,9 +314,13 @@
               <a href="./how-youtube-live-works.html#yt-quota">Costs</a>.
             </li>
             <li>
-              <strong>A rate limit is not the daily quota.</strong> When the app makes changes too
-              fast, YouTube refuses one for a short while. The error is <code>RATE_LIMITED</code>:
-              wait a minute and press again. Nothing was changed.
+              <strong>A rate limit is not the daily quota.</strong> When the app calls YouTube too
+              fast, YouTube refuses calls for a short while. The error is <code>RATE_LIMITED</code>:
+              the change YouTube refused was not made. A press can make more than one call (the
+              broadcast, then its key or category), so the calls before the refused one may have
+              landed: check the broadcast, wait a minute, and press again. A background read that
+              hits the limit says so on the health line and reads again on its own. Activity files
+              both under Quota, beside the daily quota, as YouTube's limits.
             </li>
             <li>
               <strong>The API switch stops everything.</strong> While the YouTube API is paused,

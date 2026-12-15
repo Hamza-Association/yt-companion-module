@@ -144,6 +144,13 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   SERVER_ERROR: "The server could not complete the request",
 };
 
+/**
+ * RATE_LIMITED for a read nobody pressed (the background refresh): the same limit, without telling
+ * anyone to press again (QA of #124, note 4).
+ */
+export const RATE_LIMITED_READ =
+  "YouTube is limiting how fast this app can call it, so it refused a read of the channel. The app reads again on its own in a minute.";
+
 export class AppError extends Error {
   readonly code: ErrorCode;
   /**

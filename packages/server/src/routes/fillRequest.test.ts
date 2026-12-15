@@ -40,7 +40,8 @@ describe("POST /api/dashboard/fill-request: the phone push link", () => {
           notify: { ntfyServer: "https://ntfy.test", ntfyTopic: "t", publicBaseUrl: opts.publicBaseUrl },
         }),
       },
-      fills: { request: () => ({ id: "r1" }) },
+      // A dashboard is open, so the push being skipped never refuses the press (review of #124).
+      fills: { request: () => ({ id: "r1" }), watched: () => true, cancel: () => undefined },
       logger: { push: () => undefined },
     } as unknown as AppContext;
     const app = express();

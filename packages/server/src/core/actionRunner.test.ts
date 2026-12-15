@@ -24,8 +24,18 @@ describe("togglePrivacy", () => {
 
   // Matches the dashboard's Toggle privacy (OnAirActions): only public goes to private, so the
   // operators' "start unlisted, go public once live" works from a Companion toggle key too.
-  it("flips unlisted -> public, as the dashboard's toggle does", () => {
-    expect(togglePrivacy("unlisted")).toBe("public");
+  // QA of #124, note 1: the new mapping is the new module's to ask for. A caller that does not ask
+  // (a module from before 2.16.0) keeps the old one, which its key's description promises.
+  it("flips unlisted -> public only when the caller asks (unlistedTo: public), as the dashboard's toggle does", () => {
+    expect(togglePrivacy("unlisted", "public")).toBe("public");
+    expect(togglePrivacy("private", "public")).toBe("public");
+    expect(togglePrivacy("public", "public")).toBe("private");
+  });
+
+  it("keeps the old mapping for a caller that does not ask: unlisted -> private", () => {
+    expect(togglePrivacy("unlisted")).toBe("private");
+    expect(togglePrivacy("private")).toBe("public");
+    expect(togglePrivacy("public")).toBe("private");
   });
 
   it("defaults an unknown/absent value to private (fail closed)", () => {

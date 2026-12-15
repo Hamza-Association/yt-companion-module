@@ -201,8 +201,10 @@
               <p>
                 Flip privacy only, leaving everything else untouched. Leave
                 <code>status</code> out (or send <code>"mode": "toggle"</code>)
-                to toggle as the dashboard does: public becomes private, private
-                and unlisted become public. It leaves the lit preset as it is.
+                to toggle: public becomes private, private becomes public.
+                Unlisted becomes private, or public with
+                <code>"unlistedTo": "public"</code>, as the dashboard does (Companion
+                module 2.16.0 sends it). It leaves the lit preset as it is.
               </p>
               <pre>{ <span class="p">"status"</span>: <span class="s">"private"</span> }  <span class="c">// public | unlisted | private</span></pre>
             </div>
@@ -750,8 +752,9 @@
                     <code>{ "presetId": "…" }</code>. Asks every open dashboard to pop the
                     fill dialog for that preset, and pushes the phone when ntfy is set.
                     Companion's <em>Request fill</em> action. Always HTTP 200, like the
-                    action endpoints. With no dashboard open and ntfy not set, it is
-                    refused with <code>FILL_NOT_SHOWN</code> and nothing is raised.
+                    action endpoints. With no dashboard open and no push that reaches a
+                    phone (ntfy not set, no usable address, or the push failing), it is
+                    refused with <code>FILL_NOT_SHOWN</code> and nothing is left raised.
                   </td>
                 </tr>
                 <tr>
@@ -928,11 +931,11 @@
                 </tr>
                 <tr>
                   <td><code>RATE_LIMITED</code></td>
-                  <td>YouTube is limiting how fast the app makes changes, and refused this one. Nothing changed; wait a minute and press again. Not the daily quota.</td>
+                  <td>YouTube is limiting how fast the app calls it, and refused a call. The change it refused was not made; a press that makes several calls may have landed the ones before it. Wait a minute and press again. Not the daily quota.</td>
                 </tr>
                 <tr>
                   <td><code>FILL_NOT_SHOWN</code></td>
-                  <td>A fill request nothing would show: no dashboard is open and phone push is not set up. Nothing was raised. Open the dashboard, or set up phone push in Settings → Notifications.</td>
+                  <td>A fill request nothing would show: no dashboard is open, and phone push is not set up, has no address a phone can open, or did not go through. Nothing is left raised. The message says which; open the dashboard, or fix phone push in Settings.</td>
                 </tr>
                 <tr>
                   <td><code>YOUTUBE_ERROR</code></td>

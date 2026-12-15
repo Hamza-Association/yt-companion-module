@@ -714,6 +714,7 @@ describe("the messages Companion shows for a body it got wrong", () => {
     ["POST", "/api/action/update", { title: "T", streamBoundId: "" }, "streamBoundId must not be empty."],
     ["POST", "/api/action/privacy", { status: "hidden" }, `status ${PRIVACY}`],
     ["POST", "/api/action/privacy", { mode: "flip" }, 'mode can only be "toggle".'],
+    ["POST", "/api/action/privacy", { unlistedTo: "private" }, 'unlistedTo can only be "public".'],
     ["POST", "/api/dashboard/fill-request", {}, "presetId is required."],
     ["PUT", "/api/dashboard/service", { apiEnabled: "yes" }, "apiEnabled must be true or false."],
     ["POST", "/api/dashboard/broadcasts/prepare", {}, "scheduledStartTime is required."],
@@ -1249,6 +1250,17 @@ describe("dashboard routes", () => {
     dash.ws.close();
   });
 
+  // QA of #124, note 1: unlisted -> public is asked for by the module that knows it (2.16.0 sends
+  // unlistedTo: "public"); an older key, which says unlisted goes private, still gets private.
+  it("toggles an unlisted broadcast to private without unlistedTo, and to public with it", async () => {
+    await call("POST", "/api/action/privacy", { status: "unlisted" });
+    const old = await call("POST", "/api/action/privacy", {});
+    expect(old.body).toMatchObject({ success: true, status: { privacyStatus: "private" } });
+    await call("POST", "/api/action/privacy", { status: "unlisted" });
+    const next = await call("POST", "/api/action/privacy", { unlistedTo: "public" });
+    expect(next.body).toMatchObject({ success: true, status: { privacyStatus: "public" } });
+  });
+
   // Caveat rules, 2026-12-15: a Request fill key that nothing will show is refused, in words that
   // say what to do, rather than answered as a success that leaves the operator waiting.
   describe("a fill request nothing will show", () => {
@@ -1282,11 +1294,28 @@ describe("dashboard routes", () => {
       expect((await call("POST", FILL, { presetId: id })).body.success).toBe(true);
     });
 
-    it("goes through with no dashboard open when phone push is set up", async () => {
+    it("goes through with no dashboard open when the phone push is delivered", async () => {
       const id = await createPreset({ title: "Lesson {topic}" });
-      // A server nobody listens on: the push fails fast, and the request still stands.
+      const realFetch = globalThis.fetch;
+      vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) =>
+        String(url).startsWith("https://ntfy.test") ? new Response("{}", { status: 200 }) : realFetch(url, init),
+      );
+      try {
+        await call("PUT", "/api/dashboard/notify", { ntfyServer: "https://ntfy.test", ntfyTopic: "masjid-fill", publicBaseUrl: "http://studio.test:8080" });
+        expect((await call("POST", FILL, { presetId: id })).body.success).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    // Review of #124, item 2: a push ntfy did not take shows nothing either.
+    it("is refused, and withdrawn, when the phone push does not go through and no dashboard is open", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      // A server nobody listens on: the push fails fast.
       await call("PUT", "/api/dashboard/notify", { ntfyServer: "http://127.0.0.1:9", ntfyTopic: "masjid-fill", publicBaseUrl: "http://studio.test:8080" });
-      expect((await call("POST", FILL, { presetId: id })).body.success).toBe(true);
+      const res = await call("POST", FILL, { presetId: id });
+      expect(res.body).toMatchObject({ success: false, error: { code: "FILL_NOT_SHOWN" } });
+      expect((await call("GET", "/api/dashboard/state")).body.fillRequest).toBeNull();
     });
   });
 
@@ -3736,6 +3765,21 @@ describe("a preset press after the third review of #121", () => {
     // A later change on the target is what Undo undoes now: the note goes.
     await call("POST", "/api/action/preset", { presetId: plain });
     await h.refreshesSettled();
+    expect((await state()).undo?.elsewhere ?? null).toBeNull();
+  });
+
+  // Review of #124, item 1: a broadcast the press makes that will be the target once the refresh
+  // reads it (one starting now, beside Friday's three days out) is not "not the target".
+  it("5: a create starting now beside a target days out is not called off the target", async () => {
+    h.state.upcoming = [on("friday", "s-obs", 3 * 24 * 60 * MIN)];
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/refresh");
+    expect((await state()).status.broadcastId).toBe("friday");
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+    expect(res.body.press).toMatchObject({ action: "created", id: "made-1" });
+    expect(res.body.press.offTarget ?? false).toBe(false);
+    await h.refreshesSettled();
+    expect(h.store.get().cache.lastPressElsewhere ?? null).toBeNull();
     expect((await state()).undo?.elsewhere ?? null).toBeNull();
   });
 
