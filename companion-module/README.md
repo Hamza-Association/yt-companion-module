@@ -8,6 +8,9 @@ fonts render Arabic as tofu boxes, and Generic HTTP has no image feedback).
 It also exposes the middleware's state as variables, colours keys with boolean feedbacks, and
 drives its `/api/action/*` bus as actions.
 
+Surprised by what a key did? **Things to know before the show** lists the cases, in the app's own
+manual: `http://<APP_IP>:8080/guide/things-to-know.html`.
+
 ## Transport
 
 The module holds a **persistent WebSocket** to `ws://<host>:<port>/api/feedback/ws` (like the OBS
@@ -123,8 +126,8 @@ usual cause.
    read `connected` within a second.
 
 > **Editing presets later?** Presets added, renamed or deleted in the dashboard reach the preset
-> dropdowns and the Presets tab on their own, with the next state push. The **Refresh
-> preset/category/stream lists** action is for the category and stream dropdowns (a stream key or
+> dropdowns and the Presets tab on their own, with the next state push. The **Refresh lists**
+> action is for the category and stream dropdowns (a stream key or
 > category that changed on YouTube).
 
 ---
@@ -147,20 +150,29 @@ usual cause.
 | `busy` | `true` while an action is being applied. |
 | `api_enabled` | `false` when the middleware master switch (kill switch) is off. |
 | `quota_used` / `quota_limit` / `quota_remaining` | YouTube API quota counters. |
-| `undo_label` | Label of the change that **Undo** would revert (often Arabic: boxes as key text). |
-| `undo_state` | What a press of **Undo** would do: `nothing` (it would be refused), `ready`, or `to public` (and so on) when it would also change the privacy. |
-| `last_error` | Code + message of the most recent **failed** action (e.g. `INVALID_PRESET: no such preset`). Blank until something fails; bind it to a key to see errors on-stream instead of only in the Log tab. Cleared by the next action that lands, or set to its warning when it carries one; never touched by a state update. |
+| `undo_label` | Label of the change that **Undo** would revert (often Arabic: boxes as key text). After a preset press on another broadcast it is a sentence instead, naming the target's earlier change that Undo reverts and the press it can't. |
+| `undo_state` | What a press of **Undo** would do: `nothing` (it would be refused), `ready`, `to public` (and so on) when it would also change the privacy, or `earlier` (`earlier, to public`) when the last preset press landed on another broadcast, so Undo reverts the target's earlier change, not that press. |
+| `target_state` / `target_label` | How the broadcast the next edit lands on was chosen: `live` (it is on air), `pinned` (you chose it on the Broadcasts page), `guessed` (the app's pick among the upcoming ones), `unknown` (the channel is not read yet) or `none`. `target_label` says it in words (*Best guess*). |
+| `target_title` | Title of that broadcast. |
+| `target_conflict` / `target_conflict_message` | A code when the broadcast being edited may not be the one that airs: `SHARED_STREAM_KEY` (several share a key), `MULTIPLE_UPCOMING`, `TARGET_DRIFT` (it changed on its own) or `PINNED_TARGET_GONE`. Blank when there is no doubt. The message explains it. |
+| `last_error` | Code + message of the most recent **failed** action (e.g. `INVALID_PRESET: no such preset`). Blank until something fails; bind it to a key to see errors on-stream instead of only in the Log tab. Cleared by the next action that lands, or set to its warning when it carries one; never touched by a state update. `RATE_LIMITED`: YouTube is limiting how fast the app calls it, so check the broadcast, wait a minute and press again. `YOUTUBE_QUOTA_EXCEEDED`: the day's quota is used up until midnight Pacific time. `FILL_NOT_SHOWN`: nothing would show a **Request fill**. |
 | `dashboard_url` | The configured base URL — handy for bookmarks and custom HTTP integrations. |
 | `link` | The state socket: `connected` / `connecting` / `disconnected`. |
-| `prepared_state` | The next broadcast **this app created**: `prepared` (made and bound to the ingestion key), `unbound` (made, but nothing the encoder sends reaches it), `none`. |
-| `prepared_label` | The same in words — *Prepared and bound* / *Prepared, not bound* / *Nothing prepared*. |
+| `prepared_state` | The next broadcast **this app created**: `prepared` (made and bound to the ingestion key), `unbound` (made, but nothing the encoder sends reaches it), `otherKey` (on a different key from the one it was prepared for), `notEncoderKey` (not on the encoder's key), `airsFirst` (another broadcast on the encoder's key airs instead), `none`. |
+| `prepared_label` | The same in words (*Prepared and bound*, *Prepared, not bound*, *Nothing prepared*, and so on). |
 | `prepared_title` / `prepared_start` / `prepared_id` | Its title, scheduled start (ISO) and YouTube id. |
 | `prepared_url` | Its share link, ready to read off a key the moment the broadcast exists. |
+| `ingestion_state` / `ingestion_label` | What YouTube sees on the ingestion key OBS pushes to: `receiving`, `problems`, `no-data` or `unknown`, and the same in words. Blank until it is first read. |
+| `ingestion_key` / `ingestion_checked_at` | The name of that key, and when it was last read (ISO): an old reading says nothing about now. |
+| `air_state` / `air_label` | What airs if OBS starts now: `on-air`, `will-air`, `contested` (two or more could, and YouTube picks), `nothing` or `unknown`, and the same in words. |
+| `air_title` | Title of the broadcast that is or would be on air. |
+| `studio_leftovers` / `studio_leftover_title` | How many broadcasts on OBS's key this app did not make (usually YouTube Studio's), and the first one's title. |
+| `go_state` / `go_message` | The last **Prepare and go** answer: `working`, `ready`, `refused` or `failed`, and why. Only `ready` means OBS may start. Blank until a press, and again when the link to the app comes back. |
 | `press_action` | What the next preset press would do: `update`, `create` (none will air, so it makes one starting now), `none` (it would do nothing), or `unknown` while the link is down. |
 | `press_title` | Title of the broadcast an update would land on; blank otherwise. |
 | `press_text` | The same, short, for a key, and never a title (Arabic key text comes out unshaped): *Updates*, *Creates new*, *Creates new (next in 3d)* (a broadcast waits on the key but is not reused; also *next 12h+ late*, *next no auto-start*), or why not (*Paused*, *Not known*, *Can't create*, *No key set*). |
 | `press_title_png` | The title an update would land on as a picture (Arabic-safe), as `data:image/png;base64,…` for an Image element; blank otherwise. The **Image: what a preset press updates** feedback draws the same picture. |
-| `last_press` | What the last **Apply preset** press did: *Created “…” — link* or *Updated “…”*. Blank while a press is in flight or when it is refused, by the app or by this module. |
+| `last_press` | What the last **Apply preset** press did: *Created “…” — link* or *Updated “…”*. It adds *, its start moved to now* when a late broadcast's start was moved, *(not the target, so Undo can’t undo it)* when the press landed on a broadcast that stays off the target, and any warning (such as a new broadcast not on the OBS key yet). Blank while a press is in flight or when it is refused, by the app or by this module. |
 | `link_up` | `true` only while the socket is up. Every other variable in this table is a reading the server pushed, so while this is `false` they are all as old as the outage. |
 | `slug_png` / `title_png` | The label and full-title pictures (Arabic-safe, the same ones the image feedbacks draw) as `data:image/png;base64,…` text, for an **Image element** on a Companion 5 button: set the element's Image to the expression `$(ytmeta:slug_png)`. Set only when the picture changes; blank when there is none. See *Arabic image as an element* below. |
 
@@ -173,12 +185,11 @@ is fully editable afterwards.
 | Category | What drops |
 |---|---|
 | **Apply preset** | One button **per middleware preset** (kept in step with the app's presets on its own; a deleted preset's key shows **NO PRESET**): its slug as the text (its title when it has none; an Arabic label as a picture, through the **Image: a preset's label** feedback), the **Apply preset** action bound to that preset, and the **Active preset is…** feedback pointed at it — so the key applies, self-labels, and lights violet when it’s the one on air. |
-| **State & controls** | Fixed helpers: *Server link*, *Arabic-safe live title (image)*, *Arabic-safe button label (image)*, *On-air indicator*, *Busy indicator*, *Privacy toggle*, *Undo last change*, *Refresh from YouTube*, *Refresh lists*, *API kill switch (toggle)*, *Prepare tonight's broadcast*, *Prepared broadcast*, *What a preset press does* (second line: *Updates*, *Creates new*, *Creates new (next in 3d)*, or why a press would do nothing, amber then), *Arabic-safe: what a preset press updates (image)*. |
+| **State & controls** | Fixed helpers: *Server link*, *Arabic-safe live title (image)*, *Arabic-safe button label (image)*, *On-air indicator*, *Busy indicator*, *Privacy toggle*, *Go private* (sets private whatever the broadcast was: the key that hides a stream), *Undo last change*, *Refresh from YouTube*, *Refresh lists*, *API kill switch (toggle)*, *Prepare tonight's broadcast*, *Prepared broadcast*, *Will anything air?* (amber when nothing will, when two could, or when a broadcast this app did not make is on the OBS key), *Prepare and go* (does not start OBS), *What a preset press does* (second line: *Updates*, *Creates new*, *Creates new (next in 3d)*, or why a press would do nothing, amber then), *Arabic-safe: what a preset press updates (image)*. |
 
-> The state-showing presets (*Server link*, both images, *On-air indicator*, *Busy indicator*)
-> carry the **Server unreachable** feedback as their last layer, so they turn magenta the moment
-> the link drops instead of holding a stale reading. Feedbacks apply in order and the last match
-> wins — keep it last if you re-order them on your own keys.
+> Every ready-made button carries the **Server unreachable** feedback as its last layer, so it turns
+> magenta the moment the link drops instead of holding a stale reading. Feedbacks apply in order and
+> the last match wins — keep it last if you re-order them on your own keys.
 
 > Presets are authored by the module — you can't create new ones from the Companion UI, but you
 > can export your edited buttons as a custom library. Presets added in the dashboard appear as
@@ -194,13 +205,22 @@ Image feedbacks are the reason this module exists; boolean feedbacks recolour ke
 | **Image: button label (slug)** | advanced (`png64`) | Draws the slug/label PNG (Arabic-safe). |
 | **Image: full live title** | advanced (`png64`) | Draws the full broadcast-title PNG (Arabic-safe). |
 | **Image: what a preset press updates** | advanced (`png64`) | Draws the title of the broadcast the next preset press would update (Arabic-safe); blank when that press would create. |
+| **Image: a preset's label** | advanced (`png64`) | Draws the chosen preset's label (its slug, else its title; Arabic-safe). |
+| **Preset deleted: show NO PRESET** | advanced (style) | Shows **NO PRESET** once the chosen preset is no longer in the app. The ready-made apply keys end with it. |
 | **On Air** | boolean | While `is_live`. Default style: red bg. |
 | **Busy** | boolean | While an action is in progress. Default: blue bg. |
 | **API disabled** | boolean | When the kill switch is off. Default: amber bg, black text. |
-| **Health state is…** | boolean | When `health` equals the dropdown value (`ok`/`degraded`/`auth_error`). Default: amber bg. |
+| **Health state is…** | boolean | When `health` equals the dropdown value (`ok`/`degraded`/`offline`/`auth_error`). Default: amber bg. |
+| **Health color (auto)** | advanced (colour) | Colours the key by health: green `ok`, amber `degraded`, slate `offline`, red `auth_error`. Keeps the key's own colour while the link is down. |
+| **Target conflict (wrong broadcast may air)** | boolean | While `target_conflict` is set: the app sees evidence that the broadcast it edits may not be the one that airs. Default: amber bg, black text. |
+| **Target is a guess (off air)** | boolean | While `target_state` is `guessed`: nothing is on air or pinned, so an edit lands on the app's pick. Usually right, so not an alarm. Default: plum bg. |
 | **Signal in is…** | boolean | When YouTube's view of the ingestion key equals the dropdown value (`receiving` / `problems` / `no-data` / `unknown`) — is video actually arriving? Not health: the middleware can be reaching YouTube fine while the encoder is pushing nothing. Default: amber bg, black text. |
 | **Active preset is…** | boolean | When the dropdown-selected preset is the active one — highlights the applied preset’s key. Default: violet bg. |
-| **Prepared broadcast is…** | boolean | When the next broadcast this app created is in the dropdown state (`prepared` / `unbound` / `none`) — is tonight's broadcast made, and will the encoder reach it? *Prepared, not bound* is the one worth a key: the link works and nothing arrives on it. Default: amber bg, black text. |
+| **Prepared broadcast is…** | boolean | When the next broadcast this app created is in the dropdown state (any `prepared_state` value) — is tonight's broadcast made, and will the encoder reach it? *Prepared, not bound* is the one worth a key: the link works and nothing arrives on it. Default: amber bg, black text. |
+| **Will anything air? is…** | boolean | When `air_state` equals the dropdown value (*Two could air* unless changed). Default: amber bg, black text. |
+| **Nothing will air** | boolean | When no upcoming broadcast is on the OBS key with auto-start on, so starting OBS airs nothing. Off while the channel is not read yet. Default: amber bg, black text. |
+| **Studio leftover on the OBS key** | boolean | When a broadcast this app did not make is on the OBS key. Default: amber bg, black text. |
+| **Prepare-and-go answer is…** | boolean | When `go_state` equals the dropdown value (`working` / `ready` / `refused` / `failed`). Default: amber bg, black text. |
 | **A preset press would…** | boolean | When the next preset press would do the dropdown value: `update`, `create`, `none` (default, amber: it would do nothing) or `unknown` (the link is down). |
 | **Server unreachable (no live link)** | boolean | Whenever the module is not holding the state socket — connecting, reconnecting or given up. Default: magenta bg. Distinct from `offline` health, which is the *server* saying it cannot reach YouTube; this one means the module cannot reach the server, so every reading on the deck is stale and every press lands nowhere. |
 
@@ -212,14 +232,15 @@ so you never need to add a manual refresh after an action.
 | Action | Options | Effect |
 |---|---|---|
 | **Apply preset** | `Preset` (dropdown), `Template vars` (JSON, optional; supports `$(...)`) | Applies the preset in one press: it updates the broadcast that will air (the live one when it is on the preset's key or the preset keeps the broadcast's key, the pinned one by the same key rule, or the one about to start on the preset's key, else the default key; any key for a *Keep the broadcast's key* preset), or creates one starting now when none will (with no key to create with, it updates the broadcast edits land on instead). `$(ytmeta:press_text)` says which before you press, `$(ytmeta:last_press)` says which it did. If the preset has template placeholders, pass a JSON object of values. A new action starts on no preset: pressed before one is chosen, it is refused and sends nothing. |
-| **Request fill (popup on dashboard / phone push)** | `Preset` (dropdown) | Asks the middleware to surface the fill page for the preset (`POST /api/dashboard/fill-request`): any open dashboard pops the fill dialog instantly, and with an ntfy topic configured (dashboard → *Settings → Notifications → Phone push*) the operator's phone gets a tap-to-open notification. Unclaimed requests expire after 30 s. A new action starts on no preset, like Apply preset. |
+| **Request fill (popup on dashboard / phone push)** | `Preset` (dropdown) | Asks the middleware to surface the fill page for the preset (`POST /api/dashboard/fill-request`): any open dashboard pops the fill dialog instantly, and with an ntfy topic configured (dashboard → *Settings → Notifications → Phone push*) the operator's phone gets a tap-to-open notification. Unclaimed requests expire after 30 s. With no dashboard open on screen and no phone push that reaches a phone, it is refused with `FILL_NOT_SHOWN`. A new action starts on no preset, like Apply preset. |
 | **Update live metadata** | `Title` (required, supports `$(...)`), `Description`, `Privacy`, `Category`, `Stream key` | Ad-hoc edit of the live metadata. Empty/"unchanged" fields are omitted; `Title` is always sent. `Stream key`: **Keep current key** (the default for new actions) leaves the broadcast on the key it has; **Default key from Settings** binds the app's default key, moving the broadcast to it (what buttons added before 2.10.0 do); or pick a key. Needs the app release with `keepStream` (PR #101): an older app binds the default key for every choice but a picked key. |
-| **Privacy: toggle private ↔ public** | — | Flips privacy. |
+| **Privacy: toggle (unlisted/private → public, public → private)** | — | Public becomes private; private and unlisted become public. Unlisted → public needs module 2.16.0 and an app as new: an older module or app takes unlisted to private. Not a way to hide a stream: use the *Go private* preset (**Privacy: set** → `private`). |
 | **Privacy: set** | `Status` dropdown | Sets `public` / `unlisted` / `private`. A newly added action starts on `private`; keys already on the deck keep the status they were saved with. |
-| **Undo last change** | — | Reverts the last change (`$(ytmeta:undo_label)` shows what). |
+| **Undo last change** | — | Reverts the last change on the target, once (`$(ytmeta:undo_label)` shows what). After a preset press on another broadcast that is the target's earlier change, not that press. |
 | **Refresh from YouTube** | — | Forces the middleware to refresh its cached state. |
-| **Refresh preset/category/stream lists** | — | Re-fetches the category and stream dropdowns (a stream key or category that changed on YouTube). Presets need no press: they follow the app on their own. |
-| **Prepare tonight's broadcast** | `Preset`, `Start time` (`19:30` / `+45m` / `+2h` / `now` / full date-time; supports `$(...)`), `Template vars` (JSON), `Title`, `Privacy`, `Category`, `Ingestion key to bind` | Creates the broadcast on YouTube from the preset with its metadata set at insert, binds it to the **existing** key OBS already holds, and puts its share link on `$(ytmeta:prepared_url)` (`POST /api/dashboard/broadcasts/prepare`). ~100 quota units, ~150 with a category. A clock time means tonight in this machine's time zone — past by under an hour it stays today, past by more it rolls to tomorrow. A deliberate press that puts a public link into the world; an **Apply preset** press creates a broadcast too, starting now, but only when none will air. A refusal from YouTube (including *riding along*, when it will not let the channel create broadcasts) lands on `$(ytmeta:last_error)`. |
+| **Refresh lists (presets, categories, streams)** | — | Re-fetches the category and stream dropdowns (a stream key or category that changed on YouTube). Presets need no press: they follow the app on their own. |
+| **Prepare tonight's broadcast** | `Preset`, `Start time` (`19:30` / `+45m` / `+2h` / `now` / full date-time; supports `$(...)`), `Template vars` (JSON), `Title`, `Privacy`, `Category`, `Ingestion key to bind` | Creates the broadcast on YouTube from the preset with its metadata set at insert, binds it to the **existing** key OBS already holds, and puts its share link on `$(ytmeta:prepared_url)` (`POST /api/dashboard/broadcasts/prepare`). 2 quota units, 51 more if YouTube needs the category set on the video. A clock time means tonight in this machine's time zone — past by under an hour it stays today, past by more it rolls to tomorrow. A deliberate press that puts a public link into the world; an **Apply preset** press creates a broadcast too, starting now, but only when none will air. A refusal from YouTube (including *riding along*, when it will not let the channel create broadcasts) lands on `$(ytmeta:last_error)`. |
+| **Prepare and go (make sure the show will air)** | `Preset`, `Start time` (`now` unless changed), `Privacy`, `Ingestion key OBS pushes to` | Makes sure a broadcast of this app's is on the OBS key with auto-start on: reuses one already prepared, else makes one from the preset. Sets `$(ytmeta:go_state)` to `ready` only when starting OBS will air it, and refuses when something public nobody chose could air. It never starts OBS: see *Going live from one key* in the module's help. |
 | **API master switch (kill switch): set** | `API` (enabled / disabled) | Turns the middleware's master switch on/off (`PUT /api/dashboard/service`). While off, the middleware makes no YouTube calls and rejects actions — stops quota burn on an idle service. |
 | **API master switch (kill switch): toggle** | — | Flips the switch based on current state. Pair with the **API disabled** feedback so the key shows on/off. |
 
@@ -293,7 +314,7 @@ plain http on the LAN (`$(ytmeta:dashboard_url)`).
 | Keys turn **magenta** | The **Server unreachable** feedback: the state socket is down. The stream itself is unaffected — the *control link* is gone, readings are stale and presses land nowhere. Check the network to the middleware host. |
 | Connection worked, now **401 / refused** after an upgrade | The server started enforcing device tokens. Paste this machine's token into the **Device token** field (dashboard → **Settings → Machines** → create one). |
 | Variables blank | Connection not **OK** yet, or the middleware hasn't pushed a state frame — check the status pill and the Log tab. |
-| Dropdowns missing new presets | They follow the app with each state push; check `$(ytmeta:link)` reads `connected`. Against an app older than PR #101, run **Refresh preset/category/stream lists**. |
+| Dropdowns missing new presets | They follow the app with each state push; check `$(ytmeta:link)` reads `connected`. Against an app older than PR #101, run **Refresh lists**. |
 | Arabic still shows as boxes | You bound the *text* variable, not an *image feedback*. Use **Image: full live title** / **Image: button label**. |
 | Action seems ignored | Check the Log tab for a `rejected`/`failed` line (e.g. `update` with an empty title, or a deleted preset) — the latest one is also on the `last_error` variable. A press the app refused is logged by Companion as a failed action. |
 

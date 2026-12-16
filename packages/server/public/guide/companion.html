@@ -177,10 +177,9 @@
           </ul>
           <div class="callout">
             <p>
-              Added or renamed presets in the dashboard? The Presets tab is
-              snapshotted when the connection starts. Run the <strong>Refresh
-              lists</strong> action once (or re-save the
-              connection) and the new preset buttons appear.
+              Presets added, renamed or deleted in the dashboard reach the Presets
+              tab on their own, with the next state push. A key whose preset was
+              deleted shows <strong>NO PRESET</strong>.
             </p>
           </div>
 
@@ -192,6 +191,10 @@
                 <tr><th>Preset button</th><th>What it drops</th></tr>
               </thead>
               <tbody>
+                <tr>
+                  <td><strong>Server link</strong></td>
+                  <td>Shows <code>$(ytmeta:link)</code>: connected, connecting or disconnected.</td>
+                </tr>
                 <tr>
                   <td><strong>Arabic-safe live title (image)</strong></td>
                   <td>The full broadcast title drawn as a PNG — renders Arabic correctly (no tofu).</td>
@@ -227,6 +230,30 @@
                 <tr>
                   <td><strong>API kill switch (toggle)</strong></td>
                   <td>Flips the middleware's master switch on/off; lights amber while off.</td>
+                </tr>
+                <tr>
+                  <td><strong>Prepare tonight's broadcast</strong></td>
+                  <td>The <em>Prepare tonight's broadcast</em> action, with <code>$(ytmeta:prepared_state)</code> on its second line. Choose its preset and start time after dropping it.</td>
+                </tr>
+                <tr>
+                  <td><strong>Prepared broadcast</strong></td>
+                  <td>Shows <code>$(ytmeta:prepared_label)</code>: green when the next broadcast this app made is ready, amber when the encoder would not reach it.</td>
+                </tr>
+                <tr>
+                  <td><strong>Will anything air?</strong></td>
+                  <td>Shows <code>$(ytmeta:air_label)</code>: amber when nothing will air, when two broadcasts could, or when one this app did not make is on the OBS key.</td>
+                </tr>
+                <tr>
+                  <td><strong>What a preset press does</strong></td>
+                  <td>Shows <code>$(ytmeta:press_text)</code>; amber when a press would do nothing.</td>
+                </tr>
+                <tr>
+                  <td><strong>Arabic-safe: what a preset press updates (image)</strong></td>
+                  <td>The title that press would update, as a picture. Blank when it would create one.</td>
+                </tr>
+                <tr>
+                  <td><strong>Prepare and go (does not start OBS)</strong></td>
+                  <td>The <em>Prepare and go</em> action, with <code>$(ytmeta:go_state)</code> on its second line: blue while working, green when ready, amber when refused or failed. Choose its preset and privacy after dropping it.</td>
                 </tr>
               </tbody>
             </table>
@@ -320,10 +347,10 @@
                 </tr>
                 <tr>
                   <td><strong>Update live metadata</strong></td>
-                  <td><code>Title</code> (required, <code>$(…)</code>); <code>Description</code>; <code>Privacy</code>; <code>Category</code>; <code>Bound stream</code></td>
+                  <td><code>Title</code> (required, <code>$(…)</code>); <code>Description</code>; <code>Privacy</code>; <code>Category</code>; <code>Stream key</code></td>
                   <td>
-                    Ad-hoc edit without a preset. Leave Privacy/Category/Bound
-                    stream on "unchanged" to keep current values; only
+                    Ad-hoc edit without a preset. Leave Privacy on "unchanged" and
+                    Stream key on <em>Keep current key</em> to keep them; only
                     <code>Title</code> is always sent. Great bound to a variable,
                     e.g. <code>$(internal:custom_myTitle)</code>, for a
                     type-then-push workflow.
@@ -415,8 +442,8 @@
                     time takes <code>19:30</code> (tonight, in the Companion
                     machine's time zone — past by under an hour it stays today,
                     past by more it rolls to tomorrow), <code>+45m</code>,
-                    <code>now</code>, or a full date and time. About 100 quota
-                    units, 150 with a category. It is a deliberate press that puts
+                    <code>now</code>, or a full date and time. It costs 2 quota
+                    units, 51 more if YouTube needs the category set on the video. It is a deliberate press that puts
                     a public link into the world. <strong>Apply preset</strong> can create
                     too: with nothing on air or waiting on its key within the reuse window, it
                     creates a broadcast starting now (public at once for a Public preset), and
@@ -480,7 +507,7 @@
                   </td>
                 </tr>
                 <tr>
-                  <td><strong>API master switch (kill switch): set / toggle</strong></td>
+                  <td><strong>API master switch (kill switch): set</strong> / <strong>API master switch (kill switch): toggle</strong></td>
                   <td><em>set:</em> <code>API</code> (enabled / disabled); <em>toggle:</em> —</td>
                   <td>
                     Turns the middleware's master switch on/off. While off it
@@ -562,6 +589,19 @@
                 <tr><td><code>quota_used</code> · <code>quota_limit</code> · <code>quota_remaining</code></td><td>YouTube quota counters.</td></tr>
                 <tr><td><code>undo_label</code></td><td>What <strong>Undo</strong> would revert. Blank when there is nothing to undo on the current target.</td></tr>
                 <tr><td><code>undo_state</code></td><td>What a press of <strong>Undo</strong> would do: <code>nothing</code> (it would be refused), <code>ready</code>, <code>to public</code> and so on when it would also change the privacy, or <code>earlier</code> (<code>earlier, to public</code>) when the last preset press landed on another broadcast, so Undo reverts the target's earlier change, not that press. The <em>Undo</em> preset shows this rather than <code>undo_label</code>: a title in Arabic is a row of boxes on a key.</td></tr>
+                <tr><td><code>last_error</code></td><td>Code and message of the last action that failed, or the warning of one that landed with a part left undone. The next action that lands cleanly clears it. Two codes are YouTube's limits: <code>RATE_LIMITED</code> means YouTube is limiting how fast the app calls it, so check the broadcast, wait a minute and press again; <code>YOUTUBE_QUOTA_EXCEEDED</code> means the day's quota is used up until midnight Pacific time. <a href="./api.html#errors">Every code</a>.</td></tr>
+                <tr><td><code>link</code> · <code>link_up</code></td><td>The connection to the app: <code>connected</code> / <code>connecting</code> / <code>disconnected</code>, and <code>true</code> only while connected. While it is down, the other readings are as old as the outage (<code>health</code> and <code>press_action</code> read <code>unknown</code>).</td></tr>
+                <tr><td><code>target_state</code> · <code>target_label</code></td><td>How the broadcast the next edit lands on was chosen: <code>live</code> (it is on air), <code>pinned</code> (you chose it on the Broadcasts page), <code>guessed</code> (the app's pick among the upcoming ones), <code>unknown</code> (the channel is not read yet) or <code>none</code>; then the same in words (<em>Best guess</em>).</td></tr>
+                <tr><td><code>target_title</code></td><td>Title of that broadcast.</td></tr>
+                <tr><td><code>target_conflict</code> · <code>target_conflict_message</code></td><td>A code when the broadcast being edited may not be the one that airs: <code>SHARED_STREAM_KEY</code> (several share a key), <code>MULTIPLE_UPCOMING</code>, <code>TARGET_DRIFT</code> (it changed on its own) or <code>PINNED_TARGET_GONE</code>; and a sentence that explains it. Blank when there is no doubt.</td></tr>
+                <tr><td><code>air_state</code> · <code>air_label</code></td><td>What airs if OBS starts now: <code>on-air</code>, <code>will-air</code>, <code>contested</code> (two or more could, and YouTube picks), <code>nothing</code> or <code>unknown</code>; then the same in words.</td></tr>
+                <tr><td><code>air_title</code></td><td>Title of the broadcast that is or would be on air.</td></tr>
+                <tr><td><code>studio_leftovers</code> · <code>studio_leftover_title</code></td><td>How many broadcasts on OBS's key this app did not make (usually YouTube Studio's), and the first one's title.</td></tr>
+                <tr><td><code>ingestion_state</code> · <code>ingestion_label</code></td><td>What YouTube sees on the key OBS pushes to: <code>receiving</code>, <code>problems</code>, <code>no-data</code> or <code>unknown</code>; then the same in words. Blank until it is first read.</td></tr>
+                <tr><td><code>ingestion_key</code> · <code>ingestion_checked_at</code></td><td>The name of that key, and when it was last read (ISO). An old reading says nothing about now.</td></tr>
+                <tr><td><code>prepared_state</code> · <code>prepared_label</code></td><td>The next broadcast this app made: <code>prepared</code>, <code>otherKey</code>, <code>notEncoderKey</code>, <code>airsFirst</code>, <code>unbound</code> or <code>none</code> (explained under <strong>Prepared broadcast is…</strong> below); then the same in words.</td></tr>
+                <tr><td><code>prepared_title</code> · <code>prepared_start</code> · <code>prepared_id</code> · <code>prepared_url</code></td><td>Its title, scheduled start (ISO), YouTube id and share link.</td></tr>
+                <tr><td><code>go_state</code> · <code>go_message</code></td><td>The last <strong>Prepare and go</strong> answer: <code>working</code>, <code>ready</code>, <code>refused</code> or <code>failed</code>, and why. Only <code>ready</code> means OBS may start. Blank until a press, and again when the link to the app comes back.</td></tr>
                 <tr><td><code>dashboard_url</code></td><td>The configured base URL — handy for bookmarks and custom integrations.</td></tr>
                 <tr><td><code>slug_png</code> · <code>title_png</code> · <code>press_title_png</code></td><td>The label, full-title and “what a preset press updates” pictures (Arabic-safe) as <code>data:image/png;base64,…</code> text, for an <strong>Image element</strong> on a Companion 5 button. Changes only when the picture does. <code>press_title_png</code> is blank when the next press would create.</td></tr>
                 <tr><td><code>press_action</code></td><td>What the next preset press would do, read as a press of a preset on the default key: <code>update</code>, <code>create</code>, <code>none</code>, or <code>unknown</code> while the link to the app is down.</td></tr>
@@ -588,8 +628,16 @@
                 <tr><td><strong>Busy</strong></td><td>boolean</td><td>While an action applies. Default blue.</td></tr>
                 <tr><td><strong>API disabled</strong></td><td>boolean</td><td>When the kill-switch is off. Default amber with black text.</td></tr>
                 <tr><td><strong>Health state is…</strong></td><td>boolean</td><td>When <code>health</code> equals the chosen value. Default amber.</td></tr>
+                <tr><td><strong>Health color (auto)</strong></td><td>style</td><td>Colours the key by health: green <code>ok</code>, amber <code>degraded</code>, slate <code>offline</code>, red <code>auth_error</code>. Keeps the key's own colour while the link is down.</td></tr>
+                <tr><td><strong>Server unreachable (no live link)</strong></td><td>boolean</td><td>While the module has no connection to the app: every reading on the deck is old and a press lands nowhere. Default magenta. Every ready-made button carries it.</td></tr>
+                <tr><td><strong>Target conflict (wrong broadcast may air)</strong></td><td>boolean</td><td>While <code>target_conflict</code> is set: the app sees evidence that the broadcast it edits may not be the one that airs. Default amber with black text.</td></tr>
+                <tr><td><strong>Target is a guess (off air)</strong></td><td>boolean</td><td>While <code>target_state</code> is <code>guessed</code>: nothing is on air or pinned, so an edit lands on the app's pick. Usually right, so not an alarm. Default plum.</td></tr>
                 <tr><td><strong>Signal in is…</strong></td><td>boolean</td><td>When YouTube's view of the ingestion key equals the chosen value — <code>receiving</code>, <code>problems</code>, <code>no-data</code>, <code>unknown</code>. This is “is video actually arriving?”, not health: the middleware can be reaching YouTube fine while the encoder pushes nothing. Default amber with black text.</td></tr>
                 <tr><td><strong>Active preset is…</strong></td><td>boolean</td><td>When the chosen preset is the active one — highlights its key. Default violet.</td></tr>
+                <tr><td><strong>Will anything air? is…</strong></td><td>boolean</td><td>When <code>air_state</code> equals the chosen value (<em>Two could air</em> unless changed). Default amber with black text.</td></tr>
+                <tr><td><strong>Nothing will air</strong></td><td>boolean</td><td>When no upcoming broadcast is on the OBS key with auto-start on, so starting OBS airs nothing. Off while the channel is not read yet. Default amber with black text.</td></tr>
+                <tr><td><strong>Studio leftover on the OBS key</strong></td><td>boolean</td><td>When a broadcast this app did not make is on the OBS key. Delete it on the Broadcasts page. Default amber with black text.</td></tr>
+                <tr><td><strong>Prepare-and-go answer is…</strong></td><td>boolean</td><td>When <code>go_state</code> equals the chosen value: <code>working</code>, <code>ready</code>, <code>refused</code> (the default) or <code>failed</code>. Default amber with black text.</td></tr>
                 <tr><td><strong>A preset press would…</strong></td><td>boolean</td><td>When the next preset press would do the chosen thing: <code>update</code>, <code>create</code>, <code>none</code> (the default, amber: a press would do nothing) or <code>unknown</code> (the link is down).</td></tr>
                 <tr><td><strong>Prepared broadcast is…</strong></td><td>boolean</td><td>When the next broadcast <em>this app created</em> is in the chosen state — <code>prepared</code> (made and bound to the encoder's key, including behind an earlier show of this app's on that key: the usual evening), <code>otherKey</code> (made and bound, but to a different key from the one it was prepared for, so the encoder meant for it may not reach it), <code>notEncoderKey</code> (on another key than the encoder's, so starting the encoder on its key does not air it), <code>airsFirst</code> (another broadcast on the encoder's key airs first and the prepared one is not reached: it is on another key, has auto-start off, is due after an earlier broadcast on that key, or YouTube's list does not show it on that key), <code>unbound</code> (made, but nothing the encoder sends reaches it), <code>none</code>. The pre-show “is tonight ready?” question on a key. <code>unbound</code> is the one worth lighting: the share link works and no video will ever arrive on it. Default amber with black text.</td></tr>
               </tbody>

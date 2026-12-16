@@ -52,7 +52,7 @@ state, so there is nothing to poll.
 5. On a key, add a **feedback** (image or boolean) and/or an **action** from the tables below.
 
 Presets you save, rename or delete in the dashboard reach the dropdowns and the Presets tab on their
-own, with the next state push. The **Refresh preset/category/stream lists** action is for the
+own, with the next state push. The **Refresh lists** action is for the
 category and stream dropdowns (a stream key or category that changed on YouTube).
 
 ## Presets (drag-drop buttons)
@@ -65,18 +65,26 @@ Open the **Presets** tab for ready-made buttons — the quickest way to build a 
   renamed or deleted in the dashboard reach this list on their own, with the next state push. An
   Arabic label goes on the key as a picture, because Companion's fonts draw Arabic as boxes. A key
   whose preset is deleted shows **NO PRESET** (module 2.12.0 and later; see the feedback below).
-- **State & controls** category — Arabic-safe title/label images, on-air & busy indicators,
-  privacy toggle, *Go private* (Privacy set → private, the key that hides a stream), undo, refresh, the API kill-switch toggle, and the *Prepare tonight's broadcast*
-  key with its *Prepared broadcast* readout beside it. Set the preset and start time on the
-  prepare key after dropping it: it ships with neither, because a button that guessed them would
-  create a public broadcast from a guess. Also here: *Will anything air?* (amber when nothing will,
-  when two broadcasts could air, or when a broadcast this app did not make is on the OBS key; its
-  second line says which), *What a preset press does* (its second line reads *Updates*,
-  *Creates new*, *Creates new (next in 3d)* or why a press would do nothing, amber then; no title,
-  which as key text would come out unshaped in Arabic), *Arabic-safe: what a preset press updates
-  (image)* (the title that press updates, drawn as the live title is; blank for a create), *Undo* (its second line says what a press would do: `nothing`, `ready`,
-  or `to public` when it would also change the privacy) and the
-  *Prepare and go* key (see **Going live from one key** below).
+- **State & controls** category — fixed keys:
+  - *Server link* — connected, connecting or disconnected.
+  - *Arabic-safe live title (image)*, *Arabic-safe button label (image)* — the two pictures.
+  - *On-air indicator* — the live title as a picture, red while live. *Busy indicator* — the active
+    preset's label as a picture, blue while a change is being applied.
+  - *Privacy toggle* — public becomes private; private and unlisted become public. *Go private* —
+    Privacy: set → private, the key that hides a stream.
+  - *Undo last change* — its second line says what a press would do: `nothing`, `ready`, `to public`
+    when it would also change the privacy, or `earlier` after a preset press on another broadcast.
+  - *Refresh from YouTube*, *Refresh lists*, *API kill switch (toggle)* (amber while off).
+  - *Prepare tonight's broadcast*, with its *Prepared broadcast* readout beside it. Set the preset
+    and start time on the prepare key after dropping it: it ships with neither, because a button
+    that guessed them would create a public broadcast from a guess.
+  - *Will anything air?* — amber when nothing will, when two broadcasts could air, or when a
+    broadcast this app did not make is on the OBS key; its second line says which.
+  - *What a preset press does* — its second line reads *Updates*, *Creates new*, *Creates new (next in
+    3d)* or why a press would do nothing, amber then; no title, which as key text would come out
+    unshaped in Arabic. *Arabic-safe: what a preset press updates (image)* draws that title, as the
+    live title is drawn; blank for a create.
+  - *Prepare and go* — see **Going live from one key** below.
 
 The presets share one look: the same text size, a dark key at rest with a label line then a value
 line, green when ready, blue while working, violet for the active preset, red only for on air, and
@@ -146,6 +154,11 @@ that target was chosen** — `live` (a broadcast is airing, so the target is not
 ranked the upcoming broadcasts and picked one), `unknown` (the app has read nothing from YouTube
 yet, so where a press lands is not known) or `none` (nothing to edit). `target_title` names the
 broadcast. See **Where a press lands** below.
+
+`target_conflict` / `target_conflict_message` say when **the broadcast being edited may not be the
+one that airs**: `SHARED_STREAM_KEY` (several broadcasts share a stream key), `MULTIPLE_UPCOMING`
+(more than one is waiting), `TARGET_DRIFT` (the target changed on its own) or `PINNED_TARGET_GONE`
+(the one you pinned no longer exists), with a sentence that explains it. Blank when there is no doubt.
 
 `air_state` / `air_label` / `air_title` answer **"if OBS starts now, what airs?"** — `on-air`,
 `will-air` (one broadcast is on the key OBS pushes to with auto-start on; `air_title` names it),
@@ -219,8 +232,8 @@ never touch it.
   otherwise trust. It fires whenever the module is not holding the state socket. This is not the
   same as `offline` health: `offline` is the *server* telling you it cannot reach YouTube, which
   means the server is still talking to you. This one means nothing is talking to you at all —
-  every reading on the deck is stale and every press lands nowhere. The **Server link**,
-  **On-air indicator**, **Busy indicator** and both image presets already carry it.
+  every reading on the deck is stale and every press lands nowhere. Every
+  ready-made preset already carries it.
 - **Signal in is…** — is video actually arriving at YouTube on the ingestion key? This is the
   mid-show "is it stuck on preparing?" question answered on a key, and it is **not** health: the
   middleware can be perfectly connected to YouTube while nothing at all is arriving from the
@@ -240,6 +253,9 @@ never touch it.
   the Broadcasts page or in YouTube Studio under Content. Or delete the broadcast on the
   Broadcasts page and prepare again; do **not** prepare a second one on top, that puts two links
   in the world.
+- **Target conflict (wrong broadcast may air)** — amber, true while `target_conflict` is set. YouTube
+  is reachable; the doubt is which broadcast airs. Settle it on the Broadcasts page. Pair it with
+  `$(ytmeta:target_conflict_message)`.
 - **Target is a guess (off air)** — true when nothing is on air and nothing is pinned, so the next
   press lands on whichever upcoming broadcast the app ranked highest. This is **not** *Target
   conflict*: a conflict fires only when the app can see evidence its aim is wrong (two broadcasts
@@ -285,9 +301,10 @@ long text; use the image feedbacks there.
 
 ## Actions
 
-Apply preset (dropdown + optional template-vars JSON), Update live metadata (title required),
-Privacy toggle, Privacy set, Undo, Refresh from YouTube, Refresh lists — all hit the middleware's
-`/api/action/*` bus. The preset dropdowns and Presets tab follow the app on their own: a preset
+**Apply preset** (dropdown + optional template-vars JSON), **Update live metadata** (title required),
+**Privacy: toggle**, **Privacy: set**, **Undo last change** and **Refresh from YouTube** hit the
+middleware's `/api/action/*` bus. **Refresh lists**, **Request fill**, **Prepare tonight's
+broadcast**, **Prepare and go** and the two **API master switch** actions are below. The preset dropdowns and Presets tab follow the app on their own: a preset
 saved, renamed or deleted on the dashboard reaches them with the next state push. Refresh lists is
 for the category and stream dropdowns (a stream key added on YouTube, say), and re-reads the presets
 with them.
@@ -308,7 +325,7 @@ as the preset says.
 privacy: public becomes private, private and unlisted become public. This needs module 2.16.0 and
 an app as new: the module asks the app for unlisted → public (`unlistedTo: "public"`), and a key
 from an older module, which does not ask, still takes unlisted to private, as its description says.
-On an app older than 2.16.0 the toggle makes unlisted private, and `last_error` says "The app is
+On an app older than the module the toggle makes unlisted private, and `last_error` says "The app is
 older than this module, so the toggle made it private. Update the app." So a toggle key is the "start
 unlisted, go public once live" key: on air it makes the live broadcast public. Off air it is a
 public press like any other, so it only makes a pinned or prepared broadcast public, and on a guess
@@ -540,7 +557,7 @@ another (a preset on another key while a show is live), is refused with `NOT_ON_
 it would have done, and nothing is sent to YouTube. Turn it on for the keys you press mid-show; leave it off for the ones you press while
 setting up, which is when off-air writes are exactly what you want.
 
-**API master switch (kill switch): set / toggle** — turns the middleware's master switch on/off
+**API master switch (kill switch): set** / **API master switch (kill switch): toggle** — turns the middleware's master switch on/off
 (`PUT /api/dashboard/service`). While off it makes no YouTube calls and rejects actions, so an
 idle service stops burning quota. Pair the toggle with the *API disabled* feedback.
 
