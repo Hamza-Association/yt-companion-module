@@ -504,9 +504,11 @@ export class ActionRunner {
       payload.description = resolved.descriptionMissing.length > 0 ? undefined : resolved.description;
       const moveStartTo = decision.moveStart ? new Date().toISOString() : undefined;
       // Off the target: Undo acts on the target and keeps the point from before, so it cannot take
-      // this press back. Recorded for the undo readout, and said in the answer (caveat rules). Not
-      // for a broadcast the press makes the target, such as one whose start it moved to now
-      // (review of #124, item 1).
+      // this press back. Said in the answer (caveat rules), but not for a broadcast the press makes
+      // the target, such as one whose start it moved to now (review of #124, item 1). The undo
+      // readout's note is for any broadcast that is not the target as the press lands: that one can
+      // stop being the target again, and the point from before is then what Undo reverts (fifth
+      // review of #124, item 2).
       // As the write left it: its start moved to now, the key it is on (a rebind, the default key
       // bound in) and its privacy, as the create path builds it from `made` (second review of #124,
       // item 3). Noted as the broadcast lands, not once the press succeeds: a category or bind step
@@ -521,7 +523,7 @@ export class ActionRunner {
             status: { ...read.status, ...(wrote.privacyStatus ? { privacyStatus: wrote.privacyStatus } : {}) },
             contentDetails: { ...read.contentDetails, boundStreamId: wrote.boundStreamId ?? undefined },
           });
-          if (offTarget) await this.notePressElsewhere(decision.id, wrote.title ?? resolved.title);
+          if (press.target?.id !== decision.id) await this.notePressElsewhere(decision.id, wrote.title ?? resolved.title);
         },
         // "Keep the broadcast's key": the default key is not bound in, as runUpdate's keepStream.
         skipDefaults: preset.keepStream ? "stream" : false,
@@ -613,8 +615,9 @@ export class ActionRunner {
   }
 
   /**
-   * Records a press that landed off the target, for the undo readout. A failed store write is only
-   * logged: the press landed, and the note is a courtesy, not part of the write.
+   * Records a press that landed on a broadcast other than the target, for the undo readout, which
+   * shows it only while the saved point is for the target and that broadcast is not it. A failed
+   * store write is only logged: the press landed, and the note is a courtesy, not part of the write.
    */
   private async notePressElsewhere(id: string, title: string | null): Promise<void> {
     await this.cache
@@ -732,7 +735,9 @@ export class ActionRunner {
       status: { privacyStatus: made.privacyStatus ?? undefined, lifeCycleStatus: made.streamId ? "ready" : "created" },
       contentDetails: { boundStreamId: made.streamId ?? undefined, enableAutoStart: true },
     });
-    if (offTarget) await this.notePressElsewhere(made.id, made.title);
+    // Noted either way: the new broadcast was not the target at the press, and may stop being it
+    // later, when Undo reverts the target's change from before again (fifth review, item 2).
+    await this.notePressElsewhere(made.id, made.title);
     return {
       status: { title: made.title, privacyStatus: made.privacyStatus, isLive: false },
       target: { id: made.id, isLive: false },

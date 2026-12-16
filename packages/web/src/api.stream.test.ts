@@ -126,6 +126,7 @@ describe("api.streamState renews a visible event stream", () => {
   it("opens a new one on time, and closes the old one once the new one is open", () => {
     const stop = api.streamState(() => {}, () => {});
     FakeSocket.all[0]!.fire("close");
+    FakeEventSource.all[0]!.fire("open");
     vi.advanceTimersByTime(FILL_STREAM_RENEW_MS);
     const [first, second] = FakeEventSource.all;
     expect(second!.url).toBe("/api/dashboard/stream?visible=1");
@@ -140,16 +141,18 @@ describe("api.streamState renews a visible event stream", () => {
     expect(FakeEventSource.all).toHaveLength(3);
   });
 
-  it("lets go of the old one when the new one fails, so they do not pile up", () => {
+  it("lets go of the old ones when each new one fails, so they do not pile up", () => {
     const onError = vi.fn();
     const stop = api.streamState(() => {}, onError);
     FakeSocket.all[0]!.fire("close");
+    FakeEventSource.all[0]!.fire("open");
+    FakeEventSource.all[0]!.fire("error");
     for (let i = 1; i <= 4; i++) {
       vi.advanceTimersByTime(FILL_STREAM_RENEW_MS);
       FakeEventSource.all[i]!.fire("error");
       expect(openCount()).toBe(1);
     }
-    expect(onError).toHaveBeenCalledTimes(4);
+    expect(onError).toHaveBeenCalledTimes(5);
     stop();
     expect(openCount()).toBe(0);
   });
@@ -167,6 +170,105 @@ describe("api.streamState renews a visible event stream", () => {
     expect(FakeEventSource.all.at(-1)!.url).toBe("/api/dashboard/stream?visible=1");
     vi.advanceTimersByTime(FILL_STREAM_RENEW_MS);
     expect(FakeEventSource.all).toHaveLength(opened + 2);
+    stop();
+  });
+
+  // Fifth review of #124, item 1: a renewal that neither opens nor fails (a network that swallows
+  // the connection), then another one. Every stream still open has to be let go of, not only the
+  // one before the newest.
+  describe("with a renewal that stalls", () => {
+    const stalled = () => {
+      const onError = vi.fn();
+      const stop = api.streamState(() => {}, onError);
+      FakeSocket.all[0]!.fire("close");
+      FakeEventSource.all[0]!.fire("open");
+      vi.advanceTimersByTime(FILL_STREAM_RENEW_MS * 2);
+      expect(FakeEventSource.all).toHaveLength(3);
+      const [first, second, third] = FakeEventSource.all as [FakeEventSource, FakeEventSource, FakeEventSource];
+      return { onError, stop, first, second, third };
+    };
+
+    it("keeps the one that delivers, drops the stalled one, and closes all when the page stops", () => {
+      const { stop, first, second, third } = stalled();
+      expect([first.closed, second.closed, third.closed]).toEqual([false, true, false]);
+      stop();
+      expect(openCount()).toBe(0);
+    });
+
+    it("leaves only a hidden stream when the page hides", () => {
+      const { stop } = stalled();
+      setVisibility("hidden");
+      expect(FakeEventSource.all.filter((es) => !es.closed).map((es) => es.url)).toEqual(["/api/dashboard/stream?visible=0"]);
+      stop();
+      expect(openCount()).toBe(0);
+    });
+
+    it("closes all the others once the newest opens", () => {
+      const { stop, third } = stalled();
+      third.fire("open");
+      expect(FakeEventSource.all.filter((es) => !es.closed)).toEqual([third]);
+      stop();
+    });
+
+    it("does not pile up when every renewal stalls", () => {
+      const { stop } = stalled();
+      vi.advanceTimersByTime(FILL_STREAM_RENEW_MS * 10);
+      expect(openCount()).toBe(2);
+      stop();
+      expect(openCount()).toBe(0);
+    });
+  });
+
+  it("says the link is lost only when no stream delivers any more", () => {
+    const onError = vi.fn();
+    const stop = api.streamState(() => {}, onError);
+    FakeSocket.all[0]!.fire("close");
+    const first = FakeEventSource.all[0]!;
+    first.fire("open");
+    vi.advanceTimersByTime(FILL_STREAM_RENEW_MS);
+    const second = FakeEventSource.all[1]!;
+    // The renewal fails while the first still delivers: the link is fine, and the first stays.
+    second.fire("error");
+    expect(onError).not.toHaveBeenCalled();
+    expect(first.closed).toBe(false);
+    // Then the first dies too.
+    first.fire("error");
+    expect(onError).toHaveBeenCalledTimes(1);
+    // The browser reconnects the newest by itself: it takes over.
+    second.fire("open");
+    expect(first.closed).toBe(true);
+    second.fire("error");
+    expect(onError).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it("says the link is lost when the old stream died and the renewal never answers", () => {
+    const onError = vi.fn();
+    const stop = api.streamState(() => {}, onError);
+    FakeSocket.all[0]!.fire("close");
+    FakeEventSource.all[0]!.fire("open");
+    vi.advanceTimersByTime(FILL_STREAM_RENEW_MS);
+    FakeEventSource.all[0]!.fire("error");
+    expect(onError).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(FILL_STREAM_RENEW_MS);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(openCount()).toBe(1);
+    stop();
+  });
+
+  it("leaves an old stream's error to the renewal that is about to answer", () => {
+    const onError = vi.fn();
+    const stop = api.streamState(() => {}, onError);
+    FakeSocket.all[0]!.fire("close");
+    FakeEventSource.all[0]!.fire("open");
+    vi.advanceTimersByTime(FILL_STREAM_RENEW_MS);
+    FakeEventSource.all[0]!.fire("error");
+    expect(onError).not.toHaveBeenCalled();
+    FakeEventSource.all[1]!.fire("open");
+    expect(openCount()).toBe(1);
+    // A closed stream's late event says nothing.
+    FakeEventSource.all[0]!.fire("error");
+    expect(onError).not.toHaveBeenCalled();
     stop();
   });
 });

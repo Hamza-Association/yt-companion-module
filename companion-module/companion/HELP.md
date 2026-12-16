@@ -318,8 +318,8 @@ hide a stream: pressed on an unlisted broadcast it makes it public. To hide, use
 preset (State & controls), which is *Privacy set* → `private` and never makes anything public.
 
 **Undo after a press on another broadcast.** A preset press that lands on a broadcast other than the
-target and stays off it (another key's show, or one created beside a live or pinned show) keeps the
-undo point of the change before it.
+target (another key's show, or one created beside a live or pinned show) keeps the undo point of the
+change before it. The same goes for one that was the target only for a while after the press.
 Undo then reverts that earlier change on the target, not the last press: `undo_state` reads
 `earlier`, and `undo_label` says so, naming both ("Reverts the earlier change on “…”, back to “…”.
 The last press, on “…”, can’t be undone here."). When the earlier change was a privacy change it

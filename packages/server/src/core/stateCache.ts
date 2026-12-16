@@ -1304,9 +1304,13 @@ export class StateCache {
     return { activePresetId: null, activePresetTitle: null, activePresetTargetId: null };
   }
 
-  /** Stores the pre-change metadata so the last action can be undone. */
+  /**
+   * Stores the pre-change metadata so the last action can be undone. A new point is for the last
+   * change, so the note of a press Undo cannot take back (`lastPressElsewhere`) ends with it. A
+   * spent point is the old one, used: the note stays.
+   */
   async setUndoSnapshot(snapshot: CacheState["undoSnapshot"]): Promise<void> {
-    await this.writeCache({ undoSnapshot: snapshot });
+    await this.writeCache({ undoSnapshot: snapshot, ...(snapshot && !snapshot.spent ? { lastPressElsewhere: null } : {}) });
   }
 
   /** Arms (or clears) the intent to re-apply metadata onto whatever broadcast goes live next. */

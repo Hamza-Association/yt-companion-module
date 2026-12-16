@@ -3957,8 +3957,81 @@ describe("a preset press after the third review of #121", () => {
     expect(res.body.press).toMatchObject({ action: "created", id: "made-1" });
     expect(res.body.press.offTarget ?? false).toBe(false);
     await h.refreshesSettled();
-    expect(h.store.get().cache.lastPressElsewhere ?? null).toBeNull();
     expect((await state()).undo?.elsewhere ?? null).toBeNull();
+  });
+
+  // Fifth review of #124, item 2: the women's broadcast, starting now, is the target for a while,
+  // then the main hall's is again. Undo would revert the main hall's earlier change, so the readout
+  // has to name the press it cannot undo, though that press was not "not the target" when made.
+  describe("5: a press on a broadcast that is the target for a while", () => {
+    const backToX = async () => {
+      h.state.upcoming = [on("x", "s-obs", 60 * MIN)];
+      const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+      const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+      await call("POST", "/api/action/refresh");
+      expect((await call("POST", "/api/action/preset", { presetId: main })).body.press).toMatchObject({ action: "updated", id: "x" });
+      await h.refreshesSettled();
+      const press = (await call("POST", "/api/action/preset", { presetId: women })).body.press;
+      expect(press).toMatchObject({ action: "created", id: "made-1" });
+      expect(press.offTarget ?? false).toBe(false);
+      await h.refreshesSettled();
+      await call("POST", "/api/action/refresh");
+      expect(await state()).toMatchObject({ status: { broadcastId: "made-1" }, undo: null });
+      // Half an hour on: the women's start has passed and x is the nearer one.
+      const made = h.state.upcoming!.find((b) => b.id === "made-1")!;
+      made.snippet = {
+        ...made.snippet,
+        scheduledStartTime: new Date(Date.now() - 90 * MIN).toISOString(),
+        publishedAt: new Date(Date.now() - 90 * MIN).toISOString(),
+      };
+      h.state.upcoming!.find((b) => b.id === "x")!.snippet!.scheduledStartTime = new Date(Date.now() + 10 * MIN).toISOString();
+      await call("POST", "/api/action/refresh");
+      expect((await state()).status.broadcastId).toBe("x");
+      return { main };
+    };
+
+    it("is named by the undo readout once the target is the first one again", async () => {
+      await backToX();
+      expect((await state()).undo).toMatchObject({ targetTitle: "Main hall", elsewhere: { id: "made-1", title: "Women" } });
+    });
+
+    it("is no longer named after a later press on the target", async () => {
+      const { main } = await backToX();
+      expect((await call("POST", "/api/action/preset", { presetId: main })).body.press).toMatchObject({ id: "x" });
+      await h.refreshesSettled();
+      expect((await state()).undo).toMatchObject({ elsewhere: null });
+      expect(h.store.get().cache.lastPressElsewhere).toBeNull();
+    });
+
+    it("is no longer named after a later edit on the target, whatever the clock says", async () => {
+      await backToX();
+      // A clock set back since the press: the edit's point looks older than the press.
+      await h.store.update((s) => {
+        s.cache.lastPressElsewhere!.at = new Date(Date.now() + 60 * MIN).toISOString();
+      });
+      const edit = await call("POST", "/api/action/update", { title: "Main hall, part 2", privacyStatus: "private" });
+      expect(edit.body.success).toBe(true);
+      await h.refreshesSettled();
+      expect((await state()).undo).toMatchObject({ targetTitle: "Main hall, part 2", elsewhere: null });
+      expect(h.store.get().cache.lastPressElsewhere).toBeNull();
+    });
+  });
+
+  it("5: the same for a press that updates a broadcast by moving its start to now", async () => {
+    h.state.upcoming = [on("x", "s-obs", 45 * MIN), on("late", "s-vertical", -100 * MIN)];
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    await call("POST", "/api/action/refresh");
+    expect((await call("POST", "/api/action/preset", { presetId: main })).body.press).toMatchObject({ id: "x" });
+    await h.refreshesSettled();
+    const press = (await call("POST", "/api/action/preset", { presetId: women })).body.press;
+    expect(press).toMatchObject({ action: "updated", id: "late" });
+    expect(press.offTarget ?? false).toBe(false);
+    await h.refreshesSettled();
+    expect(await state()).toMatchObject({ status: { broadcastId: "late" }, undo: null });
+    h.state.upcoming!.find((b) => b.id === "late")!.snippet!.scheduledStartTime = new Date(Date.now() - 100 * MIN).toISOString();
+    await call("POST", "/api/action/refresh");
+    expect((await state()).undo).toMatchObject({ targetTitle: "Main hall", elsewhere: { id: "late", title: "Women" } });
   });
 
   // Second review of #124, item 3: the key this write binds counts. An unbound broadcast a press
@@ -3985,7 +4058,7 @@ describe("a preset press after the third review of #121", () => {
     await h.refreshesSettled();
     await call("POST", "/api/action/refresh");
     expect((await state()).status.broadcastId).toBe("made-1");
-    expect(h.store.get().cache.lastPressElsewhere ?? null).toBeNull();
+    expect((await state()).undo?.elsewhere ?? null).toBeNull();
   });
 
   it("6: a deleted broadcast a press made is forgotten at once", async () => {

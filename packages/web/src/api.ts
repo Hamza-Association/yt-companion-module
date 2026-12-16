@@ -547,8 +547,9 @@ export const api = {
    *
    * It counts an event stream only for a while, since a stream cannot answer a ping, so a visible
    * page opens a new one every FILL_STREAM_RENEW_MS and lets go of the old one once the new one is
-   * open (or has failed): never uncounted in between, and the new one starts with the full state,
-   * so nothing is missed (fourth review of #124, item 3).
+   * open: never uncounted in between, and the new one starts with the full state, so nothing is
+   * missed (fourth review of #124, item 3). `streams` holds every one not closed yet, so a renewal
+   * that neither opens nor fails leaves none behind (fifth review of #124, item 1).
    */
   streamState: (onState: (s: DashboardState) => void, onError: () => void): (() => void) => {
     let closed = false;
@@ -558,9 +559,34 @@ export const api = {
     const visibilityChanged = () => onVisibility?.();
     document.addEventListener("visibilitychange", visibilityChanged);
 
-    const startSSE = (previous?: EventSource) => {
+    /** Every event stream not closed yet: the one that delivers, and the renewal beside it. */
+    const streams = new Set<EventSource>();
+    /** The stream that opened last and has not failed since; null when none delivers. */
+    let live: EventSource | null = null;
+    let newest: EventSource | null = null;
+    let newestFailed = false;
+    let renew: ReturnType<typeof setTimeout> | undefined;
+    const closeStreams = (keep: EventSource | null) => {
+      for (const es of streams) {
+        if (es === keep) continue;
+        es.close();
+        streams.delete(es);
+      }
+    };
+    const stopSSE = () => {
+      clearTimeout(renew);
+      closeStreams(null);
+      live = null;
+    };
+
+    const startSSE = () => {
       if (closed) return;
+      clearTimeout(renew);
+      closeStreams(live);
       const es = new EventSource(`/api/dashboard/stream?visible=${pageVisible() ? 1 : 0}`);
+      streams.add(es);
+      newest = es;
+      newestFailed = false;
       es.addEventListener("state", (e) => {
         try {
           onState(JSON.parse((e as MessageEvent).data));
@@ -568,26 +594,30 @@ export const api = {
           /* ignore malformed frame */
         }
       });
-      const dropPrevious = () => {
-        previous?.close();
-        previous = undefined;
-      };
-      es.addEventListener("open", dropPrevious);
-      es.addEventListener("error", () => {
-        dropPrevious();
-        onError();
+      es.addEventListener("open", () => {
+        if (!streams.has(es)) return;
+        live = es;
+        if (es !== newest) return;
+        newestFailed = false;
+        closeStreams(es);
       });
-      const renew = setTimeout(() => {
-        if (pageVisible()) startSSE(es);
+      // The link is lost when the newest failed and no other delivers, whichever went last. An old
+      // one's failure alone waits for the renewal beside it to answer.
+      es.addEventListener("error", () => {
+        if (!streams.has(es)) return;
+        if (es === live) live = null;
+        if (es === newest) newestFailed = true;
+        if (newestFailed && live === null) onError();
+      });
+      renew = setTimeout(() => {
+        if (!pageVisible()) return;
+        // Nothing delivers and the newest never answered: said here, as it may never fail by itself.
+        if (live === null && !newestFailed) onError();
+        startSSE();
       }, FILL_STREAM_RENEW_MS);
-      const stop = () => {
-        clearTimeout(renew);
-        dropPrevious();
-        es.close();
-      };
-      active = stop;
+      active = stopSSE;
       onVisibility = () => {
-        stop();
+        stopSSE();
         startSSE();
       };
     };
