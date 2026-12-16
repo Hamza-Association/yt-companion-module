@@ -164,6 +164,16 @@ export interface FillRequest {
  *  with pop-ups off keeps its notice up no longer than that. */
 export const FILL_REQUEST_TTL_MS = 30_000;
 
+/**
+ * How long the server counts a visible dashboard's event stream as one that shows a fill request
+ * ({@link FILL_STREAM_LEASE_MS}), and how often the page opens a new one to stay counted
+ * ({@link FILL_STREAM_RENEW_MS}). An event stream answers nothing back, so one whose network died
+ * looks open until TCP gives up; the socket has its pong for this. The lease leaves room for one
+ * renewal to be lost.
+ */
+export const FILL_STREAM_RENEW_MS = 20_000;
+export const FILL_STREAM_LEASE_MS = 50_000;
+
 /** The full operational state pushed to the dashboard, the SSE stream, and outbound webhooks. */
 export interface DashboardState {
   status: FeedbackStatus;

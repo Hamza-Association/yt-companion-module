@@ -52,6 +52,7 @@ export type {
   BaseUrlInfo,
 } from "@app/shared";
 
+import { FILL_STREAM_RENEW_MS } from "@app/shared";
 import type {
   BaseUrlInfo,
   ServerValues,
@@ -543,6 +544,11 @@ export const api = {
    * only a visible dashboard as one that shows a fill pop-up: the desktop window closed to the tray
    * or a phone tab in the background keeps its push open with nobody looking (third review of
    * #124, item 3).
+   *
+   * It counts an event stream only for a while, since a stream cannot answer a ping, so a visible
+   * page opens a new one every FILL_STREAM_RENEW_MS and lets go of the old one once the new one is
+   * open (or has failed): never uncounted in between, and the new one starts with the full state,
+   * so nothing is missed (fourth review of #124, item 3).
    */
   streamState: (onState: (s: DashboardState) => void, onError: () => void): (() => void) => {
     let closed = false;
@@ -552,7 +558,7 @@ export const api = {
     const visibilityChanged = () => onVisibility?.();
     document.addEventListener("visibilitychange", visibilityChanged);
 
-    const startSSE = () => {
+    const startSSE = (previous?: EventSource) => {
       if (closed) return;
       const es = new EventSource(`/api/dashboard/stream?visible=${pageVisible() ? 1 : 0}`);
       es.addEventListener("state", (e) => {
@@ -562,10 +568,26 @@ export const api = {
           /* ignore malformed frame */
         }
       });
-      es.addEventListener("error", onError);
-      active = () => es.close();
-      onVisibility = () => {
+      const dropPrevious = () => {
+        previous?.close();
+        previous = undefined;
+      };
+      es.addEventListener("open", dropPrevious);
+      es.addEventListener("error", () => {
+        dropPrevious();
+        onError();
+      });
+      const renew = setTimeout(() => {
+        if (pageVisible()) startSSE(es);
+      }, FILL_STREAM_RENEW_MS);
+      const stop = () => {
+        clearTimeout(renew);
+        dropPrevious();
         es.close();
+      };
+      active = stop;
+      onVisibility = () => {
+        stop();
         startSSE();
       };
     };

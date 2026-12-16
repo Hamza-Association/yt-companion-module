@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -62,6 +63,11 @@ interface FakeState {
   liveToo?: youtube_v3.Schema$LiveBroadcast[];
   /** While set, the upcoming list always says there is another page: a list cut short by paging. */
   upcomingCutShort?: boolean;
+  /**
+   * Thrown by videos.update while set: the category step failing after the broadcast landed. The
+   * broadcast write then answers without the category, which is what sends it to the video.
+   */
+  videoError?: unknown;
   /** Thrown by liveBroadcasts.insert while set: an insert YouTube refuses. */
   insertError?: unknown;
   /**
@@ -118,6 +124,7 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
         if (index >= 0) state.upcoming![index] = made ? { ...body, snippet: { ...body.snippet, publishedAt: made } } : body;
         else if (also >= 0) state.liveToo![also] = body;
         else state.broadcast = body;
+        if (state.videoError) return { data: { ...body, snippet: { ...body.snippet, categoryId: undefined } } };
         return { data: body };
       },
       bind: async (params: youtube_v3.Params$Resource$Livebroadcasts$Bind) => {
@@ -149,7 +156,10 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
     },
     videos: {
       list: async () => ({ data: { items: [{ snippet: { title: "t" } }] } }),
-      update: async () => ({ data: {} }),
+      update: async () => {
+        if (state.videoError) throw state.videoError;
+        return { data: {} };
+      },
     },
     liveStreams: {
       list: async () => {
@@ -208,6 +218,10 @@ interface Harness {
   /** The HTTP server and its push socket, so the shutdown tests can close them as server.ts does. */
   server: http.Server;
   wss: WebSocketServer;
+  /** The fake channel's client, so a test can fail one call of it. */
+  yt: youtube_v3.Youtube;
+  /** What a Request fill key reads to know whether anyone would see it. */
+  fills: FillRequests;
   close: (opts?: { keepData?: boolean }) => Promise<void>;
   /** The data directory (the store file), kept across {@link restart}. */
   dir: string;
@@ -323,6 +337,8 @@ async function boot(reuse?: { dir: string; state: FakeState }): Promise<Harness>
     audit,
     server,
     wss,
+    yt,
+    fills,
     close: async (opts: { keepData?: boolean } = {}) => {
       // The same shutdown server.ts runs: an open socket would keep server.close from ever calling
       // back. Safe to run after a test already closed the server itself.
@@ -1670,12 +1686,12 @@ describe("webhook route", () => {
 });
 
 /** Opens a push socket and buffers every frame, so a test can assert silence as well as arrival. */
-async function openSocket(path: string): Promise<{
+async function openSocket(path: string, opts: WebSocket.ClientOptions = {}): Promise<{
   ws: WebSocket;
   frames: any[];
   roundTrip: () => Promise<void>;
 }> {
-  const ws = new WebSocket(`${h.url.replace("http://", "ws://")}${path}`);
+  const ws = new WebSocket(`${h.url.replace("http://", "ws://")}${path}`, opts);
   const frames: any[] = [];
   ws.on("message", (data) => frames.push(JSON.parse(String(data))));
   await new Promise<void>((resolve, reject) => {
@@ -1774,6 +1790,87 @@ describe("state push socket", () => {
     ws.close();
     // Without the close teardown the subscription (and its heartbeat) leaks for the process life.
     await vi.waitFor(() => expect(h.events.listenerCount("change")).toBe(before), WAIT);
+  });
+});
+
+/**
+ * Fourth review of #124, item 3. A dashboard that lost its network sends no close frame, so its
+ * socket looked open until TCP gave up, and a Request fill key counted it as someone watching. The
+ * ping now has to be answered by the next one. Only the interval timer is faked.
+ */
+describe("a socket that stops answering pings", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is cut at the next heartbeat, and no longer counts as a dashboard someone is watching", async () => {
+    const { ws } = await openSocket("/api/dashboard/ws?visible=1", { autoPong: false });
+    const closed = new Promise<void>((r) => ws.once("close", () => r()));
+    const pinged = new Promise<void>((r) => ws.once("ping", () => r()));
+    expect(h.fills.watched()).toBe(true);
+    vi.advanceTimersByTime(HEARTBEAT_MS);
+    await pinged;
+    // Given the whole interval to answer.
+    expect(h.wss.clients.size).toBe(1);
+    expect(h.fills.watched()).toBe(true);
+    vi.advanceTimersByTime(HEARTBEAT_MS);
+    await closed;
+    await vi.waitFor(() => expect(h.fills.watched()).toBe(false), WAIT);
+    expect(h.wss.clients.size).toBe(0);
+  });
+
+  it.each(["/api/dashboard/ws?visible=1", "/api/feedback/ws"])("is not cut on %s while the client answers", async (path) => {
+    const { ws, roundTrip } = await openSocket(path);
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(HEARTBEAT_MS);
+      // Twice: the client's own pong has then reached the server ahead of the second ping.
+      await roundTrip();
+      await roundTrip();
+    }
+    expect(ws.readyState).toBe(ws.OPEN);
+    expect(h.wss.clients.size).toBe(1);
+    ws.close();
+  });
+});
+
+/**
+ * Fourth review of #124, item 5: the handshake awaits the session check, and the client can be gone
+ * by the time it answers.
+ */
+describe("a client that leaves while its session is being checked", () => {
+  it.each(["close", "reset"] as const)("leaves no socket and no watcher behind (%s)", async (how) => {
+    let answer: () => void = () => {};
+    const asked = new Promise<void>((reached) => {
+      vi.spyOn(h.auth, "required", "get").mockReturnValue(true);
+      vi.spyOn(h.auth, "callerOfHeaders").mockImplementation(() => {
+        reached();
+        return new Promise((r) => {
+          answer = () => r({ kind: "session" } as never);
+        });
+      });
+    });
+    const { port } = h.server.address() as { port: number };
+    const client = net.connect(port, "127.0.0.1");
+    client.on("error", () => {});
+    client.write(
+      `GET /api/dashboard/ws?visible=1 HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
+        "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+    );
+    await asked;
+    if (how === "reset") client.resetAndDestroy();
+    else client.destroy();
+    await new Promise((r) => setTimeout(r, 50));
+    answer();
+    await vi.waitFor(() => {
+      expect(h.wss.clients.size).toBe(0);
+      expect(h.fills.watched()).toBe(false);
+    }, WAIT);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.fills.watched()).toBe(false);
+    vi.restoreAllMocks();
   });
 });
 
@@ -3804,6 +3901,49 @@ describe("a preset press after the third review of #121", () => {
     await call("POST", "/api/action/preset", { presetId: plain });
     await h.refreshesSettled();
     expect((await state()).undo?.elsewhere ?? null).toBeNull();
+  });
+
+  // Fourth review of #124, item 4: the title landed on the other broadcast and the category step
+  // then failed. Undo still reverts the target's earlier change, so it has to say so here too.
+  it("5: a press off the target that only half landed is named by the undo readout", async () => {
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN), on("y", "s-vertical", 20 * MIN)];
+    const plain = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const own = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical", category: "27" });
+    await call("POST", "/api/action/refresh");
+    await call("POST", "/api/action/preset", { presetId: plain });
+    h.state.videoError = httpError(500);
+    const res = await call("POST", "/api/action/preset", { presetId: own });
+    expect(res.body.success).toBe(false);
+    expect(h.state.upcoming!.find((b) => b.id === "y")!.snippet!.title).toBe("Women");
+    await h.refreshesSettled();
+    expect((await state()).undo).toMatchObject({ targetTitle: "Main hall", elsewhere: { id: "y", title: "Women" } });
+  });
+
+  it("5: a press off the target that YouTube refused whole leaves the undo readout as it was", async () => {
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN), on("y", "s-vertical", 20 * MIN)];
+    const plain = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const own = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    await call("POST", "/api/action/refresh");
+    await call("POST", "/api/action/preset", { presetId: plain });
+    await h.refreshesSettled();
+    const update = h.yt.liveBroadcasts.update;
+    (h.yt.liveBroadcasts as any).update = async () => {
+      throw httpError(500);
+    };
+    expect((await call("POST", "/api/action/preset", { presetId: own })).body.success).toBe(false);
+    (h.yt.liveBroadcasts as any).update = update;
+    await h.refreshesSettled();
+    expect((await state()).undo?.elsewhere ?? null).toBeNull();
+  });
+
+  it("5: a half-landed press on the target itself is not called elsewhere", async () => {
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN)];
+    const plain = await createPreset({ title: "Main hall", privacyStatus: "private", category: "27" });
+    await call("POST", "/api/action/refresh");
+    h.state.videoError = httpError(500);
+    expect((await call("POST", "/api/action/preset", { presetId: plain })).body.success).toBe(false);
+    await h.refreshesSettled();
+    expect(h.store.get().cache.lastPressElsewhere ?? null).toBeNull();
   });
 
   // Review of #124, item 1: a broadcast the press makes that will be the target once the refresh

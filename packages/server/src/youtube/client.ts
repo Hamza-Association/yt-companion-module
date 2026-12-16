@@ -130,7 +130,10 @@ function classifyYouTubeError(err: unknown): AppError {
   // midnight Pacific, and the operator's next step differs (caveats audit and caveat rules,
   // 2026-12-15). A 429, or a rate-limit reason on a 403, with no daily-quota reason beside it.
   const dailyReasons = ["quotaExceeded", "dailyLimitExceeded"];
-  const rateReasons = ["rateLimitExceeded", "userRateLimitExceeded"];
+  // `userRequestsExceedRateLimit` is the Live Streaming API's own, documented for
+  // liveBroadcasts.insert and bind and for liveStreams.insert
+  // (https://developers.google.com/youtube/v3/live/docs/errors; fourth review of #124, item 1).
+  const rateReasons = ["rateLimitExceeded", "userRateLimitExceeded", "userRequestsExceedRateLimit"];
   if (
     (status === 429 || (status === 403 && reasons.some((r) => rateReasons.includes(r)))) &&
     !reasons.some((r) => dailyReasons.includes(r))

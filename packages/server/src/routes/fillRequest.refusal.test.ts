@@ -10,9 +10,14 @@ import type { AppContext } from "./context.js";
  * open, the press is refused with FILL_NOT_SHOWN, saying why, and nothing is left raised.
  */
 const base = vi.hoisted(() => ({ value: "http://studio.test:8080" as string | null }));
-const delivered = vi.hoisted(() => ({ value: true }));
+const delivered = vi.hoisted(() => ({ value: true, during: () => {} }));
 vi.mock("../core/baseUrl.js", () => ({ phoneBaseUrl: () => base.value }));
-vi.mock("../core/ntfy.js", () => ({ pushFillNotification: async () => delivered.value }));
+vi.mock("../core/ntfy.js", () => ({
+  pushFillNotification: async () => {
+    delivered.during();
+    return delivered.value;
+  },
+}));
 
 const { fillRequestRouter } = await import("./fillRequest.js");
 
@@ -23,6 +28,7 @@ let cancelled: string[];
 beforeEach(() => {
   base.value = "http://studio.test:8080";
   delivered.value = true;
+  delivered.during = () => {};
   raised = [];
   cancelled = [];
 });
@@ -86,6 +92,18 @@ describe("a fill request whose phone push cannot reach a phone", () => {
     base.value = "http://studio.test:8080";
     delivered.value = false;
     expect((await press({ watched: true })).success).toBe(true);
+  });
+
+  // Fourth review of #124, item 2: the push takes up to 5 s, and whoever opened the dashboard
+  // meanwhile is looking at the pop-up. Withdrawing it then closes it under them.
+  it("keeps the request when a dashboard opened while the push was failing", async () => {
+    const opts = { watched: false };
+    delivered.value = false;
+    delivered.during = () => {
+      opts.watched = true;
+    };
+    expect((await press(opts)).success).toBe(true);
+    expect(cancelled).toEqual([]);
   });
 
   it("goes through with no dashboard open when the push was delivered", async () => {

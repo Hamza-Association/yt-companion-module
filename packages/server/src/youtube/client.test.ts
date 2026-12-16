@@ -59,6 +59,9 @@ describe("mapYouTubeError", () => {
   it.each([
     [403, ["rateLimitExceeded"]],
     [403, ["userRateLimitExceeded"]],
+    // The Live Streaming API's own: liveBroadcasts.insert, bind and liveStreams.insert (fourth
+    // review of #124, item 1). It read as a sign-in failure, with the reconnect banner.
+    [403, ["userRequestsExceedRateLimit"]],
     [429, ["rateLimitExceeded"]],
     [429, []],
   ])("maps a rate limit (%i %j) to RATE_LIMITED", (status, reasons) => {

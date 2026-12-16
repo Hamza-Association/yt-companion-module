@@ -300,6 +300,13 @@ export interface ActionResult {
   press?: PressOutcome;
 }
 
+/** A broadcast as a write left it on YouTube (see applyPayload's `onLanded`). */
+interface LandedWrite {
+  title: string | null;
+  boundStreamId: string | null;
+  privacyStatus: string | null;
+}
+
 /** What a preset press that creates hands to the creator: the preset, and the values sent with it. */
 export interface PresetCreateRequest {
   preset: Preset;
@@ -496,10 +503,25 @@ export class ActionRunner {
       // Left out, the write keeps the description the broadcast has (resolve.ts).
       payload.description = resolved.descriptionMissing.length > 0 ? undefined : resolved.description;
       const moveStartTo = decision.moveStart ? new Date().toISOString() : undefined;
-      let afterWrite: { boundStreamId: string | null; privacyStatus: string | null } | null = null;
+      // Off the target: Undo acts on the target and keeps the point from before, so it cannot take
+      // this press back. Recorded for the undo readout, and said in the answer (caveat rules). Not
+      // for a broadcast the press makes the target, such as one whose start it moved to now
+      // (review of #124, item 1).
+      // As the write left it: its start moved to now, the key it is on (a rebind, the default key
+      // bound in) and its privacy, as the create path builds it from `made` (second review of #124,
+      // item 3). Noted as the broadcast lands, not once the press succeeds: a category or bind step
+      // failing after it leaves the title on that broadcast all the same (fourth review, item 4).
+      let offTarget = false;
       const result = await this.applyPayload(payload, {
-        onLanded: (landed) => {
-          afterWrite = landed;
+        onLanded: async (wrote) => {
+          const read = press.upcoming?.find((b) => b.id === decision.id) ?? press.active.find((b) => b.id === decision.id) ?? { id: decision.id };
+          offTarget = this.staysOffTarget(press, {
+            ...read,
+            snippet: { ...read.snippet, ...(moveStartTo ? { scheduledStartTime: moveStartTo } : {}) },
+            status: { ...read.status, ...(wrote.privacyStatus ? { privacyStatus: wrote.privacyStatus } : {}) },
+            contentDetails: { ...read.contentDetails, boundStreamId: wrote.boundStreamId ?? undefined },
+          });
+          if (offTarget) await this.notePressElsewhere(decision.id, wrote.title ?? resolved.title);
         },
         // "Keep the broadcast's key": the default key is not bound in, as runUpdate's keepStream.
         skipDefaults: preset.keepStream ? "stream" : false,
@@ -539,23 +561,6 @@ export class ActionRunner {
           result.target.id,
         );
       }
-      // Off the target: Undo acts on the target and keeps the point from before, so it cannot take
-      // this press back. Recorded for the undo readout, and said in the answer (caveat rules). Not
-      // for a broadcast the press makes the target, such as one whose start it moved to now
-      // (review of #124, item 1).
-      // As the write left it: its start moved to now, the key it is on (a rebind, the default key
-      // bound in) and its privacy, as the create path builds it from `made` (second review of #124,
-      // item 3).
-      const read = press.upcoming?.find((b) => b.id === decision.id) ?? press.active.find((b) => b.id === decision.id) ?? { id: decision.id };
-      const wrote = afterWrite as { boundStreamId: string | null; privacyStatus: string | null } | null;
-      const landed: youtube_v3.Schema$LiveBroadcast = {
-        ...read,
-        snippet: { ...read.snippet, ...(moveStartTo ? { scheduledStartTime: moveStartTo } : {}) },
-        status: { ...read.status, ...(wrote?.privacyStatus ? { privacyStatus: wrote.privacyStatus } : {}) },
-        contentDetails: { ...read.contentDetails, ...(wrote ? { boundStreamId: wrote.boundStreamId ?? undefined } : {}) },
-      };
-      const offTarget = this.staysOffTarget(press, landed);
-      if (offTarget) await this.notePressElsewhere(result.target.id, result.status.title ?? resolved.title);
       const outcome: PressOutcome = {
         action: "updated",
         id: result.target.id,
@@ -1324,11 +1329,12 @@ export class ActionRunner {
        */
       rebindTo?: string;
       /**
-       * Told the broadcast as the write left it, once it landed: the key it is on (a rebind, or the
-       * default key bound in) and its privacy. A preset press works out from it whether it stays off
-       * the target (second review of #124, item 3). Not part of the answer, which stays as it was.
+       * Told the broadcast as the write left it, once it landed: its title, the key it is on (a
+       * rebind, or the default key bound in) and its privacy. A preset press works out from it
+       * whether it stays off the target (second review of #124, item 3). Called as well when a later
+       * step then fails, before the failure is thrown. Must not throw: the write is on YouTube.
        */
-      onLanded?: (landed: { boundStreamId: string | null; privacyStatus: string | null }) => void;
+      onLanded?: (landed: LandedWrite) => Promise<void>;
     } = {},
   ): Promise<ActionResult> {
     try {
@@ -1447,6 +1453,11 @@ export class ActionRunner {
           latch.boundStreamId !== key
         );
       };
+      const landedOn = (key: string | null): LandedWrite => ({
+        title: (plan.broadcast.snippet?.title as string | null | undefined) ?? null,
+        boundStreamId: key,
+        privacyStatus: toStatus(plan.broadcast).privacyStatus,
+      });
       try {
         await applyPlan(this.yt, plan, undo.hooks);
       } catch (err) {
@@ -1456,6 +1467,8 @@ export class ActionRunner {
           await this.recordPartial(undo.save, target, editsMetadata && !keepsOthersLatch(boundStreamId), opts).catch((e: unknown) => this.unrecorded(e));
           // The broadcast write is on YouTube, so the "Made here" record says what it says now.
           await this.syncPrepared(target.id, plan.broadcast).catch((e: unknown) => this.unsynced(e));
+          // On the key it had: the bind is applyPlan's last step, so it failed or was never reached.
+          await opts.onLanded?.(landedOn(currentKey));
         }
         throw err;
       }
@@ -1475,6 +1488,7 @@ export class ActionRunner {
           });
         }
       }
+      await opts.onLanded?.(landedOn(boundStreamId));
       // Stamped before the latch is armed below, so the latch this very action creates always
       // carries the later timestamp and is never mistaken for superseded by its own action.
       const keepsLatch = keepsOthersLatch(boundStreamId);
@@ -1554,7 +1568,6 @@ export class ActionRunner {
           (wasTitle && wasTitle !== status.title ? ` (was “${isolate(wasTitle)}”)` : "") +
           (opts.moveStartTo ? `; its start moved to now` : ""),
       });
-      opts.onLanded?.({ boundStreamId, privacyStatus: status.privacyStatus });
       return { status, target, ...(bindWarning ? { warning: bindWarning } : {}) };
     } catch (err) {
       // Nothing went wrong and nothing was written: the cache decides whether to look again.

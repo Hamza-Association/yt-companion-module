@@ -593,6 +593,12 @@
                 the server replies with the current <code>state</code> at once — no need
                 to reconnect.
               </p>
+              <p>
+                <strong>Pings.</strong> Each heartbeat also pings the client. WebSocket
+                clients answer on their own; one that has not answered by the next
+                heartbeat is taken as gone and disconnected, so a client whose network
+                dropped should reconnect when its socket closes or goes quiet.
+              </p>
             </div>
           </div>
         </section>

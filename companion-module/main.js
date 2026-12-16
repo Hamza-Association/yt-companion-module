@@ -1472,6 +1472,8 @@ class YtMiddlewareInstance extends InstanceBase {
 					if (this.refusedOffAir('privacy_toggle', a.options)) return
 					// unlistedTo: an app answering a key that does not send it keeps unlisted -> private, which
 					// is what an older module's description promises (QA of #124, note 1).
+					// Sent for every toggle key, the ones already on a deck included: the owner's decision
+					// (2026-12-16), so no upgrade script and no option. Go private is the key that hides.
 					const before = this.latest?.status?.privacyStatus
 					const json = await this.postAction('/api/action/privacy', { mode: 'toggle', unlistedTo: 'public' })
 					// An app older than 2.16.0 drops unlistedTo and took unlisted to private: say so, since

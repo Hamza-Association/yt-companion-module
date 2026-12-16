@@ -57,7 +57,7 @@ export class FillRequests {
    * visible one would show the fill popup to anyone: the desktop window closed to the tray, or a
    * phone tab in the background, keeps its push open with nobody looking (third review of #124).
    */
-  private readonly watchers = new Set<{ visible: boolean }>();
+  private readonly watchers = new Set<{ visible: boolean; until: number }>();
   /** When a dashboard last polled for state (its fallback when the push is down). */
   private lastPoll = Number.NEGATIVE_INFINITY;
 
@@ -107,9 +107,14 @@ export class FillRequests {
   /**
    * A dashboard opened its state push, visible or not (an older page that does not say counts as
    * visible). Companion's own socket is not a dashboard and is not counted.
+   *
+   * `leaseMs`: count it for this long at most. For a push that cannot say it is still there (an
+   * event stream): one whose network died looks open until TCP gives up, so the page opens a new
+   * one before the lease ends (fourth review of #124, item 3). Only the count ends; the stream
+   * itself is left alone, so a page that is late renewing loses nothing.
    */
-  watch(visible = true): FillWatcher {
-    const entry = { visible };
+  watch(visible = true, leaseMs = Number.POSITIVE_INFINITY): FillWatcher {
+    const entry = { visible, until: this.now() + leaseMs };
     this.watchers.add(entry);
     return {
       setVisible: (v) => {
@@ -135,8 +140,9 @@ export class FillRequests {
    * the server cannot see that.
    */
   watched(): boolean {
-    for (const w of this.watchers) if (w.visible) return true;
-    return this.now() - this.lastPoll < POLL_FRESH_MS;
+    const now = this.now();
+    for (const w of this.watchers) if (w.visible && now < w.until) return true;
+    return now - this.lastPoll < POLL_FRESH_MS;
   }
 
   private expire(): void {

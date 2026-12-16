@@ -79,16 +79,19 @@ export function fillRequestRouter(ctx: AppContext): Router {
       } else if (base) {
         const delivered = await pushFillNotification(notify, preset, base);
         if (!delivered) {
+          // Asked again: the push can take 5 s, and a dashboard opened meanwhile is showing the
+          // pop-up, which a withdrawal would close (fourth review of #124, item 2).
+          const shown = watched || ctx.fills.watched();
           ctx.logger.push({
             level: "warn",
             category: "action",
             code: null,
-            message: watched
+            message: shown
               ? `ntfy push for “${isolate(preset.title)}” failed — dashboard popup still pending`
               : `ntfy push for “${isolate(preset.title)}” failed, and no dashboard is open: the request was withdrawn`,
           });
           // Nothing else would show it: withdrawn, and said (review of #124, item 2).
-          if (!watched) {
+          if (!shown) {
             ctx.fills.cancel(request.id);
             throw new AppError("FILL_NOT_SHOWN", FILL_PUSH_FAILED);
           }

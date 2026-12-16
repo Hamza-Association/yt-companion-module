@@ -3,6 +3,7 @@ import type { AppContext } from "./context.js";
 import { buildDashboardState, changeSignature } from "../core/snapshot.js";
 import { admittedTokenless } from "../auth/actor.js";
 import { visibleFromQuery } from "../core/fillRequests.js";
+import { FILL_STREAM_LEASE_MS } from "@app/shared";
 
 export const HEARTBEAT_MS = 25000;
 
@@ -37,6 +38,15 @@ export interface StreamOptions {
  */
 export function streamHandler(ctx: AppContext, opts: StreamOptions = {}) {
   return (req: Request, res: Response): void => {
+    // Nothing may be written once the response has ended or its socket is gone. Node reports a
+    // write after `end()` as an 'error' on the response, and with no listener that exits the
+    // process: the heartbeat or a change landing after a grace-mode cut did exactly that.
+    const gone = (): boolean => res.writableEnded || res.destroyed;
+    // The client left while the guards ahead of this handler were awaiting the session check. Its
+    // 'close' has fired already, so nothing below would ever be torn down: the heartbeat, the
+    // subscription, and a watcher counted for good (fourth review of #124, item 5).
+    if (gone()) return;
+
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
@@ -45,11 +55,6 @@ export function streamHandler(ctx: AppContext, opts: StreamOptions = {}) {
       "X-Accel-Buffering": "no",
     });
     res.flushHeaders?.();
-
-    // Nothing may be written once the response has ended or its socket is gone. Node reports a
-    // write after `end()` as an 'error' on the response, and with no listener that exits the
-    // process: the heartbeat or a change landing after a grace-mode cut did exactly that.
-    const gone = (): boolean => res.writableEnded || res.destroyed;
 
     let lastSignature: string | null = null;
     // A change arrived while the client was not reading, and has not been sent.
@@ -98,7 +103,12 @@ export function streamHandler(ctx: AppContext, opts: StreamOptions = {}) {
     let stopWatchingGrace: (() => void) | null = null;
     // Visible or not, as the page says on connect (`?visible=0`); the page reopens the stream when
     // that changes, since an event stream carries nothing back (third review of #124, item 3).
-    const watcher = opts.dashboard ? ctx.fills.watch(visibleFromQuery(req.query.visible)) : null;
+    // Nothing to answer a ping with either, so it counts for a lease, which the page renews by
+    // opening a new stream. A page that says nothing about visibility is an older one, which does
+    // not know to renew: it counts until it closes, as before.
+    const watcher = opts.dashboard
+      ? ctx.fills.watch(visibleFromQuery(req.query.visible), req.query.visible === undefined ? undefined : FILL_STREAM_LEASE_MS)
+      : null;
     const teardown = (): void => {
       clearInterval(heartbeat);
       unsubscribe();

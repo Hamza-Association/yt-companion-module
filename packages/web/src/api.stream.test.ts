@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FILL_STREAM_RENEW_MS } from "@app/shared";
 import { api } from "./api.js";
 
 /**
@@ -36,10 +37,16 @@ class FakeSocket {
 class FakeEventSource {
   static all: FakeEventSource[] = [];
   closed = false;
+  private listeners: Record<string, Array<() => void>> = {};
   constructor(public url: string) {
     FakeEventSource.all.push(this);
   }
-  addEventListener() {}
+  addEventListener(type: string, fn: () => void) {
+    (this.listeners[type] ??= []).push(fn);
+  }
+  fire(type: string) {
+    for (const fn of this.listeners[type] ?? []) fn();
+  }
   close() {
     this.closed = true;
   }
@@ -103,5 +110,63 @@ describe("api.streamState says whether the page is visible", () => {
     expect(FakeEventSource.all[1]!.closed).toBe(true);
     setVisibility("visible");
     expect(FakeEventSource.all).toHaveLength(2);
+  });
+});
+
+/**
+ * Fourth review of #124, item 3: an event stream whose network died looks open to the server, so it
+ * counts a visible one only for a while. A visible page opens a new stream before that runs out,
+ * and lets go of the old one once the new one is open, so it is never uncounted in between.
+ */
+describe("api.streamState renews a visible event stream", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const openCount = () => FakeEventSource.all.filter((es) => !es.closed).length;
+
+  it("opens a new one on time, and closes the old one once the new one is open", () => {
+    const stop = api.streamState(() => {}, () => {});
+    FakeSocket.all[0]!.fire("close");
+    vi.advanceTimersByTime(FILL_STREAM_RENEW_MS);
+    const [first, second] = FakeEventSource.all;
+    expect(second!.url).toBe("/api/dashboard/stream?visible=1");
+    expect(first!.closed).toBe(false);
+    second!.fire("open");
+    expect(first!.closed).toBe(true);
+    vi.advanceTimersByTime(FILL_STREAM_RENEW_MS);
+    expect(FakeEventSource.all).toHaveLength(3);
+    stop();
+    expect(openCount()).toBe(0);
+    vi.advanceTimersByTime(FILL_STREAM_RENEW_MS * 3);
+    expect(FakeEventSource.all).toHaveLength(3);
+  });
+
+  it("lets go of the old one when the new one fails, so they do not pile up", () => {
+    const onError = vi.fn();
+    const stop = api.streamState(() => {}, onError);
+    FakeSocket.all[0]!.fire("close");
+    for (let i = 1; i <= 4; i++) {
+      vi.advanceTimersByTime(FILL_STREAM_RENEW_MS);
+      FakeEventSource.all[i]!.fire("error");
+      expect(openCount()).toBe(1);
+    }
+    expect(onError).toHaveBeenCalledTimes(4);
+    stop();
+    expect(openCount()).toBe(0);
+  });
+
+  it("does not renew while hidden, and hiding mid-renewal leaves only a hidden stream", () => {
+    const stop = api.streamState(() => {}, () => {});
+    FakeSocket.all[0]!.fire("close");
+    vi.advanceTimersByTime(FILL_STREAM_RENEW_MS);
+    setVisibility("hidden");
+    expect(FakeEventSource.all.filter((es) => !es.closed).map((es) => es.url)).toEqual(["/api/dashboard/stream?visible=0"]);
+    const opened = FakeEventSource.all.length;
+    vi.advanceTimersByTime(FILL_STREAM_RENEW_MS * 5);
+    expect(FakeEventSource.all).toHaveLength(opened);
+    setVisibility("visible");
+    expect(FakeEventSource.all.at(-1)!.url).toBe("/api/dashboard/stream?visible=1");
+    vi.advanceTimersByTime(FILL_STREAM_RENEW_MS);
+    expect(FakeEventSource.all).toHaveLength(opened + 2);
+    stop();
   });
 });
