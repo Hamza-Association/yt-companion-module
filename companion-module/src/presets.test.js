@@ -115,6 +115,17 @@ describe('preset feedbacks', () => {
 
   // Every key reads as one set with the other modules on the deck: one fixed text size in every
   // state (a number never shrinks, 'auto' sizes each key on its own) and one surface at rest
+  // Review of #124, item 3: the toggle now makes an unlisted broadcast public, so it is no panic
+  // key. A ready-made Go private key is: Privacy: set → private, whatever the broadcast was.
+  it('offers a Go private key that sets private, and names the toggle by what it does', () => {
+    const key = presets.go_private_btn;
+    expect(key).toBeDefined();
+    expect(key.category).toBe('State & controls');
+    expect(key.steps[0].down).toEqual([{ actionId: 'privacy_set', options: { status: 'private', onAirOnly: false } }]);
+    expect(key.style.text).toMatch(/PRIVATE/);
+    expect(presets.privacy_toggle_btn.name).toMatch(/unlisted/i);
+  });
+
   it('uses one fixed text size and one surface at rest on every key', () => {
     const sizes = new Set();
     const surfaces = new Set();

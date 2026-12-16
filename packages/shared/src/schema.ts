@@ -355,6 +355,17 @@ export const cacheSchema = z.object({
   /** Id of the last resolved target, so a change while idle can be spotted as drift. */
   lastTargetId: z.string().nullable().default(null),
   /**
+   * The last preset press that landed on a broadcast other than the target at that moment (another
+   * key's show, or one it created), also when that broadcast became the target after it. Undo acts
+   * on the target and keeps the point from before, so it cannot take this press back; the undo
+   * readout names it while that point is the target's (caveat rules, 2026-12-15). Null: none since
+   * the last undo point was saved.
+   */
+  lastPressElsewhere: z
+    .object({ id: z.string(), title: z.string().nullable(), at: z.string() })
+    .nullable()
+    .default(null),
+  /**
    * The last ingestion reading for the signal key (issue 059), or null when none has
    * been taken. Cached rather than read per request so the Companion feedback keeps the zero-quota
    * promise every other feedback makes — the poll loop refreshes it, and only when it can matter.

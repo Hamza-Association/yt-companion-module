@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import http from "node:http";
 import net from "node:net";
-import type { Request, Response } from "express";
+import express, { type Request, type Response } from "express";
+import { FILL_STREAM_LEASE_MS } from "@app/shared";
+import { FillRequests } from "../core/fillRequests.js";
 import { HEARTBEAT_MS, streamHandler } from "./stream.js";
 import type { AppContext } from "./context.js";
 import { cacheSchema, type Store } from "../storage/schema.js";
@@ -474,5 +476,81 @@ describe("a keyless stream whose client has stalled (real socket)", () => {
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
     }
+  });
+});
+
+/**
+ * Fourth review of #124, item 5: on a hosted install the session check is awaited before the
+ * handler runs, and the client can leave meanwhile. Its 'close' has fired already, so nothing would
+ * ever stop what the handler starts: the watcher counted as someone watching for good.
+ */
+describe("GET /api/dashboard/stream, client gone before the handler runs", () => {
+  it("starts nothing: no watcher, no subscription", async () => {
+    const f = fakeContext();
+    const fills = new FillRequests(f.ctx.events as never);
+    (f.ctx as unknown as { fills: unknown }).fills = fills;
+    let pass: () => void = () => {};
+    let arrived: () => void = () => {};
+    const reached = new Promise<void>((r) => (arrived = r));
+    let gone: () => void = () => {};
+    const left = new Promise<void>((r) => (gone = r));
+    let ran = false;
+    const app = express();
+    app.get(
+      "/stream",
+      (_req, res, next) => {
+        res.on("close", () => gone());
+        pass = () => next();
+        arrived();
+      },
+      (req, res) => {
+        streamHandler(f.ctx, { dashboard: true, resendOnHeartbeat: true })(req, res);
+        ran = true;
+      },
+    );
+    const server = http.createServer(app);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const client = http.get({ port: (server.address() as net.AddressInfo).port, host: "127.0.0.1", path: "/stream?visible=1" });
+    client.on("error", () => {});
+    await reached;
+    client.destroy();
+    await left;
+    pass();
+    expect(ran).toBe(true);
+    expect(fills.watched()).toBe(false);
+    expect(f.listeners.size).toBe(0);
+    await new Promise<void>((r) => server.close(() => r()));
+  });
+});
+
+/** Fourth review of #124, item 3: which streams are counted only for a lease. */
+describe("GET /api/dashboard/stream, how long it counts as watched", () => {
+  function open(query: Record<string, string>) {
+    let now = 1_000_000;
+    const f = fakeContext();
+    const fills = new FillRequests(f.ctx.events as never, () => now);
+    (f.ctx as unknown as { fills: unknown }).fills = fills;
+    const closers: Array<() => void> = [];
+    const on = (event: string, fn: () => void) => void (event === "close" && closers.push(fn));
+    const res = { writableEnded: false, destroyed: false, writeHead() {}, write: () => true, end() {}, on, off() {} };
+    streamHandler(f.ctx, { dashboard: true })({ headers: {}, query, on } as unknown as Request, res as unknown as Response);
+    return { fills, tick: (ms: number) => void (now += ms), close: () => closers.forEach((fn) => fn()) };
+  }
+
+  it("counts a page that says it is visible for the lease, unless it opens a new stream", () => {
+    const h = open({ visible: "1" });
+    h.tick(FILL_STREAM_LEASE_MS - 1);
+    expect(h.fills.watched()).toBe(true);
+    h.tick(1);
+    expect(h.fills.watched()).toBe(false);
+    h.close();
+  });
+
+  it("keeps counting an older page, which says nothing and renews nothing, until it closes", () => {
+    const h = open({});
+    h.tick(FILL_STREAM_LEASE_MS * 10);
+    expect(h.fills.watched()).toBe(true);
+    h.close();
+    expect(h.fills.watched()).toBe(false);
   });
 });

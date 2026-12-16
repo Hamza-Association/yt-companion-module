@@ -276,6 +276,8 @@ function outcomeOf(status: number): AuditOutcome {
  * precondition, a confirmation still to be given, or a limit YouTube applies to the channel
  * (BROADCAST_LIMIT_REACHED, LIVE_NOT_ELIGIBLE, BROADCAST_STATE_LOCKED). Every other code — the
  * network, the server, an error YouTube raised mid-write — is a failure of something attempted.
+ * RATE_LIMITED and YOUTUBE_QUOTA_EXCEEDED are failures too: a press makes several calls, and the
+ * refused one can come after others landed (second review of #124, item 4).
  */
 const REFUSAL_CODES = new Set([
   "SERVICE_DISABLED",
@@ -294,6 +296,7 @@ const REFUSAL_CODES = new Set([
   "INVALID_REQUEST",
   "CONFIRMATION_REQUIRED",
   "BROADCAST_LIMIT_REACHED",
+  "FILL_NOT_SHOWN",
   "GO_REFUSED",
   "LIVE_NOT_ELIGIBLE",
   "BROADCAST_STATE_LOCKED",

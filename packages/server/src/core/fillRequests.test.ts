@@ -81,4 +81,61 @@ describe("FillRequests", () => {
       vi.useRealTimers();
     }
   });
+
+  // Third review of #124, item 3: a dashboard nobody can see (the desktop window closed to the
+  // tray, a phone tab in the background) keeps its push open but shows no pop-up.
+  describe("watched", () => {
+    it("counts a visible dashboard and not a hidden one", () => {
+      const { fills } = harness();
+      const hidden = fills.watch(false);
+      expect(fills.watched()).toBe(false);
+      hidden.setVisible(true);
+      expect(fills.watched()).toBe(true);
+      hidden.setVisible(false);
+      expect(fills.watched()).toBe(false);
+      const shown = fills.watch(true);
+      expect(fills.watched()).toBe(true);
+      shown.release();
+      shown.release();
+      expect(fills.watched()).toBe(false);
+      hidden.release();
+    });
+
+    it("counts a dashboard that says nothing about visibility, as an older page", () => {
+      const { fills } = harness();
+      const w = fills.watch();
+      expect(fills.watched()).toBe(true);
+      w.release();
+      expect(fills.watched()).toBe(false);
+    });
+
+    // Fourth review of #124, item 3: an event stream answers nothing back, so one whose network
+    // died looks open until TCP gives up. It counts for its lease; the page opens a new one before.
+    it("stops counting a leased watcher once its lease runs out, and not one with no lease", () => {
+      const { fills, tick } = harness(1_000_000);
+      const leased = fills.watch(true, 50_000);
+      tick(49_000);
+      expect(fills.watched()).toBe(true);
+      const renewed = fills.watch(true, 50_000);
+      leased.release();
+      tick(49_000);
+      expect(fills.watched()).toBe(true);
+      tick(2_000);
+      expect(fills.watched()).toBe(false);
+      renewed.release();
+      const held = fills.watch(true);
+      tick(10_000_000);
+      expect(fills.watched()).toBe(true);
+      held.release();
+    });
+
+    it("keeps a visible poll for 15 s", () => {
+      const { fills, tick } = harness(1_000_000);
+      fills.polled();
+      tick(14_000);
+      expect(fills.watched()).toBe(true);
+      tick(2_000);
+      expect(fills.watched()).toBe(false);
+    });
+  });
 });

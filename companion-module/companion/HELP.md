@@ -3,12 +3,20 @@
 Connects Companion to the middleware that drives YouTube Live metadata. It holds a **live
 WebSocket** to the cached feedback endpoint (zero YouTube quota) and never calls YouTube directly.
 
+**Changed in 2.16.0: existing toggle keys now take unlisted to public.** A *Privacy: toggle* key
+already on your deck keeps working after the update, but pressed on an unlisted broadcast it now
+makes it **public** (it used to make it private). That is the "start unlisted, go public once live"
+key. **To hide a stream, use the new *Go private* key** (Privacy: set → private), never the toggle.
+Update the app too: an app older than this module still takes unlisted to private, and the module
+then says so on `$(ytmeta:last_error)` ("The app is older than this module, so the toggle made it
+private. Update the app.").
+
 How YouTube Live decides what airs, and why the app works the way it does:
 `http://<APP_IP>:8080/guide/how-youtube-live-works.html` in the app's operator manual.
 
 **Things to know before the show** — where a key does something other than you would assume (a
-preset that creates instead of updating, a public press refused off air, *Privacy: toggle* making
-an unlisted broadcast private, a start moved to now, a title moved to the broadcast YouTube airs):
+preset that creates instead of updating, a public press refused off air, an Undo that reverts an
+earlier change, a start moved to now, a title moved to the broadcast YouTube airs):
 `http://<APP_IP>:8080/guide/things-to-know.html`.
 
 ## Why this module (vs. the Generic HTTP module)
@@ -58,7 +66,7 @@ Open the **Presets** tab for ready-made buttons — the quickest way to build a 
   Arabic label goes on the key as a picture, because Companion's fonts draw Arabic as boxes. A key
   whose preset is deleted shows **NO PRESET** (module 2.12.0 and later; see the feedback below).
 - **State & controls** category — Arabic-safe title/label images, on-air & busy indicators,
-  privacy toggle, undo, refresh, the API kill-switch toggle, and the *Prepare tonight's broadcast*
+  privacy toggle, *Go private* (Privacy set → private, the key that hides a stream), undo, refresh, the API kill-switch toggle, and the *Prepare tonight's broadcast*
   key with its *Prepared broadcast* readout beside it. Set the preset and start time on the
   prepare key after dropping it: it ships with neither, because a button that guessed them would
   create a public broadcast from a guess. Also here: *Will anything air?* (amber when nothing will,
@@ -103,7 +111,8 @@ standing dashboard warning, and that window closes on evidence.
 the label picture for it), `live_title`, `active_preset_id`,
 `active_preset_title`, `is_live`, `no_target`, `privacy`, `health` (`ok`/`degraded`/`offline`/`auth_error`, and `unknown` while the link is down), `health_message`, `busy`,
 `api_enabled`, `quota_used`, `quota_limit`, `quota_remaining`, `undo_label`, `undo_state` (`nothing`,
-`ready`, or `to public` and so on when undo would change the privacy; Undo works once, so it reads
+`ready`, or `to public` and so on when undo would change the privacy; `earlier` (or `earlier, to
+public`) when the last preset press landed on another broadcast; Undo works once, so it reads
 `nothing` again after an Undo lands), `last_error`, `dashboard_url`,
 `link`, `link_up`, `press_action`, `press_title`, `press_text`, `last_press`, `slug_png`, `title_png`, `press_title_png`.
 
@@ -161,7 +170,8 @@ create* or *No key set*). `press_text` is a short fixed vocabulary, never a titl
 *Updates*, and the title is in `press_title`, and drawn Arabic-safe by the **Image: what a preset
 press updates** feedback (`press_title_png` for an Image element). Like `health`, they read `unknown` / *Not known* while the link is down.
 `last_press` says what the last **Apply preset** press did: "Created “…” — link" or "Updated “…”"
-(with ", its start moved to now" when the broadcast was more than 5 minutes late and the press moved its start, module 2.15.1 and later),
+(with ", its start moved to now" when the broadcast was more than 5 minutes late and the press moved its start, module 2.15.1 and later;
+with "(not the target, so Undo can’t undo it)" when it landed on a broadcast that stays off the target, such as another key's show beside a live or pinned one; not for one the press makes the target, like a broadcast it creates starting now, module 2.16.0 and later),
 blank while a press is in flight or when it is refused, by the app or by this module (no preset
 chosen, or *Only when on air* while nothing is live). When the broadcast is not on the OBS key
 (its bind failed), it adds "… isn't on the OBS key yet, so it won't air when OBS starts. Press the
@@ -175,7 +185,11 @@ app restarts — so the GO key never keeps a `ready` the app may no longer stand
 press also clears `last_error`.
 
 `last_error` holds the code + message of the most recent **failed** action (e.g.
-`INVALID_PRESET: no such preset`, `MISSING_TEMPLATE_VARS: …`). A press the app refused is also
+`INVALID_PRESET: no such preset`, `MISSING_TEMPLATE_VARS: …`). YouTube's limits have two codes:
+`RATE_LIMITED` means YouTube is limiting how fast the app calls it, which passes in a minute: the
+change it refused was not made (a press that makes several calls may have landed the ones before
+it), so check the broadcast and press again then; `YOUTUBE_QUOTA_EXCEEDED` means the day's quota is used up until midnight
+Pacific time. A press the app refused is also
 reported to Companion as a failed action. By default action errors surface only in Companion's
 **log panel**; bind `last_error` to a button's text to see the latest failure
 on a key for on-stream debugging. It starts blank. The next action that lands clears it again, or
@@ -290,10 +304,27 @@ only with none at all is it refused. A public preset that creates makes the new 
 as the preset says.
 `$(ytmeta:press_text)` says which before you press; `$(ytmeta:last_press)` says which it did.
 
-**Privacy toggle** flips private to public, and public *or unlisted* to private: an unlisted
-broadcast becomes private, not public. To go public from unlisted (start unlisted, go public once
-live), use **Privacy set** → `public`. The dashboard's Toggle privacy differs: it makes an unlisted
-broadcast public, and asks first.
+**Privacy: toggle (unlisted/private → public, public → private)** works as the dashboard's Toggle
+privacy: public becomes private, private and unlisted become public. This needs module 2.16.0 and
+an app as new: the module asks the app for unlisted → public (`unlistedTo: "public"`), and a key
+from an older module, which does not ask, still takes unlisted to private, as its description says.
+On an app older than 2.16.0 the toggle makes unlisted private, and `last_error` says "The app is
+older than this module, so the toggle made it private. Update the app." So a toggle key is the "start
+unlisted, go public once live" key: on air it makes the live broadcast public. Off air it is a
+public press like any other, so it only makes a pinned or prepared broadcast public, and on a guess
+it is refused (see *Making a broadcast public off air* below). A privacy press leaves the lit preset
+lit: the preset is still what is on air, apart from who can watch. The toggle is **not** a way to
+hide a stream: pressed on an unlisted broadcast it makes it public. To hide, use the **Go private**
+preset (State & controls), which is *Privacy set* → `private` and never makes anything public.
+
+**Undo after a press on another broadcast.** A preset press that lands on a broadcast other than the
+target (another key's show, or one created beside a live or pinned show) keeps the undo point of the
+change before it. The same goes for one that was the target only for a while after the press.
+Undo then reverts that earlier change on the target, not the last press: `undo_state` reads
+`earlier`, and `undo_label` says so, naming both ("Reverts the earlier change on “…”, back to “…”.
+The last press, on “…”, can’t be undone here."). When the earlier change was a privacy change it
+says the privacy Undo puts back instead: "Reverts the earlier change on “…” (privacy back to
+unlisted). …".
 
 Update live metadata's **Stream key** starts on **Keep current key** for a new action: the
 broadcast stays on the key it has. **Default key from Settings** moves it to the app's default key
@@ -318,6 +349,12 @@ configured in the dashboard (**Settings → Notifications → Phone push**) the 
 gets a tap-to-open notification carrying the `/fill` deep link. Unclaimed requests expire after
 30 s. A dashboard whose **Fill pop-ups on this device** is off (same section, kept in that browser
 only, such as on the stream computer) does not pop the dialog; the others and the phone still do.
+With **no dashboard open on screen and no phone push that reaches a phone** (none set up, no address
+a phone can open, or ntfy not taking the push), nothing would show the request (the desktop window
+closed to the tray, or a dashboard tab in the background, does not count), so the press is refused and
+nothing is left raised: `last_error` reads `FILL_NOT_SHOWN: Nothing would show this fill request: …`,
+saying which. Open the dashboard, or fix phone push, then press again. The app cannot see the
+*Fill pop-ups on this device* switch, so a dashboard open with it off still counts as open.
 
 There is no on-demand connection-check action: the module holds a live WebSocket, so health arrives
 in the pushed state frame (the `health` variable / *Health color* feedback) and a dropped link is
@@ -480,7 +517,7 @@ the two presses look identical. The **Broadcasts page** on the dashboard shows t
 and is where the guess is settled: pin the right broadcast and `target_state` reads `pinned`.
 
 **Making a broadcast public off air needs a chosen broadcast.** A public preset, *Privacy set*
-public, a *Privacy toggle* from private, an *Update* that sets public, or an *Undo* that would put
+public, a *Privacy toggle* from private or unlisted, an *Update* that sets public, or an *Undo* that would put
 public back: off air, these go ahead only on the broadcast pinned on the Broadcasts page or the one
 this app prepared (Schedule, or *Prepare and go*) while it has not passed its start by 5 minutes or
 more. A prepared broadcast that never aired (a test left behind) is still the target as a show

@@ -603,6 +603,20 @@ describe("StateCache refresh scheduling", () => {
     expect(store.get().cache.healthMessage).toMatch(/did not respond/i);
   });
 
+  // QA of #124, note 4: a background read nobody pressed is not told to "press again".
+  it("words a rate-limited background read without a press, on the health line and the feed", async () => {
+    const logger = new Logger();
+    const rate = { response: { status: 403, data: { error: { errors: [{ reason: "rateLimitExceeded" }] } } }, message: "Rate Limit Exceeded" };
+    const cache = new StateCache(failingClient(rate), store, { refreshIntervalMs: 60_000, healthFailureThreshold: 1 }, undefined, logger);
+    await cache.refresh();
+    const said = store.get().cache.healthMessage ?? "";
+    expect(said).toMatch(/limiting how fast/i);
+    expect(said).not.toMatch(/press/i);
+    const line = logger.list().find((e) => e.code === "RATE_LIMITED");
+    expect(line?.message ?? "").not.toMatch(/press/i);
+    expect(line?.category).toBe("quota");
+  });
+
   it("forces a fresh look rather than answering Re-check from a read that predates the fix", async () => {
     let calls = 0;
     let release: (() => void) | null = null;

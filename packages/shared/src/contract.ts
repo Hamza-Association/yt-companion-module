@@ -53,6 +53,11 @@ export interface PressOutcome {
   was?: string | null;
   /** For an update: its start had passed, and the same write moved it to now. */
   movedStart?: boolean;
+  /**
+   * It landed on a broadcast other than the target (another key's show, or one created beside it),
+   * so Undo, which acts on the target, cannot take it back.
+   */
+  offTarget?: boolean;
 }
 
 /** An assignable YouTube video category (PRD §3.2 category picker). */
@@ -159,6 +164,16 @@ export interface FillRequest {
  *  with pop-ups off keeps its notice up no longer than that. */
 export const FILL_REQUEST_TTL_MS = 30_000;
 
+/**
+ * How long the server counts a visible dashboard's event stream as one that shows a fill request
+ * ({@link FILL_STREAM_LEASE_MS}), and how often the page opens a new one to stay counted
+ * ({@link FILL_STREAM_RENEW_MS}). An event stream answers nothing back, so one whose network died
+ * looks open until TCP gives up; the socket has its pong for this. The lease leaves room for one
+ * renewal to be lost.
+ */
+export const FILL_STREAM_RENEW_MS = 20_000;
+export const FILL_STREAM_LEASE_MS = 50_000;
+
 /** The full operational state pushed to the dashboard, the SSE stream, and outbound webhooks. */
 export interface DashboardState {
   status: FeedbackStatus;
@@ -200,7 +215,18 @@ export interface DashboardState {
    * current privacy: the cache can be stale, so whether undo changes anything is the dashboard's
    * call, not a null that would also mean "none captured".
    */
-  undo: { label: string | null; capturedAt: string; privacy: PrivacyStatus | null } | null;
+  undo: {
+    label: string | null;
+    capturedAt: string;
+    privacy: PrivacyStatus | null;
+    /** The title the change being undone gave the target, when the point recorded it. */
+    targetTitle?: string | null;
+    /**
+     * A preset press landed on another broadcast after this point was saved. Undo still reverts
+     * the change above on the target; this press cannot be undone here. Absent or null otherwise.
+     */
+    elsewhere?: { id: string; title: string | null } | null;
+  } | null;
   /** Master API switch — false means the middleware is making no YouTube calls (PRD kill-switch). */
   apiEnabled: boolean;
   /** Unclaimed fill request from a Companion key, or null. Rides the same push as everything else. */

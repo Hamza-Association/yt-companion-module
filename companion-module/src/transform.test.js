@@ -5,6 +5,8 @@ import {
   answerRejection,
   lastErrorAfter,
   NO_PRESET_CHOSEN,
+  toggleIgnoredByOldApp,
+  OLD_APP_TOGGLE,
   presetChoicesOrNone,
   presetsChanged,
   KEEP_CURRENT_KEY,
@@ -388,6 +390,53 @@ describe('undo_state', () => {
     expect(mapVariables({ status, undo: point(null) }).undo_state).toBe('ready');
     expect(mapVariables({ status, undo: point('private') }).undo_state).toBe('ready');
     expect(mapVariables({ status, undo: point('public') }).undo_state).toBe('to public');
+  });
+});
+
+// Caveat rules, 2026-12-15: after a press on another broadcast, Undo still reverts the target's
+// earlier change. The key says "earlier"; undo_label names both, as the dashboard does.
+describe('Undo after a press on another broadcast', () => {
+  const status = { privacyStatus: 'private' };
+  const point = (/** @type {any} */ privacy) => ({
+    label: 'Friday',
+    capturedAt: 't',
+    privacy,
+    targetTitle: 'Main hall',
+    elsewhere: { id: 'y', title: 'Women' },
+  });
+  it('reads "earlier" on the key, and keeps naming a privacy it would change', () => {
+    expect(mapVariables({ status, undo: point(null) }).undo_state).toBe('earlier');
+    expect(mapVariables({ status, undo: point('public') }).undo_state).toBe('earlier, to public');
+  });
+  it('names the change it reverts and the press it cannot undo in undo_label', () => {
+    expect(mapVariables({ status, undo: point(null) }).undo_label).toBe(
+      'Reverts the earlier change on \u201cMain hall\u201d, back to \u201cFriday\u201d. The last press, on \u201cWomen\u201d, can\u2019t be undone here.',
+    );
+  });
+  it('leaves out the title it goes back to when the earlier change kept the title', () => {
+    const undo = { ...point(null), label: 'Main hall' };
+    expect(mapVariables({ status, undo }).undo_label).toBe(
+      'Reverts the earlier change on \u201cMain hall\u201d. The last press, on \u201cWomen\u201d, can\u2019t be undone here.',
+    );
+  });
+  // QA of #124, note 6: a privacy-only earlier change keeps the title, so the label says what
+  // Undo puts back instead: the privacy.
+  it('says the privacy Undo puts back when the earlier change was a privacy change', () => {
+    const undo = { ...point('unlisted'), label: 'Main hall' };
+    expect(mapVariables({ status: { privacyStatus: 'public' }, undo }).undo_label).toBe(
+      'Reverts the earlier change on \u201cMain hall\u201d (privacy back to unlisted). The last press, on \u201cWomen\u201d, can\u2019t be undone here.',
+    );
+  });
+  it('leaves undo_label as the label when the last press was on the target', () => {
+    expect(mapVariables({ status, undo: { label: 'Friday', capturedAt: 't', privacy: null, elsewhere: null } }).undo_label).toBe('Friday');
+  });
+  it('says in last_press that a press off the target cannot be undone', () => {
+    expect(pressAnswer({ success: true, press: { action: 'updated', id: 'y', title: 'Women', url: 'u', offTarget: true } })).toBe(
+      'Updated \u201cWomen\u201d (not the target, so Undo can\u2019t undo it)',
+    );
+    expect(
+      pressAnswer({ success: true, press: { action: 'created', id: 'n', title: 'Women', url: 'https://youtu.be/n', offTarget: true } }),
+    ).toBe('Created \u201cWomen\u201d (not the target, so Undo can\u2019t undo it) \u2014 https://youtu.be/n');
   });
 });
 
@@ -1497,5 +1546,29 @@ describe('a press that landed but is not on the OBS key (tenth review of #121)',
   });
   it('and on last_error, so a key can show it', () => {
     expect(lastErrorAfter(json)).toBe(W);
+  });
+});
+
+// Second review of #124, item 2: an app from before 2.16.0 drops `unlistedTo` and toggles unlisted
+// to private, the opposite of what this module's toggle key now says it does.
+describe('toggleIgnoredByOldApp', () => {
+  it('says so when unlisted came back private and the answer does not echo the flag', () => {
+    expect(toggleIgnoredByOldApp('unlisted', { success: true, status: { privacyStatus: 'private' } })).toBe(OLD_APP_TOGGLE);
+    expect(OLD_APP_TOGGLE).toMatch(/older than this module/);
+    expect(OLD_APP_TOGGLE).toMatch(/Update the app/);
+  });
+
+  it('is quiet when the app went public, or echoed the flag it honoured', () => {
+    expect(toggleIgnoredByOldApp('unlisted', { success: true, status: { privacyStatus: 'public' } })).toBeNull();
+    // A newer app echoes the flag: a private result then means the read was stale, not an old app.
+    expect(toggleIgnoredByOldApp('unlisted', { success: true, unlistedTo: 'public', status: { privacyStatus: 'private' } })).toBeNull();
+  });
+
+  it('is quiet from public or private, on a refusal, or with no privacy in the answer', () => {
+    expect(toggleIgnoredByOldApp('public', { success: true, status: { privacyStatus: 'private' } })).toBeNull();
+    expect(toggleIgnoredByOldApp('private', { success: true, status: { privacyStatus: 'public' } })).toBeNull();
+    expect(toggleIgnoredByOldApp('unlisted', { success: false, error: { code: 'X' } })).toBeNull();
+    expect(toggleIgnoredByOldApp('unlisted', { success: true })).toBeNull();
+    expect(toggleIgnoredByOldApp(undefined, { success: true, status: { privacyStatus: 'private' } })).toBeNull();
   });
 });

@@ -171,12 +171,23 @@ export function airReadout(
  * identifies, and of the target id, which the signature already carries.
  */
 export function undoReadout(
-  c: Pick<CacheState, "undoSnapshot" | "status">,
+  c: Pick<CacheState, "undoSnapshot" | "status"> & Partial<Pick<CacheState, "lastPressElsewhere">>,
 ): DashboardState["undo"] {
   const point = c.undoSnapshot;
   // A spent point (Undo already used it) offers nothing to undo.
   if (!point?.targetId || point.spent || point.targetId !== c.status.broadcastId) return null;
-  return { label: point.label, capturedAt: point.capturedAt, privacy: point.payload.privacyStatus ?? null };
+  // A press elsewhere after this point was saved: Undo reverts the point, not that press, and says
+  // so (caveat rules, 2026-12-15). A later change on the target saves a newer point and ends it.
+  const off = c.lastPressElsewhere ?? null;
+  const elsewhere =
+    off && off.id !== point.targetId && Date.parse(off.at) >= Date.parse(point.capturedAt) ? { id: off.id, title: off.title } : null;
+  return {
+    label: point.label,
+    capturedAt: point.capturedAt,
+    privacy: point.payload.privacyStatus ?? null,
+    targetTitle: point.targetTitle ?? null,
+    elsewhere,
+  };
 }
 
 /**
@@ -228,6 +239,8 @@ export function changeSignature(s: DashboardState): string {
     s.healthMessage,
     s.busy,
     s.undo?.capturedAt ?? null,
+    // A press off the target keeps the point but changes what Undo's readout says (caveat rules).
+    s.undo?.elsewhere?.id ?? null,
     s.apiEnabled,
     quotaBucket,
     s.fillRequest?.id ?? null,

@@ -92,7 +92,8 @@
               <strong>The lit preset can stay on another one.</strong> A press that lands on a
               broadcast other than the target (a preset for another key) does not light its key:
               the lit preset belongs to the show on the target, which did not change. A privacy
-              press (toggle or set) turns the lit preset off.
+              press (toggle or set) leaves the lit preset lit, so an unlisted preset stays lit after
+              you go public. An edit of the title or description, here or in Studio, turns it off.
             </li>
             <li>
               <strong>A missing description keeps the old one.</strong> If the description needs a
@@ -104,9 +105,12 @@
               <strong>Undo has limits.</strong> It takes back the last change once; a second press
               says "Nothing to undo". It cannot undo a press that created a broadcast: delete that
               one on the Broadcasts page. Undo always acts on the target, so after a press on
-              another key's broadcast it takes back the target's last change, not that press. It
-              puts privacy back too: the dashboard asks first when that makes a broadcast public,
-              and a key's <code>undo_state</code> reads <code>to public</code>.
+              another key's broadcast it takes back the target's earlier change, not that press.
+              It says so: the dashboard's Undo reads "Reverts the earlier change on …", naming
+              both, a key's <code>undo_state</code> reads <code>earlier</code>, and
+              <code>last_press</code> adds "not the target, so Undo can't undo it". It puts privacy
+              back too: the dashboard asks first when that makes a broadcast public, and a key's
+              <code>undo_state</code> reads <code>to public</code>.
             </li>
           </ul>
         </section>
@@ -129,10 +133,23 @@
               <a href="./companion.html#public-off-air">More</a>.
             </li>
             <li>
-              <strong>Toggle privacy treats unlisted differently on Companion.</strong> On the
-              dashboard, Toggle privacy makes an unlisted broadcast public, and asks first. The
-              Companion <em>Privacy: toggle</em> action makes an unlisted broadcast private. To go
-              public from unlisted on a key, use <em>Privacy: set</em> → public.
+              <strong>Toggle privacy makes an unlisted broadcast public.</strong> On the dashboard
+              and on a Companion <em>Privacy: toggle</em> key alike: public becomes private, private
+              and unlisted become public. The dashboard asks first; a key does not. On air, a key
+              makes the live broadcast public, which is the "start unlisted, go public once live"
+              key. Off air it is refused unless the broadcast is pinned or prepared, as above.
+              On a key this <strong>needs module 2.16.0</strong>: a key from an older module sends
+              no request for it, so the app still takes unlisted to private, as that key's
+              description says. Updating the module changes the toggle keys already on the deck:
+              pressed on unlisted they now go public. With module 2.16.0 and an older app, the
+              toggle makes unlisted private, and <code>last_error</code> says the app is older and
+              to update it.
+            </li>
+            <li>
+              <strong>To hide a stream, use Go private, not the toggle.</strong> Pressed on an
+              unlisted broadcast, <em>Privacy: toggle</em> makes it public. The ready-made
+              <em>Go private</em> key (<em>Privacy: set</em> → private, under State &amp;
+              controls) always hides it and never makes anything public.
             </li>
             <li>
               <strong>A title waiting for go-live moves, public does not.</strong> If YouTube airs
@@ -257,8 +274,15 @@
             <li>
               <strong>Request fill needs someone to answer it.</strong> It opens the fill page on
               every open dashboard (unless <em>Fill pop-ups on this device</em> is off) and sends a
-              phone push if ntfy is set up. With neither, nothing appears. A request nobody opens
-              ends after 30 seconds; a fill page someone has typed in is never closed under them.
+              phone push if ntfy is set up. A dashboard counts only while it is on screen: the
+              desktop window closed to the tray, or a tab in the background, shows nobody the
+              pop-up. With no dashboard on screen and no phone push that reaches a
+              phone (none set up, no address a phone can open, or ntfy not taking it), the press is
+              refused and <code>last_error</code> reads <code>FILL_NOT_SHOWN</code>, saying which:
+              open the dashboard, or fix phone push in Settings. The app cannot see
+              <em>Fill pop-ups on this device</em>, so a dashboard open with it off still counts.
+              A request nobody opens ends after 30 seconds; a fill page someone has typed in is
+              never closed under them.
             </li>
             <li>
               <strong>The fill page asks before every public preset.</strong> It cannot see what
@@ -290,8 +314,18 @@
               <strong>The daily quota can run out.</strong> YouTube gives the app 10,000 units a
               day, reset at midnight Pacific time; a press costs a few. When it runs out every
               write is refused until then: edit the broadcast under Content in YouTube Studio (not
-              its Stream page, which makes a new broadcast).
+              its Stream page, which makes a new broadcast). The error is
+              <code>YOUTUBE_QUOTA_EXCEEDED</code>.
               <a href="./how-youtube-live-works.html#yt-quota">Costs</a>.
+            </li>
+            <li>
+              <strong>A rate limit is not the daily quota.</strong> When the app calls YouTube too
+              fast, YouTube refuses calls for a short while. The error is <code>RATE_LIMITED</code>:
+              the change YouTube refused was not made. A press can make more than one call (the
+              broadcast, then its key or category), so the calls before the refused one may have
+              landed: check the broadcast, wait a minute, and press again. A background read that
+              hits the limit says so on the health line and reads again on its own. Activity files
+              both under Quota, beside the daily quota, as YouTube's limits.
             </li>
             <li>
               <strong>The API switch stops everything.</strong> While the YouTube API is paused,

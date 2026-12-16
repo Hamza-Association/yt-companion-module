@@ -47,9 +47,15 @@ const updateBody = z
   });
 
 // `status` sets an explicit privacy; omit it (or pass mode:"toggle") to flip private<->public.
+// An unlisted broadcast toggles to private, or to public with `unlistedTo: "public"`, which the
+// Companion module sends from 2.16.0 (QA of #124, note 1), and the answer echoes it, which is how
+// the module tells this app from an older one that dropped it. Not strict: Generic HTTP buttons
+// and scripts send extra fields such as onAirOnly, and the API docs allow it (third review of
+// #124, item 2).
 const privacyBody = z.object({
   status: privacy("status").optional(),
   mode: z.literal("toggle", { error: 'mode can only be "toggle".' }).optional(),
+  unlistedTo: z.literal("public", { error: 'unlistedTo can only be "public".' }).optional(),
   expectTargetId,
 });
 
@@ -98,9 +104,10 @@ export function actionRouter(ctx: AppContext): Router {
 
   router.post("/privacy", async (req, res) => {
     try {
-      const { status, expectTargetId } = privacyBody.parse(req.body);
-      const result = await ctx.runner.runPrivacy({ status, expectTargetId });
-      res.json({ success: true, ...result });
+      const { status, unlistedTo, expectTargetId } = privacyBody.parse(req.body);
+      const result = await ctx.runner.runPrivacy({ status, unlistedTo, expectTargetId });
+      // Echoed when honoured, so the module can tell this app from an older one that dropped it.
+      res.json({ success: true, ...result, ...(unlistedTo && !status ? { unlistedTo } : {}) });
     } catch (err) {
       res.json(handle(err, ctx, req));
     }

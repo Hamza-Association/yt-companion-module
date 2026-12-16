@@ -91,6 +91,13 @@ describe("changeSignature", () => {
     );
   });
 
+  it("changes when a press lands off the target, so Undo's readout says so at once (caveat rules)", () => {
+    const undo = { label: "x", capturedAt: "2026-12-15T10:00:00.000Z", privacy: null, targetTitle: "A", elsewhere: null };
+    expect(changeSignature(state({ undo }))).not.toBe(
+      changeSignature(state({ undo: { ...undo, elsewhere: { id: "y", title: "B" } } })),
+    );
+  });
+
   it("changes when the preset list changes, so Companion's dropdowns follow without a keypress", () => {
     expect(changeSignature(state())).not.toBe(changeSignature(state({ presetsVersion: "v2" })));
   });
@@ -380,12 +387,25 @@ describe("undoReadout", () => {
     noTarget: broadcastId === null,
   });
 
+  // Caveat rules, 2026-12-15: a press off the target after the point is named; one from before it
+  // (a later change on the target saved a newer point) is not.
+  it("names a press off the target made after the point, and only one made after it", () => {
+    const off = (at: string) => ({ id: "other", title: "Women", at });
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on("bc1"), lastPressElsewhere: off("2026-12-05T12:31:00.000Z") })?.elsewhere).toEqual({
+      id: "other",
+      title: "Women",
+    });
+    expect(undoReadout({ undoSnapshot: point("bc1"), status: on("bc1"), lastPressElsewhere: off("2026-12-05T12:29:00.000Z") })?.elsewhere).toBeNull();
+  });
+
   it("offers Undo while the point belongs to the current target", () => {
     expect(undoReadout({ undoSnapshot: point("bc1"), status: on("bc1") })).toEqual({
       label: "Jumu'ah Khutbah",
       capturedAt: "2026-12-05T12:30:00.000Z",
       // The dashboard's addition: the privacy this Undo would write, for its confirmation.
       privacy: "public",
+      targetTitle: null,
+      elsewhere: null,
     });
   });
 
@@ -558,6 +578,8 @@ describe("buildDashboardState and what undo would restore", () => {
       label: "Before",
       capturedAt: "2026-12-07T10:00:00.000Z",
       privacy: "public",
+      targetTitle: null,
+      elsewhere: null,
     });
   });
 
@@ -612,6 +634,8 @@ describe("undoReadout", () => {
       label: "Jumu'ah Khutbah",
       capturedAt: "2026-12-05T12:30:00.000Z",
       privacy: "public",
+      targetTitle: null,
+      elsewhere: null,
     });
   });
 

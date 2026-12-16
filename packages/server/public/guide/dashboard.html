@@ -198,12 +198,15 @@
                     edit, except that it never makes public again a broadcast the edit hid. Deleting
                     a broadcast also forgets the change waiting to be re-applied to it and its Undo. The preset key that was lit before the change lights again.
                     Undo works once: after it lands there is nothing to undo until the next change,
-                    so pressing it again never puts back what it just took back.
+                    so pressing it again never puts back what it just took back. After a preset
+                    press that landed on another broadcast (another key's show), Undo still reverts
+                    the target's earlier change, not that press, and its hint says so: "Reverts the
+                    earlier change on …, back to …. The last press, on …, can't be undone here."
                   </li>
                   <li>
                     <strong>Toggle privacy</strong> flips the target between private and public. An
-                    unlisted broadcast becomes public, and it asks first. (Companion's
-                    <em>Privacy: toggle</em> makes an unlisted one private instead.)
+                    unlisted broadcast becomes public, and it asks first. Companion's
+                    <em>Privacy: toggle</em> does the same, without asking. The lit preset stays lit.
                   </li>
                   <li>
                     <strong>Ad-hoc update…</strong> sets a title and description now. It says first

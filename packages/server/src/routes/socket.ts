@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 import type { AppContext } from "./context.js";
 import { buildDashboardState, changeSignature } from "../core/snapshot.js";
 import { readBearer } from "../auth/actor.js";
+import { visibilityFrame, visibleFromQuery } from "../core/fillRequests.js";
 
 const HEARTBEAT_MS = 25000;
 
@@ -85,6 +86,12 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
       socket.destroy();
       return;
     }
+    // Node hands the socket over with no 'error' listener, and a client that resets the connection
+    // while the checks below are awaited raises one: unhandled, it exits the process (fourth review
+    // of #124, item 5). ws puts its own in place at the handshake, so this one ends there. A client
+    // gone by then is caught by ws too: it destroys the socket and no connection is made.
+    const onHandshakeError = (): void => void socket.destroy();
+    socket.on("error", onHandshakeError);
     void (async () => {
       // The express guard cannot run here, so the same question is asked directly — and it is
       // asked of the *handshake headers*, cookie and bearer alike (issue 047). The module speaks
@@ -124,6 +131,8 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
           }
         }
       }
+      if (socket.destroyed) return;
+      socket.off("error", onHandshakeError);
       wss.handleUpgrade(req, socket, head, (ws) => {
         // Carried onto the socket so revoking the token can find and drop it. A revocation that
         // only takes effect on the next *request* never takes effect at all on a Companion box,
@@ -158,7 +167,12 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
     stopWatchingGrace();
   });
 
-  wss.on("connection", (ws: WebSocket) => {
+  wss.on("connection", (ws: WebSocket, req: import("node:http").IncomingMessage) => {
+    // A dashboard's socket is one that pops a fill request; Companion's is not (caveat rules).
+    const dashboard = new URL(req?.url ?? "/", "http://localhost").pathname === "/api/dashboard/ws";
+    // Visible or not, as the page says on connect (`?visible=0`) and in `{ "visible": bool }`
+    // frames after: a hidden page shows no fill popup (third review of #124, item 3).
+    const watcher = dashboard ? ctx.fills.watch(visibleFromQuery(new URL(req?.url ?? "/", "http://localhost").searchParams.get("visible"))) : null;
     let lastSignature: string | null = null;
     // `force` re-delivers the current state even when unchanged — used for resync (inbound
     // request or periodic heartbeat) so a button added after connect isn't stuck blank
@@ -175,15 +189,34 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
     send();
     // onChange passes no args, so real changes stay deduped by signature.
     const unsubscribe = ctx.events.onChange(send);
+    // A client whose network died sends no close frame, so its socket looks open until TCP gives
+    // up, minutes later. Every WebSocket client answers a ping on its own (RFC 6455 §5.5.2: the
+    // browser, and Companion's module through ws), so one that has not by the next heartbeat is
+    // cut, which ends its watcher too (fourth review of #124, item 3). Any frame it sends counts.
+    let answered = true;
+    ws.on("pong", () => {
+      answered = true;
+    });
     // Any inbound frame is a resync request (Companion "send message" action, generic text or
     // hex — content is ignored): a button configured after connect can pull current state on
     // demand instead of waiting for a state change to reach it.
-    ws.on("message", () => send(true));
+    ws.on("message", (data) => {
+      answered = true;
+      const visible = watcher ? visibilityFrame(data) : null;
+      if (visible !== null) watcher!.setVisible(visible);
+      send(true);
+    });
     // Ping keeps intermediaries from dropping an idle socket; the client pongs automatically.
     // The forced resend on the same cadence re-delivers full state so a newly configured
     // button converges within one interval even with no state change and no manual pull.
     const heartbeat = setInterval(() => {
       if (ws.readyState !== ws.OPEN) return;
+      if (!answered) {
+        // Not close(): that waits for an answer this client is not giving.
+        ws.terminate();
+        return;
+      }
+      answered = false;
       ws.ping();
       send(true);
     }, HEARTBEAT_MS);
@@ -191,6 +224,7 @@ export function attachStateSocket(server: Server, ctx: AppContext): WebSocketSer
     const teardown = (): void => {
       clearInterval(heartbeat);
       unsubscribe();
+      watcher?.release();
     };
     ws.on("close", teardown);
     ws.on("error", teardown);

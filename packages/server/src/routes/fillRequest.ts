@@ -10,6 +10,13 @@ import { maskTopic } from "../core/mask.js";
 import { isolate } from "@app/shared";
 import { requiredText } from "./fields.js";
 
+/** FILL_NOT_SHOWN when phone push is set up but has no address a phone could open. */
+const FILL_NO_PHONE_ADDRESS =
+  "Nothing would show this fill request: no dashboard is open on screen, and phone push has no address a phone can open (Companion called this app over localhost or a container-only name). Set a Public base URL under Settings → Companion & phones, or open the dashboard, then press again.";
+/** FILL_NOT_SHOWN when the phone push did not go through and no dashboard is open. */
+const FILL_PUSH_FAILED =
+  "Nothing would show this fill request: no dashboard is open on screen and the phone push did not go through. Check phone push in Settings → Notifications, or open the dashboard, then press again.";
+
 // Companion sends this (its Request fill action), so the field says what it takes — see ./fields.ts.
 const requestBody = z.object({
   presetId: requiredText("presetId"),
@@ -32,6 +39,26 @@ export function fillRequestRouter(ctx: AppContext): Router {
       const { presetId } = requestBody.parse(req.body);
       const preset = ctx.store.get().presets.find((p) => p.id === presetId);
       if (!preset) throw new AppError("INVALID_PRESET");
+      const notify = ctx.store.get().notify;
+      // The link has to be openable on the phone, not just on this box — see phoneBaseUrl. The
+      // configured address wins; the host Companion called is only the fallback.
+      const base = notify.ntfyTopic.trim()
+        ? phoneBaseUrl({
+            publicBaseUrl: notify.publicBaseUrl,
+            publicOrigin: ctx.publicOrigin ?? "",
+            protocol: req.protocol,
+            host: req.get("host"),
+          })
+        : null;
+      // Nothing would show it: no dashboard is open to pop it, and no phone push that can reach a
+      // phone. Refused, and nothing raised, rather than a success that leaves the operator waiting
+      // (caveat rules, 2026-12-15; a push with no usable address counts as none, review of #124). A
+      // dashboard with "Fill pop-ups on this device" off still counts as open: the server cannot
+      // see that setting.
+      const watched = ctx.fills.watched();
+      if (!watched && !base) {
+        throw new AppError("FILL_NOT_SHOWN", notify.ntfyTopic.trim() ? FILL_NO_PHONE_ADDRESS : undefined);
+      }
       const request = ctx.fills.request(presetId);
       ctx.logger.push({
         level: "info",
@@ -39,35 +66,34 @@ export function fillRequestRouter(ctx: AppContext): Router {
         code: null,
         message: `Fill requested for “${isolate(preset.title)}” — waiting for an operator to pick it up`,
       });
-      const notify = ctx.store.get().notify;
-      if (notify.ntfyTopic.trim()) {
-        // The link has to be openable on the phone, not just on this box — see phoneBaseUrl. The
-        // configured address wins; the host Companion called is only the fallback.
-        const base = phoneBaseUrl({
-          publicBaseUrl: notify.publicBaseUrl,
-          publicOrigin: ctx.publicOrigin ?? "",
-          protocol: req.protocol,
-          host: req.get("host"),
+      if (notify.ntfyTopic.trim() && !base) {
+        ctx.logger.push({
+          level: "warn",
+          category: "action",
+          code: null,
+          message:
+            "Phone push skipped: Companion called this app over localhost or a container-only name, " +
+            "and no other address of this machine was found, so a phone could not open the link. " +
+            "Set a Public base URL under Settings → Companion & phones.",
         });
-        if (!base) {
+      } else if (base) {
+        const delivered = await pushFillNotification(notify, preset, base);
+        if (!delivered) {
+          // Asked again: the push can take 5 s, and a dashboard opened meanwhile is showing the
+          // pop-up, which a withdrawal would close (fourth review of #124, item 2).
+          const shown = watched || ctx.fills.watched();
           ctx.logger.push({
             level: "warn",
             category: "action",
             code: null,
-            message:
-              "Phone push skipped: Companion called this app over localhost or a container-only name, " +
-              "and no other address of this machine was found, so a phone could not open the link. " +
-              "Set a Public base URL under Settings → Companion & phones.",
+            message: shown
+              ? `ntfy push for “${isolate(preset.title)}” failed — dashboard popup still pending`
+              : `ntfy push for “${isolate(preset.title)}” failed, and no dashboard is open: the request was withdrawn`,
           });
-        } else {
-          const delivered = await pushFillNotification(notify, preset, base);
-          if (!delivered) {
-            ctx.logger.push({
-              level: "warn",
-              category: "action",
-              code: null,
-              message: `ntfy push for “${isolate(preset.title)}” failed — dashboard popup still pending`,
-            });
+          // Nothing else would show it: withdrawn, and said (review of #124, item 2).
+          if (!shown) {
+            ctx.fills.cancel(request.id);
+            throw new AppError("FILL_NOT_SHOWN", FILL_PUSH_FAILED);
           }
         }
       }

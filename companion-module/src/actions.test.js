@@ -123,11 +123,61 @@ describe('Privacy: set', () => {
 // What a press does that an operator would not assume, said in the action picker where the key is
 // built (caveats audit, 2026-12-15). Not a rule: these are the server's, worded where they bite.
 describe('the surprises, said where the action is chosen', () => {
-  it('Privacy: toggle says an unlisted broadcast becomes private, and how to go public from unlisted', async () => {
+  // Caveat rules, 2026-12-15: the toggle now does what the dashboard's does, so an unlisted
+  // broadcast goes public: the operator's "go public once live" key.
+  it('Privacy: toggle says unlisted becomes public, as on the dashboard, and that off air it needs a pinned or prepared broadcast', async () => {
     const m = await moduleWith();
     const text = m.actions.privacy_toggle.description;
-    expect(text).toMatch(/unlisted.*private/i);
-    expect(text).toMatch(/Privacy: set/);
+    expect(text).toMatch(/unlisted.*public/i);
+    expect(text).not.toMatch(/unlisted become private/i);
+    expect(text).toMatch(/pinned or prepared/i);
+    // Not a hide key (review of #124, item 3).
+    expect(text).toMatch(/Go private/);
+  });
+
+  // QA of #124, notes 1 and 2: this module asks for unlisted -> public (an app answering a key
+  // that does not ask keeps unlisted -> private), and the name says what happens to unlisted.
+  it('Privacy: toggle asks the app for unlisted -> public, and its name says so', async () => {
+    const m = await moduleWith();
+    // Companion keeps the link state out of a unit test: the off-air check reads it as up and live.
+    m.refusedOffAir = () => false;
+    await press(m, 'privacy_toggle');
+    expect(sent.at(-1)).toMatchObject({ body: { unlistedTo: 'public' } });
+    expect(sent.at(-1).url).toMatch(/\/api\/action\/privacy$/);
+    expect(m.actions.privacy_toggle.name).toMatch(/unlisted/i);
+  });
+
+  // Second review of #124, item 2: a 2.16.0 module on an app that ignores unlistedTo.
+  it('Privacy: toggle says the app is older when unlisted came back private', async () => {
+    const m = await moduleWith();
+    m.refusedOffAir = () => false;
+    m.latest = { status: { privacyStatus: 'unlisted' } };
+    const values = {};
+    const lines = [];
+    m.setVariableValues = (/** @type {any} */ v) => Object.assign(values, v);
+    m.log = (/** @type {string} */ level, /** @type {string} */ msg) => lines.push(`${level} ${msg}`);
+    answer = { success: true, status: { privacyStatus: 'private' } };
+    await press(m, 'privacy_toggle');
+    expect(values.last_error).toMatch(/older than this module/);
+    expect(lines.some((l) => l.startsWith('warn') && /older than this module/.test(l))).toBe(true);
+  });
+
+  it('Privacy: toggle leaves last_error blank when a newer app took unlisted to public', async () => {
+    const m = await moduleWith();
+    m.refusedOffAir = () => false;
+    m.latest = { status: { privacyStatus: 'unlisted' } };
+    const values = {};
+    m.setVariableValues = (/** @type {any} */ v) => Object.assign(values, v);
+    answer = { success: true, unlistedTo: 'public', status: { privacyStatus: 'public' } };
+    await press(m, 'privacy_toggle');
+    expect(values.last_error).toBe('');
+  });
+
+  it('Request fill says it is refused when nothing would show it', async () => {
+    const m = await moduleWith();
+    const text = m.actions.request_fill.description;
+    expect(text).toMatch(/no dashboard/i);
+    expect(text).toMatch(/last_error/);
   });
 
   it('Apply preset says a public preset off air needs a pinned or prepared broadcast', async () => {

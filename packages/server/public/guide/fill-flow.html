@@ -135,6 +135,14 @@
               An unclaimed request expires after <strong>30&nbsp;seconds</strong> —
               a key pressed with nobody watching never pops a stale dialog later.
             </li>
+            <li>
+              With <strong>no dashboard open on screen and no phone push that reaches a phone</strong>
+              (none set up, no address a phone can open, or ntfy not taking the push), nothing
+              would show the request. A dashboard counts only while someone can see it: the
+              desktop window closed to the tray, or a dashboard tab in the background, does not, so the key is refused and nothing is left raised:
+              <code>$(ytmeta:last_error)</code> reads <code>FILL_NOT_SHOWN</code>. Open
+              the dashboard, or set up phone push, then press again.
+            </li>
           </ul>
 
           <h4>What the operator sees</h4>

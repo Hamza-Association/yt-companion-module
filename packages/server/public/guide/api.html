@@ -201,7 +201,13 @@
               <p>
                 Flip privacy only, leaving everything else untouched. Leave
                 <code>status</code> out (or send <code>"mode": "toggle"</code>)
-                to swap private and public.
+                to toggle: public becomes private, private becomes public.
+                Unlisted becomes private, or public with
+                <code>"unlistedTo": "public"</code>, as the dashboard does (Companion
+                module 2.16.0 sends it), and the answer then carries
+                <code>"unlistedTo": "public"</code> back, so a caller can tell this
+                app from an older one that ignored it. It leaves the lit preset as
+                it is.
               </p>
               <pre>{ <span class="p">"status"</span>: <span class="s">"private"</span> }  <span class="c">// public | unlisted | private</span></pre>
             </div>
@@ -587,6 +593,12 @@
                 the server replies with the current <code>state</code> at once — no need
                 to reconnect.
               </p>
+              <p>
+                <strong>Pings.</strong> Each heartbeat also pings the client. WebSocket
+                clients answer on their own; one that has not answered by the next
+                heartbeat is taken as gone and disconnected, so a client whose network
+                dropped should reconnect when its socket closes or goes quiet.
+              </p>
             </div>
           </div>
         </section>
@@ -749,7 +761,10 @@
                     <code>{ "presetId": "…" }</code>. Asks every open dashboard to pop the
                     fill dialog for that preset, and pushes the phone when ntfy is set.
                     Companion's <em>Request fill</em> action. Always HTTP 200, like the
-                    action endpoints.
+                    action endpoints. With no visible dashboard open (one hidden to the tray
+                    or in a background tab does not count) and no push that reaches a
+                    phone (ntfy not set, no usable address, or the push failing), it is
+                    refused with <code>FILL_NOT_SHOWN</code> and nothing is left raised.
                   </td>
                 </tr>
                 <tr>
@@ -923,6 +938,14 @@
                 <tr>
                   <td><code>YOUTUBE_QUOTA_EXCEEDED</code></td>
                   <td>Daily API quota used up. It resets at midnight Pacific time; until then, edit the broadcast under Content in YouTube Studio.</td>
+                </tr>
+                <tr>
+                  <td><code>RATE_LIMITED</code></td>
+                  <td>YouTube is limiting how fast the app calls it, and refused a call. The change it refused was not made; a press that makes several calls may have landed the ones before it. Wait a minute and press again. Not the daily quota.</td>
+                </tr>
+                <tr>
+                  <td><code>FILL_NOT_SHOWN</code></td>
+                  <td>A fill request nothing would show: no dashboard is open on screen, and phone push is not set up, has no address a phone can open, or did not go through. Nothing is left raised. The message says which; open the dashboard, or fix phone push in Settings.</td>
                 </tr>
                 <tr>
                   <td><code>YOUTUBE_ERROR</code></td>

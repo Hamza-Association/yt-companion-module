@@ -9,6 +9,7 @@ import {
   pressLeansOnCutList,
   reuseWindowMs,
   createNote,
+  undoElsewhereHint,
   PRESS_NO_KEY,
   type PressBroadcast,
   type PressFacts,
@@ -438,5 +439,27 @@ describe("createNote: why a press creates although one waits on its key (QA of #
     const r = describePress({ decision, apiEnabled: true, known: true, riding: false, createKey: OBS });
     expect(r).toMatchObject({ action: "create", short: "next in 3d" });
     expect(r.note).toMatch(/outside the 2 h reuse window/);
+  });
+});
+
+// Caveat rules, 2026-12-15: after a press off the target, Undo still reverts the target's earlier
+// change. Said, naming both, rather than left for the operator to find out.
+describe("undoElsewhereHint", () => {
+  it("names the target's change Undo reverts, and the press it cannot undo", () => {
+    expect(undoElsewhereHint({ targetTitle: "Main hall", label: "Friday", elsewhere: "Women" })).toBe(
+      "Reverts the earlier change on \u201c\u2068Main hall\u2069\u201d, back to \u201c\u2068Friday\u2069\u201d. The last press, on \u201c\u2068Women\u2069\u201d, can\u2019t be undone here.",
+    );
+  });
+
+  it("leaves out the title it goes back to when the earlier change kept the title (a privacy press)", () => {
+    expect(undoElsewhereHint({ targetTitle: "Main hall", label: "Main hall", elsewhere: "Women" })).toBe(
+      "Reverts the earlier change on \u201c\u2068Main hall\u2069\u201d. The last press, on \u201c\u2068Women\u2069\u201d, can\u2019t be undone here.",
+    );
+  });
+
+  it("still reads when titles are not known", () => {
+    const text = undoElsewhereHint({ targetTitle: null, label: null, elsewhere: null });
+    expect(text).toMatch(/^Reverts the earlier change on the target/);
+    expect(text).toMatch(/another broadcast/);
   });
 });

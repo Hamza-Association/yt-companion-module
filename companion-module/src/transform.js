@@ -25,7 +25,29 @@ export function companionCanDraw(text) {
 function undoState(s) {
   const undo = s.undo;
   if (!undo) return 'nothing';
-  return undo.privacy && undo.privacy !== s.status?.privacyStatus ? `to ${undo.privacy}` : 'ready';
+  const privacy = undo.privacy && undo.privacy !== s.status?.privacyStatus ? `to ${undo.privacy}` : '';
+  // A preset press landed on another broadcast after the point: Undo reverts the target's earlier
+  // change, not that press (caveat rules, 2026-12-15).
+  if (undo.elsewhere) return privacy ? `earlier, ${privacy}` : 'earlier';
+  return privacy || 'ready';
+}
+
+/**
+ * `undo_label`: the title Undo goes back to; after a press on another broadcast, the sentence the
+ * dashboard shows (shared `undoElsewhereHint`, hand-aligned: this module cannot import it).
+ * @param {Record<string, any>} s the state frame
+ */
+function undoLabel(s) {
+  const undo = s.undo;
+  if (!undo) return '';
+  if (!undo.elsewhere) return undo.label ?? '';
+  const on = undo.targetTitle ? `\u201c${undo.targetTitle}\u201d` : 'the target';
+  const back = undo.label && undo.label !== undo.targetTitle ? `, back to \u201c${undo.label}\u201d` : '';
+  // The privacy it puts back, when that differs: all a privacy-only change leaves to say (QA of
+  // #124, note 6).
+  const privacy = undo.privacy && undo.privacy !== s.status?.privacyStatus ? ` (privacy back to ${undo.privacy})` : '';
+  const press = undo.elsewhere.title ? `on \u201c${undo.elsewhere.title}\u201d` : 'on another broadcast';
+  return `Reverts the earlier change on ${on}${back}${privacy}. The last press, ${press}, can\u2019t be undone here.`;
 }
 
 /**
@@ -60,7 +82,7 @@ export function mapVariables(state, presets = [], link = undefined) {
     quota_used: num(quota.used),
     quota_limit: num(quota.limit),
     quota_remaining: num(quota.remaining),
-    undo_label: s.undo?.label ?? '',
+    undo_label: undoLabel(s),
     undo_state: undoState(s),
     target_conflict: s.targetConflict?.code ?? '',
     target_conflict_message: s.targetConflict?.message ?? '',
@@ -137,8 +159,10 @@ export function pressAnswer(json) {
   const warning = typeof json.warning === 'string' && json.warning.trim() ? `. ${json.warning.trim()}` : '';
   // Its start had passed and the same write moved it to now, as the dashboard says it.
   const moved = press.movedStart === true ? ', its start moved to now' : '';
-  if (press.action === 'updated') return `Updated ${named}${moved}${warning}`;
-  return `Created ${named}${warning}${typeof press.url === 'string' && press.url ? ` \u2014 ${press.url}` : ''}`;
+  // Off the target: Undo acts on the target, so it cannot take this press back (caveat rules).
+  const off = press.offTarget === true ? ' (not the target, so Undo can\u2019t undo it)' : '';
+  if (press.action === 'updated') return `Updated ${named}${moved}${off}${warning}`;
+  return `Created ${named}${off}${warning}${typeof press.url === 'string' && press.url ? ` \u2014 ${press.url}` : ''}`;
 }
 
 /**
@@ -1152,6 +1176,25 @@ export function answerRejection(json, http) {
     return readable ? formatLastError(json.error) : formatLastError({ message: `${http.path} failed: HTTP ${http.status}` });
   }
   return actionRejection(json);
+}
+
+/** `last_error` when an app older than this module took an unlisted toggle to private. */
+export const OLD_APP_TOGGLE =
+  'The app is older than this module, so the toggle made it private. Update the app.';
+
+/**
+ * Whether the app ignored the toggle's `unlistedTo: "public"`: an app from before module 2.16.0
+ * drops the field and takes unlisted to private, the opposite of what the key now says (second
+ * review of #124, item 2). A newer app echoes `unlistedTo` when it honours it, so a private result
+ * with the echo is a stale read (say, a Studio edit just before), not an old app.
+ * @param {string | null | undefined} before the privacy the module last read
+ * @param {any} json the toggle's answer
+ * @returns {string | null} `OLD_APP_TOGGLE`, or null
+ */
+export function toggleIgnoredByOldApp(before, json) {
+  if (before !== 'unlisted' || json?.success !== true) return null;
+  if (json.unlistedTo === 'public') return null;
+  return json.status?.privacyStatus === 'private' ? OLD_APP_TOGGLE : null;
 }
 
 /**

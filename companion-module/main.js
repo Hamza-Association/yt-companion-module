@@ -59,6 +59,7 @@ import {
 	updateStreamChoices,
 	updateStreamFields,
 	presetPressBody,
+	toggleIgnoredByOldApp,
 } from './src/transform.js'
 import { UpgradeScripts } from './src/upgrades.js'
 
@@ -871,8 +872,14 @@ class YtMiddlewareInstance extends InstanceBase {
 			{ variableId: 'quota_used', name: 'YouTube quota used' },
 			{ variableId: 'quota_limit', name: 'YouTube quota limit' },
 			{ variableId: 'quota_remaining', name: 'YouTube quota remaining' },
-			{ variableId: 'undo_label', name: 'Undo target label' },
-			{ variableId: 'undo_state', name: 'What Undo would do: nothing, ready, or to public (a privacy it would change)' },
+			{
+				variableId: 'undo_label',
+				name: 'What Undo goes back to; after a press on another broadcast, that Undo reverts the earlier change on the target, not that press',
+			},
+			{
+				variableId: 'undo_state',
+				name: 'What Undo would do: nothing, ready, to public (a privacy it would change), or earlier (the last press was on another broadcast)',
+			},
 			{ variableId: 'target_conflict', name: 'Target conflict code (blank when unambiguous)' },
 			{ variableId: 'target_conflict_message', name: 'Target conflict explanation' },
 			{
@@ -1271,6 +1278,9 @@ class YtMiddlewareInstance extends InstanceBase {
 			},
 			request_fill: {
 				name: 'Request fill (popup on dashboard / phone push)',
+				// Refused, not answered as done, when nothing would show it (caveat rules, 2026-12-15).
+				description:
+					'Pops the fill dialog on every open dashboard, and sends a phone push when one is set up. With no dashboard open and no phone push set up it is refused, with the reason on $(ytmeta:last_error).',
 				options: [
 					{
 						type: 'dropdown',
@@ -1449,15 +1459,31 @@ class YtMiddlewareInstance extends InstanceBase {
 				},
 			},
 			privacy_toggle: {
-				name: 'Privacy: toggle private ↔ public',
-				// The server's toggle counts unlisted as visible, so it hides it. Said here, because the
-				// operators' habit is to start unlisted and go public once live (caveats audit, 2026-12-15).
+				// Named for what happens to unlisted, the case that changed (QA of #124, note 2). The id stays,
+				// so keys on the deck keep working with no upgrade script.
+				name: 'Privacy: toggle (unlisted/private \u2192 public, public \u2192 private)',
+				// As the dashboard's Toggle privacy: unlisted goes public, so this is the "start unlisted, go
+				// public once live" key (caveat rules, 2026-12-15). Off air the public guard still applies.
+				// Not a hide key: the Go private preset is (review of #124, item 3).
 				description:
-					'Private becomes public; public and unlisted become private. To make an unlisted broadcast public (start unlisted, go public once live), use Privacy: set \u2192 public instead.',
+					'Public becomes private; private and unlisted become public, as on the dashboard. On air it makes the live broadcast public. Before going live it only makes a pinned or prepared broadcast public, and a guess is refused. Not a way to hide a stream: pressed on an unlisted broadcast it makes it public. To hide, use Privacy: set \u2192 private (the Go private preset).',
 				options: [ON_AIR_ONLY_OPTION],
-				callback: (a) => {
+				callback: async (a) => {
 					if (this.refusedOffAir('privacy_toggle', a.options)) return
-					return this.postAction('/api/action/privacy', { mode: 'toggle' })
+					// unlistedTo: an app answering a key that does not send it keeps unlisted -> private, which
+					// is what an older module's description promises (QA of #124, note 1).
+					// Sent for every toggle key, the ones already on a deck included: the owner's decision
+					// (2026-12-16), so no upgrade script and no option. Go private is the key that hides.
+					const before = this.latest?.status?.privacyStatus
+					const json = await this.postAction('/api/action/privacy', { mode: 'toggle', unlistedTo: 'public' })
+					// An app older than 2.16.0 drops unlistedTo and took unlisted to private: say so, since
+					// the key's name says public (second review of #124, item 2).
+					const oldApp = toggleIgnoredByOldApp(before, json)
+					if (oldApp) {
+						this.log('warn', `privacy_toggle: ${oldApp}`)
+						this.setVariableValues({ last_error: oldApp })
+					}
+					return json
 				},
 			},
 			privacy_set: {
@@ -1617,12 +1643,20 @@ class YtMiddlewareInstance extends InstanceBase {
 					linkDownOverlay,
 				],
 			},
+			// Public becomes private, private and unlisted become public: the "go public once live" key,
+			// not a way to hide a stream (review of #124, item 3). Go private, below, is that key.
 			privacy_toggle_btn: util(
-				'Privacy toggle',
+				'Privacy toggle (public ↔ private; unlisted goes public)',
 				'PRIVACY\\n$(ytmeta:privacy)',
 				idle,
 				'privacy_toggle',
 			),
+			// The hide key: always private, whatever the broadcast was, so a press never makes anything
+			// public (review of #124, item 3).
+			go_private_btn: {
+				...util('Go private (hide the broadcast)', 'GO\\nPRIVATE', idle),
+				steps: [{ down: [{ actionId: 'privacy_set', options: { status: 'private', onAirOnly: false } }], up: [] }],
+			},
 			undo_btn: {
 				// What a press would do, not the title it would put back: an Arabic title is a row of
 				// boxes on a key. "nothing" when it would be refused, "to public" when it changes privacy

@@ -52,6 +52,7 @@ export type {
   BaseUrlInfo,
 } from "@app/shared";
 
+import { FILL_STREAM_RENEW_MS } from "@app/shared";
 import type {
   BaseUrlInfo,
   ServerValues,
@@ -137,6 +138,11 @@ export function onNetworkFailure(handler: () => void): () => void {
 /** The sentence a request that never reached the app fails with, in place of "Failed to fetch". */
 export const UNREACHABLE_MESSAGE =
   "Can't reach the app. Check it is running and this device is on its network.";
+
+/** Whether anyone can see this page (Page Visibility API). Without a document, visible. */
+export function pageVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
+}
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -469,7 +475,13 @@ export const api = {
     /** Drops it. `disarmed: false` when nothing was waiting. Nothing is sent to YouTube. */
     disarm: () => req<{ disarmed: boolean }>("/api/dashboard/latch", { method: "DELETE" }),
   },
-  state: () => req<DashboardState>("/api/dashboard/state"),
+  /**
+   * `watching`: the dashboard's own reads (first paint, and its polls while the push is down), so
+   * the server knows a page would pop a fill request (caveat rules, 2026-12-15). Only while the
+   * page is visible: a hidden page shows nobody the pop-up (third review of #124, item 3).
+   */
+  state: (opts?: { watching?: boolean }) =>
+    req<DashboardState>(opts?.watching ? "/api/dashboard/state?watching=1" : "/api/dashboard/state"),
   /**
    * The address other machines reach this app on, and where it came from (spec 7.1). What fill
    * links are built from, never `location.origin`: in the desktop window that is localhost.
@@ -526,13 +538,55 @@ export const api = {
    * SSE also errors, `onError` fires so the caller can fall back to 5s polling. Returns an
    * unsubscribe function that tears down whichever transport is active.
    */
+  /*
+   * The page also says whether anyone can see it: on connect (`?visible=0|1`), then on each change,
+   * a frame on the socket or a new event stream (which carries nothing back). The server counts
+   * only a visible dashboard as one that shows a fill pop-up: the desktop window closed to the tray
+   * or a phone tab in the background keeps its push open with nobody looking (third review of
+   * #124, item 3).
+   *
+   * It counts an event stream only for a while, since a stream cannot answer a ping, so a visible
+   * page opens a new one every FILL_STREAM_RENEW_MS and lets go of the old one once the new one is
+   * open: never uncounted in between, and the new one starts with the full state, so nothing is
+   * missed (fourth review of #124, item 3). `streams` holds every one not closed yet, so a renewal
+   * that neither opens nor fails leaves none behind (fifth review of #124, item 1).
+   */
   streamState: (onState: (s: DashboardState) => void, onError: () => void): (() => void) => {
     let closed = false;
     let active: (() => void) | null = null;
+    /** What to do when the page is shown or hidden, for the transport open now. */
+    let onVisibility: (() => void) | null = null;
+    const visibilityChanged = () => onVisibility?.();
+    document.addEventListener("visibilitychange", visibilityChanged);
+
+    /** Every event stream not closed yet: the one that delivers, and the renewal beside it. */
+    const streams = new Set<EventSource>();
+    /** The stream that opened last and has not failed since; null when none delivers. */
+    let live: EventSource | null = null;
+    let newest: EventSource | null = null;
+    let newestFailed = false;
+    let renew: ReturnType<typeof setTimeout> | undefined;
+    const closeStreams = (keep: EventSource | null) => {
+      for (const es of streams) {
+        if (es === keep) continue;
+        es.close();
+        streams.delete(es);
+      }
+    };
+    const stopSSE = () => {
+      clearTimeout(renew);
+      closeStreams(null);
+      live = null;
+    };
 
     const startSSE = () => {
       if (closed) return;
-      const es = new EventSource("/api/dashboard/stream");
+      clearTimeout(renew);
+      closeStreams(live);
+      const es = new EventSource(`/api/dashboard/stream?visible=${pageVisible() ? 1 : 0}`);
+      streams.add(es);
+      newest = es;
+      newestFailed = false;
       es.addEventListener("state", (e) => {
         try {
           onState(JSON.parse((e as MessageEvent).data));
@@ -540,20 +594,54 @@ export const api = {
           /* ignore malformed frame */
         }
       });
-      es.addEventListener("error", onError);
-      active = () => es.close();
+      es.addEventListener("open", () => {
+        if (!streams.has(es)) return;
+        live = es;
+        if (es !== newest) return;
+        newestFailed = false;
+        closeStreams(es);
+      });
+      // The link is lost when the newest failed and no other delivers, whichever went last. An old
+      // one's failure alone waits for the renewal beside it to answer.
+      es.addEventListener("error", () => {
+        if (!streams.has(es)) return;
+        if (es === live) live = null;
+        if (es === newest) newestFailed = true;
+        if (newestFailed && live === null) onError();
+      });
+      renew = setTimeout(() => {
+        if (!pageVisible()) return;
+        // Nothing delivers and the newest never answered: said here, as it may never fail by itself.
+        if (live === null && !newestFailed) onError();
+        startSSE();
+      }, FILL_STREAM_RENEW_MS);
+      active = stopSSE;
+      onVisibility = () => {
+        stopSSE();
+        startSSE();
+      };
     };
 
     const startWS = () => {
       if (closed) return;
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       let ws: WebSocket;
+      let told = pageVisible();
       try {
-        ws = new WebSocket(`${proto}//${location.host}/api/dashboard/ws`);
+        ws = new WebSocket(`${proto}//${location.host}/api/dashboard/ws?visible=${told ? 1 : 0}`);
       } catch {
         startSSE();
         return;
       }
+      const tell = () => {
+        const visible = pageVisible();
+        if (visible === told || ws.readyState !== WebSocket.OPEN) return;
+        told = visible;
+        ws.send(JSON.stringify({ visible }));
+      };
+      // A change before the socket opened is said once it opens.
+      ws.addEventListener("open", tell);
+      onVisibility = tell;
       ws.addEventListener("message", (e) => {
         try {
           const frame = JSON.parse((e as MessageEvent).data);
@@ -572,6 +660,8 @@ export const api = {
     startWS();
     return () => {
       closed = true;
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      onVisibility = null;
       active?.();
     };
   },

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -62,6 +63,11 @@ interface FakeState {
   liveToo?: youtube_v3.Schema$LiveBroadcast[];
   /** While set, the upcoming list always says there is another page: a list cut short by paging. */
   upcomingCutShort?: boolean;
+  /**
+   * Thrown by videos.update while set: the category step failing after the broadcast landed. The
+   * broadcast write then answers without the category, which is what sends it to the video.
+   */
+  videoError?: unknown;
   /** Thrown by liveBroadcasts.insert while set: an insert YouTube refuses. */
   insertError?: unknown;
   /**
@@ -118,6 +124,7 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
         if (index >= 0) state.upcoming![index] = made ? { ...body, snippet: { ...body.snippet, publishedAt: made } } : body;
         else if (also >= 0) state.liveToo![also] = body;
         else state.broadcast = body;
+        if (state.videoError) return { data: { ...body, snippet: { ...body.snippet, categoryId: undefined } } };
         return { data: body };
       },
       bind: async (params: youtube_v3.Params$Resource$Livebroadcasts$Bind) => {
@@ -149,7 +156,10 @@ function fakeYouTube(state: FakeState): youtube_v3.Youtube {
     },
     videos: {
       list: async () => ({ data: { items: [{ snippet: { title: "t" } }] } }),
-      update: async () => ({ data: {} }),
+      update: async () => {
+        if (state.videoError) throw state.videoError;
+        return { data: {} };
+      },
     },
     liveStreams: {
       list: async () => {
@@ -208,6 +218,10 @@ interface Harness {
   /** The HTTP server and its push socket, so the shutdown tests can close them as server.ts does. */
   server: http.Server;
   wss: WebSocketServer;
+  /** The fake channel's client, so a test can fail one call of it. */
+  yt: youtube_v3.Youtube;
+  /** What a Request fill key reads to know whether anyone would see it. */
+  fills: FillRequests;
   close: (opts?: { keepData?: boolean }) => Promise<void>;
   /** The data directory (the store file), kept across {@link restart}. */
   dir: string;
@@ -323,6 +337,8 @@ async function boot(reuse?: { dir: string; state: FakeState }): Promise<Harness>
     audit,
     server,
     wss,
+    yt,
+    fills,
     close: async (opts: { keepData?: boolean } = {}) => {
       // The same shutdown server.ts runs: an open socket would keep server.close from ever calling
       // back. Safe to run after a test already closed the server itself.
@@ -714,6 +730,7 @@ describe("the messages Companion shows for a body it got wrong", () => {
     ["POST", "/api/action/update", { title: "T", streamBoundId: "" }, "streamBoundId must not be empty."],
     ["POST", "/api/action/privacy", { status: "hidden" }, `status ${PRIVACY}`],
     ["POST", "/api/action/privacy", { mode: "flip" }, 'mode can only be "toggle".'],
+    ["POST", "/api/action/privacy", { unlistedTo: "private" }, 'unlistedTo can only be "public".'],
     ["POST", "/api/dashboard/fill-request", {}, "presetId is required."],
     ["PUT", "/api/dashboard/service", { apiEnabled: "yes" }, "apiEnabled must be true or false."],
     ["POST", "/api/dashboard/broadcasts/prepare", {}, "scheduledStartTime is required."],
@@ -1225,6 +1242,8 @@ describe("dashboard routes", () => {
 
   it("raises a fill request and broadcasts it — reads don't consume it", async () => {
     const id = await createPreset({ title: "Lesson {topic}" });
+    // A dashboard is open: without one, and with no phone push, nothing would show it.
+    const dash = await openSocket("/api/dashboard/ws");
 
     const raised = await call("POST", "/api/dashboard/fill-request", {
       presetId: id,
@@ -1243,6 +1262,114 @@ describe("dashboard routes", () => {
     expect(second.body.fillRequest).toMatchObject({
       id: raised.body.id,
       presetId: id,
+    });
+    dash.ws.close();
+  });
+
+  // QA of #124, note 1: unlisted -> public is asked for by the module that knows it (2.16.0 sends
+  // unlistedTo: "public"); an older key, which says unlisted goes private, still gets private.
+  // Third review of #124, item 2: Generic HTTP buttons and scripts send extra fields (onAirOnly),
+  // so an unknown field is still accepted; old apps are told apart by the unlistedTo echo alone.
+  it("accepts a privacy request with a field it does not know", async () => {
+    await call("POST", "/api/action/privacy", { status: "unlisted" });
+    const res = await call("POST", "/api/action/privacy", { mode: "toggle", unlistedTo: "public", onAirOnly: true });
+    expect(res.body).toMatchObject({ success: true, unlistedTo: "public", status: { privacyStatus: "public" } });
+  });
+
+  it("toggles an unlisted broadcast to private without unlistedTo, and to public with it", async () => {
+    await call("POST", "/api/action/privacy", { status: "unlisted" });
+    const old = await call("POST", "/api/action/privacy", {});
+    expect(old.body).toMatchObject({ success: true, status: { privacyStatus: "private" } });
+    await call("POST", "/api/action/privacy", { status: "unlisted" });
+    const next = await call("POST", "/api/action/privacy", { unlistedTo: "public" });
+    // The flag is echoed, so the module can tell this app from one that ignored it.
+    expect(next.body).toMatchObject({ success: true, unlistedTo: "public", status: { privacyStatus: "public" } });
+    expect(old.body).not.toHaveProperty("unlistedTo");
+  });
+
+  // Caveat rules, 2026-12-15: a Request fill key that nothing will show is refused, in words that
+  // say what to do, rather than answered as a success that leaves the operator waiting.
+  describe("a fill request nothing will show", () => {
+    const FILL = "/api/dashboard/fill-request";
+    const closed = (ws: WebSocket) => new Promise<void>((r) => (ws.readyState === ws.CLOSED ? r() : ws.once("close", () => r())));
+
+    it("is refused when no dashboard is open and phone push is not set up, and raises nothing", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      const res = await call("POST", FILL, { presetId: id });
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ success: false, error: { code: "FILL_NOT_SHOWN" } });
+      expect(res.body.error.message).toMatch(/open the dashboard/i);
+      expect(res.body.error.message).toMatch(/Settings → Notifications/);
+      expect((await call("GET", "/api/dashboard/state")).body.fillRequest).toBeNull();
+    });
+
+    it("is refused once the last dashboard closes; Companion's own socket is not a dashboard", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      const deck = await openSocket("/api/feedback/ws");
+      const dash = await openSocket("/api/dashboard/ws");
+      dash.ws.close();
+      await closed(dash.ws);
+      await new Promise((r) => setTimeout(r, 20));
+      expect((await call("POST", FILL, { presetId: id })).body.error?.code).toBe("FILL_NOT_SHOWN");
+      deck.ws.close();
+    });
+
+    // Third review of #124, item 3: only a dashboard someone can see counts. The page says whether
+    // it is visible when it connects and when that changes.
+    it("is refused while the only dashboard is hidden, and goes through once it is shown", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      const dash = await openSocket("/api/dashboard/ws?visible=0");
+      expect((await call("POST", FILL, { presetId: id })).body.error?.code).toBe("FILL_NOT_SHOWN");
+      dash.ws.send(JSON.stringify({ visible: true }));
+      await dash.roundTrip();
+      expect((await call("POST", FILL, { presetId: id })).body.success).toBe(true);
+      dash.ws.send(JSON.stringify({ visible: false }));
+      await dash.roundTrip();
+      expect((await call("POST", FILL, { presetId: id })).body.error?.code).toBe("FILL_NOT_SHOWN");
+      dash.ws.close();
+      await closed(dash.ws);
+    });
+
+    it("does not count a hidden dashboard on the event stream, and counts a visible one", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      const hidden = await openEventStream("/api/dashboard/stream?visible=0");
+      await new Promise((r) => setTimeout(r, 20));
+      expect((await call("POST", FILL, { presetId: id })).body.error?.code).toBe("FILL_NOT_SHOWN");
+      const shown = await openEventStream("/api/dashboard/stream?visible=1");
+      await new Promise((r) => setTimeout(r, 20));
+      expect((await call("POST", FILL, { presetId: id })).body.success).toBe(true);
+      hidden.close();
+      shown.close();
+    });
+
+    it("goes through while a dashboard polls for state (its fallback when the push is down)", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      await call("GET", "/api/dashboard/state?watching=1");
+      expect((await call("POST", FILL, { presetId: id })).body.success).toBe(true);
+    });
+
+    it("goes through with no dashboard open when the phone push is delivered", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      const realFetch = globalThis.fetch;
+      vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) =>
+        String(url).startsWith("https://ntfy.test") ? new Response("{}", { status: 200 }) : realFetch(url, init),
+      );
+      try {
+        await call("PUT", "/api/dashboard/notify", { ntfyServer: "https://ntfy.test", ntfyTopic: "masjid-fill", publicBaseUrl: "http://studio.test:8080" });
+        expect((await call("POST", FILL, { presetId: id })).body.success).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    // Review of #124, item 2: a push ntfy did not take shows nothing either.
+    it("is refused, and withdrawn, when the phone push does not go through and no dashboard is open", async () => {
+      const id = await createPreset({ title: "Lesson {topic}" });
+      // A server nobody listens on: the push fails fast.
+      await call("PUT", "/api/dashboard/notify", { ntfyServer: "http://127.0.0.1:9", ntfyTopic: "masjid-fill", publicBaseUrl: "http://studio.test:8080" });
+      const res = await call("POST", FILL, { presetId: id });
+      expect(res.body).toMatchObject({ success: false, error: { code: "FILL_NOT_SHOWN" } });
+      expect((await call("GET", "/api/dashboard/state")).body.fillRequest).toBeNull();
     });
   });
 
@@ -1559,12 +1686,12 @@ describe("webhook route", () => {
 });
 
 /** Opens a push socket and buffers every frame, so a test can assert silence as well as arrival. */
-async function openSocket(path: string): Promise<{
+async function openSocket(path: string, opts: WebSocket.ClientOptions = {}): Promise<{
   ws: WebSocket;
   frames: any[];
   roundTrip: () => Promise<void>;
 }> {
-  const ws = new WebSocket(`${h.url.replace("http://", "ws://")}${path}`);
+  const ws = new WebSocket(`${h.url.replace("http://", "ws://")}${path}`, opts);
   const frames: any[] = [];
   ws.on("message", (data) => frames.push(JSON.parse(String(data))));
   await new Promise<void>((resolve, reject) => {
@@ -1663,6 +1790,87 @@ describe("state push socket", () => {
     ws.close();
     // Without the close teardown the subscription (and its heartbeat) leaks for the process life.
     await vi.waitFor(() => expect(h.events.listenerCount("change")).toBe(before), WAIT);
+  });
+});
+
+/**
+ * Fourth review of #124, item 3. A dashboard that lost its network sends no close frame, so its
+ * socket looked open until TCP gave up, and a Request fill key counted it as someone watching. The
+ * ping now has to be answered by the next one. Only the interval timer is faked.
+ */
+describe("a socket that stops answering pings", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is cut at the next heartbeat, and no longer counts as a dashboard someone is watching", async () => {
+    const { ws } = await openSocket("/api/dashboard/ws?visible=1", { autoPong: false });
+    const closed = new Promise<void>((r) => ws.once("close", () => r()));
+    const pinged = new Promise<void>((r) => ws.once("ping", () => r()));
+    expect(h.fills.watched()).toBe(true);
+    vi.advanceTimersByTime(HEARTBEAT_MS);
+    await pinged;
+    // Given the whole interval to answer.
+    expect(h.wss.clients.size).toBe(1);
+    expect(h.fills.watched()).toBe(true);
+    vi.advanceTimersByTime(HEARTBEAT_MS);
+    await closed;
+    await vi.waitFor(() => expect(h.fills.watched()).toBe(false), WAIT);
+    expect(h.wss.clients.size).toBe(0);
+  });
+
+  it.each(["/api/dashboard/ws?visible=1", "/api/feedback/ws"])("is not cut on %s while the client answers", async (path) => {
+    const { ws, roundTrip } = await openSocket(path);
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(HEARTBEAT_MS);
+      // Twice: the client's own pong has then reached the server ahead of the second ping.
+      await roundTrip();
+      await roundTrip();
+    }
+    expect(ws.readyState).toBe(ws.OPEN);
+    expect(h.wss.clients.size).toBe(1);
+    ws.close();
+  });
+});
+
+/**
+ * Fourth review of #124, item 5: the handshake awaits the session check, and the client can be gone
+ * by the time it answers.
+ */
+describe("a client that leaves while its session is being checked", () => {
+  it.each(["close", "reset"] as const)("leaves no socket and no watcher behind (%s)", async (how) => {
+    let answer: () => void = () => {};
+    const asked = new Promise<void>((reached) => {
+      vi.spyOn(h.auth, "required", "get").mockReturnValue(true);
+      vi.spyOn(h.auth, "callerOfHeaders").mockImplementation(() => {
+        reached();
+        return new Promise((r) => {
+          answer = () => r({ kind: "session" } as never);
+        });
+      });
+    });
+    const { port } = h.server.address() as { port: number };
+    const client = net.connect(port, "127.0.0.1");
+    client.on("error", () => {});
+    client.write(
+      `GET /api/dashboard/ws?visible=1 HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
+        "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+    );
+    await asked;
+    if (how === "reset") client.resetAndDestroy();
+    else client.destroy();
+    await new Promise((r) => setTimeout(r, 50));
+    answer();
+    await vi.waitFor(() => {
+      expect(h.wss.clients.size).toBe(0);
+      expect(h.fills.watched()).toBe(false);
+    }, WAIT);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.fills.watched()).toBe(false);
+    vi.restoreAllMocks();
   });
 });
 
@@ -3671,6 +3879,186 @@ describe("a preset press after the third review of #121", () => {
     const undo = await call("POST", "/api/action/undo", {});
     expect(undo.body).toMatchObject({ success: true, status: { title: "Title of x" } });
     expect(h.state.upcoming!.find((b) => b.id === "y")!.snippet!.title).toBe("Women");
+  });
+
+  // Caveat rules, 2026-12-15: Undo still reverts the target's earlier change, but now says so, and
+  // names the press it cannot undo. A later change on the target makes the note go away.
+  it("5: after a press off the target, the undo readout names both, and the press says it was off the target", async () => {
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN), on("y", "s-vertical", 20 * MIN)];
+    const plain = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const own = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    await call("POST", "/api/action/refresh");
+    const first = await call("POST", "/api/action/preset", { presetId: plain });
+    expect(first.body.press.offTarget ?? false).toBe(false);
+    expect((await state()).undo?.elsewhere ?? null).toBeNull();
+    const second = await call("POST", "/api/action/preset", { presetId: own });
+    expect(second.body.press).toMatchObject({ id: "y", offTarget: true });
+    await h.refreshesSettled();
+
+    expect((await state()).undo).toMatchObject({ targetTitle: "Main hall", elsewhere: { id: "y", title: "Women" } });
+
+    // A later change on the target is what Undo undoes now: the note goes.
+    await call("POST", "/api/action/preset", { presetId: plain });
+    await h.refreshesSettled();
+    expect((await state()).undo?.elsewhere ?? null).toBeNull();
+  });
+
+  // Fourth review of #124, item 4: the title landed on the other broadcast and the category step
+  // then failed. Undo still reverts the target's earlier change, so it has to say so here too.
+  it("5: a press off the target that only half landed is named by the undo readout", async () => {
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN), on("y", "s-vertical", 20 * MIN)];
+    const plain = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const own = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical", category: "27" });
+    await call("POST", "/api/action/refresh");
+    await call("POST", "/api/action/preset", { presetId: plain });
+    h.state.videoError = httpError(500);
+    const res = await call("POST", "/api/action/preset", { presetId: own });
+    expect(res.body.success).toBe(false);
+    expect(h.state.upcoming!.find((b) => b.id === "y")!.snippet!.title).toBe("Women");
+    await h.refreshesSettled();
+    expect((await state()).undo).toMatchObject({ targetTitle: "Main hall", elsewhere: { id: "y", title: "Women" } });
+  });
+
+  it("5: a press off the target that YouTube refused whole leaves the undo readout as it was", async () => {
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN), on("y", "s-vertical", 20 * MIN)];
+    const plain = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const own = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    await call("POST", "/api/action/refresh");
+    await call("POST", "/api/action/preset", { presetId: plain });
+    await h.refreshesSettled();
+    const update = h.yt.liveBroadcasts.update;
+    (h.yt.liveBroadcasts as any).update = async () => {
+      throw httpError(500);
+    };
+    expect((await call("POST", "/api/action/preset", { presetId: own })).body.success).toBe(false);
+    (h.yt.liveBroadcasts as any).update = update;
+    await h.refreshesSettled();
+    expect((await state()).undo?.elsewhere ?? null).toBeNull();
+  });
+
+  it("5: a half-landed press on the target itself is not called elsewhere", async () => {
+    h.state.upcoming = [on("x", "s-obs", 10 * MIN)];
+    const plain = await createPreset({ title: "Main hall", privacyStatus: "private", category: "27" });
+    await call("POST", "/api/action/refresh");
+    h.state.videoError = httpError(500);
+    expect((await call("POST", "/api/action/preset", { presetId: plain })).body.success).toBe(false);
+    await h.refreshesSettled();
+    expect(h.store.get().cache.lastPressElsewhere ?? null).toBeNull();
+  });
+
+  // Review of #124, item 1: a broadcast the press makes that will be the target once the refresh
+  // reads it (one starting now, beside Friday's three days out) is not "not the target".
+  it("5: a create starting now beside a target days out is not called off the target", async () => {
+    h.state.upcoming = [on("friday", "s-obs", 3 * 24 * 60 * MIN)];
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/refresh");
+    expect((await state()).status.broadcastId).toBe("friday");
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+    expect(res.body.press).toMatchObject({ action: "created", id: "made-1" });
+    expect(res.body.press.offTarget ?? false).toBe(false);
+    await h.refreshesSettled();
+    expect((await state()).undo?.elsewhere ?? null).toBeNull();
+  });
+
+  // Fifth review of #124, item 2: the women's broadcast, starting now, is the target for a while,
+  // then the main hall's is again. Undo would revert the main hall's earlier change, so the readout
+  // has to name the press it cannot undo, though that press was not "not the target" when made.
+  describe("5: a press on a broadcast that is the target for a while", () => {
+    const backToX = async () => {
+      h.state.upcoming = [on("x", "s-obs", 60 * MIN)];
+      const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+      const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+      await call("POST", "/api/action/refresh");
+      expect((await call("POST", "/api/action/preset", { presetId: main })).body.press).toMatchObject({ action: "updated", id: "x" });
+      await h.refreshesSettled();
+      const press = (await call("POST", "/api/action/preset", { presetId: women })).body.press;
+      expect(press).toMatchObject({ action: "created", id: "made-1" });
+      expect(press.offTarget ?? false).toBe(false);
+      await h.refreshesSettled();
+      await call("POST", "/api/action/refresh");
+      expect(await state()).toMatchObject({ status: { broadcastId: "made-1" }, undo: null });
+      // Half an hour on: the women's start has passed and x is the nearer one.
+      const made = h.state.upcoming!.find((b) => b.id === "made-1")!;
+      made.snippet = {
+        ...made.snippet,
+        scheduledStartTime: new Date(Date.now() - 90 * MIN).toISOString(),
+        publishedAt: new Date(Date.now() - 90 * MIN).toISOString(),
+      };
+      h.state.upcoming!.find((b) => b.id === "x")!.snippet!.scheduledStartTime = new Date(Date.now() + 10 * MIN).toISOString();
+      await call("POST", "/api/action/refresh");
+      expect((await state()).status.broadcastId).toBe("x");
+      return { main };
+    };
+
+    it("is named by the undo readout once the target is the first one again", async () => {
+      await backToX();
+      expect((await state()).undo).toMatchObject({ targetTitle: "Main hall", elsewhere: { id: "made-1", title: "Women" } });
+    });
+
+    it("is no longer named after a later press on the target", async () => {
+      const { main } = await backToX();
+      expect((await call("POST", "/api/action/preset", { presetId: main })).body.press).toMatchObject({ id: "x" });
+      await h.refreshesSettled();
+      expect((await state()).undo).toMatchObject({ elsewhere: null });
+      expect(h.store.get().cache.lastPressElsewhere).toBeNull();
+    });
+
+    it("is no longer named after a later edit on the target, whatever the clock says", async () => {
+      await backToX();
+      // A clock set back since the press: the edit's point looks older than the press.
+      await h.store.update((s) => {
+        s.cache.lastPressElsewhere!.at = new Date(Date.now() + 60 * MIN).toISOString();
+      });
+      const edit = await call("POST", "/api/action/update", { title: "Main hall, part 2", privacyStatus: "private" });
+      expect(edit.body.success).toBe(true);
+      await h.refreshesSettled();
+      expect((await state()).undo).toMatchObject({ targetTitle: "Main hall, part 2", elsewhere: null });
+      expect(h.store.get().cache.lastPressElsewhere).toBeNull();
+    });
+  });
+
+  it("5: the same for a press that updates a broadcast by moving its start to now", async () => {
+    h.state.upcoming = [on("x", "s-obs", 45 * MIN), on("late", "s-vertical", -100 * MIN)];
+    const main = await createPreset({ title: "Main hall", privacyStatus: "private" });
+    const women = await createPreset({ title: "Women", privacyStatus: "private", streamBoundId: "s-vertical" });
+    await call("POST", "/api/action/refresh");
+    expect((await call("POST", "/api/action/preset", { presetId: main })).body.press).toMatchObject({ id: "x" });
+    await h.refreshesSettled();
+    const press = (await call("POST", "/api/action/preset", { presetId: women })).body.press;
+    expect(press).toMatchObject({ action: "updated", id: "late" });
+    expect(press.offTarget ?? false).toBe(false);
+    await h.refreshesSettled();
+    expect(await state()).toMatchObject({ status: { broadcastId: "late" }, undo: null });
+    h.state.upcoming!.find((b) => b.id === "late")!.snippet!.scheduledStartTime = new Date(Date.now() - 100 * MIN).toISOString();
+    await call("POST", "/api/action/refresh");
+    expect((await state()).undo).toMatchObject({ targetTitle: "Main hall", elsewhere: { id: "late", title: "Women" } });
+  });
+
+  // Second review of #124, item 3: the key this write binds counts. An unbound broadcast a press
+  // made, bound to the OBS key by the next press, becomes the target and is not "not the target".
+  it("5b: a press that binds an unbound broadcast it made to the OBS key is not called off the target", async () => {
+    h.state.upcoming = [on("friday", "s-obs", 3 * 24 * 60 * MIN)];
+    h.state.bindError = httpError(500);
+    const id = await createPreset({ title: "Tonight", privacyStatus: "private" });
+    await call("POST", "/api/action/refresh");
+    expect((await call("POST", "/api/action/preset", { presetId: id })).body.press).toMatchObject({ action: "created", id: "made-1" });
+    await h.refreshesSettled();
+    // Made a while ago, starting in 10 minutes: not the mint, so its key decides. Beside it, a bound
+    // broadcast about as close on the OBS key, which is the target while made-1 is a stub.
+    const made = h.state.upcoming!.find((b) => b.id === "made-1")!;
+    made.snippet = { ...made.snippet, publishedAt: new Date(Date.now() - 2 * 60 * MIN).toISOString(), scheduledStartTime: new Date(Date.now() + 10 * MIN).toISOString() };
+    h.state.upcoming!.push(on("evening", "s-obs", 12 * MIN));
+    await call("POST", "/api/action/refresh");
+    expect((await state()).status.broadcastId).toBe("evening");
+    h.state.bindError = undefined;
+    const res = await call("POST", "/api/action/preset", { presetId: id });
+    expect(res.body.press).toMatchObject({ action: "updated", id: "made-1" });
+    expect(h.state.upcoming!.find((b) => b.id === "made-1")!.contentDetails?.boundStreamId).toBe("s-obs");
+    expect(res.body.press.offTarget ?? false).toBe(false);
+    await h.refreshesSettled();
+    await call("POST", "/api/action/refresh");
+    expect((await state()).status.broadcastId).toBe("made-1");
+    expect((await state()).undo?.elsewhere ?? null).toBeNull();
   });
 
   it("6: a deleted broadcast a press made is forgotten at once", async () => {
